@@ -1,103 +1,12 @@
 {
   "$schema": "https://docs.renovatebot.com/renovate-schema.json",
   "extends": [
-    "config:best-practices",
-    ":semanticCommits",
-    ":prHourlyLimit2"
-  ],
-  "ignorePresets": [
-    ":pinDevDependencies"
+    "github>JacksonFergusonDev/ci-cd-release-infrastructure:tauri-rust"
   ],
   "ignorePaths": [
     "vendor/**"
   ],
-  "timezone": "America/Vancouver",
-  "schedule": [
-    "* * * * 1"
-  ],
-  "lockFileMaintenance": {
-    "schedule": [
-      "* * * * 1"
-    ]
-  },
-  "internalChecksFilter": "strict",
-  "rebaseWhen": "conflicted",
-  "labels": [
-    "dependencies",
-    "chore"
-  ],
-  "vulnerabilityAlerts": {
-    "schedule": [
-      "at any time"
-    ]
-  },
   "packageRules": [
-    {
-      "description": "Wait one week before routine updates.",
-      "matchUpdateTypes": [
-        "major",
-        "minor",
-        "patch",
-        "pin",
-        "digest"
-      ],
-      "minimumReleaseAge": "1 week"
-    },
-    {
-      "description": "Group routine workflow action updates.",
-      "matchManagers": [
-        "github-actions"
-      ],
-      "matchUpdateTypes": [
-        "minor",
-        "patch",
-        "pin",
-        "digest"
-      ],
-      "groupName": "github-actions"
-    },
-    {
-      "description": "Group routine Rust dependency updates.",
-      "matchManagers": [
-        "cargo"
-      ],
-      "matchUpdateTypes": [
-        "minor",
-        "patch"
-      ],
-      "groupName": "rust-dependencies"
-    },
-    {
-      "description": "Group routine frontend tooling updates.",
-      "matchManagers": [
-        "npm"
-      ],
-      "matchDepTypes": [
-        "devDependencies"
-      ],
-      "matchUpdateTypes": [
-        "minor",
-        "patch"
-      ],
-      "groupName": "frontend-dev-tools"
-    },
-    {
-      "description": "Update the Tauri Rust and frontend packages together.",
-      "matchManagers": [
-        "cargo",
-        "npm"
-      ],
-      "matchPackageNames": [
-        "tauri",
-        "tauri-*",
-        "@tauri-apps/*"
-      ],
-      "matchUpdateTypes": [
-        "minor",
-        "patch"
-      ],
-      "groupName": "Tauri"
-    },
     {
       "description": "Keep the scripts interpreter on the Python minor required by the Core ML dependency markers.",
       "matchManagers": [
@@ -110,30 +19,6 @@
         "python"
       ],
       "allowedVersions": "/^3\\.12(?:\\.|$)/"
-    },
-    {
-      "description": "Move to a new Rust release in one PR, so CI checks its lints before main does.",
-      "matchDepNames": [
-        "rust"
-      ],
-      "groupName": "Rust toolchain"
-    }
-  ],
-  "customManagers": [
-    {
-      "description": "Update the pinned Rust release in rust-toolchain.toml and the workflows together.",
-      "customType": "regex",
-      "managerFilePatterns": [
-        "/^rust-toolchain\\.toml$/",
-        "/^\\.github/workflows/.+\\.ya?ml$/"
-      ],
-      "matchStrings": [
-        "channel = \"(?<currentValue>\\d+\\.\\d+\\.\\d+)\"",
-        "toolchain: (?<currentValue>\\d+\\.\\d+\\.\\d+)"
-      ],
-      "depNameTemplate": "rust",
-      "packageNameTemplate": "rust-lang/rust",
-      "datasourceTemplate": "github-releases"
     }
   ]
 }

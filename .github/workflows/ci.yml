@@ -200,10 +200,11 @@ jobs:
         run: pnpm --dir app build
 
       - name: Restore full macOS Rust cache
-        uses: ./.github/actions/macos-rust-cache # zizmor: ignore[self-repository] actionlint resolves the local action with this syntax.
+        uses: JacksonFergusonDev/ci-cd-release-infrastructure/.github/actions/macos-rust-cache@9191e6cfc82f70ee77878546e7600bfb52978efc # v1.0.0
         with:
           target: aarch64-apple-darwin
           rust-version: ${{ steps.rust.outputs.cachekey }}
+          seed-rust-cache: "true"
 
       - name: Build WKWebView test executables
         run: cargo build --locked -p parallax-app -p parallax-cli --features parallax-app/e2e
@@ -216,4 +217,4 @@ jobs:
         run: node --test scripts/reader-e2e.mjs
 
       - name: Mark the completed build for caching
-        run: python3 scripts/restore_cargo_input_times.py --finished
+        uses: JacksonFergusonDev/ci-cd-release-infrastructure/.github/actions/macos-rust-cache-finish@9191e6cfc82f70ee77878546e7600bfb52978efc # v1.0.0
