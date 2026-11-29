@@ -88,9 +88,9 @@ site-snapshot: sync
 site: sync
     pnpm --dir site dev
 
-# Release VERSION: check main is clean and current, bump, commit, tag and push both (--dry-run, --no-push)
+# Release VERSION (e.g. 1.2.3 or minor/patch): check main is clean and current, bump, commit, tag and push both (--dry-run, --no-push)
 release version *flags:
-    {{ script_python }} release.py release {{ version }} {{ flags }}
+    uv run https://raw.githubusercontent.com/JacksonFergusonDev/ci-cd-release-infrastructure/9191e6cfc82f70ee77878546e7600bfb52978efc/scripts/tauri_release.py release --name Parallax {{ version }} {{ flags }}
 
 # Run the local CI suite on demand
 ci: fmt-check lint typecheck test check-site

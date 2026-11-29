@@ -31,7 +31,6 @@ on:
   pull_request:
     paths:
       - ".github/workflows/release.yml"
-      - "scripts/release.py"
       - "scripts/fetch_kepubify.py"
       - "scripts/build_upscale_model.py"
       - "app/src-tauri/tauri*.conf.json"
@@ -54,53 +53,11 @@ env:
 jobs:
   verify:
     name: Check the tag and notes
-    runs-on: ubuntu-26.04-arm
-    timeout-minutes: 5
     permissions:
       contents: read
-    outputs:
-      version: ${{ steps.version.outputs.version }}
-      prerelease: ${{ steps.version.outputs.prerelease }}
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-
-      - name: Install uv
-        uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
-        with:
-          enable-cache: false
-
-      - name: Check the manifests match the tag
-        id: version
-        env:
-          TAG: ${{ github.ref_name }}
-        run: |
-          if [[ "$DRY_RUN" == "true" ]]; then
-            version="$(uv run --directory scripts --no-project python release.py version)"
-            echo "notes=Unreleased" >> "$GITHUB_OUTPUT"
-            echo "::notice::Dry run of ${version} from ${TAG}: everything is built, nothing is published."
-          else
-            version="$(uv run --directory scripts --no-project python release.py check "$TAG")"
-            echo "notes=${version}" >> "$GITHUB_OUTPUT"
-          fi
-          echo "version=$version" >> "$GITHUB_OUTPUT"
-          if [[ "$version" == *-* ]]; then
-            echo "prerelease=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "prerelease=false" >> "$GITHUB_OUTPUT"
-          fi
-
-      - name: Write the release notes
-        env:
-          NOTES: ${{ steps.version.outputs.notes }}
-        run: uv run --directory scripts --no-project python release.py notes "$NOTES" > "$RUNNER_TEMP/notes.md"
-
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
-        with:
-          name: notes
-          path: ${{ runner.temp }}/notes.md
-          if-no-files-found: error
+    uses: JacksonFergusonDev/ci-cd-release-infrastructure/.github/workflows/verify-release.yml@9191e6cfc82f70ee77878546e7600bfb52978efc # v1.0.0
+    with:
+      dry_run: ${{ github.event_name != 'push' }}
 
   ci:
     name: CI
