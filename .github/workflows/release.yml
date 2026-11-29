@@ -387,7 +387,7 @@ jobs:
     if: needs.verify.outputs.prerelease == 'false'
     permissions:
       contents: read
-    uses: JacksonFergusonDev/ci-cd-release-infrastructure/.github/workflows/update-homebrew-binary.yml@d56f04eb8e21831fb8b0c480abf6a919f93fb9dc # main
+    uses: JacksonFergusonDev/ci-cd-release-infrastructure/.github/workflows/update-homebrew-binary.yml@9191e6cfc82f70ee77878546e7600bfb52978efc # v1.0.0
     with:
       tag: v${{ needs.verify.outputs.version }}
       formula_path: Formula/parallax-cli.rb
