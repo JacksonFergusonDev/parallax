@@ -150,7 +150,8 @@ function searchFor(text, sections = []) {
         if (result) return result;
         await new Promise((resolve) => setTimeout(resolve, 50));
       }
-      throw new Error('Timed out waiting for ' + description);
+      const label = typeof description === 'function' ? description() : description;
+      throw new Error('Timed out waiting for ' + label);
     }
     await waitFor(() => document.getElementById('progress')?.textContent, 'the reader');
     const book = ${view};
@@ -159,7 +160,12 @@ function searchFor(text, sections = []) {
     document.getElementById('query').value = ${JSON.stringify(text)};
     document.querySelector('#search form').requestSubmit();
     const result = await waitFor(() => document.querySelector('#results button'), 'a search result');
+    const target = book.resolveNavigation(result.dataset.cfi)?.index;
     result.click();
+    await waitFor(
+      () => target != null && book.lastLocation?.section?.current === target,
+      () => 'search navigation to section ' + target + ' (at ' + book.lastLocation?.section?.current + ')',
+    );
     location.hash = 'e2e-done';
   })().catch((error) => {
     location.hash = 'e2e-failed:' + encodeURIComponent(error?.message ?? String(error));
