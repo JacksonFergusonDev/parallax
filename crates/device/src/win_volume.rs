@@ -310,12 +310,13 @@ pub(crate) fn eject_volume(mount: &Path) -> io::Result<()> {
 }
 
 fn try_pnp_eject(target: STORAGE_DEVICE_NUMBER) {
+    let disk_guid = GUID_DEVINTERFACE_DISK;
     let mut list_len: u32 = 0;
-    // SAFETY: `list_len` is a valid out-pointer and `GUID_DEVINTERFACE_DISK` is a valid GUID.
+    // SAFETY: `list_len` is a valid out-pointer and `disk_guid` is a valid GUID.
     let cr = unsafe {
         CM_Get_Device_Interface_List_SizeW(
             &raw mut list_len,
-            &raw const GUID_DEVINTERFACE_DISK,
+            &raw const disk_guid,
             ptr::null(),
             CM_GET_DEVICE_INTERFACE_LIST_PRESENT,
         )
@@ -331,7 +332,7 @@ fn try_pnp_eject(target: STORAGE_DEVICE_NUMBER) {
     // SAFETY: `list_buf` has `list_len` UTF-16 code units as reported by Windows.
     let cr = unsafe {
         CM_Get_Device_Interface_ListW(
-            &raw const GUID_DEVINTERFACE_DISK,
+            &raw const disk_guid,
             ptr::null(),
             list_buf.as_mut_ptr(),
             list_len,
@@ -373,13 +374,14 @@ fn try_pnp_eject(target: STORAGE_DEVICE_NUMBER) {
 }
 
 fn eject_disk_interface(iface_with_nul: &[u16]) {
+    let instance_key = DEVPKEY_Device_InstanceId;
     let mut prop_type: DEVPROPTYPE = 0;
     let mut prop_bytes: u32 = 0;
     // SAFETY: querying the required buffer size for `DEVPKEY_Device_InstanceId`.
     let cr = unsafe {
         CM_Get_Device_Interface_PropertyW(
             iface_with_nul.as_ptr(),
-            &raw const DEVPKEY_Device_InstanceId,
+            &raw const instance_key,
             &raw mut prop_type,
             ptr::null_mut(),
             &raw mut prop_bytes,
@@ -399,7 +401,7 @@ fn eject_disk_interface(iface_with_nul: &[u16]) {
     let cr = unsafe {
         CM_Get_Device_Interface_PropertyW(
             iface_with_nul.as_ptr(),
-            &raw const DEVPKEY_Device_InstanceId,
+            &raw const instance_key,
             &raw mut prop_type,
             instance_id.as_mut_ptr().cast::<u8>(),
             &raw mut buf_bytes,
