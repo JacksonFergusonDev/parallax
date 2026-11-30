@@ -216,6 +216,17 @@ pub fn is_windows_reserved_name(name: &str) -> bool {
     }
 }
 
+/// Adds `_` after a Windows reserved device name's stem, so `CON` becomes
+/// `CON_` and `nul.cbz` becomes `nul_.cbz`. Other names are left alone.
+pub fn avoid_windows_reserved_name(name: &mut String) {
+    if is_windows_reserved_name(name) {
+        match name.find('.') {
+            Some(dot) => name.insert(dot, '_'),
+            None => name.push('_'),
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

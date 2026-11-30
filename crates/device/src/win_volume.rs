@@ -15,6 +15,7 @@ use windows_sys::Win32::Devices::DeviceAndDriverInstallation::{
     CM_Get_Device_Interface_List_SizeW, CM_Get_Device_Interface_ListW,
     CM_Get_Device_Interface_PropertyW, CM_Get_Parent, CM_LOCATE_DEVNODE_NORMAL, CM_Locate_DevNodeW,
     CM_Request_Device_EjectW, CR_BUFFER_SMALL, CR_SUCCESS, DN_REMOVABLE, PNP_VETO_TYPE,
+    PNP_VetoTypeUnknown,
 };
 use windows_sys::Win32::Devices::Properties::{
     DEVPKEY_Device_InstanceId, DEVPROP_TYPE_STRING, DEVPROPTYPE,
@@ -381,20 +382,7 @@ fn eject_disk_interface(iface_with_nul: &[u16]) -> io::Result<()> {
     };
     pnp_result(cr, "Could not locate the disk device")?;
 
-    let eject_target = if removable(dev_inst)? {
-        dev_inst
-    } else {
-        let mut parent = 0;
-        // SAFETY: dev_inst was returned by CM_Locate_DevNodeW and parent is writable.
-        let cr = unsafe { CM_Get_Parent(&raw mut parent, dev_inst, 0) };
-        pnp_result(cr, "Could not locate the parent of the disk device")?;
-        if !removable(parent)? {
-            return Err(io::Error::other(
-                "Windows does not mark this device as removable.",
-            ));
-        }
-        parent
-    };
+    let eject_target = removable_ancestor(dev_inst)?;
 
     let mut veto_type: PNP_VETO_TYPE = 0;
     let mut veto_name = [0u16; PATH_BUF_LEN];
@@ -408,7 +396,9 @@ fn eject_disk_interface(iface_with_nul: &[u16]) -> io::Result<()> {
             0,
         )
     };
-    if cr == CR_SUCCESS {
+    // Windows can report CR_SUCCESS and still fill in a veto, so the device
+    // is only safe to unplug when nothing vetoed the removal.
+    if cr == CR_SUCCESS && veto_type == PNP_VetoTypeUnknown {
         return Ok(());
     }
     let end = veto_name
@@ -424,6 +414,32 @@ fn eject_disk_interface(iface_with_nul: &[u16]) -> io::Result<()> {
     Err(io::Error::other(format!(
         "Windows could not safely remove the device (status {cr:#x}, veto {veto_type}{detail})."
     )))
+}
+
+/// How many devnodes above the disk to search for the removable device. UASP
+/// enclosures put a SCSI adapter between the disk and the USB device.
+const MAX_EJECT_DEPTH: usize = 4;
+
+/// The disk itself or the nearest ancestor Windows marks as removable, which
+/// is the devnode that safe removal ejects.
+fn removable_ancestor(disk: u32) -> io::Result<u32> {
+    let mut device = disk;
+    for _ in 0..=MAX_EJECT_DEPTH {
+        if removable(device)? {
+            return Ok(device);
+        }
+        let mut parent = 0;
+        // SAFETY: device is a devnode from CM_Locate_DevNodeW or CM_Get_Parent
+        // and parent is writable.
+        let cr = unsafe { CM_Get_Parent(&raw mut parent, device, 0) };
+        if cr != CR_SUCCESS {
+            break;
+        }
+        device = parent;
+    }
+    Err(io::Error::other(
+        "Windows does not mark this device as removable.",
+    ))
 }
 
 fn removable(device: u32) -> io::Result<bool> {

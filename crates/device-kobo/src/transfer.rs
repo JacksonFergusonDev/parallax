@@ -251,12 +251,7 @@ pub fn device_file_name(name: &str) -> String {
     if out.is_empty() {
         return "book".to_owned();
     }
-    if parallax_device::is_windows_reserved_name(&out) {
-        match out.find('.') {
-            Some(dot) => out.insert(dot, '_'),
-            None => out.push('_'),
-        }
-    }
+    parallax_device::avoid_windows_reserved_name(&mut out);
     out
 }
 
