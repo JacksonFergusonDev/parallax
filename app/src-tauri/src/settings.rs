@@ -614,6 +614,9 @@ mod tests {
         }
     }
 
+    // Linux leaves the native appearance to the desktop, so `native` is
+    // only defined elsewhere.
+    #[cfg(not(target_os = "linux"))]
     #[test]
     fn themes_set_the_native_appearance() {
         assert_eq!(
@@ -625,6 +628,10 @@ mod tests {
             Some(tauri::Theme::Dark)
         );
         assert_eq!(AppTheme::parse(Some("contrast")).native(), None);
+    }
+
+    #[test]
+    fn no_saved_theme_follows_the_system() {
         assert_eq!(AppTheme::parse(None), AppTheme::System);
     }
 }
