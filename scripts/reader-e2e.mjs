@@ -141,7 +141,7 @@ const searchEnv = {
   PARALLAX_E2E_WAIT: "1",
   PARALLAX_E2E_SECS: String(SEARCH_BACKSTOP_SECS),
 };
-function searchFor(text, sections = [], { diagnose = false } = {}) {
+function searchFor(text, sections = []) {
   return [`void (async () => {
     const deadline = performance.now() + ${SEARCH_WAIT_SECS * 1000};
     async function waitFor(find, description) {
@@ -155,22 +155,6 @@ function searchFor(text, sections = [], { diagnose = false } = {}) {
     }
     await waitFor(() => document.getElementById('progress')?.textContent, 'the reader');
     const book = ${view};
-    const trace = [];
-    if (${JSON.stringify(diagnose)}) {
-      const t0 = performance.now();
-      const box = book.renderer.shadowRoot?.getElementById('container');
-      book.addEventListener('relocate', ({ detail }) => {
-        trace.push({
-          ms: Math.round(performance.now() - t0),
-          sec: detail.section?.current,
-          frac: detail.fraction,
-          cfi: detail.cfi,
-          sl: box?.scrollLeft,
-          sw: box?.scrollWidth,
-          cw: box?.clientWidth,
-        });
-      });
-    }
     for (const section of ${JSON.stringify(sections)}) await book.goTo(section);
     document.getElementById('find').click();
     document.getElementById('query').value = ${JSON.stringify(text)};
@@ -182,38 +166,6 @@ function searchFor(text, sections = [], { diagnose = false } = {}) {
       () => target != null && book.lastLocation?.section?.current === target,
       () => 'search navigation to section ' + target + ' (at ' + book.lastLocation?.section?.current + ')',
     );
-    if (${JSON.stringify(diagnose)}) {
-      await new Promise((resolve) => setTimeout(resolve, 1000));
-      const stored = await window.__TAURI_INTERNALS__.invoke('reader_book');
-      const expectedHref = book.book.sections[target]?.id;
-      if (stored.position?.href !== expectedHref || book.lastLocation?.section?.current !== target) {
-        const box = book.renderer.shadowRoot?.getElementById('container');
-        const children = box ? [...box.children].map((el) => ({
-          w: Math.round(el.getBoundingClientRect().width),
-          h: Math.round(el.getBoundingClientRect().height),
-        })) : [];
-        const contents = (book.renderer.getContents?.() ?? []).map(({ index, doc }) => ({
-          index,
-          hasDoc: Boolean(doc),
-          url: doc?.URL ?? null,
-          text: doc?.body?.textContent?.trim()?.slice(0, 30) ?? null,
-        }));
-        throw new Error('DIAG ' + JSON.stringify({
-          win: [window.innerWidth, window.innerHeight],
-          cols: book.renderer.columnCount,
-          target,
-          expectedHref,
-          storedPos: stored.position,
-          lastSec: book.lastLocation?.section?.current,
-          sl: box?.scrollLeft,
-          sw: box?.scrollWidth,
-          cw: box?.clientWidth,
-          children,
-          contents,
-          trace,
-        }));
-      }
-    }
     location.hash = 'e2e-done';
   })().catch((error) => {
     location.hash = 'e2e-failed:' + encodeURIComponent(error?.message ?? String(error));
@@ -278,16 +230,12 @@ scenario("epub", "a hostile book runs no scripts and reaches no network", async 
   requests = [];
   // Search reads every section off screen as well as showing them, and lands
   // on the last one.
-  const output = await read(ids.Hostile, searchFor("Last", [0, 1, 2], { diagnose: true }), searchEnv);
+  await read(ids.Hostile, searchFor("Last", [0, 1, 2]), searchEnv);
   assert.deepEqual(requests, [], "the book reached the network");
   assert.equal(readerSettings(), null, "a script in the book ran");
   assert.equal(query("SELECT id FROM books").length, 2, "a book was removed");
   // It was really shown: walking to the last section saved a position there.
-  assert.equal(
-    position(ids.Hostile)?.href,
-    "c3.xhtml",
-    `the reader did not save the final section: ${JSON.stringify(position(ids.Hostile))}\n${output}`,
-  );
+  assert.equal(position(ids.Hostile)?.href, "c3.xhtml", "the reader did not save the final section");
 });
 
 scenario("epub", "control: with the CSP loosened, the same scripts are caught", async () => {
