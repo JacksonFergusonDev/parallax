@@ -9,6 +9,7 @@ license.workspace = true
 [dependencies]
 compress-tools.workspace = true
 parallax-convert.workspace = true
+parallax-device.workspace = true
 fast_image_resize = "6.1"
 hayro = "0.9"
 png = "0.18"

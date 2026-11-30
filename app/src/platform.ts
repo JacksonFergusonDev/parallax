@@ -4,13 +4,28 @@ export type Platform = "macos" | "windows" | "linux";
 
 let overridePlatform: Platform | null = null;
 
+function platformIn(text: string): Platform | null {
+  if (/\b(mac|macintosh|macintel|darwin)\b/i.test(text)) return "macos";
+  if (/\b(win32|win64|windows)\b/i.test(text)) return "windows";
+  if (/\b(linux|x11)\b/i.test(text)) return "linux";
+  return null;
+}
+
+/**
+ * The OS from what the web view reports. `navigator.platform` comes first:
+ * every web view Parallax runs in fills it from the real OS, while user agent
+ * strings can be changed for site compatibility.
+ */
+export function platformFrom(
+  platform: string | undefined,
+  userAgent: string | undefined,
+): Platform {
+  return platformIn(platform ?? "") ?? platformIn(userAgent ?? "") ?? "linux";
+}
+
 function detectPlatform(): Platform {
   if (typeof navigator === "undefined") return "macos";
-  const ua =
-    `${navigator.platform ?? ""} ${navigator.userAgent ?? ""}`.toLowerCase();
-  if (ua.includes("mac") || ua.includes("darwin")) return "macos";
-  if (ua.includes("win")) return "windows";
-  return "linux";
+  return platformFrom(navigator.platform, navigator.userAgent);
 }
 
 export function getPlatform(): Platform {
