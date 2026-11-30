@@ -67,6 +67,7 @@ clap = { version = "4", features = ["derive"] }
 comfy-table = "8"
 console = "0.16"
 csv = "1"
+fs4 = { version = "1.1", default-features = false }
 indicatif = "0.18"
 reqwest = { version = "0.13", features = ["blocking", "json", "query"] }
 roxmltree = "0.21"

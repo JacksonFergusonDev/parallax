@@ -3,10 +3,16 @@
 //! on-device changes apart from local-only organisation without checking the
 //! device type.
 
+mod volumes;
+#[cfg(windows)]
+mod win_volume;
+
 use std::path::{Path, PathBuf};
 
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
+
+pub use volumes::{Volume, available_space, eject_volume, mounted_volumes, volumes_in_dir};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]

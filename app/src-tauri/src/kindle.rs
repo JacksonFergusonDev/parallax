@@ -92,9 +92,9 @@ fn unavailable_info(u: &Unavailable) -> DeviceInfo {
     }
 }
 
-/// Kindles on drives under `volumes` and over MTP.
-pub fn detect(kindles: &Kindles, volumes: &Path, free_from_photos: bool) -> Vec<DeviceInfo> {
-    let mut found: Vec<DeviceInfo> = detect::drives(volumes)
+/// Kindles on mounted drives and over MTP.
+pub fn detect(kindles: &Kindles, free_from_photos: bool) -> Vec<DeviceInfo> {
+    let mut found: Vec<DeviceInfo> = detect::mounted_drives()
         .iter()
         .map(KindleDevice::info)
         .collect();

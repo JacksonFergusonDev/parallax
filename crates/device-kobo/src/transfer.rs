@@ -3,7 +3,6 @@
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
-use std::process::Command;
 use std::time::{Duration, Instant};
 
 use crate::KoboDevice;
@@ -25,23 +24,8 @@ pub struct SentBook {
 
 impl KoboDevice {
     /// Bytes available to a new file on the mounted volume.
-    #[cfg(unix)]
     pub fn free_bytes(&self) -> Result<u64> {
-        let fs = nix::sys::statvfs::statvfs(self.mount())
-            .map_err(|e| io_err(self.mount(), io::Error::from_raw_os_error(e as i32)))?;
-        let block = if fs.fragment_size() == 0 {
-            fs.block_size()
-        } else {
-            fs.fragment_size()
-        };
-        let bytes = u128::from(block) * u128::from(fs.blocks_available());
-        Ok(u64::try_from(bytes).unwrap_or(u64::MAX))
-    }
-
-    /// Bytes available to a new file on the mounted volume.
-    #[cfg(windows)]
-    pub fn free_bytes(&self) -> Result<u64> {
-        fs4::available_space(self.mount()).map_err(|e| io_err(self.mount(), e))
+        parallax_device::available_space(self.mount()).map_err(|e| io_err(self.mount(), e))
     }
 
     /// Copies `src` to `dest` (relative to the mount point). Writes to a
@@ -158,20 +142,9 @@ impl KoboDevice {
         })
     }
 
-    /// Unmounts the volume so Nickel imports new books. macOS only for now.
+    /// Unmounts the volume so Nickel imports new books.
     pub fn eject(&self) -> Result<()> {
-        let out = Command::new("diskutil")
-            .arg("eject")
-            .arg(self.mount())
-            .output()
-            .map_err(|e| Error::Eject(e.to_string()))?;
-        if out.status.success() {
-            Ok(())
-        } else {
-            Err(Error::Eject(
-                String::from_utf8_lossy(&out.stderr).trim().to_owned(),
-            ))
-        }
+        parallax_device::eject_volume(self.mount()).map_err(|e| Error::Eject(e.to_string()))
     }
 
     /// Stops Spotlight from indexing the volume (and littering it with
