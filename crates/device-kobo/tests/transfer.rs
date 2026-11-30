@@ -60,13 +60,16 @@ fn sends_book_atomically() {
     assert_eq!(sent.bytes, fs::metadata(&src).unwrap().len());
     let dest = kobo.mount().join("KEpub/Some Book.kepub.epub");
     assert_eq!(fs::read(&dest).unwrap(), fs::read(&src).unwrap());
-    // No temp files left, Spotlight disabled.
+    // No temp files left, and Spotlight is disabled on macOS only.
     let leftovers: Vec<_> = fs::read_dir(kobo.mount().join("KEpub"))
         .unwrap()
         .flatten()
         .collect();
     assert_eq!(leftovers.len(), 1);
+    #[cfg(target_os = "macos")]
     assert!(kobo.mount().join(".metadata_never_index").exists());
+    #[cfg(not(target_os = "macos"))]
+    assert!(!kobo.mount().join(".metadata_never_index").exists());
 }
 
 #[test]
