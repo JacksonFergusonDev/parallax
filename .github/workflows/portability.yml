@@ -1,6 +1,7 @@
 name: Portability
 
-# The initial release targets macOS. Run the Linux and Windows desktop suite on demand.
+# Linux and Windows desktop checks now run automatically in ci.yml. Keep this
+# workflow for manual ad-hoc runs of the Linux and Windows matrix alone.
 on:
   workflow_dispatch:
 

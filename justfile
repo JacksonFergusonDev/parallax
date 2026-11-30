@@ -7,6 +7,9 @@ export PATH := if os() == "macos" { "/opt/homebrew/opt/rustup/bin:" + env_var("P
 
 script_python := "uv run --directory scripts --no-project python"
 script_tools := "uv run --directory scripts --locked"
+upscale_config := if os() + "-" + arch() == "macos-aarch64" { "--config src-tauri/tauri.upscale.conf.json" } else { "" }
+bundle_targets := if os() == "macos" { "app" } else if os() == "windows" { "nsis" } else { "appimage,deb" }
+app_binary := if os() == "windows" { "target/release/Parallax.exe" } else { "target/release/Parallax" }
 
 # --- ANSI Colors ---
 
@@ -100,28 +103,32 @@ alias setup := sync
 alias fmt := format
 alias check := ci
 
-# Build the Core ML cover upscaler (slow, once)
+# Build the Core ML cover upscaler on Apple Silicon (slow, once)
 upscale-model:
     {{ script_python }} build_upscale_model.py
 
+[private]
+maybe-upscale-model:
+    if [ "{{ os() }}-{{ arch() }}" = "macos-aarch64" ]; then {{ script_python }} build_upscale_model.py; fi
+
 # Run the desktop app with hot reload
-dev: sync upscale-model
+dev: sync maybe-upscale-model
     {{ script_python }} dev.py
 
 # Build and run the app as a release behaves, without hot reload
-dev-optimized: sync upscale-model
-    pnpm --dir app tauri build --no-bundle --config src-tauri/tauri.upscale.conf.json
-    target/release/Parallax
+dev-optimized: sync maybe-upscale-model
+    pnpm --dir app tauri build --no-bundle {{ upscale_config }}
+    {{ app_binary }}
 
 # Run tests that mount FAT32 disk images (macOS only)
 test-fat:
     cargo test --locked -p parallax-device-kobo -- --ignored
     cargo test --locked -p parallax-core --test send -- --ignored
 
-# Exercise the reader and Settings in a real WebView (opens macOS windows)
+# Exercise the reader and Settings in a real WebView (opens app windows)
 test-reader: sync
     node --test scripts/reader-e2e.mjs
 
-# Build the macOS app bundle (target/release/bundle/macos/)
-build: sync upscale-model
-    pnpm --dir app tauri build --bundles app --config src-tauri/tauri.upscale.conf.json
+# Build the app bundle for this platform (target/release/bundle/)
+build: sync maybe-upscale-model
+    pnpm --dir app tauri build --bundles {{ bundle_targets }} {{ upscale_config }}

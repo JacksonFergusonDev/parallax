@@ -8,7 +8,7 @@
 // CSP loosened must leave that mark, or the test can't see anything.
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { mkdtemp, readFile, rename, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -21,6 +21,10 @@ const root = fileURLToPath(new URL("..", import.meta.url));
 const fixtures = join(root, "tests/fixtures/reader");
 const targetDir = resolve(root, process.env.CARGO_TARGET_DIR ?? "target/e2e");
 const bin = join(targetDir, "debug");
+const isWindows = process.platform === "win32";
+const exe = (name) => join(bin, isWindows ? `${name}.exe` : name);
+const appBin = exe("Parallax");
+const cliBin = exe("parallax-cli");
 /** The address hostile.epub sends requests to (see make_reader_fixtures.py). */
 const BEACON_PORT = 8931;
 const RUN_TIMEOUT_MS = 150_000;
@@ -37,11 +41,12 @@ function scenario(group, name, runCase) {
   if (shard === undefined || shard === group) test(name, runCase);
 }
 
-function run(command, args, { env = {}, timeout = 600_000 } = {}) {
+function run(command, args, { env = {}, timeout = 600_000, shell = false } = {}) {
   return new Promise((resolve, reject) => {
     const child = spawn(command, args, {
       cwd: root,
       env: { ...process.env, ...env },
+      shell,
       stdio: ["ignore", "pipe", "pipe"],
     });
     let output = "";
@@ -58,12 +63,24 @@ function run(command, args, { env = {}, timeout = 600_000 } = {}) {
 }
 
 let home;
+let support;
+let dataDir;
 let requests = [];
 let server;
 const ids = {};
 
-const libraryFile = () =>
-  join(home, "Library/Application Support/dev.parallax.app/library/library.sqlite");
+const appEnv = (extra = {}) => ({
+  HOME: home,
+  PARALLAX_DATA_DIR: dataDir,
+  XDG_DATA_HOME: support,
+  XDG_CONFIG_HOME: join(home, "config"),
+  XDG_CACHE_HOME: join(home, "cache"),
+  APPDATA: support,
+  LOCALAPPDATA: support,
+  ...extra,
+});
+
+const libraryFile = () => join(dataDir, "library", "library.sqlite");
 
 function query(sql, ...params) {
   const db = new DatabaseSync(libraryFile());
@@ -82,28 +99,26 @@ const position = (id) =>
 
 /** Opens book `id` alone in a reader, runs `steps` in it, and waits for it to quit. */
 function read(id, steps = [], env = {}) {
-  return run(join(bin, "Parallax"), [], {
+  return run(appBin, [], {
     timeout: RUN_TIMEOUT_MS,
-    env: {
-      HOME: home,
+    env: appEnv({
       PARALLAX_E2E_OPEN: String(id),
       PARALLAX_E2E_STEPS: steps.join("@@"),
       PARALLAX_E2E_SECS: "4",
       ...env,
-    },
+    }),
   });
 }
 
 /** Opens the Settings window alone, runs `steps` in it, and waits for it to quit. */
 function inSettings(steps) {
-  return run(join(bin, "Parallax"), [], {
+  return run(appBin, [], {
     timeout: RUN_TIMEOUT_MS,
-    env: {
-      HOME: home,
+    env: appEnv({
       PARALLAX_E2E_SETTINGS: "1",
       PARALLAX_E2E_STEPS: steps.join("@@"),
       PARALLAX_E2E_SECS: "2",
-    },
+    }),
   });
 }
 
@@ -154,7 +169,7 @@ function searchFor(text, sections = []) {
 before(async () => {
   // READER_E2E_NO_BUILD=1 reuses the last build, when only the test changed.
   if (!process.env.READER_E2E_NO_BUILD) {
-    await run("pnpm", ["--dir", "app", "build"]);
+    await run("pnpm", ["--dir", "app", "build"], { shell: isWindows });
     await run("cargo", [
       "build",
       "--locked",
@@ -165,20 +180,26 @@ before(async () => {
     ]);
   }
   home = await mkdtemp(join(tmpdir(), "parallax-reader-e2e-"));
-  await run(join(bin, "parallax-cli"), [
+  support = join(home, "support");
+  dataDir = join(support, "dev.parallax.app");
+  await Promise.all(
+    [support, join(home, "config"), join(home, "cache")].map((dir) =>
+      mkdir(dir, { recursive: true }),
+    ),
+  );
+  await run(cliBin, [
     "library", "add",
     join(fixtures, "hostile.epub"),
     join(fixtures, "long.epub"),
-  ], { env: { HOME: home } });
+  ], { env: appEnv() });
   const books = JSON.parse(
-    await run(join(bin, "parallax-cli"), ["--json", "library", "ls"], { env: { HOME: home } }),
+    await run(cliBin, ["--json", "library", "ls"], { env: appEnv() }),
   );
   for (const book of books) ids[book.title] = book.id;
   assert.ok(ids.Hostile && ids.Long, "fixtures weren't added");
 
   // The first desktop launch must still see a library created before the rename.
-  const support = join(home, "Library/Application Support");
-  await rename(join(support, "dev.parallax.app"), join(support, "dev.erc.companion"));
+  await rename(dataDir, join(support, "dev.erc.companion"));
 
   if (shard !== "desktop") {
     server = createServer((request, response) => {
@@ -194,7 +215,9 @@ before(async () => {
 
 after(async () => {
   server?.close();
-  if (home) await rm(home, { recursive: true, force: true });
+  if (home) {
+    await rm(home, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+  }
 });
 
 scenario("epub", "a hostile book runs no scripts and reaches no network", async () => {
@@ -287,10 +310,7 @@ scenario("desktop", "the Settings window changes settings, and backups at once",
   assert.equal(setting("theme"), "sepia");
   assert.equal(setting("kobo_rules"), "off");
   const policy = JSON.parse(
-    await readFile(
-      join(home, "Library/Application Support/dev.parallax.app/device-backups/policy.json"),
-      "utf8",
-    ),
+    await readFile(join(dataDir, "device-backups", "policy.json"), "utf8"),
   );
   assert.deepEqual(policy, { keep: "history", max_bytes: null });
 });
@@ -352,6 +372,55 @@ scenario("desktop", "menu commands reach the reader in front", async () => {
   assert.match(readerSettings() ?? "", /"fontSize":135/, "the menu didn't reach the reader");
 });
 
+/** Packs `{ name, data }` entries into a stored (uncompressed) ZIP buffer. */
+function storeZip(entries) {
+  const localParts = [];
+  const centralParts = [];
+  let offset = 0;
+
+  for (const { name, data } of entries) {
+    const nameBuf = Buffer.from(name, "utf8");
+    const checksum = crc32(data);
+    const size = data.length;
+
+    const local = Buffer.alloc(30);
+    local.writeUInt32LE(0x04034b50, 0);
+    local.writeUInt16LE(20, 4);
+    local.writeUInt16LE(0x0800, 6);
+    local.writeUInt16LE(0, 8);
+    local.writeUInt32LE(checksum, 14);
+    local.writeUInt32LE(size, 18);
+    local.writeUInt32LE(size, 22);
+    local.writeUInt16LE(nameBuf.length, 26);
+    localParts.push(local, nameBuf, data);
+
+    const central = Buffer.alloc(46);
+    central.writeUInt32LE(0x02014b50, 0);
+    central.writeUInt16LE(20, 4);
+    central.writeUInt16LE(20, 6);
+    central.writeUInt16LE(0x0800, 8);
+    central.writeUInt16LE(0, 10);
+    central.writeUInt32LE(checksum, 16);
+    central.writeUInt32LE(size, 20);
+    central.writeUInt32LE(size, 24);
+    central.writeUInt16LE(nameBuf.length, 28);
+    central.writeUInt32LE(offset, 42);
+    centralParts.push(central, nameBuf);
+
+    offset += local.length + nameBuf.length + size;
+  }
+
+  const centralDir = Buffer.concat(centralParts);
+  const eocd = Buffer.alloc(22);
+  eocd.writeUInt32LE(0x06054b50, 0);
+  eocd.writeUInt16LE(entries.length, 8);
+  eocd.writeUInt16LE(entries.length, 10);
+  eocd.writeUInt32LE(centralDir.length, 12);
+  eocd.writeUInt32LE(offset, 16);
+
+  return Buffer.concat([...localParts, centralDir, eocd]);
+}
+
 /** Creates a tiny raster-only fixture without checking generated books into Git. */
 async function addComic(title, direction) {
   const dir = await mkdtemp(join(home, "comic-"));
@@ -370,24 +439,29 @@ async function addComic(title, direction) {
   header.writeUInt32BE(width, 0);
   header.writeUInt32BE(height, 4);
   header[8] = 8;
-  const files = [];
+  const entries = [];
   for (let i = 0; i < 6; i++) {
-    const path = join(dir, `page${i}.png`);
     const raster = Buffer.alloc((width + 1) * height, 30 + 30 * i);
     for (let y = 0; y < height; y++) raster[y * (width + 1)] = 0;
-    await writeFile(path, Buffer.concat([
-      Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]),
-      chunk("IHDR", header),
-      chunk("IDAT", deflateSync(raster)),
-      chunk("IEND", Buffer.alloc(0)),
-    ]));
-    files.push(path);
+    entries.push({
+      name: `page${i}.png`,
+      data: Buffer.concat([
+        Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]),
+        chunk("IHDR", header),
+        chunk("IDAT", deflateSync(raster)),
+        chunk("IEND", Buffer.alloc(0)),
+      ]),
+    });
   }
-  const info = join(dir, "ComicInfo.xml");
-  await writeFile(info,
-    `<ComicInfo><Title>${title}</Title><Manga>${direction === "rtl" ? "YesAndRightToLeft" : "No"}</Manga><Pages><Page Image="3" Bookmark="The next chapter"/></Pages></ComicInfo>`);
-  await run("zip", ["-jq", archive, ...files, info]);
-  await run(join(bin, "parallax-cli"), ["library", "add", archive], { env: { HOME: home } });
+  entries.push({
+    name: "ComicInfo.xml",
+    data: Buffer.from(
+      `<ComicInfo><Title>${title}</Title><Manga>${direction === "rtl" ? "YesAndRightToLeft" : "No"}</Manga><Pages><Page Image="3" Bookmark="The next chapter"/></Pages></ComicInfo>`,
+      "utf8",
+    ),
+  });
+  await writeFile(archive, storeZip(entries));
+  await run(cliBin, ["library", "add", archive], { env: appEnv() });
   return query("SELECT id FROM books WHERE title = ?", title)[0].id;
 }
 

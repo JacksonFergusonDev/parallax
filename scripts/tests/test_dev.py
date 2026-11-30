@@ -1,4 +1,4 @@
-"""Exercise the launcher with fake Tauri and lsof commands."""
+"""Exercise the launcher with fake Tauri and lsof commands and unit tests."""
 
 import os
 import signal
@@ -8,7 +8,9 @@ from pathlib import Path
 
 import pytest
 
-pytestmark = pytest.mark.skipif(
+import dev
+
+unix_only = pytest.mark.skipif(
     sys.platform == "win32", reason="requires Unix signals and lsof"
 )
 
@@ -84,6 +86,77 @@ def run_dev(
             child.wait()
 
 
+@pytest.mark.parametrize(
+    ("answer", "expected"),
+    [
+        ("y\n", True),
+        ("Y\n", True),
+        ("yes\n", True),
+        ("YES\n", True),
+        ("y\r\n", True),
+        ("Y\r\n", True),
+        ("  yes \r\n", True),
+        ("YES\r\n", True),
+        ("n\n", False),
+        ("n\r\n", False),
+        ("\n", False),
+        ("\r\n", False),
+        ("", False),
+        ("y", False),
+        ("yes\r", False),
+        ("maybe\r\n", False),
+    ],
+)
+def test_is_yes_handles_lf_and_crlf(answer: str, expected: bool) -> None:
+    assert dev.is_yes(answer) is expected
+
+
+def test_parse_netstat_matches_only_listening_on_port() -> None:
+    output = "\r\n".join(
+        [
+            "Active Connections",
+            "",
+            "  Proto  Local Address          Foreign Address        State           PID",
+            "  TCP    0.0.0.0:1420           0.0.0.0:0              LISTENING       4128",
+            "  TCP    127.0.0.1:1420         0.0.0.0:0              LISTENING       9012",
+            "  TCP    127.0.0.1:14200        0.0.0.0:0              LISTENING       1111",
+            "  TCP    127.0.0.1:1420         127.0.0.1:54321        ESTABLISHED     2222",
+            "  TCP    [::1]:1420             [::]:0                 LISTENING       9012",
+            "  TCP    [::]:1420              [::]:0                 LISTENING       7320",
+            "  UDP    0.0.0.0:1420           *:*                                    3333",
+        ]
+    )
+    assert dev.parse_netstat(output) == [4128, 9012, 7320]
+
+
+def test_parse_netstat_rejects_invalid_pid() -> None:
+    output = "  TCP    127.0.0.1:1420         0.0.0.0:0              LISTENING       notapid\r\n"
+    with pytest.raises(ValueError, match="netstat"):
+        dev.parse_netstat(output)
+
+
+def test_parse_ss_matches_only_listening_on_port() -> None:
+    output = "\n".join(
+        [
+            "State   Recv-Q Send-Q Local Address:Port      Peer Address:Port Process",
+            'LISTEN  0      511    127.0.0.1:1420          0.0.0.0:*         users:(("node",pid=12345,fd=21))',
+            'LISTEN  0      511    [::1]:1420              [::]:*            users:(("node",pid=12345,fd=22),("vite",pid=12346,fd=23))',
+            'LISTEN  0      511    *:1420                  *:*               users:(("vite",pid=999,fd=18))',
+            'LISTEN  0      128    0.0.0.0:14200           0.0.0.0:*         users:(("other",pid=555,fd=3))',
+            'ESTAB   0      0      127.0.0.1:1420          127.0.0.1:50000   users:(("peer",pid=888,fd=9))',
+            "LISTEN  0      128    127.0.0.1%lo:1420       0.0.0.0:*",
+        ]
+    )
+    assert dev.parse_ss(output) == [12345, 12346, 999]
+
+
+def test_parse_lsof_deduplicates_and_validates() -> None:
+    assert dev.parse_lsof("42\n99\n42\n") == [42, 99]
+    with pytest.raises(ValueError, match="lsof"):
+        dev.parse_lsof("42\nbad\n")
+
+
+@unix_only
 @pytest.mark.parametrize("answer", ["n\n", "\n", "", "maybe\n", "y"])
 def test_declining_preserves_listeners_and_failure_status(
     tmp_path: Path, answer: str
@@ -95,7 +168,8 @@ def test_declining_preserves_listeners_and_failure_status(
     assert "Retrying" not in result.stdout
 
 
-@pytest.mark.parametrize("answer", ["y\n", "Y\n", "yes\n", "YES\n"])
+@unix_only
+@pytest.mark.parametrize("answer", ["y\n", "Y\n", "yes\n", "YES\n", "y\r\n"])
 def test_approval_terminates_all_listeners_and_retries(
     tmp_path: Path, answer: str
 ) -> None:
@@ -106,6 +180,7 @@ def test_approval_terminates_all_listeners_and_retries(
     assert listeners == [-signal.SIGTERM, -signal.SIGTERM]
 
 
+@unix_only
 @pytest.mark.parametrize(("mode", "status"), [("success", 0), ("unrelated", 17)])
 def test_other_exits_do_not_prompt(tmp_path: Path, mode: str, status: int) -> None:
     result, listeners = run_dev(tmp_path, "y\n", mode=mode)
@@ -114,6 +189,7 @@ def test_other_exits_do_not_prompt(tmp_path: Path, mode: str, status: int) -> No
     assert listeners == [None]
 
 
+@unix_only
 def test_released_listener_is_left_running(tmp_path: Path) -> None:
     result, listeners = run_dev(tmp_path, "y\n", released=True)
     assert result.returncode == 0
@@ -121,6 +197,7 @@ def test_released_listener_is_left_running(tmp_path: Path) -> None:
     assert listeners == [None]
 
 
+@unix_only
 def test_conflict_without_listener_exits_without_prompting(tmp_path: Path) -> None:
     result, _ = run_dev(tmp_path, "y\n", count=0)
     assert result.returncode == 23
