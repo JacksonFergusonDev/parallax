@@ -111,30 +111,6 @@ def test_is_yes_handles_lf_and_crlf(answer: str, expected: bool) -> None:
     assert dev.is_yes(answer) is expected
 
 
-def test_parse_netstat_matches_only_listening_on_port() -> None:
-    output = "\r\n".join(
-        [
-            "Active Connections",
-            "",
-            "  Proto  Local Address          Foreign Address        State           PID",
-            "  TCP    0.0.0.0:1420           0.0.0.0:0              LISTENING       4128",
-            "  TCP    127.0.0.1:1420         0.0.0.0:0              LISTENING       9012",
-            "  TCP    127.0.0.1:14200        0.0.0.0:0              LISTENING       1111",
-            "  TCP    127.0.0.1:1420         127.0.0.1:54321        ESTABLISHED     2222",
-            "  TCP    [::1]:1420             [::]:0                 LISTENING       9012",
-            "  TCP    [::]:1420              [::]:0                 LISTENING       7320",
-            "  UDP    0.0.0.0:1420           *:*                                    3333",
-        ]
-    )
-    assert dev.parse_netstat(output) == [4128, 9012, 7320]
-
-
-def test_parse_netstat_rejects_invalid_pid() -> None:
-    output = "  TCP    127.0.0.1:1420         0.0.0.0:0              LISTENING       notapid\r\n"
-    with pytest.raises(ValueError, match="netstat"):
-        dev.parse_netstat(output)
-
-
 def test_parse_ss_matches_only_listening_on_port() -> None:
     output = "\n".join(
         [
@@ -150,10 +126,10 @@ def test_parse_ss_matches_only_listening_on_port() -> None:
     assert dev.parse_ss(output) == [12345, 12346, 999]
 
 
-def test_parse_lsof_deduplicates_and_validates() -> None:
-    assert dev.parse_lsof("42\n99\n42\n") == [42, 99]
-    with pytest.raises(ValueError, match="lsof"):
-        dev.parse_lsof("42\nbad\n")
+def test_parse_listener_pids_deduplicates_and_validates() -> None:
+    assert dev.parse_listener_pids("42\n99\n42\n") == [42, 99]
+    with pytest.raises(ValueError, match="invalid process ID"):
+        dev.parse_listener_pids("42\nbad\n")
 
 
 @unix_only
