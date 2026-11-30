@@ -46,7 +46,7 @@ fn library() -> (TempDir, i64, String) {
 }
 
 #[test]
-fn default_library_and_backups_survive_the_name_change() {
+fn library_and_backups_survive_the_name_change() {
     let home = tempfile::tempdir().unwrap();
     let support = if cfg!(target_os = "macos") {
         home.path().join("Library/Application Support")
@@ -63,14 +63,17 @@ fn default_library_and_backups_survive_the_name_change() {
     fs::rename(library.path(), legacy.join("library")).unwrap();
 
     let list = || {
-        let output = Command::new(env!("CARGO_BIN_EXE_parallax-cli"))
+        let mut command = Command::new(env!("CARGO_BIN_EXE_parallax-cli"));
+        command
+            .current_dir(home.path())
             .env_remove("PARALLAX_DATA_DIR")
-            .env_remove("XDG_DATA_HOME")
             .env("HOME", home.path())
-            .env("APPDATA", home.path())
-            .args(["library", "ls", "--json"])
-            .output()
-            .unwrap();
+            .env("XDG_DATA_HOME", "relative-xdg-data");
+        if cfg!(windows) {
+            // Roaming AppData comes from the Known Folder API, not APPDATA.
+            command.env("PARALLAX_DATA_DIR", &current);
+        }
+        let output = command.args(["library", "ls", "--json"]).output().unwrap();
         assert!(output.status.success(), "{:?}", output.stderr);
         let books: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
         assert_eq!(books[0]["id"], id);

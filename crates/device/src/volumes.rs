@@ -205,20 +205,6 @@ fn unescape_udev_label(name: &str) -> String {
     String::from_utf8_lossy(&out).into_owned()
 }
 
-/// Extracts an uppercase Windows drive letter byte (`b'A'..=b'Z'`) from a mount
-/// path such as `E:\`, `e:`, or `\\?\E:\`.
-#[cfg(any(windows, test))]
-pub(crate) fn parse_windows_drive_letter(mount: &Path) -> Option<u8> {
-    let raw = mount.to_string_lossy();
-    let rest = raw.strip_prefix(r"\\?\").unwrap_or(&raw);
-    let bytes = rest.as_bytes();
-    if bytes.len() >= 2 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':' {
-        Some(bytes[0].to_ascii_uppercase())
-    } else {
-        None
-    }
-}
-
 #[cfg(target_os = "macos")]
 mod platform {
     use std::io;
@@ -543,20 +529,5 @@ proc /proc proc rw,nosuid,nodev,noexec,relatime 0 0
         let missing = dir.path().join("missing");
         let err = available_space(&missing).unwrap_err();
         assert_eq!(err.kind(), io::ErrorKind::NotFound);
-    }
-
-    #[test]
-    fn parses_windows_drive_letters() {
-        assert_eq!(parse_windows_drive_letter(Path::new(r"E:\")), Some(b'E'));
-        assert_eq!(parse_windows_drive_letter(Path::new("e:")), Some(b'E'));
-        assert_eq!(
-            parse_windows_drive_letter(Path::new(r"\\?\f:\sub")),
-            Some(b'F')
-        );
-        assert_eq!(parse_windows_drive_letter(Path::new("/Volumes/Kobo")), None);
-        assert_eq!(
-            parse_windows_drive_letter(Path::new(r"\\server\share")),
-            None
-        );
     }
 }
