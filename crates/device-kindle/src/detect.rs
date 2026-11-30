@@ -6,7 +6,6 @@
 //! Kindle's `documents` and `system` folders and is named Kindle or an
 //! Amazon USB device is connected. Its serial number comes from USB.
 
-use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
 use std::sync::{Arc, Mutex};
@@ -85,27 +84,29 @@ fn drive_usb_kindles() -> Vec<UsbKindle> {
         .collect()
 }
 
-/// Stable fallback serial when USB doesn't give one: prefer the volume label,
-/// then the path's final component, then the full path so drive roots like
-/// `E:\` never collapse to `"kindle-"`.
-fn fallback_serial(root: &Path, label: Option<&str>) -> String {
-    let name = label
-        .filter(|l| !l.is_empty())
-        .map(Cow::Borrowed)
-        .or_else(|| {
-            root.file_name()
-                .map(std::ffi::OsStr::to_string_lossy)
-                .filter(|n| !n.is_empty())
-        })
-        .unwrap_or_else(|| root.to_string_lossy());
+/// Identify a drive even when the USB serial cannot be associated with it.
+fn fallback_serial(root: &Path) -> String {
+    #[cfg(windows)]
+    if let Some(id) = parallax_device::windows_volume_id(root) {
+        return format!("kindle-{id}");
+    }
+
+    // Preserve the existing identity for macOS volumes. Mount names within
+    // /Volumes are unique. Elsewhere use the full path, not a shared label.
+    let name = if cfg!(target_os = "macos") && root.parent() == Some(Path::new("/Volumes")) {
+        root.file_name()
+            .map_or_else(|| root.to_string_lossy(), std::ffi::OsStr::to_string_lossy)
+    } else {
+        root.to_string_lossy()
+    };
     format!("kindle-{name}")
 }
 
-fn drive_device(root: &Path, label: Option<&str>, usb: Option<&UsbKindle>) -> KindleDevice {
+fn drive_device(root: &Path, usb: Option<&UsbKindle>) -> KindleDevice {
     let storage = DriveStorage::new(root);
     let serial = usb
         .and_then(|u| u.serial.clone())
-        .unwrap_or_else(|| fallback_serial(root, label));
+        .unwrap_or_else(|| fallback_serial(root));
     let firmware = drive_firmware(&storage);
     KindleDevice::new(
         Arc::new(storage),
@@ -119,7 +120,10 @@ fn drive_device(root: &Path, label: Option<&str>, usb: Option<&UsbKindle>) -> Ki
 
 /// Kindles among the given mounted `volumes`.
 pub fn drives_in_volumes(volumes: &[Volume]) -> Vec<KindleDevice> {
-    let drive_usb = drive_usb_kindles();
+    drives_for_usb(volumes, &drive_usb_kindles())
+}
+
+fn drives_for_usb(volumes: &[Volume], drive_usb: &[UsbKindle]) -> Vec<KindleDevice> {
     let mut matched: Vec<&Volume> = volumes
         .iter()
         .filter(|v| is_kindle_drive_named(&v.mount, v.label.as_deref(), !drive_usb.is_empty()))
@@ -128,7 +132,7 @@ pub fn drives_in_volumes(volumes: &[Volume]) -> Vec<KindleDevice> {
     let only_usb = (matched.len() == 1 && drive_usb.len() == 1).then(|| &drive_usb[0]);
     matched
         .into_iter()
-        .map(|vol| drive_device(&vol.mount, vol.label.as_deref(), only_usb))
+        .map(|vol| drive_device(&vol.mount, only_usb))
         .collect()
 }
 
@@ -148,13 +152,15 @@ pub fn open_drive(root: &Path) -> Result<KindleDevice> {
     if !is_kindle_drive(root, true) {
         return Err(Error::NotAKindle(root.display().to_string()));
     }
-    let drive_usb = drive_usb_kindles();
-    let only_usb = (drive_usb.len() == 1).then(|| &drive_usb[0]);
-    let label = parallax_device::mounted_volumes()
+    // Use precisely the same serial association as discovery, even when
+    // several mounts are candidates for the same Amazon USB device.
+    if let Some(device) = mounted_drives()
         .into_iter()
-        .find(|v| v.mount == root)
-        .and_then(|v| v.label);
-    Ok(drive_device(root, label.as_deref(), only_usb))
+        .find(|device| Path::new(device.key()) == root)
+    {
+        return Ok(device);
+    }
+    Ok(drive_device(root, None))
 }
 
 /// Why an MTP Kindle couldn't be opened.
@@ -380,7 +386,7 @@ mod tests {
         assert_eq!(found[0].key(), mount.to_string_lossy());
         assert_eq!(found[0].info().firmware, "Kindle 5.16.2");
         if found[0].serial().starts_with("kindle-") {
-            assert_eq!(found[0].serial(), "kindle-Kindle");
+            assert_eq!(found[0].serial(), fallback_serial(&volumes[0].mount));
         }
     }
 
@@ -397,7 +403,7 @@ mod tests {
         assert_eq!(device.transport(), Transport::Drive);
         assert_eq!(device.info().firmware, "Kindle 5.15.1");
         if device.serial().starts_with("kindle-") {
-            assert_eq!(device.serial(), "kindle-E_DRIVE");
+            assert_eq!(device.serial(), fallback_serial(&custom));
         }
 
         let missing = dir.path().join("NotAKindle");
@@ -406,20 +412,30 @@ mod tests {
     }
 
     #[test]
-    fn fallback_serial_never_collapses_for_roots() {
-        assert_eq!(
-            fallback_serial(Path::new("/mnt/e"), Some("Kindle")),
-            "kindle-Kindle"
+    fn shared_labels_and_a_single_usb_candidate_do_not_share_an_identity() {
+        let dir = tempfile::tempdir().unwrap();
+        let volumes = ["first", "second"].map(|name| {
+            let mount = dir.path().join(name);
+            fs::create_dir_all(mount.join("documents")).unwrap();
+            fs::create_dir_all(mount.join("system")).unwrap();
+            Volume {
+                mount,
+                label: Some("Kindle".to_owned()),
+            }
+        });
+        let usb = [UsbKindle {
+            serial: Some("real-usb-serial".to_owned()),
+            product_id: 0,
+            product: None,
+        }];
+        let found = drives_for_usb(&volumes, &usb);
+        assert_eq!(found.len(), 2);
+        assert_ne!(found[0].serial(), found[1].serial());
+        assert!(
+            found
+                .iter()
+                .all(|device| device.serial().starts_with("kindle-"))
         );
-        assert_eq!(
-            fallback_serial(Path::new("/Volumes/Kindle"), None),
-            "kindle-Kindle"
-        );
-        assert_eq!(
-            fallback_serial(Path::new("/Volumes/Kindle"), Some("")),
-            "kindle-Kindle"
-        );
-        assert_eq!(fallback_serial(Path::new("/"), None), "kindle-/");
     }
 
     #[test]
