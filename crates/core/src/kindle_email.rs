@@ -101,20 +101,55 @@ impl EmailSettings {
     }
 }
 
-fn keychain(user: &str) -> Result<keyring::Entry, String> {
-    keyring::Entry::new(KEYCHAIN_SERVICE, user).map_err(|e| e.to_string())
+fn keychain(user: &str) -> keyring::Result<keyring::Entry> {
+    keyring::Entry::new(KEYCHAIN_SERVICE, user)
+}
+
+fn format_keyring_error(err: &keyring::Error) -> String {
+    format_keyring_error_for_platform(err, cfg!(target_os = "linux"))
+}
+
+fn format_keyring_error_for_platform(err: &keyring::Error, is_linux: bool) -> String {
+    match err {
+        keyring::Error::NoEntry => {
+            "Add your email account's password in Settings › Kindle.".to_owned()
+        }
+        keyring::Error::NoDefaultStore => {
+            if is_linux {
+                "Parallax couldn't reach your system keyring. Make sure a Secret Service provider (such as GNOME Keyring or KWallet) is installed and running.".to_owned()
+            } else {
+                "Parallax couldn't reach your system credential store to read or save your email password.".to_owned()
+            }
+        }
+        keyring::Error::PlatformFailure(cause) | keyring::Error::NoStorageAccess(cause) => {
+            if is_linux {
+                format!(
+                    "Parallax couldn't access your system keyring ({cause}). Make sure your Secret Service keyring (such as GNOME Keyring or KWallet) is running and unlocked."
+                )
+            } else {
+                format!(
+                    "Parallax couldn't access your system credential store ({cause}). Unlock your keychain or credential manager and try again."
+                )
+            }
+        }
+        other => {
+            format!("Couldn't read or save your email password in the system keychain: {other}")
+        }
+    }
 }
 
 /// Stores the SMTP password in the keychain, or removes it when empty.
 pub fn set_password(user: &str, password: &str) -> Result<(), String> {
-    let entry = keychain(user)?;
+    let entry = keychain(user).map_err(|e| format_keyring_error(&e))?;
     if password.is_empty() {
         match entry.delete_credential() {
             Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
-            Err(e) => Err(e.to_string()),
+            Err(e) => Err(format_keyring_error(&e)),
         }
     } else {
-        entry.set_password(password).map_err(|e| e.to_string())
+        entry
+            .set_password(password)
+            .map_err(|e| format_keyring_error(&e))
     }
 }
 
@@ -122,7 +157,7 @@ pub fn set_password(user: &str, password: &str) -> Result<(), String> {
 pub fn has_password(user: &str) -> bool {
     !user.is_empty()
         && keychain(user)
-            .and_then(|e| e.get_password().map_err(|e| e.to_string()))
+            .and_then(|entry| entry.get_password())
             .is_ok()
 }
 
@@ -186,9 +221,9 @@ pub fn send_books(
     if let Some(problem) = settings.problem() {
         return Err(problem);
     }
-    let password = keychain(settings.user.trim())?
-        .get_password()
-        .map_err(|_| "Add your email account's password in Settings › Kindle.".to_owned())?;
+    let password = keychain(settings.user.trim())
+        .and_then(|entry| entry.get_password())
+        .map_err(|e| format_keyring_error(&e))?;
     let mailer = transport(settings, password)?;
     let books: Vec<Result<Book, String>> = ids
         .iter()
@@ -289,6 +324,37 @@ mod tests {
         assert!(raw.contains("From: me@example.com"));
         assert!(raw.contains("application/epub+zip"));
         assert!(raw.contains("The Enchiridion - Epictetus.epub"));
+    }
+
+    #[test]
+    fn keyring_errors_give_clear_guidance() {
+        let missing = format_keyring_error_for_platform(&keyring::Error::NoEntry, false);
+        assert!(missing.contains("Settings › Kindle"), "{missing}");
+        assert_eq!(
+            missing,
+            format_keyring_error_for_platform(&keyring::Error::NoEntry, true)
+        );
+
+        let linux_store = format_keyring_error_for_platform(&keyring::Error::NoDefaultStore, true);
+        assert!(linux_store.contains("Secret Service"), "{linux_store}");
+        assert!(linux_store.contains("GNOME Keyring"), "{linux_store}");
+        assert!(linux_store.contains("KWallet"), "{linux_store}");
+
+        let other_store = format_keyring_error_for_platform(&keyring::Error::NoDefaultStore, false);
+        assert!(other_store.contains("credential store"), "{other_store}");
+        assert!(!other_store.contains("Secret Service"), "{other_store}");
+
+        let failure = keyring::Error::PlatformFailure(Box::new(std::io::Error::other("locked")));
+        let linux_failure = format_keyring_error_for_platform(&failure, true);
+        assert!(linux_failure.contains("Secret Service"), "{linux_failure}");
+        assert!(linux_failure.contains("locked"), "{linux_failure}");
+
+        let other_failure = format_keyring_error_for_platform(&failure, false);
+        assert!(
+            other_failure.contains("credential store"),
+            "{other_failure}"
+        );
+        assert!(other_failure.contains("locked"), "{other_failure}");
     }
 
     fn test_book() -> Book {

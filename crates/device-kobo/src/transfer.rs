@@ -175,13 +175,18 @@ impl KoboDevice {
     }
 
     /// Stops Spotlight from indexing the volume (and littering it with
-    /// `.Spotlight-V100`). Best effort.
+    /// `.Spotlight-V100`). Best effort; macOS only.
+    #[cfg(target_os = "macos")]
     fn disable_indexing(&self) {
         let marker = self.mount().join(".metadata_never_index");
         if !marker.exists() && File::create(&marker).is_ok() {
             remove_apple_double(&marker);
         }
     }
+
+    #[cfg(not(target_os = "macos"))]
+    #[allow(clippy::unused_self, reason = "macOS implementation uses self")]
+    fn disable_indexing(&self) {}
 }
 
 /// macOS attaches `com.apple.provenance` to every file a process creates and
@@ -267,11 +272,19 @@ pub fn device_file_name(name: &str) -> String {
         }
         out.push(c);
     }
+    let mut out = out
+        .trim_end_matches(|c: char| c == '.' || c.is_whitespace())
+        .to_owned();
     if out.is_empty() {
-        "book".to_owned()
-    } else {
-        out
+        return "book".to_owned();
     }
+    if parallax_device::is_windows_reserved_name(&out) {
+        match out.find('.') {
+            Some(dot) => out.insert(dot, '_'),
+            None => out.push('_'),
+        }
+    }
+    out
 }
 
 fn io_err(path: &Path, source: io::Error) -> Error {
@@ -294,5 +307,26 @@ mod tests {
         assert_eq!(device_file_name("  .hidden?. "), "hidden_");
         assert_eq!(device_file_name("..."), "book");
         assert!(device_file_name(&"x".repeat(400)).len() <= 180);
+    }
+
+    #[test]
+    fn trims_trailing_dots_and_spaces_after_truncation() {
+        let with_dot = format!("{}.tail", "a".repeat(179));
+        assert_eq!(device_file_name(&with_dot), "a".repeat(179));
+        let with_space = format!("{} tail", "a".repeat(179));
+        assert_eq!(device_file_name(&with_space), "a".repeat(179));
+    }
+
+    #[test]
+    fn avoids_windows_reserved_device_names() {
+        assert_eq!(device_file_name("CON"), "CON_");
+        assert_eq!(device_file_name("nul"), "nul_");
+        assert_eq!(device_file_name("COM1.part"), "COM1_.part");
+        assert_eq!(device_file_name("LPT9 .vol"), "LPT9 _.vol");
+        for sample in ["CON", "PRN", "AUX", "NUL", "COM3", "LPT1.foo"] {
+            assert!(!parallax_device::is_windows_reserved_name(
+                &device_file_name(sample)
+            ));
+        }
     }
 }

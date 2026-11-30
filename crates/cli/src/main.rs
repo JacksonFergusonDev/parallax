@@ -412,12 +412,10 @@ enum LibraryCommand {
     },
 }
 
-/// The desktop app's data folder (Tauri's app data dir on macOS).
+/// The desktop app's data folder (Tauri's app data dir on every platform, or
+/// `PARALLAX_DATA_DIR`).
 fn app_data_dir() -> Result<PathBuf> {
-    let home = std::env::var_os("HOME").context("HOME is not set")?;
-    let dir = PathBuf::from(home)
-        .join("Library/Application Support")
-        .join(parallax_core::app_data::BUNDLE_ID);
+    let dir = parallax_core::app_data::data_dir().context("finding Parallax's data directory")?;
     parallax_core::app_data::migrate(&dir)
         .with_context(|| format!("migrating Parallax data to {}", dir.display()))?;
     Ok(dir)

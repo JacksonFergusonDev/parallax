@@ -279,6 +279,27 @@ fn fill(template: &str, book: &Book) -> String {
     out
 }
 
+/// Whether `name` collides with a Windows reserved device name (`CON`, `PRN`,
+/// `AUX`, `NUL`, `COM1`–`COM9`, `LPT1`–`LPT9`), standalone or before a dot.
+fn is_windows_reserved(name: &str) -> bool {
+    let stem = name.split('.').next().unwrap_or(name).trim_end();
+    let bytes = stem.as_bytes();
+    match bytes.len() {
+        3 => {
+            stem.eq_ignore_ascii_case("CON")
+                || stem.eq_ignore_ascii_case("PRN")
+                || stem.eq_ignore_ascii_case("AUX")
+                || stem.eq_ignore_ascii_case("NUL")
+        }
+        4 => {
+            let (prefix, last) = bytes.split_at(3);
+            (prefix.eq_ignore_ascii_case(b"COM") || prefix.eq_ignore_ascii_case(b"LPT"))
+                && matches!(last[0], b'1'..=b'9')
+        }
+        _ => false,
+    }
+}
+
 /// One folder or file name, safe on macOS, Windows and a Kobo's FAT disk.
 fn safe_component(name: &str) -> String {
     let cleaned: String = name
@@ -289,11 +310,16 @@ fn safe_component(name: &str) -> String {
             c => c,
         })
         .collect();
-    let trimmed = cleaned.trim().trim_matches('.').trim();
+    let trimmed = cleaned.trim_matches(|c: char| c.is_whitespace() || c == '.');
     let short: String = trimmed.chars().take(120).collect();
-    let short = short.trim_end();
+    let short = short.trim_end_matches(|c: char| c.is_whitespace() || c == '.');
     if short.is_empty() {
         "Unknown".to_owned()
+    } else if is_windows_reserved(short) {
+        match short.split_once('.') {
+            Some((head, tail)) => format!("{head}_.{tail}"),
+            None => format!("{short}_"),
+        }
     } else {
         short.to_owned()
     }
@@ -732,5 +758,35 @@ mod tests {
         assert!(check_template("books").is_err());
         assert!(check_template("{name}").is_err());
         assert!(check_template("{title").is_err());
+    }
+
+    #[test]
+    fn safe_component_avoids_windows_reserved_names_and_trailing_dots() {
+        for reserved in [
+            "CON", "con", "Prn", "AUX", "NUL", "COM1", "com9", "LPT1", "lpt9",
+        ] {
+            let safe = safe_component(reserved);
+            assert_eq!(safe, format!("{reserved}_"));
+            assert!(!is_windows_reserved(&safe));
+        }
+
+        assert_eq!(safe_component("NUL.txt"), "NUL_.txt");
+        assert!(!is_windows_reserved(&safe_component("NUL.txt")));
+        assert_eq!(safe_component("aux.tar.gz"), "aux_.tar.gz");
+        assert!(!is_windows_reserved(&safe_component("aux.tar.gz")));
+        assert_eq!(safe_component("CON .txt"), "CON _.txt");
+        assert!(!is_windows_reserved(&safe_component("CON .txt")));
+        assert_eq!(safe_component("CON."), "CON_");
+
+        assert_eq!(safe_component("COM0"), "COM0");
+        assert_eq!(safe_component("LPT0"), "LPT0");
+        assert_eq!(safe_component("COM10"), "COM10");
+        assert_eq!(safe_component("Conan"), "Conan");
+
+        let dot_at_limit = format!("{}.extra", "a".repeat(119));
+        assert_eq!(safe_component(&dot_at_limit), "a".repeat(119));
+
+        let spaces_and_dots_at_limit = format!("{} . .extra", "b".repeat(116));
+        assert_eq!(safe_component(&spaces_and_dots_at_limit), "b".repeat(116));
     }
 }

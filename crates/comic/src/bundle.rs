@@ -236,6 +236,7 @@ impl Output {
                 source: e.into_error(),
             })?;
         file.sync_all().map_err(io(&self.dest))?;
+        drop(file);
         self.tmp.persist(&self.dest).map_err(|e| Error::Io {
             path: self.dest.clone(),
             source: e.error,

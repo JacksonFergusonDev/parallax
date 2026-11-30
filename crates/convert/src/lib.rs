@@ -102,8 +102,9 @@ impl Kepubify {
 
     /// Finds kepubify: `$PARALLAX_KEPUBIFY`, then next to the running executable
     /// (where Tauri places sidecars, both in bundles and in `target/`), then
-    /// the repo's downloaded sidecar for development builds.
+    /// the repo's downloaded sidecar for development builds, then `PATH`.
     pub fn locate() -> Result<Self> {
+        let bin_name = format!("kepubify{}", env::consts::EXE_SUFFIX);
         let mut candidates = Vec::new();
         if let Some(path) = env::var_os(KEPUBIFY_ENV).or_else(|| env::var_os("ERC_KEPUBIFY")) {
             candidates.push(PathBuf::from(path));
@@ -112,7 +113,7 @@ impl Kepubify {
             .ok()
             .and_then(|exe| exe.parent().map(Path::to_path_buf))
         {
-            candidates.push(dir.join(format!("kepubify{}", env::consts::EXE_SUFFIX)));
+            candidates.push(dir.join(&bin_name));
         }
         candidates.push(
             Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -123,15 +124,17 @@ impl Kepubify {
                     env::consts::EXE_SUFFIX
                 )),
         );
-        candidates
-            .iter()
-            .find(|p| p.is_file())
-            .map(Self::new)
-            .ok_or_else(|| {
-                let looked: Vec<String> =
-                    candidates.iter().map(|p| p.display().to_string()).collect();
-                Error::NotFound(looked.join(", "))
-            })
+        if let Some(found) = candidates.iter().find(|p| p.is_file()) {
+            return Ok(Self::new(found));
+        }
+        if let Some(path_var) = env::var_os("PATH")
+            && let Some(found) = find_in_path(&path_var, &bin_name)
+        {
+            return Ok(Self::new(found));
+        }
+        let mut looked: Vec<String> = candidates.iter().map(|p| p.display().to_string()).collect();
+        looked.push(format!("{bin_name} on PATH"));
+        Err(Error::NotFound(looked.join(", ")))
     }
 
     pub fn binary(&self) -> &Path {
@@ -139,6 +142,12 @@ impl Kepubify {
     }
     fn run(&self, input: &Path, output: &Path, fixed_layout: bool) -> Result<()> {
         let mut command = Command::new(&self.binary);
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt;
+            const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+            command.creation_flags(CREATE_NO_WINDOW);
+        }
         if fixed_layout {
             command.arg("--no-add-dummy-titlepage");
         } else {
@@ -230,6 +239,12 @@ impl Converter for ToKepub {
     }
 }
 
+fn find_in_path(path_var: &std::ffi::OsStr, name: &str) -> Option<PathBuf> {
+    env::split_paths(path_var)
+        .map(|dir| dir.join(name))
+        .find(|candidate| candidate.is_file())
+}
+
 fn target_triple() -> &'static str {
     match (env::consts::ARCH, env::consts::OS) {
         ("aarch64", "macos") => "aarch64-apple-darwin",
@@ -275,5 +290,17 @@ mod tests {
             ..KepubOptions::default()
         };
         assert_eq!(blank.args(), ["--hyphenate"]);
+    }
+
+    #[test]
+    fn finds_kepubify_on_path() {
+        let first = tempfile::tempdir().unwrap();
+        let second = tempfile::tempdir().unwrap();
+        let bin_name = format!("kepubify{}", env::consts::EXE_SUFFIX);
+        let expected = second.path().join(&bin_name);
+        std::fs::write(&expected, b"").unwrap();
+        let path_var = env::join_paths([first.path(), second.path()]).unwrap();
+        assert_eq!(find_in_path(&path_var, &bin_name), Some(expected));
+        assert_eq!(find_in_path(first.path().as_os_str(), &bin_name), None);
     }
 }

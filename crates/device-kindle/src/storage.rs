@@ -181,6 +181,7 @@ impl Storage for DriveStorage {
                 progress(written, total);
             }
             file.sync_all()?;
+            drop(file);
             fs::rename(&tmp, &path)
         })();
         if result.is_err() {

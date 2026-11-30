@@ -203,6 +203,15 @@ fn err(e: impl ToString) -> String {
     e.to_string()
 }
 
+/// Where the app keeps its library and backups: `PARALLAX_DATA_DIR` when set,
+/// otherwise Tauri's platform app data directory.
+pub(crate) fn app_data_dir<R: tauri::Runtime>(app: &AppHandle<R>) -> tauri::Result<PathBuf> {
+    match parallax_core::app_data::data_dir_override() {
+        Some(dir) => Ok(dir),
+        None => app.path().app_data_dir(),
+    }
+}
+
 #[tauri::command]
 async fn list_devices(state: State<'_, AppState>) -> CmdResult<Vec<DeviceInfo>> {
     let kindles = state.kindles.clone();
@@ -317,11 +326,13 @@ async fn library_comic_spreads(state: State<'_, AppState>, id: i64) -> CmdResult
 
 #[tauri::command]
 async fn library_remove(
+    app: AppHandle,
     webview: Webview,
     state: State<'_, AppState>,
     ids: Vec<i64>,
     progress: Option<JavaScriptChannelId>,
 ) -> CmdResult<()> {
+    reader::close_books(&app, &ids);
     let progress = progress.map(|id| id.channel_on(webview));
     let library = state.library.clone();
     tauri::async_runtime::spawn_blocking(move || {
@@ -427,7 +438,12 @@ fn library_snapshots(state: State<AppState>) -> Vec<Snapshot> {
 }
 
 #[tauri::command]
-fn library_restore(state: State<AppState>, file: String) -> CmdResult<SnapshotRestore> {
+fn library_restore(
+    app: AppHandle,
+    state: State<AppState>,
+    file: String,
+) -> CmdResult<SnapshotRestore> {
+    reader::close_all(&app);
     state.library().restore_snapshot(&file).map_err(err)
 }
 
@@ -1763,7 +1779,7 @@ fn cover_upscale_cancel(state: State<AppState>) {
 #[tauri::command]
 async fn cover_colors(app: AppHandle, paths: Vec<PathBuf>) -> CmdResult<Vec<Option<[u8; 3]>>> {
     let roots = [
-        app.path().app_data_dir().map_err(err)?.join("library"),
+        app_data_dir(&app).map_err(err)?.join("library"),
         app.path()
             .app_cache_dir()
             .map_err(err)?
@@ -1853,7 +1869,7 @@ pub fn run() {
         .plugin(
             tauri::plugin::Builder::<_, ()>::new("parallax-data")
                 .setup(|app, _| {
-                    parallax_core::app_data::migrate(&app.path().app_data_dir()?)?;
+                    parallax_core::app_data::migrate(&app_data_dir(app)?)?;
                     Ok(())
                 })
                 .build(),
@@ -1870,7 +1886,7 @@ pub fn run() {
                 .build(),
         )
         .setup(|app| {
-            let data = app.path().app_data_dir()?;
+            let data = app_data_dir(app.handle())?;
             let library = Library::open(data.join("library"))?;
             let previews = app.path().app_cache_dir()?.join("upscale-previews");
             let model = find_upscale_model(app.handle());
