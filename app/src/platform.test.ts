@@ -5,6 +5,7 @@ import {
   isMac,
   isPrimaryMod,
   isWindows,
+  platformFrom,
   selectionHint,
   setPlatformForTest,
   shortcut,
@@ -66,5 +67,27 @@ describe("platform helpers", () => {
     expect(trashName()).toBe("Trash");
     expect(credentialStoreName()).toContain("keyring");
     expect(updateMenuName()).toBe("the Help menu");
+  });
+});
+
+describe("platformFrom", () => {
+  it("trusts navigator.platform over the user agent", () => {
+    const macUa =
+      "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15";
+    expect(platformFrom("MacIntel", macUa)).toBe("macos");
+    expect(platformFrom("Linux x86_64", macUa)).toBe("linux");
+    expect(
+      platformFrom("Win32", "Mozilla/5.0 (Windows NT 10.0; Win64; x64)"),
+    ).toBe("windows");
+  });
+
+  it("falls back to the user agent and does not match words containing win", () => {
+    expect(platformFrom("", "Mozilla/5.0 (Windows NT 10.0; Win64; x64)")).toBe(
+      "windows",
+    );
+    expect(
+      platformFrom("", "Mozilla/5.0 (X11; Linux aarch64) Darwinia/1"),
+    ).toBe("linux");
+    expect(platformFrom(undefined, "Twin Peaks")).toBe("linux");
   });
 });
