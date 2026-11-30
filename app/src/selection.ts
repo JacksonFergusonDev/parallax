@@ -1,16 +1,14 @@
 // Click selection shared by every list and grid of books: a click selects
-// just that item (or clears it if it was the only one), ⌘-click adds or
+// just that item (or clears it if it was the only one), Cmd/Ctrl-click adds or
 // removes one, Shift-click adds the range from the last item clicked.
+
+export { selectionHint } from "./platform";
 
 export interface Modifiers {
   shiftKey: boolean;
   metaKey: boolean;
   ctrlKey: boolean;
 }
-
-/** How to pick several, shown wherever items can be selected. */
-export const SELECTION_HINT =
-  "⌘-click to select several · Shift-click for a range";
 
 /** The selection after clicking `id`; `anchor` is the last item clicked and is updated. */
 export function clickSelect<T>(

@@ -4,6 +4,7 @@ import {
   setKindleEmailSettings,
   type KindleEmailSettings,
 } from "../api";
+import { credentialStoreName, isMac } from "../platform";
 import { Check, Row, type PaneProps } from "./panes";
 
 const EMPTY: KindleEmailSettings = {
@@ -154,7 +155,7 @@ function EmailSection() {
       <Row
         label="Password"
         labelFor={ids.password}
-        hint="Many providers need an app password made for Parallax, not your usual one. It's kept in your Mac's keychain."
+        hint={`Many providers need an app password made for Parallax, not your usual one. It's kept in ${credentialStoreName()}.`}
       >
         <div className="settings-inline">
           <input
@@ -224,15 +225,17 @@ export function KindlePane(props: PaneProps) {
           Add page numbers
         </Check>
       </Row>
-      <Row label="Connecting">
-        <Check
-          {...props}
-          name="kindle_free_from_photos"
-          hint="Kindles from 2024 on, and the Scribe, connect without appearing as a drive. macOS's photo import service grabs them first, so Parallax stops it while it opens your Kindle. macOS starts it again when it's needed."
-        >
-          Free your Kindle from photo import
-        </Check>
-      </Row>
+      {isMac() && (
+        <Row label="Connecting">
+          <Check
+            {...props}
+            name="kindle_free_from_photos"
+            hint="Kindles from 2024 on, and the Scribe, connect without appearing as a drive. macOS's photo import service grabs them first, so Parallax stops it while it opens your Kindle. macOS starts it again when it's needed."
+          >
+            Free your Kindle from photo import
+          </Check>
+        </Row>
+      )}
       <h2 className="settings-section">Send to Kindle by email</h2>
       <EmailSection />
     </>

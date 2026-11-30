@@ -143,4 +143,66 @@ describe("Speaker", () => {
       ["First.", 1.5],
     ]);
   });
+
+  it("defers re-speaking after setRate so cancel and speak are not synchronous", async () => {
+    const { voice, said } = fakeVoice();
+    const { src } = source([SSML("First."), SSML("Second.")]);
+    const states: string[] = [];
+    const speaker = new Speaker(src, (s) => states.push(s), voice, utterance);
+
+    await speaker.play();
+    expect(said).toHaveLength(1);
+
+    speaker.setRate(1.5);
+    expect(voice.cancel).toHaveBeenCalledTimes(1);
+    // Not spoken synchronously in the same tick as cancel().
+    expect(said).toHaveLength(1);
+    expect(speaker.state).toBe("playing");
+
+    await flush();
+    expect(said.map((u) => [u.text, u.rate])).toEqual([
+      ["First.", 1],
+      ["First.", 1.5],
+    ]);
+    expect(states).toEqual(["playing"]);
+  });
+
+  it("cancels a pending setRate restart when paused or stopped", async () => {
+    const { voice, said } = fakeVoice();
+    const { src } = source([SSML("First.")]);
+    const speaker = new Speaker(src, () => {}, voice, utterance);
+
+    await speaker.play();
+    speaker.setRate(1.25);
+    speaker.pause();
+    await flush();
+    expect(said).toHaveLength(1);
+    expect(speaker.state).toBe("paused");
+
+    await speaker.play();
+    expect(said.map((u) => u.rate)).toEqual([1, 1.25]);
+
+    speaker.setRate(1.75);
+    speaker.stop();
+    await flush();
+    expect(said).toHaveLength(2);
+    expect(speaker.state).toBe("stopped");
+  });
+
+  it("coalesces rapid setRate changes into one deferred utterance", async () => {
+    const { voice, said } = fakeVoice();
+    const { src } = source([SSML("First.")]);
+    const speaker = new Speaker(src, () => {}, voice, utterance);
+
+    await speaker.play();
+    speaker.setRate(1.25);
+    speaker.setRate(1.5);
+    expect(said).toHaveLength(1);
+
+    await flush();
+    expect(said.map((u) => [u.text, u.rate])).toEqual([
+      ["First.", 1],
+      ["First.", 1.5],
+    ]);
+  });
 });

@@ -119,6 +119,8 @@ export class Speaker {
   voiceURI: string | null = null;
   /** Each utterance belongs to one run; cancelling starts another. */
   #run = 0;
+  /** Deferred restart after cancel() to avoid Chromium dropping speak(). */
+  #restartTimer: ReturnType<typeof setTimeout> | null = null;
 
   constructor(
     private source: SpeechSource,
@@ -133,8 +135,16 @@ export class Speaker {
     this.onState(state);
   }
 
+  #clearRestart() {
+    if (this.#restartTimer !== null) {
+      clearTimeout(this.#restartTimer);
+      this.#restartTimer = null;
+    }
+  }
+
   async play() {
     if (this.state === "playing") return;
+    this.#clearRestart();
     const resuming = this.state === "paused";
     this.#set("playing");
     const run = ++this.#run;
@@ -143,6 +153,7 @@ export class Speaker {
   }
 
   pause() {
+    this.#clearRestart();
     if (this.state !== "playing") return;
     this.#run++;
     this.voice.cancel();
@@ -150,6 +161,7 @@ export class Speaker {
   }
 
   stop() {
+    this.#clearRestart();
     if (this.state === "stopped") return;
     this.#run++;
     this.voice.cancel();
@@ -161,8 +173,15 @@ export class Speaker {
   setRate(rate: number) {
     this.rate = rate;
     if (this.state !== "playing") return;
-    this.pause();
-    void this.play();
+    this.#clearRestart();
+    const run = ++this.#run;
+    this.voice.cancel();
+    // Chromium / WebView2 drops utterances spoken synchronously after cancel().
+    this.#restartTimer = setTimeout(() => {
+      this.#restartTimer = null;
+      if (run !== this.#run || this.state !== "playing") return;
+      void this.#say(this.source.resume(), run);
+    }, 0);
   }
 
   async #say(ssml: string | undefined, run: number) {

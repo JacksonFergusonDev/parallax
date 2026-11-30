@@ -18,6 +18,7 @@ import {
   stepFontSize,
 } from "./appearance";
 import { appTheme, isDark } from "../design/theme";
+import { shortcut } from "../platform";
 import {
   bookLoader,
   deleteHighlight,
@@ -725,13 +726,21 @@ function setUpSpeech(
   appearance: ReturnType<typeof setUpAppearance>,
 ) {
   const listen = element("listen");
+  const markerSpeak = element("marker-speak");
   const bar = element("speech");
   const toggle = element("speech-toggle");
   const rate = element("speech-rate");
-  if (!("speechSynthesis" in window)) {
+  if (!("speechSynthesis" in window) || !window.speechSynthesis) {
     listen.hidden = true;
-    return { readFrom: () => {}, stop: () => {} };
+    markerSpeak.hidden = true;
+    return { readFrom: () => {}, stop: () => {}, toggle: () => {} };
   }
+  // Chromium / WebView2 populates system voices asynchronously after the first
+  // getVoices() call; warm the list now so voices are ready on Play.
+  window.speechSynthesis.getVoices?.();
+  window.speechSynthesis.addEventListener?.("voiceschanged", () => {
+    window.speechSynthesis.getVoices?.();
+  });
   let from: Range | null = null;
   const follow = (range: Range) => {
     view.renderer.scrollToAnchor(range, true).catch(console.error);
@@ -785,10 +794,11 @@ function setUpSpeech(
   };
   applySaved();
   appearance.onChange(applySaved);
-  listen.addEventListener("click", () => {
+  const toggleSpeech = () => {
     if (speaker.state === "stopped") void speaker.play();
     else speaker.stop();
-  });
+  };
+  listen.addEventListener("click", toggleSpeech);
   toggle.addEventListener("click", () => {
     if (speaker.state === "playing") speaker.pause();
     else void speaker.play();
@@ -807,6 +817,7 @@ function setUpSpeech(
       void speaker.play();
     },
     stop: () => speaker.stop(),
+    toggle: toggleSpeech,
   };
 }
 
@@ -901,7 +912,7 @@ async function read(opened: OpenedBook) {
       "book.smaller": () => appearance.resize(-1),
       "book.contents": () => panels.open("contents"),
       "book.notes": () => panels.open("notes"),
-      "book.listen": () => element("listen").click(),
+      "book.listen": () => speech.toggle(),
       "book.back": footer.back,
       "book.forward": footer.forward,
     };
@@ -958,6 +969,8 @@ async function read(opened: OpenedBook) {
 }
 
 async function start() {
+  element("find").title = `Search (${shortcut("F")})`;
+  element("back").title = `Back to where you were (${shortcut("[")})`;
   if (import.meta.env.DEV && !isTauri()) {
     const { installMockReader } = await import("./mockReader");
     installMockReader();

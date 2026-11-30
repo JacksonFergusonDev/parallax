@@ -67,11 +67,16 @@ const CHOICES: {
   },
 ];
 
+function speechSupported(): boolean {
+  return "speechSynthesis" in window && window.speechSynthesis != null;
+}
+
 /** The system's voices, which can arrive after the page loads. */
-function useVoices(): SpeechSynthesisVoice[] {
+function useVoices(enabled: boolean): SpeechSynthesisVoice[] {
   const [voices, setVoices] = useState<SpeechSynthesisVoice[]>([]);
   useEffect(() => {
-    const speech = "speechSynthesis" in window ? window.speechSynthesis : null;
+    if (!enabled) return;
+    const speech = window.speechSynthesis;
     if (!speech) return;
     const load = () =>
       setVoices(
@@ -83,7 +88,7 @@ function useVoices(): SpeechSynthesisVoice[] {
     load();
     speech.addEventListener?.("voiceschanged", load);
     return () => speech.removeEventListener?.("voiceschanged", load);
-  }, []);
+  }, [enabled]);
   return voices;
 }
 
@@ -104,7 +109,8 @@ export function ReaderPane({
   settings: ReaderSettings;
   onChange: (settings: ReaderSettings) => void;
 }) {
-  const voices = useVoices();
+  const hasSpeech = speechSupported();
+  const voices = useVoices(hasSpeech);
   const voiceId = useId();
   const rateId = useId();
   const byLanguage = new Map<string, SpeechSynthesisVoice[]>();
@@ -168,45 +174,53 @@ export function ReaderPane({
         </Row>
       ))}
       <h2 className="settings-section">Read aloud</h2>
-      <Row
-        label="Voice"
-        labelFor={voiceId}
-        hint="A voice for another language than the book's is skipped, and the system's voice for the book reads instead."
-      >
-        <select
-          id={voiceId}
-          value={missingVoice ? "" : (settings.voice ?? "")}
-          onChange={(e) =>
-            onChange({ ...settings, voice: e.target.value || null })
-          }
-        >
-          <option value="">System voice</option>
-          {[...byLanguage].map(([language, list]) => (
-            <optgroup key={language} label={language}>
-              {list.map((voice) => (
-                <option key={voice.voiceURI} value={voice.voiceURI}>
-                  {voice.name}
+      {hasSpeech ? (
+        <>
+          <Row
+            label="Voice"
+            labelFor={voiceId}
+            hint="A voice for another language than the book's is skipped, and the system's voice for the book reads instead."
+          >
+            <select
+              id={voiceId}
+              value={missingVoice ? "" : (settings.voice ?? "")}
+              onChange={(e) =>
+                onChange({ ...settings, voice: e.target.value || null })
+              }
+            >
+              <option value="">System voice</option>
+              {[...byLanguage].map(([language, list]) => (
+                <optgroup key={language} label={language}>
+                  {list.map((voice) => (
+                    <option key={voice.voiceURI} value={voice.voiceURI}>
+                      {voice.name}
+                    </option>
+                  ))}
+                </optgroup>
+              ))}
+            </select>
+          </Row>
+          <Row label="Speed" labelFor={rateId}>
+            <select
+              id={rateId}
+              value={settings.speechRate}
+              onChange={(e) =>
+                onChange({ ...settings, speechRate: Number(e.target.value) })
+              }
+            >
+              {RATES.map((rate) => (
+                <option key={rate} value={Math.round(rate * 100)}>
+                  {rate === 1 ? "Normal" : `${rate}×`}
                 </option>
               ))}
-            </optgroup>
-          ))}
-        </select>
-      </Row>
-      <Row label="Speed" labelFor={rateId}>
-        <select
-          id={rateId}
-          value={settings.speechRate}
-          onChange={(e) =>
-            onChange({ ...settings, speechRate: Number(e.target.value) })
-          }
-        >
-          {RATES.map((rate) => (
-            <option key={rate} value={Math.round(rate * 100)}>
-              {rate === 1 ? "Normal" : `${rate}×`}
-            </option>
-          ))}
-        </select>
-      </Row>
+            </select>
+          </Row>
+        </>
+      ) : (
+        <p className="settings-intro">
+          Read aloud isn&apos;t available on this system.
+        </p>
+      )}
     </>
   );
 }
