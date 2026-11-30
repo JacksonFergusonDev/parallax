@@ -14,7 +14,15 @@ PORT = 1420
 PORT_CONFLICT = b"Error: Port 1420 is already in use"
 LSOF_LISTENERS = ["lsof", "-nP", "-t", f"-iTCP:{PORT}", "-sTCP:LISTEN"]
 SS_LISTENERS = ["ss", "-tlnp"]
-NETSTAT_LISTENERS = ["netstat", "-ano", "-p", "TCP"]
+POWERSHELL_LISTENERS = [
+    "powershell.exe",
+    "-NoProfile",
+    "-NonInteractive",
+    "-Command",
+    "$ErrorActionPreference = 'Stop'; Get-NetTCPConnection | "
+    f"Where-Object {{ $_.State -eq 'Listen' -and $_.LocalPort -eq {PORT} }} | "
+    "Select-Object -ExpandProperty OwningProcess",
+]
 PID_RE = re.compile(r"[1-9][0-9]*")
 SS_PID_RE = re.compile(r"pid=([1-9][0-9]*)")
 
@@ -59,10 +67,10 @@ def _matches_port(address: str, port: int) -> bool:
     return bool(sep) and local_port == str(port)
 
 
-def parse_lsof(output: str) -> list[int]:
+def parse_listener_pids(output: str) -> list[int]:
     pids = output.splitlines()
     if any(PID_RE.fullmatch(pid) is None for pid in pids):
-        raise ValueError("lsof reported an invalid process ID")
+        raise ValueError("the listener lookup reported an invalid process ID")
     return list(dict.fromkeys(int(pid) for pid in pids))
 
 
@@ -79,27 +87,9 @@ def parse_ss(output: str, port: int = PORT) -> list[int]:
     return list(dict.fromkeys(pids))
 
 
-def parse_netstat(output: str, port: int = PORT) -> list[int]:
-    pids: list[int] = []
-    for line in output.splitlines():
-        parts = line.split()
-        if (
-            len(parts) < 5
-            or parts[0].upper() != "TCP"
-            or parts[3].upper() != "LISTENING"
-        ):
-            continue
-        if not _matches_port(parts[1], port):
-            continue
-        if PID_RE.fullmatch(parts[4]) is None:
-            raise ValueError("netstat reported an invalid process ID")
-        pids.append(int(parts[4]))
-    return list(dict.fromkeys(pids))
-
-
 def listener_tool() -> str | None:
     if sys.platform == "win32":
-        return "netstat" if shutil.which("netstat") is not None else None
+        return "powershell.exe" if shutil.which("powershell.exe") is not None else None
     if shutil.which("lsof") is not None:
         return "lsof"
     if sys.platform.startswith("linux") and shutil.which("ss") is not None:
@@ -109,12 +99,12 @@ def listener_tool() -> str | None:
 
 def listeners(tool: str | None = None) -> list[int]:
     selected = listener_tool() if tool is None else tool
-    if selected == "netstat":
+    if selected == "powershell.exe":
         result = subprocess.run(
-            NETSTAT_LISTENERS, capture_output=True, text=True, check=False
+            POWERSHELL_LISTENERS, capture_output=True, text=True, check=False
         )
         result.check_returncode()
-        return parse_netstat(result.stdout)
+        return parse_listener_pids(result.stdout)
     if selected == "lsof":
         result = subprocess.run(
             LSOF_LISTENERS, capture_output=True, text=True, check=False
@@ -123,7 +113,7 @@ def listeners(tool: str | None = None) -> list[int]:
         if result.returncode == 1 and not result.stdout and not result.stderr:
             return []
         result.check_returncode()
-        return parse_lsof(result.stdout)
+        return parse_listener_pids(result.stdout)
     if selected == "ss":
         result = subprocess.run(
             SS_LISTENERS, capture_output=True, text=True, check=False
@@ -146,7 +136,7 @@ def show_process(pid: int) -> None:
 def terminate_process(pid: int) -> None:
     if sys.platform == "win32":
         result = subprocess.run(
-            ["taskkill", "/PID", str(pid), "/T", "/F"],
+            ["taskkill", "/PID", str(pid), "/F"],
             capture_output=True,
             text=True,
             check=False,
@@ -163,7 +153,7 @@ def release_port() -> bool:
     tool = listener_tool()
     if tool is None:
         required = (
-            "netstat"
+            "PowerShell"
             if sys.platform == "win32"
             else "lsof or ss"
             if sys.platform.startswith("linux")

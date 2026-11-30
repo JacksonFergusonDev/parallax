@@ -5,6 +5,10 @@ What changed in each release of Parallax, for people using it. The release workf
 ## Unreleased
 
 - **Linux and Windows support.** Parallax now ships for Linux (x64 and arm64 AppImage and `.deb` packages, with a udev rule for USB Kindles in the `.deb`) and Windows (x64 and arm64 installers, with native Windows Portable Devices support for MTP Kindles), alongside macOS. Keyboard shortcuts use Ctrl on Windows and Linux, **Check for Updates…** lives in the **Help** menu, and prebuilt `parallax-cli` archives are available for all six platforms. Cover upscaling stays macOS 15+ only, and physical-device testing on Linux and Windows is still open.
+- Parallax and its CLI use the same library folder. Calibre import also handles Windows network shares and folder names containing backslashes on macOS and Linux. If Parallax cannot move a removed book into its holding folder, the book stays in your library.
+- Windows checks that your reader is safe to unplug before reporting a successful eject. Two drive-mode Kindles with the same volume name are kept separate.
+- On Linux, switching back to the System theme follows your desktop. Read Aloud is available when the reader's web view supports speech.
+- The download page offers an installer for your system when one is available and lists the requirements for Linux.
 - The site's feature cards are narrower with more space between them, and each heading now carries an icon.
 - **Find metadata** now fills in missing descriptions too, from Apple Books, or Google Books when you've added a key. Books that already have a description keep it, and a description is only ticked for you when the match is sure and the book is in English. The menu item is now **Library › Find Metadata…**, matching the toolbar.
 - Your place in a book is kept the same on your Kobo and in Parallax's reader. When your Kobo connects, each book opens where you last read it, on either one. Turn this off with **Keep your place the same on your Kobo and in Parallax** in Settings › Kobo. `parallax-cli library reconcile` does the same.

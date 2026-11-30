@@ -71,7 +71,8 @@ const ids = {};
 
 const appEnv = (extra = {}) => ({
   HOME: home,
-  PARALLAX_DATA_DIR: dataDir,
+  // Windows uses the roaming Known Folder, which APPDATA cannot redirect.
+  PARALLAX_DATA_DIR: isWindows ? dataDir : "",
   XDG_DATA_HOME: support,
   XDG_CONFIG_HOME: join(home, "config"),
   XDG_CACHE_HOME: join(home, "cache"),
@@ -186,7 +187,10 @@ before(async () => {
     ]);
   }
   home = await mkdtemp(join(tmpdir(), "parallax-reader-e2e-"));
-  support = join(home, "support");
+  support =
+    process.platform === "darwin"
+      ? join(home, "Library", "Application Support")
+      : join(home, "support");
   dataDir = join(support, "dev.parallax.app");
   await Promise.all(
     [support, join(home, "config"), join(home, "cache")].map((dir) =>

@@ -70,7 +70,7 @@ const currentGroups: PlatformGroup[] = newest
       },
       {
         title: 'Linux',
-        summary: 'AppImage and Debian packages for x64 and ARM64.',
+        summary: 'AppImage and Debian packages for x64 and ARM64, built for Ubuntu 24.04 or newer.',
         files: [
           newest.linuxX64AppImage && {
             label: 'Linux x64 AppImage',
@@ -202,7 +202,7 @@ const versionsSection = nextSection++;
           <h3>Linux</h3>
           <p>
             For the AppImage, mark the file executable (<code>chmod +x Parallax_*.AppImage</code>)
-            and run it. On Debian and Ubuntu, install the <code>.deb</code> package with{' '}
+            and run it. On Ubuntu 24.04 or newer, install the <code>.deb</code> package with{' '}
             <code>sudo apt install ./Parallax_*.deb</code>; it also installs the udev rule that lets
             Parallax reach USB Kindles without root.
           </p>
@@ -210,10 +210,10 @@ const versionsSection = nextSection++;
       </ul>
     ) : (
       <p class="section-lede">
-        On Linux, mark the AppImage executable (<code>chmod +x Parallax_*.AppImage</code>) and run
-        it, or install the <code>.deb</code> package with{' '}
-        <code>sudo apt install ./Parallax_*.deb</code>, which also installs the udev rule for USB
-        Kindles.
+        On Ubuntu 24.04 or newer, mark the AppImage executable (
+        <code>chmod +x Parallax_*.AppImage</code>) and run it, or install the <code>.deb</code>{' '}
+        package with <code>sudo apt install ./Parallax_*.deb</code>, which also installs the udev
+        rule for USB Kindles.
       </p>
     )}
   </section>

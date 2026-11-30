@@ -27,13 +27,57 @@ enum OpenBook {
     Comic(Box<Cbz>),
 }
 
-/// Books open in reader windows, by book id.
 #[derive(Default)]
-pub struct OpenBooks(Mutex<HashMap<i64, Arc<Mutex<OpenBook>>>>);
+enum ReaderFile {
+    #[default]
+    Pending,
+    Open(OpenBook),
+    Closed,
+}
+
+type ReaderSlot = Arc<Mutex<ReaderFile>>;
+
+/// One slot per reader window, by book id. A closed slot cannot be reopened,
+/// even by requests that cloned it before the window closed.
+#[derive(Default)]
+pub struct OpenBooks(Mutex<HashMap<i64, ReaderSlot>>);
 
 impl OpenBooks {
-    fn lock(&self) -> MutexGuard<'_, HashMap<i64, Arc<Mutex<OpenBook>>>> {
+    fn lock(&self) -> MutexGuard<'_, HashMap<i64, ReaderSlot>> {
         self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn is_current(&self, id: i64, slot: &ReaderSlot) -> bool {
+        self.lock()
+            .get(&id)
+            .is_some_and(|current| Arc::ptr_eq(current, slot))
+    }
+
+    fn close_slot(slot: &ReaderSlot) {
+        *slot.lock().unwrap_or_else(PoisonError::into_inner) = ReaderFile::Closed;
+    }
+
+    fn window_closed(&self, id: i64, slot: &ReaderSlot) {
+        let mut readers = self.lock();
+        Self::close_slot(slot);
+        if readers
+            .get(&id)
+            .is_some_and(|current| Arc::ptr_eq(current, slot))
+        {
+            readers.remove(&id);
+        }
+    }
+
+    /// Waits for active file reads. Call under the library lock before changing
+    /// the files so a concurrent reader cannot open a handle into the old library.
+    pub fn release(&self, ids: Option<&[i64]>) {
+        self.lock().retain(|id, slot| {
+            if ids.is_some_and(|ids| !ids.contains(id)) {
+                return true;
+            }
+            Self::close_slot(slot);
+            false
+        });
     }
 }
 
@@ -183,30 +227,16 @@ pub fn push_app_theme(app: &AppHandle, theme: AppTheme) {
     }
 }
 
-/// Closes any open reader windows for `ids` and drops their open file handles
-/// immediately, before those books are removed from disk.
-pub fn close_books(app: &AppHandle, ids: &[i64]) {
-    for id in ids {
-        if let Some(window) = app.get_webview_window(&format!("{LABEL_PREFIX}{id}")) {
-            let _ = window.close();
-        }
-    }
-    let state = app.state::<OpenBooks>();
-    let mut open = state.lock();
-    for id in ids {
-        open.remove(id);
-    }
-}
-
-/// Closes every open reader window and drops all open book file handles
-/// immediately, before the library directory is replaced.
-pub fn close_all(app: &AppHandle) {
+/// Requests closure of matching reader windows. File handles are released
+/// separately while the library is locked for the mutation.
+pub fn close_windows(app: &AppHandle, ids: Option<&[i64]>) {
     for (label, window) in app.webview_windows() {
-        if label.starts_with(LABEL_PREFIX) {
+        if let Ok(id) = book_id(&label)
+            && ids.is_none_or(|ids| ids.contains(&id))
+        {
             let _ = window.close();
         }
     }
-    app.state::<OpenBooks>().lock().clear();
 }
 
 /// The reader commands the menu sends, as the reader knows them.
@@ -424,59 +454,80 @@ pub async fn reader_open(app: AppHandle, state: State<'_, AppState>, id: i64) ->
         .on_new_window(|_, _| NewWindowResponse::Deny);
     #[cfg(feature = "e2e")]
     let builder = crate::e2e::reader_window(builder);
-    let window = builder.build().map_err(err)?;
+    let open = app.state::<OpenBooks>();
+    let slot = ReaderSlot::default();
+    {
+        let mut readers = open.lock();
+        if readers.contains_key(&id) {
+            return Ok(());
+        }
+        readers.insert(id, slot.clone());
+    }
+    let window = match builder.build() {
+        Ok(window) => window,
+        Err(error) => {
+            open.window_closed(id, &slot);
+            return Err(err(error));
+        }
+    };
     #[cfg(windows)]
     crate::win_reader::guard_subframes(&window, may_navigate);
     let handle = app.clone();
+    let window_slot = slot.clone();
     window.on_window_event(move |event| {
         if matches!(event, WindowEvent::Destroyed) {
-            handle.state::<OpenBooks>().lock().remove(&id);
+            handle.state::<OpenBooks>().window_closed(id, &window_slot);
         }
     });
+    if !open.is_current(id, &slot) {
+        window.close().map_err(err)?;
+    }
     Ok(())
 }
 
 /// What the window needs to start: the book's files and where it left off.
 #[tauri::command]
 pub async fn reader_book(
+    app: AppHandle,
     webview: Webview,
     state: State<'_, AppState>,
     open: State<'_, OpenBooks>,
+    speech_available: bool,
 ) -> CmdResult<ReaderBook> {
     let id = book_id(webview.label())?;
+    let slot = open
+        .lock()
+        .get(&id)
+        .cloned()
+        .ok_or("the reader is closed")?;
     let library = state.library.clone();
     let app_theme = AppTheme::saved(&state);
-    let (path, book, position, settings) = tauri::async_runtime::spawn_blocking(move || {
+    let window_slot = slot.clone();
+    let (book, can_speak) = tauri::async_runtime::spawn_blocking(move || {
         let lib = library.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut file = slot.lock().unwrap_or_else(PoisonError::into_inner);
+        if matches!(*file, ReaderFile::Closed) {
+            return Err("the reader is closed".into());
+        }
+        let Book {
+            title,
+            format,
+            direction,
+            ..
+        } = lib.book(id).map_err(err)?;
+        let position = lib.reader_position(id).map_err(err)?;
         let settings = saved_settings(&lib);
-        CmdResult::Ok((
-            lib.book_file(id),
-            lib.book(id).map_err(err)?,
-            lib.reader_position(id).map_err(err)?,
-            settings,
-        ))
-    })
-    .await
-    .map_err(err)??;
-
-    let existing = open.lock().get(&id).cloned();
-    let Book {
-        title,
-        format,
-        direction,
-        ..
-    } = book;
-    let (book, entries, comic) = tauri::async_runtime::spawn_blocking(move || {
-        let book = match existing {
-            Some(book) => book,
-            None => Arc::new(Mutex::new(match format {
+        if matches!(*file, ReaderFile::Pending) {
+            let path = lib.book_file(id);
+            *file = ReaderFile::Open(match format {
                 Format::Epub => OpenBook::Epub(Box::new(BookFile::open(&path).map_err(err)?)),
                 Format::Cbz => OpenBook::Comic(Box::new(Cbz::open(&path).map_err(err)?)),
-            })),
-        };
-        let (entries, comic) = match &mut *book.lock().unwrap_or_else(PoisonError::into_inner) {
-            OpenBook::Epub(epub) => (epub.entries().map_err(err)?, None),
-            OpenBook::Comic(cbz) => {
+            });
+        }
+        drop(lib);
+        let (entries, comic) = match &mut *file {
+            ReaderFile::Open(OpenBook::Epub(epub)) => (epub.entries().map_err(err)?, None),
+            ReaderFile::Open(OpenBook::Comic(cbz)) => {
                 let pages = (0..cbz.pages().len())
                     .map(|i| {
                         let (width, height) =
@@ -494,20 +545,31 @@ pub async fn reader_book(
                     }),
                 )
             }
+            ReaderFile::Pending | ReaderFile::Closed => return Err("the reader is closed".into()),
         };
-        CmdResult::Ok((book, entries, comic))
+        CmdResult::Ok((
+            ReaderBook {
+                title,
+                entries,
+                comic,
+                position,
+                settings,
+                app_theme,
+            },
+            format == Format::Epub && speech_available,
+        ))
     })
     .await
     .map_err(err)??;
-    open.lock().insert(id, book);
-    Ok(ReaderBook {
-        title,
-        entries,
-        comic,
-        position,
-        settings,
-        app_theme,
+    let label = webview.label().to_owned();
+    let handle = app.clone();
+    app.run_on_main_thread(move || {
+        if handle.state::<OpenBooks>().is_current(id, &window_slot) {
+            crate::menu::reader_speech(&handle, label, can_speak);
+        }
     })
+    .map_err(err)?;
+    Ok(book)
 }
 
 /// One file from the window's book.
@@ -525,14 +587,15 @@ pub async fn reader_entry(
         .ok_or_else(|| "the book isn't open".to_owned())?;
     let data = tauri::async_runtime::spawn_blocking(move || {
         match &mut *book.lock().unwrap_or_else(PoisonError::into_inner) {
-            OpenBook::Epub(epub) => epub.read(&name).map_err(err),
-            OpenBook::Comic(cbz) => {
+            ReaderFile::Open(OpenBook::Epub(epub)) => epub.read(&name).map_err(err),
+            ReaderFile::Open(OpenBook::Comic(cbz)) => {
                 let index = comic_page_index(&name, cbz.pages().len())?;
                 let bytes = cbz.read_page(index).map_err(err)?;
                 parallax_comic::shape::image_dimensions(&bytes)
                     .ok_or("this comic page is not a supported image")?;
                 Ok(bytes)
             }
+            ReaderFile::Pending | ReaderFile::Closed => Err("the book isn't open".to_owned()),
         }
     })
     .await

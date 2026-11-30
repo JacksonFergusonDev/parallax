@@ -6,39 +6,34 @@
 use std::ffi::c_void;
 use std::io;
 use std::mem;
+use std::os::windows::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 use std::ptr;
-use std::thread;
-use std::time::Duration;
 
 use windows_sys::Win32::Devices::DeviceAndDriverInstallation::{
-    CM_GET_DEVICE_INTERFACE_LIST_PRESENT, CM_Get_Device_Interface_List_SizeW,
-    CM_Get_Device_Interface_ListW, CM_Get_Device_Interface_PropertyW, CM_Get_Parent,
-    CM_LOCATE_DEVNODE_NORMAL, CM_Locate_DevNodeW, CM_Request_Device_EjectW, CR_BUFFER_SMALL,
-    CR_SUCCESS, PNP_VETO_TYPE,
+    CM_GET_DEVICE_INTERFACE_LIST_PRESENT, CM_Get_DevNode_Status,
+    CM_Get_Device_Interface_List_SizeW, CM_Get_Device_Interface_ListW,
+    CM_Get_Device_Interface_PropertyW, CM_Get_Parent, CM_LOCATE_DEVNODE_NORMAL, CM_Locate_DevNodeW,
+    CM_Request_Device_EjectW, CR_BUFFER_SMALL, CR_SUCCESS, DN_REMOVABLE, PNP_VETO_TYPE,
 };
 use windows_sys::Win32::Devices::Properties::{
     DEVPKEY_Device_InstanceId, DEVPROP_TYPE_STRING, DEVPROPTYPE,
 };
-use windows_sys::Win32::Foundation::{
-    CloseHandle, GENERIC_READ, GENERIC_WRITE, HANDLE, INVALID_HANDLE_VALUE, MAX_PATH,
-};
+use windows_sys::Win32::Foundation::{CloseHandle, HANDLE, INVALID_HANDLE_VALUE, MAX_PATH};
 use windows_sys::Win32::Storage::FileSystem::{
     CreateFileW, FILE_SHARE_READ, FILE_SHARE_WRITE, GetDriveTypeW, GetLogicalDrives,
-    GetVolumeInformationW, OPEN_EXISTING,
+    GetVolumeInformationW, GetVolumeNameForVolumeMountPointW, OPEN_EXISTING,
 };
 use windows_sys::Win32::System::Diagnostics::Debug::{
     SEM_FAILCRITICALERRORS, SetThreadErrorMode, THREAD_ERROR_MODE,
 };
 use windows_sys::Win32::System::IO::DeviceIoControl;
 use windows_sys::Win32::System::Ioctl::{
-    FSCTL_DISMOUNT_VOLUME, FSCTL_LOCK_VOLUME, GUID_DEVINTERFACE_DISK, IOCTL_STORAGE_EJECT_MEDIA,
-    IOCTL_STORAGE_GET_DEVICE_NUMBER, IOCTL_STORAGE_MEDIA_REMOVAL, PREVENT_MEDIA_REMOVAL,
-    STORAGE_DEVICE_NUMBER,
+    GUID_DEVINTERFACE_DISK, IOCTL_STORAGE_GET_DEVICE_NUMBER, STORAGE_DEVICE_NUMBER,
 };
 use windows_sys::Win32::System::WindowsProgramming::{DRIVE_FIXED, DRIVE_REMOVABLE};
 
-use crate::volumes::{Volume, parse_windows_drive_letter};
+use crate::volumes::Volume;
 
 const PATH_BUF_LEN: usize = (MAX_PATH as usize) + 1;
 
@@ -73,13 +68,13 @@ impl Drop for ErrorModeGuard {
 struct OwnedHandle(HANDLE);
 
 impl OwnedHandle {
-    fn open(path_wide: &[u16], access: u32) -> io::Result<Self> {
+    fn open(path_wide: &[u16]) -> io::Result<Self> {
         // SAFETY: `path_wide` is NUL-terminated UTF-16, optional pointers are
         // null, and the access/share/disposition constants are valid for `CreateFileW`.
         let handle = unsafe {
             CreateFileW(
                 path_wide.as_ptr(),
-                access,
+                0,
                 FILE_SHARE_READ | FILE_SHARE_WRITE,
                 ptr::null(),
                 OPEN_EXISTING,
@@ -199,117 +194,80 @@ fn query_device_number(handle: HANDLE) -> Option<STORAGE_DEVICE_NUMBER> {
     (ok != 0).then_some(device_number)
 }
 
-pub(crate) fn eject_volume(mount: &Path) -> io::Result<()> {
-    let Some(letter_byte) = parse_windows_drive_letter(mount) else {
+/// Gets the volume mounted at this exact drive root or folder mount point.
+pub(crate) fn volume_name(mount: &Path) -> io::Result<Vec<u16>> {
+    if !mount.is_absolute() {
         return Err(io::Error::new(
             io::ErrorKind::InvalidInput,
-            format!("cannot determine drive letter for {}", mount.display()),
+            "Expected an absolute volume mount point.",
         ));
-    };
-    let letter = char::from(letter_byte);
-
-    let vol_path_wide = [
-        u16::from(b'\\'),
-        u16::from(b'\\'),
-        u16::from(b'.'),
-        u16::from(b'\\'),
-        u16::from(letter_byte),
-        u16::from(b':'),
-        0,
-    ];
-    let handle = OwnedHandle::open(&vol_path_wide, GENERIC_READ | GENERIC_WRITE)?;
-    let device_number = query_device_number(handle.raw());
-
-    let mut locked = false;
-    for attempt in 0..5 {
-        let mut returned: u32 = 0;
-        // SAFETY: `FSCTL_LOCK_VOLUME` takes no input or output buffers.
-        let ok = unsafe {
-            DeviceIoControl(
-                handle.raw(),
-                FSCTL_LOCK_VOLUME,
-                ptr::null(),
-                0,
-                ptr::null_mut(),
-                0,
-                &raw mut returned,
-                ptr::null_mut(),
-            )
-        };
-        if ok != 0 {
-            locked = true;
-            break;
-        }
-        if attempt < 4 {
-            thread::sleep(Duration::from_millis(200));
-        }
     }
-    if !locked {
-        return Err(io::Error::other(format!(
-            "Could not lock drive {letter}:; close any files open on it and try again."
-        )));
+    let mut path: Vec<u16> = mount
+        .as_os_str()
+        .encode_wide()
+        .map(|ch| {
+            if ch == u16::from(b'/') {
+                u16::from(b'\\')
+            } else {
+                ch
+            }
+        })
+        .collect();
+    if path.contains(&0) {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "The volume mount point contains a NUL.",
+        ));
     }
+    if path.last() != Some(&u16::from(b'\\')) {
+        path.push(u16::from(b'\\'));
+    }
+    path.push(0);
 
-    let mut returned: u32 = 0;
-    // SAFETY: `FSCTL_DISMOUNT_VOLUME` takes no input or output buffers.
-    let dismounted = unsafe {
-        DeviceIoControl(
-            handle.raw(),
-            FSCTL_DISMOUNT_VOLUME,
-            ptr::null(),
-            0,
-            ptr::null_mut(),
-            0,
-            &raw mut returned,
-            ptr::null_mut(),
+    let mut volume = [0u16; PATH_BUF_LEN];
+    // SAFETY: path is NUL-terminated and volume has the specified capacity.
+    let ok = unsafe {
+        GetVolumeNameForVolumeMountPointW(
+            path.as_ptr(),
+            volume.as_mut_ptr(),
+            u32::try_from(volume.len()).unwrap_or(u32::MAX),
         )
     };
-    if dismounted == 0 {
+    if ok == 0 {
         return Err(io::Error::last_os_error());
     }
-
-    let removal = PREVENT_MEDIA_REMOVAL {
-        PreventMediaRemoval: false,
-    };
-    // SAFETY: `removal` is a valid `PREVENT_MEDIA_REMOVAL` struct of its exact byte size.
-    let _ = unsafe {
-        DeviceIoControl(
-            handle.raw(),
-            IOCTL_STORAGE_MEDIA_REMOVAL,
-            (&raw const removal).cast::<c_void>(),
-            u32::try_from(mem::size_of::<PREVENT_MEDIA_REMOVAL>()).unwrap_or(0),
-            ptr::null_mut(),
-            0,
-            &raw mut returned,
-            ptr::null_mut(),
-        )
-    };
-    // SAFETY: `IOCTL_STORAGE_EJECT_MEDIA` takes no input or output buffers.
-    let _ = unsafe {
-        DeviceIoControl(
-            handle.raw(),
-            IOCTL_STORAGE_EJECT_MEDIA,
-            ptr::null(),
-            0,
-            ptr::null_mut(),
-            0,
-            &raw mut returned,
-            ptr::null_mut(),
-        )
-    };
-
-    // Release our volume handle before asking PnP to eject the device so we do
-    // not veto our own safe-removal request.
-    drop(handle);
-
-    if let Some(target) = device_number {
-        try_pnp_eject(target);
-    }
-
-    Ok(())
+    let end = volume
+        .iter()
+        .position(|&ch| ch == 0)
+        .ok_or_else(|| io::Error::other("Windows returned an unterminated volume name."))?;
+    Ok(volume[..end].to_vec())
 }
 
-fn try_pnp_eject(target: STORAGE_DEVICE_NUMBER) {
+pub(crate) fn eject_volume(mount: &Path) -> io::Result<()> {
+    let mut volume = volume_name(mount)?;
+    // Open the volume itself, with no read/write access, just to query its disk number.
+    if volume.pop() != Some(u16::from(b'\\')) {
+        return Err(io::Error::other("Windows returned an invalid volume name."));
+    }
+    volume.push(0);
+    let handle = OwnedHandle::open(&volume)?;
+    let target = query_device_number(handle.raw())
+        .ok_or_else(|| io::Error::other("Could not identify the disk for this volume."))?;
+    drop(handle);
+    eject_disk(target)
+}
+
+fn pnp_result(code: u32, action: &str) -> io::Result<()> {
+    if code == CR_SUCCESS {
+        Ok(())
+    } else {
+        Err(io::Error::other(format!(
+            "{action} (Windows device status {code:#x})."
+        )))
+    }
+}
+
+fn eject_disk(target: STORAGE_DEVICE_NUMBER) -> io::Result<()> {
     let disk_guid = GUID_DEVINTERFACE_DISK;
     let mut list_len: u32 = 0;
     // SAFETY: `list_len` is a valid out-pointer and `disk_guid` is a valid GUID.
@@ -321,13 +279,9 @@ fn try_pnp_eject(target: STORAGE_DEVICE_NUMBER) {
             CM_GET_DEVICE_INTERFACE_LIST_PRESENT,
         )
     };
-    if cr != CR_SUCCESS || list_len == 0 {
-        return;
-    }
+    pnp_result(cr, "Could not count disk interfaces")?;
 
-    let Ok(buf_len) = usize::try_from(list_len) else {
-        return;
-    };
+    let buf_len = usize::try_from(list_len).map_err(io::Error::other)?;
     let mut list_buf = vec![0u16; buf_len];
     // SAFETY: `list_buf` has `list_len` UTF-16 code units as reported by Windows.
     let cr = unsafe {
@@ -339,9 +293,7 @@ fn try_pnp_eject(target: STORAGE_DEVICE_NUMBER) {
             CM_GET_DEVICE_INTERFACE_LIST_PRESENT,
         )
     };
-    if cr != CR_SUCCESS {
-        return;
-    }
+    pnp_result(cr, "Could not list disk interfaces")?;
 
     let mut offset = 0;
     while offset < list_buf.len() && list_buf[offset] != 0 {
@@ -352,7 +304,7 @@ fn try_pnp_eject(target: STORAGE_DEVICE_NUMBER) {
         let iface_with_nul = &list_buf[offset..=end];
         offset = end + 1;
 
-        let Ok(disk_handle) = OwnedHandle::open(iface_with_nul, 0) else {
+        let Ok(disk_handle) = OwnedHandle::open(iface_with_nul) else {
             continue;
         };
         let disk_number = query_device_number(disk_handle.raw());
@@ -368,12 +320,12 @@ fn try_pnp_eject(target: STORAGE_DEVICE_NUMBER) {
             continue;
         }
 
-        eject_disk_interface(iface_with_nul);
-        break;
+        return eject_disk_interface(iface_with_nul);
     }
+    Err(io::Error::other("Could not find the device to eject."))
 }
 
-fn eject_disk_interface(iface_with_nul: &[u16]) {
+fn eject_disk_interface(iface_with_nul: &[u16]) -> io::Result<()> {
     let instance_key = DEVPKEY_Device_InstanceId;
     let mut prop_type: DEVPROPTYPE = 0;
     let mut prop_bytes: u32 = 0;
@@ -388,13 +340,16 @@ fn eject_disk_interface(iface_with_nul: &[u16]) {
             0,
         )
     };
-    if (cr != CR_BUFFER_SMALL && cr != CR_SUCCESS) || prop_bytes < 2 {
-        return;
+    if cr != CR_BUFFER_SMALL {
+        pnp_result(cr, "Could not read the disk device identifier")?;
+    }
+    if prop_bytes < 2 {
+        return Err(io::Error::other(
+            "Windows returned an empty disk device identifier.",
+        ));
     }
 
-    let Ok(byte_len) = usize::try_from(prop_bytes) else {
-        return;
-    };
+    let byte_len = usize::try_from(prop_bytes).map_err(io::Error::other)?;
     let mut instance_id = vec![0u16; byte_len.div_ceil(2) + 1];
     let mut buf_bytes = u32::try_from(instance_id.len() * 2).unwrap_or(u32::MAX);
     // SAFETY: `instance_id` is aligned for `u16` and has `buf_bytes` bytes available.
@@ -408,8 +363,11 @@ fn eject_disk_interface(iface_with_nul: &[u16]) {
             0,
         )
     };
-    if cr != CR_SUCCESS || prop_type != DEVPROP_TYPE_STRING {
-        return;
+    pnp_result(cr, "Could not read the disk device identifier")?;
+    if prop_type != DEVPROP_TYPE_STRING {
+        return Err(io::Error::other(
+            "Windows returned an invalid disk device identifier.",
+        ));
     }
 
     let mut dev_inst: u32 = 0;
@@ -421,29 +379,69 @@ fn eject_disk_interface(iface_with_nul: &[u16]) {
             CM_LOCATE_DEVNODE_NORMAL,
         )
     };
-    if cr != CR_SUCCESS {
-        return;
-    }
+    pnp_result(cr, "Could not locate the disk device")?;
 
-    let mut parent_inst: u32 = 0;
-    // SAFETY: `dev_inst` is a valid device instance handle returned by `CM_Locate_DevNodeW`.
-    let eject_target = if unsafe { CM_Get_Parent(&raw mut parent_inst, dev_inst, 0) } == CR_SUCCESS
-    {
-        parent_inst
-    } else {
+    let eject_target = if removable(dev_inst)? {
         dev_inst
+    } else {
+        let mut parent = 0;
+        // SAFETY: dev_inst was returned by CM_Locate_DevNodeW and parent is writable.
+        let cr = unsafe { CM_Get_Parent(&raw mut parent, dev_inst, 0) };
+        pnp_result(cr, "Could not locate the parent of the disk device")?;
+        if !removable(parent)? {
+            return Err(io::Error::other(
+                "Windows does not mark this device as removable.",
+            ));
+        }
+        parent
     };
 
     let mut veto_type: PNP_VETO_TYPE = 0;
     let mut veto_name = [0u16; PATH_BUF_LEN];
-    // SAFETY: `eject_target` is a valid devnode and `veto_name` has `veto_name.len()` UTF-16 units.
-    unsafe {
-        let _ = CM_Request_Device_EjectW(
+    // SAFETY: eject_target is a valid devnode and veto_name has the specified capacity.
+    let cr = unsafe {
+        CM_Request_Device_EjectW(
             eject_target,
             &raw mut veto_type,
             veto_name.as_mut_ptr(),
             u32::try_from(veto_name.len()).unwrap_or(u32::MAX),
             0,
-        );
+        )
+    };
+    if cr == CR_SUCCESS {
+        return Ok(());
+    }
+    let end = veto_name
+        .iter()
+        .position(|&ch| ch == 0)
+        .unwrap_or(veto_name.len());
+    let name = String::from_utf16_lossy(&veto_name[..end]);
+    let detail = if name.is_empty() {
+        String::new()
+    } else {
+        format!(" by {name}")
+    };
+    Err(io::Error::other(format!(
+        "Windows could not safely remove the device (status {cr:#x}, veto {veto_type}{detail})."
+    )))
+}
+
+fn removable(device: u32) -> io::Result<bool> {
+    let mut status = 0;
+    let mut problem = 0;
+    // SAFETY: device is a valid devnode and both output pointers are writable.
+    let cr = unsafe { CM_Get_DevNode_Status(&raw mut status, &raw mut problem, device, 0) };
+    pnp_result(cr, "Could not check whether the disk device is removable")?;
+    Ok(status & DN_REMOVABLE != 0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn ordinary_directory_is_not_a_volume_mount_point() {
+        let dir = tempfile::tempdir().unwrap();
+        assert!(volume_name(dir.path()).is_err());
     }
 }

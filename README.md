@@ -28,7 +28,7 @@ Download the desktop app from [parallax.jacksonferguson.me](https://parallax.jac
 
 - **macOS:** universal `.dmg` for Apple silicon and Intel Macs.
 - **Windows:** x64 and arm64 NSIS installers.
-- **Linux:** x64 and arm64 AppImage and `.deb` packages.
+- **Linux:** x64 and arm64 AppImage and `.deb` packages for Ubuntu 24.04 or newer. Other distributions need compatible system libraries.
 
 Parallax checks for new versions itself and installs one only when you say so (**Parallax › Check for Updates…** on macOS, or **Help › Check for Updates…** on Windows and Linux). In **Settings › General** you can turn automatic checks off, or have new versions download in the background so updating only needs a restart.
 
@@ -38,7 +38,7 @@ The command-line companion (`parallax-cli`) is available as prebuilt archives fo
 brew install jacksonfergusondev/tap/parallax-cli
 ```
 
-via `cargo binstall` on macOS, Linux, and Windows:
+via `cargo binstall` on macOS, Linux, and Windows (install `kepubify` separately to send books to a Kobo):
 
 ```bash
 cargo binstall --git https://github.com/JacksonFergusonDev/parallax parallax-cli

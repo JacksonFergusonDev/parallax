@@ -64,10 +64,14 @@ Signing needs an Apple Developer Program membership. Create a **Developer ID App
 4. **Settings › Environments › github-pages › Deployment branches and tags:** add the tag rule `v*` beside `main`. GitHub only lets the default branch deploy to Pages, and the release workflow redeploys the site from its tag.
 5. Once the certificate is issued, tick **Enforce HTTPS**.
 
+## Linux release compatibility
+
+The Linux release jobs build on Ubuntu 24.04. Use that as the minimum Ubuntu release for the AppImage, Debian package, and CLI archive. Before advertising an older distribution, build on a compatible baseline and verify the released artifacts there. The CLI archive links against the system libarchive, so install the distribution's libarchive runtime package if it is missing.
+
 ## Installing the CLI
 
 - Homebrew (macOS): `brew install jacksonfergusondev/tap/parallax-cli`. The formula installs the prebuilt macOS archive and points `PARALLAX_KEPUBIFY` at the kepubify beside it. `brew install --HEAD` builds `main` from source against Homebrew's kepubify instead. Each stable release delegates updating the formula's version, archive URLs and SHA256 checksums for `aarch64-apple-darwin` and `x86_64-apple-darwin` to `ci-cd-release-infrastructure`'s `update-homebrew-binary.yml` workflow.
-- Prebuilt archives and `cargo binstall` (macOS, Linux, Windows): download the matching `.tar.gz` or `.zip` from GitHub Releases (each bundles `kepubify` beside `parallax-cli`), or run `cargo binstall --git https://github.com/JacksonFergusonDev/parallax parallax-cli` to fetch the release archive automatically.
+- Prebuilt archives and `cargo binstall` (macOS, Linux, Windows): download the matching `.tar.gz` or `.zip` from GitHub Releases (each bundles `kepubify` beside `parallax-cli`), or run `cargo binstall --git https://github.com/JacksonFergusonDev/parallax parallax-cli` to install the CLI binary. With `cargo binstall`, install `kepubify` separately to send books to a Kobo.
 - Cargo (from source): `cargo install --locked --git https://github.com/JacksonFergusonDev/parallax parallax-cli` builds from source. It needs `kepubify` on `PATH` (for example `brew install kepubify` on macOS) or `PARALLAX_KEPUBIFY` set to send books.
 
 The CLI isn't on crates.io. Publishing it would mean publishing all ten workspace crates, and crates.io ignores the `[patch]` that substitutes the [vendored boko](../vendor/boko/VENDORED.md), so a published build would lose its Kindle fixes. Revisit once boko releases them.

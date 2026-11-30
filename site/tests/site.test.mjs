@@ -8,6 +8,7 @@ import { existsSync, mkdtempSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { before, test } from 'node:test';
+import { runInNewContext } from 'node:vm';
 
 const site = new URL('..', import.meta.url).pathname;
 let out;
@@ -33,16 +34,56 @@ const downloads = (html) =>
     ),
   ].map((m) => m[1] ?? m[2]);
 
-test('the download button fetches the newest stable release, not a beta', () => {
+test('the download button offers the newest stable release without guessing a platform', () => {
   const home = page('index.html');
-  assert.deepEqual(downloads(home), ['https://example.test/Parallax_0.2.0_universal.dmg']);
+  assert.deepEqual(downloads(home), ['/download/#downloads']);
+  assert.match(home, /Parallax_0\.2\.0_universal\.dmg/);
   assert.match(home, /Version 0\.2\.0 · 48\.2 MB/);
   assert.match(home, /Also for Windows and Linux/);
   assert.match(home, /Parallax_0\.2\.0_x64-setup\.exe/);
   assert.match(home, /Parallax_0\.2\.0_amd64\.AppImage/);
-  assert.deepEqual(downloads(page('download/index.html')), [
-    'https://example.test/Parallax_0.2.0_universal.dmg',
-  ]);
+  assert.deepEqual(downloads(page('download/index.html')), ['/download/#downloads']);
+});
+
+test('the download button matches the platform and falls back to the download list', async () => {
+  const script = [...page('index.html').matchAll(/<script[^>]*>([\s\S]*?)<\/script>/g)]
+    .map((match) => match[1])
+    .find((code) => code.includes('getHighEntropyValues'));
+  assert.ok(script, 'the built page includes the download chooser');
+  const picker = '/download/#downloads';
+  const macOnly = { mac: { url: 'Parallax.dmg' } };
+  const win = { ...macOnly, windowsArm64: { url: 'Parallax_arm64.exe' } };
+  const linux = { ...macOnly, linuxX64: { url: 'Parallax_amd64.AppImage' } };
+  for (const [navigator, assets, expected] of [
+    [{ userAgent: 'Macintosh; Intel Mac OS X' }, macOnly, macOnly.mac.url],
+    [{ userAgent: 'Windows NT 10.0; Win64; x64' }, macOnly, picker],
+    [{ userAgent: 'Linux aarch64' }, linux, picker],
+    [{ userAgent: 'Linux x86_64' }, linux, linux.linuxX64.url],
+    [
+      {
+        userAgent: 'Windows NT 10.0; Win64; x64',
+        userAgentData: {
+          getHighEntropyValues: async () => ({ architecture: 'arm', bitness: '64' }),
+        },
+      },
+      win,
+      win.windowsArm64.url,
+    ],
+  ]) {
+    let href = picker;
+    const link = {
+      setAttribute: (_, url) => {
+        href = url;
+      },
+    };
+    const root = {
+      getAttribute: (name) => (name === 'data-downloads' ? JSON.stringify(assets) : picker),
+      querySelector: (selector) => (selector === '[data-download]' ? link : null),
+    };
+    runInNewContext(script, { navigator, document: { querySelectorAll: () => [root] } });
+    await new Promise(setImmediate);
+    assert.equal(href, expected);
+  }
 });
 
 test('the download page lists current desktop and CLI files across all platforms', () => {
