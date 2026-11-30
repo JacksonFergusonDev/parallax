@@ -336,37 +336,8 @@ pub fn safe_kobo_component(name: &str) -> String {
     let mut out = cleaned
         .trim_end_matches(|c: char| c == '.' || c.is_whitespace())
         .to_owned();
-    if is_windows_reserved_name(&out) {
-        match out.find('.') {
-            Some(dot) => out.insert(dot, '_'),
-            None => out.push('_'),
-        }
-    }
+    parallax_device::avoid_windows_reserved_name(&mut out);
     out
-}
-
-fn is_windows_reserved_name(name: &str) -> bool {
-    let stem = name
-        .split('.')
-        .next()
-        .unwrap_or("")
-        .trim_end_matches([' ', '.']);
-    match stem.len() {
-        3 => {
-            stem.eq_ignore_ascii_case("CON")
-                || stem.eq_ignore_ascii_case("PRN")
-                || stem.eq_ignore_ascii_case("AUX")
-                || stem.eq_ignore_ascii_case("NUL")
-        }
-        4 => {
-            let bytes = stem.as_bytes();
-            let prefix = &bytes[..3];
-            let digit = bytes[3];
-            (prefix.eq_ignore_ascii_case(b"COM") || prefix.eq_ignore_ascii_case(b"LPT"))
-                && (b'1'..=b'9').contains(&digit)
-        }
-        _ => false,
-    }
 }
 
 #[cfg(test)]
@@ -381,6 +352,8 @@ mod tests {
         assert_eq!(safe_kobo_component("nul.cbz"), "nul_.cbz");
         assert_eq!(safe_kobo_component("COM4   "), "COM4_");
         assert_eq!(safe_kobo_component("LPT2.v1"), "LPT2_.v1");
-        assert!(!is_windows_reserved_name(&safe_kobo_component("PRN")));
+        assert!(!parallax_device::is_windows_reserved_name(
+            &safe_kobo_component("PRN")
+        ));
     }
 }

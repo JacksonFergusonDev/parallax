@@ -67,12 +67,7 @@ pub fn file_name(title: &str, authors: &[String], extension: &str) -> String {
     if safe.is_empty() {
         "Book".clone_into(&mut safe);
     }
-    if parallax_device::is_windows_reserved_name(&safe) {
-        match safe.find('.') {
-            Some(dot) => safe.insert(dot, '_'),
-            None => safe.push('_'),
-        }
-    }
+    parallax_device::avoid_windows_reserved_name(&mut safe);
     format!("{safe}.{extension}")
 }
 
