@@ -3863,6 +3863,8 @@ dependencies = [
  "tauri-plugin-window-state",
  "tokio",
  "trash",
+ "webview2-com",
+ "windows-core",
 ]
 
 [[package]]

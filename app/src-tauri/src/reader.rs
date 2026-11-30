@@ -425,6 +425,8 @@ pub async fn reader_open(app: AppHandle, state: State<'_, AppState>, id: i64) ->
     #[cfg(feature = "e2e")]
     let builder = crate::e2e::reader_window(builder);
     let window = builder.build().map_err(err)?;
+    #[cfg(windows)]
+    crate::win_reader::guard_subframes(&window, may_navigate);
     let handle = app.clone();
     window.on_window_event(move |event| {
         if matches!(event, WindowEvent::Destroyed) {
