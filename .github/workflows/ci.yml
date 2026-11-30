@@ -200,7 +200,8 @@ jobs:
         run: pnpm --dir app build
 
       - name: Restore full macOS Rust cache
-        uses: JacksonFergusonDev/ci-cd-release-infrastructure/.github/actions/macos-rust-cache@9191e6cfc82f70ee77878546e7600bfb52978efc # v1.0.0
+        id: rust-cache
+        uses: JacksonFergusonDev/ci-cd-release-infrastructure/.github/actions/macos-rust-cache@bc4cf5030fcf4f848c703a097990b2173642dd97 # v1.1.0
         with:
           target: aarch64-apple-darwin
           rust-version: ${{ steps.rust.outputs.cachekey }}
@@ -216,5 +217,10 @@ jobs:
           READER_E2E_SHARD: ${{ matrix.shard }}
         run: node --test scripts/reader-e2e.mjs
 
-      - name: Mark the completed build for caching
-        uses: JacksonFergusonDev/ci-cd-release-infrastructure/.github/actions/macos-rust-cache-finish@9191e6cfc82f70ee77878546e7600bfb52978efc # v1.0.0
+      - name: Save full macOS Rust cache from main
+        # Pull request caches can't be shared and would evict main's cache,
+        # so the finish action saves only on the default branch.
+        uses: JacksonFergusonDev/ci-cd-release-infrastructure/.github/actions/macos-rust-cache-finish@bc4cf5030fcf4f848c703a097990b2173642dd97 # v1.1.0
+        with:
+          key: ${{ steps.rust-cache.outputs.key }}
+          cache-hit: ${{ steps.rust-cache.outputs.cache-hit }}
