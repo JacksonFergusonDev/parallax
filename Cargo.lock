@@ -3866,6 +3866,7 @@ dependencies = [
  "hayro",
  "image",
  "parallax-convert",
+ "parallax-device",
  "png",
  "rayon",
  "roxmltree",
