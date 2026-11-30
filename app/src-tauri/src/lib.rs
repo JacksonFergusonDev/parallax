@@ -1885,6 +1885,10 @@ pub fn run() {
         .setup(|app| {
             let data = parallax_core::app_data::data_dir()?;
             let library = Library::open(data.join("library"))?;
+            // tauri.conf.json scopes covers to `$APPDATA`, which doesn't follow
+            // PARALLAX_DATA_DIR, so allow the library actually in use.
+            app.asset_protocol_scope()
+                .allow_directory(data.join("library").join("books"), true)?;
             let previews = app.path().app_cache_dir()?.join("upscale-previews");
             let model = find_upscale_model(app.handle());
             app.manage(AppState {
