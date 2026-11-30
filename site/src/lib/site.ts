@@ -17,3 +17,8 @@ export const links = {
 // once the release workflow has the Developer ID secrets
 // (engineering/releasing.md).
 export const notarized = false;
+
+// Whether Windows installers are signed with an Authenticode certificate.
+// Until they are, Windows SmartScreen warns on first run and the download page
+// explains how to proceed. Set this to true once Windows signing is enabled.
+export const windowsSigned = false;

@@ -5,71 +5,221 @@ import { marked } from 'marked';
 import DownloadButton from '../components/DownloadButton.astro';
 import StarField from '../components/StarField.astro';
 import Base from '../layouts/Base.astro';
-import { formatDate, formatSize, getReleases, latest } from '../lib/releases';
-import { links, notarized } from '../lib/site';
+import {
+  formatDate,
+  formatSize,
+  getReleases,
+  latest,
+  type Asset,
+  type Release,
+} from '../lib/releases';
+import { links, notarized, windowsSigned } from '../lib/site';
 
 const releases = await getReleases();
 const newest = latest(releases);
+
 const cliTargets = [
-  ['aarch64-apple-darwin', 'CLI, Apple silicon'],
-  ['x86_64-apple-darwin', 'CLI, Intel'],
+  ['aarch64-apple-darwin', 'CLI, macOS Apple silicon', 'macOS, Apple silicon (.tar.gz)'],
+  ['x86_64-apple-darwin', 'CLI, macOS Intel', 'macOS, Intel (.tar.gz)'],
+  ['x86_64-unknown-linux-gnu', 'CLI, Linux x64', 'Linux, x64 (.tar.gz)'],
+  ['aarch64-unknown-linux-gnu', 'CLI, Linux ARM64', 'Linux, ARM64 (.tar.gz)'],
+  ['x86_64-pc-windows-msvc', 'CLI, Windows x64', 'Windows, x64 (.zip)'],
+  ['aarch64-pc-windows-msvc', 'CLI, Windows ARM64', 'Windows, ARM64 (.zip)'],
 ] as const;
+
+interface FileLink {
+  label: string;
+  asset: Asset;
+}
+
+function desktopFiles(r: Release): FileLink[] {
+  return [
+    r.dmg && { label: 'Mac app', asset: r.dmg },
+    r.windowsX64 && { label: 'Windows x64', asset: r.windowsX64 },
+    r.windowsArm64 && { label: 'Windows ARM64', asset: r.windowsArm64 },
+    r.linuxX64AppImage && { label: 'Linux x64 AppImage', asset: r.linuxX64AppImage },
+    r.linuxX64Deb && { label: 'Linux x64 .deb', asset: r.linuxX64Deb },
+    r.linuxArm64AppImage && { label: 'Linux ARM64 AppImage', asset: r.linuxArm64AppImage },
+    r.linuxArm64Deb && { label: 'Linux ARM64 .deb', asset: r.linuxArm64Deb },
+  ].filter((item): item is FileLink => Boolean(item));
+}
+
+interface PlatformGroup {
+  title: string;
+  summary: string;
+  files: FileLink[];
+}
+
+const currentGroups: PlatformGroup[] = newest
+  ? [
+      {
+        title: 'macOS',
+        summary: 'Universal disk image for Apple silicon and Intel Macs.',
+        files: newest.dmg ? [{ label: 'Universal disk image (.dmg)', asset: newest.dmg }] : [],
+      },
+      {
+        title: 'Windows',
+        summary: 'Installers for 64-bit x64 and ARM64 Windows.',
+        files: [
+          newest.windowsX64 && { label: 'Windows x64 installer (.exe)', asset: newest.windowsX64 },
+          newest.windowsArm64 && {
+            label: 'Windows ARM64 installer (.exe)',
+            asset: newest.windowsArm64,
+          },
+        ].filter((item): item is FileLink => Boolean(item)),
+      },
+      {
+        title: 'Linux',
+        summary: 'AppImage and Debian packages for x64 and ARM64.',
+        files: [
+          newest.linuxX64AppImage && {
+            label: 'Linux x64 AppImage',
+            asset: newest.linuxX64AppImage,
+          },
+          newest.linuxX64Deb && {
+            label: 'Linux x64 Debian package (.deb)',
+            asset: newest.linuxX64Deb,
+          },
+          newest.linuxArm64AppImage && {
+            label: 'Linux ARM64 AppImage',
+            asset: newest.linuxArm64AppImage,
+          },
+          newest.linuxArm64Deb && {
+            label: 'Linux ARM64 Debian package (.deb)',
+            asset: newest.linuxArm64Deb,
+          },
+        ].filter((item): item is FileLink => Boolean(item)),
+      },
+      {
+        title: 'CLI',
+        summary: 'Prebuilt parallax-cli archives with kepubify bundled.',
+        files: cliTargets.flatMap(([target, , shortLabel]): FileLink[] =>
+          newest.cli[target] ? [{ label: shortLabel, asset: newest.cli[target] }] : [],
+        ),
+      },
+    ].filter((group) => group.files.length > 0)
+  : [];
+
+let nextSection = 1;
+const downloadsSection = currentGroups.length > 0 ? nextSection++ : undefined;
+const firstOpenSection = nextSection++;
+const versionsSection = nextSection++;
 ---
 
 <Base
   title="Download"
-  description="Download Parallax for Mac, and every earlier version with its release notes."
+  description="Download Parallax for macOS, Windows, and Linux, plus every earlier version with its release notes."
 >
   <section class="hs-hero" aria-labelledby="download-title">
     <StarField variant="diagonal" />
     <h1 id="download-title">Download Parallax.</h1>
     <p class="lede">
-      One app for Apple silicon and Intel Macs. Once installed, Parallax checks for new versions
+      Desktop apps for macOS, Windows, and Linux. Once installed, Parallax checks for new versions
       itself and installs one only when you say so.
     </p>
     <DownloadButton versions={false} />
   </section>
 
-  {!notarized && (
-    <section id="first-open" class="hs-grid section" aria-labelledby="first-open-title">
-      <SectionMarker number={1} label="First open" />
-      <h2 id="first-open-title">Allow Parallax once, the first time you open it.</h2>
+  {downloadsSection !== undefined && newest && (
+    <section id="downloads" class="hs-grid section" aria-labelledby="downloads-title">
+      <SectionMarker number={downloadsSection} label="Current version" />
+      <h2 id="downloads-title">Version {newest.version} downloads.</h2>
       <p class="section-lede">
-        Parallax isn't notarized by Apple yet, so macOS can't check it and blocks it the first time.
-        You confirm it once in System Settings. Updates install without asking again.
+        Pick the installer for your platform, or grab a prebuilt CLI archive with{' '}
+        <code>kepubify</code> included.
       </p>
-      <ol class="steps">
-        <li>
-          <h3>Install it</h3>
-          <p>Open the downloaded disk image and drag Parallax into Applications.</p>
-        </li>
-        <li>
-          <h3>Try to open it</h3>
-          <p>
-            Open Parallax from Applications. macOS says it couldn't verify it. Choose{' '}
-            <strong>Done</strong>, not Move to Trash.
-          </p>
-        </li>
-        <li>
-          <h3>Allow it in System Settings</h3>
-          <p>
-            Open <strong>System Settings › Privacy &amp; Security</strong>, scroll to Security, and
-            choose <strong>Open Anyway</strong> next to the message about Parallax.
-          </p>
-        </li>
-        <li>
-          <h3>Open it</h3>
-          <p>
-            Choose <strong>Open Anyway</strong> again and enter your password or use Touch ID. From
-            then on Parallax opens like any other app.
-          </p>
-        </li>
-      </ol>
+      <ul class="platform-grid">
+        {currentGroups.map((group) => (
+          <li>
+            <h3>{group.title}</h3>
+            <p class="platform-summary">{group.summary}</p>
+            <ul class="platform-files">
+              {group.files.map(({ label, asset }) => (
+                <li>
+                  <a class="text-link" href={asset.url}>
+                    {label}
+                  </a>
+                  <span class="file-size">{formatSize(asset.size)}</span>
+                </li>
+              ))}
+            </ul>
+          </li>
+        ))}
+      </ul>
     </section>
   )}
 
+  <section id="first-open" class="hs-grid section" aria-labelledby="first-open-title">
+    <SectionMarker number={firstOpenSection} label="First open" />
+    <h2 id="first-open-title">Allow Parallax once, the first time you open it.</h2>
+    {!notarized && (
+      <>
+        <p class="section-lede">
+          On macOS, Parallax isn't notarized by Apple yet, so macOS can't check it and blocks it the
+          first time. You confirm it once in System Settings. Updates install without asking again.
+        </p>
+        <ol class="steps">
+          <li>
+            <h3>Install it</h3>
+            <p>Open the downloaded disk image and drag Parallax into Applications.</p>
+          </li>
+          <li>
+            <h3>Try to open it</h3>
+            <p>
+              Open Parallax from Applications. macOS says it couldn't verify it. Choose{' '}
+              <strong>Done</strong>, not Move to Trash.
+            </p>
+          </li>
+          <li>
+            <h3>Allow it in System Settings</h3>
+            <p>
+              Open <strong>System Settings › Privacy &amp; Security</strong>, scroll to Security,
+              and choose <strong>Open Anyway</strong> next to the message about Parallax.
+            </p>
+          </li>
+          <li>
+            <h3>Open it</h3>
+            <p>
+              Choose <strong>Open Anyway</strong> again and enter your password or use Touch ID.
+              From then on Parallax opens like any other app.
+            </p>
+          </li>
+        </ol>
+      </>
+    )}
+
+    {!windowsSigned ? (
+      <ul class="platform-notes">
+        <li>
+          <h3>Windows</h3>
+          <p>
+            Windows installers aren't signed yet, so Microsoft Defender SmartScreen warns on first
+            run. Choose <strong>More info</strong>, then <strong>Run anyway</strong> to start the
+            installer. Updates verify against Parallax's signing key.
+          </p>
+        </li>
+        <li>
+          <h3>Linux</h3>
+          <p>
+            For the AppImage, mark the file executable (<code>chmod +x Parallax_*.AppImage</code>)
+            and run it. On Debian and Ubuntu, install the <code>.deb</code> package with{' '}
+            <code>sudo apt install ./Parallax_*.deb</code>; it also installs the udev rule that lets
+            Parallax reach USB Kindles without root.
+          </p>
+        </li>
+      </ul>
+    ) : (
+      <p class="section-lede">
+        On Linux, mark the AppImage executable (<code>chmod +x Parallax_*.AppImage</code>) and run
+        it, or install the <code>.deb</code> package with{' '}
+        <code>sudo apt install ./Parallax_*.deb</code>, which also installs the udev rule for USB
+        Kindles.
+      </p>
+    )}
+  </section>
+
   <section id="versions" class="hs-grid section" aria-labelledby="versions-title">
-    <SectionMarker number={notarized ? 1 : 2} label="Versions" />
+    <SectionMarker number={versionsSection} label="Versions" />
     <h2 id="versions-title">Every release, with what changed.</h2>
     {releases.length === 0 ? (
       <p class="section-lede">
@@ -92,13 +242,13 @@ const cliTargets = [
             </div>
             {r.notes && <div class="notes" set:html={marked.parse(r.notes, { async: false })} />}
             <ul class="version-files">
-              {r.dmg && (
+              {desktopFiles(r).map(({ label, asset }) => (
                 <li>
-                  <a class="text-link" href={r.dmg.url}>
-                    Mac app ({formatSize(r.dmg.size)})
+                  <a class="text-link" href={asset.url}>
+                    {label} ({formatSize(asset.size)})
                   </a>
                 </li>
-              )}
+              ))}
               {cliTargets.map(
                 ([target, label]) =>
                   r.cli[target] && (
@@ -126,3 +276,61 @@ const cliTargets = [
     </p>
   </section>
 </Base>
+
+<style>
+  .platform-grid,
+  .platform-notes {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 24px;
+    margin: 40px 0 0;
+    padding: 0;
+    list-style: none;
+  }
+  .platform-grid > li,
+  .platform-notes > li {
+    padding: 28px;
+    border: 1px solid var(--line);
+    border-radius: 5px;
+    background: var(--panel);
+  }
+  .platform-summary,
+  .platform-notes p {
+    margin: 0;
+    color: var(--muted);
+    font-size: var(--fs-body);
+    line-height: 1.75;
+  }
+  .platform-files {
+    display: grid;
+    gap: 12px;
+    margin: 20px 0 0;
+    padding: 0;
+    list-style: none;
+  }
+  .platform-files li {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px 16px;
+    align-items: baseline;
+    justify-content: space-between;
+  }
+  .file-size {
+    color: var(--subtle);
+    font-family: var(--mono);
+    font-size: var(--fs-label);
+    letter-spacing: 0.4px;
+  }
+  @media (max-width: 800px) {
+    .platform-grid,
+    .platform-notes {
+      grid-template-columns: minmax(0, 1fr);
+    }
+  }
+  @media (max-width: 560px) {
+    .platform-grid > li,
+    .platform-notes > li {
+      padding: 22px;
+    }
+  }
+</style>

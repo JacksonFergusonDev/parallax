@@ -1,6 +1,7 @@
 // Builds the site against a fixed set of releases and checks what a visitor
-// gets: the newest stable disk image behind the download button, and every
-// published version on the download page.
+// gets: the newest stable installer behind the download button, grouped
+// multi-platform downloads, and every published version (including older
+// macOS-only releases) on the download page.
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { existsSync, mkdtempSync, readFileSync } from 'node:fs';
@@ -33,18 +34,47 @@ const downloads = (html) =>
   ].map((m) => m[1] ?? m[2]);
 
 test('the download button fetches the newest stable release, not a beta', () => {
-  assert.deepEqual(downloads(page('index.html')), [
-    'https://example.test/Parallax_0.1.1_universal.dmg',
-  ]);
-  assert.match(page('index.html'), /Version 0\.1\.1 · 48\.2 MB/);
+  const home = page('index.html');
+  assert.deepEqual(downloads(home), ['https://example.test/Parallax_0.2.0_universal.dmg']);
+  assert.match(home, /Version 0\.2\.0 · 48\.2 MB/);
+  assert.match(home, /Also for Windows and Linux/);
+  assert.match(home, /Parallax_0\.2\.0_x64-setup\.exe/);
+  assert.match(home, /Parallax_0\.2\.0_amd64\.AppImage/);
   assert.deepEqual(downloads(page('download/index.html')), [
-    'https://example.test/Parallax_0.1.1_universal.dmg',
+    'https://example.test/Parallax_0.2.0_universal.dmg',
   ]);
 });
 
-test('the download page lists every published version, newest first', () => {
+test('the download page lists current desktop and CLI files across all platforms', () => {
   const html = page('download/index.html');
-  const order = ['v0.2.0-beta.1', 'v0.1.1', 'v0.1.0'].map((tag) => html.indexOf(`id="${tag}"`));
+  const expectedAssets = [
+    'https://example.test/Parallax_0.2.0_universal.dmg',
+    'https://example.test/Parallax_0.2.0_x64-setup.exe',
+    'https://example.test/Parallax_0.2.0_arm64-setup.exe',
+    'https://example.test/Parallax_0.2.0_amd64.AppImage',
+    'https://example.test/Parallax_0.2.0_amd64.deb',
+    'https://example.test/Parallax_0.2.0_aarch64.AppImage',
+    'https://example.test/Parallax_0.2.0_arm64.deb',
+    'https://example.test/cli-0.2.0-mac-arm.tar.gz',
+    'https://example.test/cli-0.2.0-mac-x64.tar.gz',
+    'https://example.test/cli-0.2.0-linux-x64.tar.gz',
+    'https://example.test/cli-0.2.0-linux-arm.tar.gz',
+    'https://example.test/cli-0.2.0-win-x64.zip',
+    'https://example.test/cli-0.2.0-win-arm.zip',
+  ];
+  for (const url of expectedAssets) {
+    assert.ok(html.includes(url), `expected download link for ${url}`);
+  }
+  assert.ok(!html.includes('.sig'), 'signature files are not listed as downloads');
+  assert.ok(!html.includes('.sha256'), 'checksum files are not listed as downloads');
+  assert.ok(!html.includes('latest.json'), 'update manifest is not listed as a download');
+});
+
+test('the download page lists every published version, newest first, including legacy Mac-only releases', () => {
+  const html = page('download/index.html');
+  const order = ['v0.3.0-beta.1', 'v0.2.0', 'v0.1.1', 'v0.1.0'].map((tag) =>
+    html.indexOf(`id="${tag}"`),
+  );
   assert.ok(
     order.every((i) => i > 0),
     'every release has an entry',
@@ -53,9 +83,26 @@ test('the download page lists every published version, newest first', () => {
     [...order].sort((a, b) => a - b),
     order,
   );
-  assert.ok(!html.includes('id="v0.2.0"'), 'drafts stay hidden');
+  assert.ok(!html.includes('id="v0.3.0"'), 'drafts stay hidden');
   assert.match(html, /cli-arm\.tar\.gz/);
   assert.match(html, /<strong>Check for Updates…<\/strong>/);
+
+  const legacySlice = html.slice(html.indexOf('id="v0.1.1"'), html.indexOf('id="v0.1.0"'));
+  assert.ok(legacySlice.includes('Parallax_0.1.1_universal.dmg'));
+  assert.ok(legacySlice.includes('cli-arm.tar.gz'));
+  assert.ok(!legacySlice.includes('Windows'));
+  assert.ok(!legacySlice.includes('Linux'));
+});
+
+test('the homepage covers macOS, Windows, and Linux and includes cargo binstall', () => {
+  const html = page('index.html');
+  assert.match(html, /macOS, Windows, and Linux/);
+  assert.match(html, /Read on your computer/);
+  assert.match(html, /Small covers can be upscaled on macOS\./);
+  assert.match(
+    html,
+    /cargo binstall --git https:\/\/github\.com\/JacksonFergusonDev\/parallax parallax-cli/,
+  );
 });
 
 test('the favicon is the app icon', () => {
@@ -85,10 +132,14 @@ test('the app snapshot is static and complete', () => {
   assert.match(page('index.html'), /data-src="\/app-snapshot\/index\.html"/);
 });
 
-test('the download page explains how to open an app Apple has not notarized', () => {
+test('the download page explains first open for macOS, Windows, and Linux', () => {
   const html = page('download/index.html');
   assert.match(html, /id="first-open"/);
   assert.match(html, /Privacy &amp; Security/);
-  assert.match(html, /Choose <strong>Done<\/strong>/);
+  assert.match(html, /Choose <strong[^>]*>Done<\/strong>/);
+  assert.match(html, /SmartScreen/);
+  assert.match(html, /Run anyway/);
+  assert.match(html, /chmod \+x/);
+  assert.match(html, /udev rule/);
   assert.ok(html.indexOf('id="first-open"') < html.indexOf('id="versions"'));
 });

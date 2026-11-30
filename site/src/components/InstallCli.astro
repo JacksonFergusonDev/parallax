@@ -4,6 +4,7 @@ import { links } from '../lib/site';
 
 const commands = [
   { label: 'brew', command: 'brew install jacksonfergusondev/tap/parallax-cli' },
+  { label: 'binstall', command: `cargo binstall --git ${links.github} parallax-cli` },
   { label: 'cargo', command: `cargo install --locked --git ${links.github} parallax-cli` },
 ];
 const [first] = commands;
@@ -40,7 +41,9 @@ const [first] = commands;
   </div>
 </div>
 <p class="note">
-  Homebrew installs a prebuilt binary with kepubify beside it. Cargo builds from source and needs
+  Homebrew (macOS) and <code>cargo binstall</code> install a prebuilt binary with{' '}
+  <code>kepubify</code> beside it. Prebuilt archives for macOS, Linux, and Windows are also on the{' '}
+  <a href={links.download}>download page</a>. Building from source with Cargo needs{' '}
   <code>kepubify</code> on your <code>PATH</code> (or <code>PARALLAX_KEPUBIFY</code> set) to send
   books.
 </p>
@@ -50,3 +53,16 @@ const [first] = commands;
 
   initCopyCommands();
 </script>
+
+<style>
+  .note a {
+    color: var(--text);
+    text-decoration: underline;
+    text-decoration-color: var(--line);
+    text-underline-offset: 3px;
+  }
+  .note a:hover {
+    color: var(--accent);
+    text-decoration-color: var(--accent);
+  }
+</style>
