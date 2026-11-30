@@ -16,7 +16,6 @@ use parallax_device_kobo::{
 };
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter, EventTarget, Manager, State, WebviewUrl, WebviewWindowBuilder};
-use tauri_plugin_opener::OpenerExt;
 
 use crate::reader::{self, ReaderSettings};
 use crate::{AppState, CmdResult, about, err};
@@ -240,6 +239,7 @@ impl AppTheme {
 
     /// The window appearance macOS draws title bars and controls in, which
     /// is also what `prefers-color-scheme` reports to every window.
+    #[cfg(not(target_os = "linux"))]
     fn native(self) -> Option<tauri::Theme> {
         match self {
             Self::Light | Self::Sepia => Some(tauri::Theme::Light),
@@ -249,20 +249,13 @@ impl AppTheme {
     }
 }
 
-/// Puts the saved theme on the app's windows.
+/// Puts the saved theme on the app's windows. Leave GTK's native theme to
+/// the desktop so switching back to System follows the live OS preference.
 pub fn apply_theme(app: &AppHandle, theme: AppTheme) {
+    #[cfg(not(target_os = "linux"))]
     app.set_theme(theme.native());
-}
-
-/// Applies the saved theme at launch. On Linux, skips `None` because `tao`
-/// translates `set_theme(None)` into `gtk-application-prefer-dark-theme = false`,
-/// overriding dark desktops on startup.
-pub fn apply_startup_theme(app: &AppHandle, theme: AppTheme) {
-    let native = theme.native();
-    if cfg!(target_os = "linux") && native.is_none() {
-        return;
-    }
-    app.set_theme(native);
+    #[cfg(target_os = "linux")]
+    let _ = (app, theme);
 }
 
 /// Tells the main and Settings windows, and sends theme changes to About and readers.
@@ -477,17 +470,15 @@ pub enum Folder {
 
 /// Opens one of the app's own folders in the system file manager.
 #[tauri::command]
-pub fn show_folder(app: AppHandle, state: State<AppState>, folder: Folder) -> CmdResult<()> {
-    let data = crate::app_data_dir(&app).map_err(err)?;
+pub fn show_folder(state: State<AppState>, folder: Folder) -> CmdResult<()> {
+    let data = parallax_core::app_data::data_dir().map_err(err)?;
     let path = match folder {
         Folder::Library => data.join("library"),
         Folder::Backups => state.backup_root.clone(),
         Folder::Data => data,
     };
     std::fs::create_dir_all(&path).map_err(err)?;
-    app.opener()
-        .open_path(path.to_string_lossy(), None::<&str>)
-        .map_err(err)?;
+    tauri_plugin_opener::open_path(&path, None::<&str>).map_err(err)?;
     Ok(())
 }
 

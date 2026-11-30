@@ -3,7 +3,7 @@
 //! commands go to the reader in front. A window that handles a shortcut
 //! itself stops the menu running it a second time.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use serde::Deserialize;
@@ -209,6 +209,7 @@ struct Inner {
     main: HashMap<String, ItemState>,
     /// The main window or reader used last.
     front: Option<String>,
+    speech_readers: HashSet<String>,
 }
 
 impl MenuState {
@@ -234,7 +235,9 @@ impl Inner {
             },
             Main => main,
             Reader => ItemState {
-                enabled: self.reader_in_front().is_some(),
+                enabled: self.reader_in_front().is_some_and(|label| {
+                    id != "book.listen" || self.speech_readers.contains(label)
+                }),
                 checked: None,
             },
             Front => ItemState {
@@ -281,6 +284,18 @@ pub fn focused(app: &AppHandle, label: &str) {
     inner.refresh();
 }
 
+/// Records whether this reader can run Read Aloud.
+pub fn reader_speech(app: &AppHandle, label: String, available: bool) {
+    let state = app.state::<MenuState>();
+    let mut inner = state.lock();
+    if available {
+        inner.speech_readers.insert(label);
+    } else {
+        inner.speech_readers.remove(&label);
+    }
+    inner.refresh();
+}
+
 /// Forgets a closed window: a closed main window can't run commands, and a
 /// closed reader can't be in front.
 pub fn closed(app: &AppHandle, label: &str) {
@@ -290,6 +305,7 @@ pub fn closed(app: &AppHandle, label: &str) {
         if label == MAIN {
             inner.main.clear();
         }
+        inner.speech_readers.remove(label);
         if inner.front.as_deref() == Some(label) {
             inner.front = None;
         }
@@ -410,9 +426,13 @@ pub fn build(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
     let help = items.group(HELP)?;
 
     let sep = PredefinedMenuItem::separator(app)?;
+    #[cfg(not(target_os = "linux"))]
     let cut = PredefinedMenuItem::cut(app, None)?;
+    #[cfg(not(target_os = "linux"))]
     let copy = PredefinedMenuItem::copy(app, None)?;
+    #[cfg(not(target_os = "linux"))]
     let paste = PredefinedMenuItem::paste(app, None)?;
+    #[cfg(not(target_os = "linux"))]
     let select_all = PredefinedMenuItem::select_all(app, None)?;
 
     let sort_menu = Submenu::with_items(
@@ -579,20 +599,8 @@ pub fn build(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
                 ),
             )?
         };
-        #[cfg(not(target_os = "windows"))]
-        let edit_menu = Submenu::with_items(
-            app,
-            "Edit",
-            true,
-            &join(
-                &[
-                    &[&cut, &copy, &paste, &select_all],
-                    &[&find],
-                    &[&settings_item],
-                ],
-                &sep,
-            ),
-        )?;
+        #[cfg(target_os = "linux")]
+        let edit_menu = Submenu::with_items(app, "Edit", true, &[&find, &sep, &settings_item])?;
 
         let fullscreen = items.command(&FULLSCREEN)?;
         let view_menu = Submenu::with_items(
