@@ -27,7 +27,7 @@ pub(crate) fn guard_subframes(window: &WebviewWindow, allow: fn(&Url) -> bool) {
             // SAFETY: `uri` is a valid out-pointer freed by `take_pwstr`.
             unsafe { args.Uri(&raw mut uri)? };
             let uri = take_pwstr(uri);
-            let ok = Url::parse(&uri).is_ok_and(allow);
+            let ok = Url::parse(&uri).is_ok_and(|url| allow(&url));
             // SAFETY: `args` is a valid COM interface pointer for this callback.
             unsafe { args.SetCancel(!ok)? };
             Ok(())
