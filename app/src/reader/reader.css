@@ -62,6 +62,10 @@ button.icon {
   padding: 0;
 }
 
+#listen[hidden] {
+  display: none;
+}
+
 button.icon svg {
   width: var(--icon-size);
   height: var(--icon-size);

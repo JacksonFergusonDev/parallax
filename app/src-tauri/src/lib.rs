@@ -205,15 +205,6 @@ fn err(e: impl ToString) -> String {
     e.to_string()
 }
 
-/// Where the app keeps its library and backups: `PARALLAX_DATA_DIR` when set,
-/// otherwise Tauri's platform app data directory.
-pub(crate) fn app_data_dir<R: tauri::Runtime>(app: &AppHandle<R>) -> tauri::Result<PathBuf> {
-    match parallax_core::app_data::data_dir_override() {
-        Some(dir) => Ok(dir),
-        None => app.path().app_data_dir(),
-    }
-}
-
 #[tauri::command]
 async fn list_devices(state: State<'_, AppState>) -> CmdResult<Vec<DeviceInfo>> {
     let kindles = state.kindles.clone();
@@ -333,13 +324,14 @@ async fn library_remove(
     ids: Vec<i64>,
     progress: Option<JavaScriptChannelId>,
 ) -> CmdResult<()> {
-    reader::close_books(&app, &ids);
+    reader::close_windows(&app, Some(&ids));
     let progress = progress.map(|id| id.channel_on(webview));
     let library = state.library.clone();
     tauri::async_runtime::spawn_blocking(move || {
         let mut lib = library
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
+        app.state::<reader::OpenBooks>().release(Some(&ids));
         let detail = match ids.as_slice() {
             [id] => lib.book(*id).map_err(err)?.title,
             _ => format!("{} books", ids.len()),
@@ -439,13 +431,22 @@ fn library_snapshots(state: State<AppState>) -> Vec<Snapshot> {
 }
 
 #[tauri::command]
-fn library_restore(
+async fn library_restore(
     app: AppHandle,
-    state: State<AppState>,
+    state: State<'_, AppState>,
     file: String,
 ) -> CmdResult<SnapshotRestore> {
-    reader::close_all(&app);
-    state.library().restore_snapshot(&file).map_err(err)
+    reader::close_windows(&app, None);
+    let library = state.library.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let mut lib = library
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        app.state::<reader::OpenBooks>().release(None);
+        lib.restore_snapshot(&file).map_err(err)
+    })
+    .await
+    .map_err(err)?
 }
 
 /// Database backups of a Kobo, newest first.
@@ -1772,7 +1773,9 @@ fn cover_upscale_cancel(state: State<AppState>) {
 #[tauri::command]
 async fn cover_colors(app: AppHandle, paths: Vec<PathBuf>) -> CmdResult<Vec<Option<[u8; 3]>>> {
     let roots = [
-        app_data_dir(&app).map_err(err)?.join("library"),
+        parallax_core::app_data::data_dir()
+            .map_err(err)?
+            .join("library"),
         app.path()
             .app_cache_dir()
             .map_err(err)?
@@ -1862,8 +1865,8 @@ pub fn run() {
         // Move the data before the window state plugin reads its saved layout.
         .plugin(
             tauri::plugin::Builder::<_, ()>::new("parallax-data")
-                .setup(|app, _| {
-                    parallax_core::app_data::migrate(&app_data_dir(app)?)?;
+                .setup(|_, _| {
+                    parallax_core::app_data::migrate(&parallax_core::app_data::data_dir()?)?;
                     Ok(())
                 })
                 .build(),
@@ -1880,7 +1883,7 @@ pub fn run() {
                 .build(),
         )
         .setup(|app| {
-            let data = app_data_dir(app.handle())?;
+            let data = parallax_core::app_data::data_dir()?;
             let library = Library::open(data.join("library"))?;
             let previews = app.path().app_cache_dir()?.join("upscale-previews");
             let model = find_upscale_model(app.handle());
@@ -1891,7 +1894,7 @@ pub fn run() {
                 kindles: kindle::Shared::default(),
             });
             app.manage(reader::OpenBooks::default());
-            settings::apply_startup_theme(app.handle(), settings::AppTheme::saved(&app.state()));
+            settings::apply_theme(app.handle(), settings::AppTheme::saved(&app.state()));
             app.manage(menu::MenuState::default());
             app.manage(updates::Pending::default());
             app.set_menu(menu::build(app.handle())?)?;

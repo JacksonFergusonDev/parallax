@@ -3926,6 +3926,7 @@ dependencies = [
  "chrono",
  "compress-tools",
  "csv",
+ "dirs",
  "image",
  "keyring",
  "lettre",

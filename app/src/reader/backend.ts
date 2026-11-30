@@ -82,7 +82,7 @@ export interface OpenedBook {
 export const openedBook = async (): Promise<OpenedBook> => {
   const { app_theme, ...book } = await invoke<
     Omit<OpenedBook, "appTheme"> & { app_theme?: string }
-  >("reader_book");
+  >("reader_book", { speechAvailable: Boolean(window.speechSynthesis) });
   return {
     ...book,
     settings: { ...DEFAULT_SETTINGS, ...book.settings },

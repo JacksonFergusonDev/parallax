@@ -232,10 +232,15 @@ impl Library {
 
     /// Moves a book's folder to `removed/`. A book with no folder has nothing
     /// to hold.
-    pub(crate) fn hold_book_dir(&self, id: i64, hash: &str, title: &str) -> Result<()> {
+    pub(crate) fn hold_book_dir(
+        &self,
+        id: i64,
+        hash: &str,
+        title: &str,
+    ) -> Result<Option<PathBuf>> {
         let dir = book_dir(&self.root, id);
         if !dir.exists() {
-            return Ok(());
+            return Ok(None);
         }
         let removed = self.root.join(REMOVED_DIR);
         fs::create_dir_all(&removed).map_err(|e| io_err(&removed, e))?;
@@ -246,14 +251,18 @@ impl Library {
             }
             std::thread::sleep(std::time::Duration::from_millis(1));
         };
-        fs::rename(&dir, &dest).map_err(|e| io_err(&dest, e))?;
         let note = RemovedNote {
             hash: hash.to_owned(),
             title: title.to_owned(),
         };
-        let path = dest.join(REMOVED_NOTE);
+        let path = dir.join(REMOVED_NOTE);
         let json = serde_json::to_vec_pretty(&note).map_err(|e| io_err(&path, e.into()))?;
-        fs::write(&path, json).map_err(|e| io_err(&path, e))
+        fs::write(&path, json).map_err(|e| io_err(&path, e))?;
+        if let Err(error) = fs::rename(&dir, &dest) {
+            let _ = fs::remove_file(path);
+            return Err(io_err(&dest, error));
+        }
+        Ok(Some(dest))
     }
 
     /// Held folders by file hash, the newest where a book was removed twice.

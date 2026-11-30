@@ -561,8 +561,17 @@ impl Library {
                 .query_row("SELECT file_hash FROM books WHERE id = ?1", [id], |r| {
                     r.get(0)
                 })?;
-        self.conn.execute("DELETE FROM books WHERE id = ?1", [id])?;
-        self.hold_book_dir(id, &hash, &book.title)
+        let transaction = self.conn.unchecked_transaction()?;
+        transaction.execute("DELETE FROM books WHERE id = ?1", [id])?;
+        let held = self.hold_book_dir(id, &hash, &book.title)?;
+        if let Err(error) = transaction.commit() {
+            if let Some(held) = held {
+                let dir = self.book_dir(id);
+                fs::rename(held, &dir).map_err(|e| io_err(&dir, e))?;
+            }
+            return Err(error.into());
+        }
+        Ok(())
     }
 
     /// The unmodified original: `book.epub`, or `book.cbz` for comics.

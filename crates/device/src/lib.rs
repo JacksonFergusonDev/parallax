@@ -128,30 +128,41 @@ pub struct Collection {
     pub book_count: usize,
 }
 
+/// Identifies a Windows volume independently of its label or drive letter.
+#[cfg(windows)]
+pub fn windows_volume_id(mount: &Path) -> Option<String> {
+    let name = win_volume::volume_name(mount).ok()?;
+    Some(String::from_utf16_lossy(&name).to_ascii_lowercase())
+}
+
 /// Builds a SQLite `file:` URI for `path` with an optional query string (for
 /// example `"immutable=1"`). Handles POSIX paths, Windows drive and verbatim
 /// (`\\?\`, `\\?\UNC\`) paths, UNC paths, and URI-special characters (`%`, `?`,
 /// `#`).
 pub fn sqlite_file_uri(path: &Path, query: &str) -> String {
-    let raw = path.to_string_lossy();
-    let stripped = if let Some(rest) = raw.strip_prefix(r"\\?\") {
-        if rest.len() >= 4
-            && rest.as_bytes()[..3].eq_ignore_ascii_case(b"UNC")
-            && matches!(rest.as_bytes()[3], b'\\' | b'/')
+    sqlite_uri(path.to_string_lossy().as_ref(), query, cfg!(windows))
+}
+
+fn sqlite_uri(path: &str, query: &str, windows: bool) -> String {
+    let normalized = if windows {
+        let path = path.replace('\\', "/");
+        let verbatim = path.strip_prefix("//?/");
+        let path = verbatim.unwrap_or(&path);
+        if verbatim.is_some()
+            && let Some((prefix, share)) = path.split_once('/')
+            && prefix.eq_ignore_ascii_case("UNC")
         {
-            format!("//{}", &rest[4..])
+            format!("//{share}")
+        } else if path.as_bytes().get(1..3) == Some(b":/")
+            && path.as_bytes()[0].is_ascii_alphabetic()
+        {
+            format!("/{path}")
         } else {
-            rest.to_owned()
+            path.to_owned()
         }
     } else {
-        raw.into_owned()
+        path.to_owned()
     };
-
-    let mut normalized = stripped.replace('\\', "/");
-    let bytes = normalized.as_bytes();
-    if bytes.len() >= 3 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':' && bytes[2] == b'/' {
-        normalized.insert(0, '/');
-    }
 
     let mut encoded = String::with_capacity(normalized.len());
     for ch in normalized.chars() {
@@ -163,7 +174,9 @@ pub fn sqlite_file_uri(path: &Path, query: &str) -> String {
         }
     }
 
-    let prefix = if encoded.starts_with('/') && !encoded.starts_with("//") {
+    // Encode an empty authority even for a UNC path. SQLite otherwise
+    // interprets the server name as an authority and rejects it.
+    let prefix = if encoded.starts_with('/') {
         "file://"
     } else {
         "file:"
@@ -207,45 +220,33 @@ pub fn is_windows_reserved_name(name: &str) -> bool {
 mod tests {
     use super::*;
 
+    #[cfg(unix)]
     #[test]
-    fn sqlite_uri_handles_posix_windows_unc_and_special_chars() {
+    fn sqlite_uri_preserves_posix_paths_and_escapes_query_delimiters() {
         assert_eq!(
-            sqlite_file_uri(Path::new("/tmp/KoboReader.sqlite"), "immutable=1"),
-            "file:///tmp/KoboReader.sqlite?immutable=1"
+            sqlite_file_uri(Path::new(r"/tmp/a\b?c#d%e.sqlite"), "immutable=1"),
+            r"file:///tmp/a\b%3fc%23d%25e.sqlite?immutable=1"
         );
         assert_eq!(
-            sqlite_file_uri(Path::new("/tmp/a?b#c%d.sqlite"), ""),
-            "file:///tmp/a%3fb%23c%25d.sqlite"
+            sqlite_file_uri(Path::new("relative/db.sqlite"), ""),
+            "file:relative/db.sqlite"
         );
-        assert_eq!(
-            sqlite_file_uri(Path::new(r"C:\Users\me\KoboReader.sqlite"), "immutable=1"),
-            "file:///C:/Users/me/KoboReader.sqlite?immutable=1"
-        );
-        assert_eq!(
-            sqlite_file_uri(
-                Path::new(r"\\?\C:\Users\me\a?b#c%d.sqlite"),
-                "mode=ro&immutable=1"
+    }
+
+    #[test]
+    fn sqlite_uri_uses_empty_authority_on_windows() {
+        for (path, expected) in [
+            (r"C:\Users\me\a.sqlite", "file:///C:/Users/me/a.sqlite"),
+            (r"UNC\relative.sqlite", "file:UNC/relative.sqlite"),
+            (r"\\?\C:\Users\me\a.sqlite", "file:///C:/Users/me/a.sqlite"),
+            (r"\\server\share\a.sqlite", "file:////server/share/a.sqlite"),
+            (
+                r"\\?\UNC\server\share\a.sqlite",
+                "file:////server/share/a.sqlite",
             ),
-            "file:///C:/Users/me/a%3fb%23c%25d.sqlite?mode=ro&immutable=1"
-        );
-        assert_eq!(
-            sqlite_file_uri(
-                Path::new(r"\\?\UNC\server\share\KoboReader.sqlite"),
-                "immutable=1"
-            ),
-            "file://server/share/KoboReader.sqlite?immutable=1"
-        );
-        assert_eq!(
-            sqlite_file_uri(
-                Path::new(r"\\server\share\KoboReader.sqlite"),
-                "immutable=1"
-            ),
-            "file://server/share/KoboReader.sqlite?immutable=1"
-        );
-        assert_eq!(
-            sqlite_file_uri(Path::new("relative/db.sqlite"), "immutable=1"),
-            "file:relative/db.sqlite?immutable=1"
-        );
+        ] {
+            assert_eq!(sqlite_uri(path, "", true), expected);
+        }
     }
 
     #[test]

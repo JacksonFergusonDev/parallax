@@ -494,6 +494,21 @@ mod snapshots {
     }
 
     #[test]
+    fn failed_book_removal_keeps_the_book_and_its_files() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("lib");
+        let mut lib = Library::open(&root).unwrap();
+        let id = add(&mut lib, dir.path(), "Dune");
+        let book_file = lib.book_file(id);
+        // A regular file in the way of the holding directory forces an I/O error.
+        fs::write(root.join("removed"), b"blocked").unwrap();
+
+        assert!(lib.remove(id).is_err());
+        assert_eq!(lib.book(id).unwrap().id, id);
+        assert!(book_file.is_file());
+    }
+
+    #[test]
     fn going_back_brings_a_removed_book_back_with_its_file() {
         let dir = tempfile::tempdir().unwrap();
         let mut lib = Library::open(dir.path().join("lib")).unwrap();
