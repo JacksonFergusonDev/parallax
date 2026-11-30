@@ -360,14 +360,25 @@ fn book_id(label: &str) -> CmdResult<i64> {
 
 /// The reader's own page and the frames it makes. Everything else is a book
 /// trying to take a frame somewhere else.
-fn may_navigate(url: &Url) -> bool {
+fn may_navigate_for(url: &Url, is_windows: bool, is_dev: bool) -> bool {
     match url.scheme() {
         "tauri" => url.host_str() == Some("localhost"),
-        "blob" => url.path().starts_with("tauri://localhost/") || tauri::is_dev(),
+        "blob" => {
+            is_dev
+                || url.path().starts_with("tauri://localhost/")
+                || (is_windows && url.path().starts_with("http://tauri.localhost/"))
+        }
         "about" => matches!(url.path(), "blank" | "srcdoc"),
-        "http" => tauri::is_dev() && url.host_str() == Some("localhost"),
+        "http" => {
+            (is_dev && url.host_str() == Some("localhost"))
+                || (is_windows && url.host_str() == Some("tauri.localhost") && url.port().is_none())
+        }
         _ => false,
     }
+}
+
+fn may_navigate(url: &Url) -> bool {
+    may_navigate_for(url, cfg!(windows), tauri::is_dev())
 }
 
 /// Opens `id` in its own window, or brings that window forward.
@@ -656,18 +667,73 @@ mod tests {
 
     #[test]
     fn frames_stay_inside_the_reader() {
-        let allowed = |url: &str| may_navigate(&url.parse().unwrap());
-        assert!(allowed("tauri://localhost/reader.html"));
-        assert!(allowed("about:srcdoc"));
-        assert!(allowed("about:blank"));
-        assert!(allowed("blob:tauri://localhost/6f1c"));
-        assert!(!allowed("https://example.com/"));
-        assert!(!allowed("http://127.0.0.1:8931/"));
-        assert!(!allowed("file:///etc/passwd"));
-        assert!(!allowed("data:text/html,x"));
-        assert!(!allowed("javascript:alert(1)"));
-        assert!(!allowed("tauri://evil/"));
-        assert!(!allowed("about:config"));
+        let check = |url: &str, is_windows: bool, is_dev: bool| {
+            may_navigate_for(&url.parse().unwrap(), is_windows, is_dev)
+        };
+
+        // macOS / Linux release
+        let unix_release = |url: &str| check(url, false, false);
+        assert!(unix_release("tauri://localhost/reader.html"));
+        assert!(unix_release("about:srcdoc"));
+        assert!(unix_release("about:blank"));
+        assert!(unix_release("blob:tauri://localhost/6f1c"));
+        assert!(!unix_release("http://tauri.localhost/reader.html"));
+        assert!(!unix_release("blob:http://tauri.localhost/6f1c"));
+        assert!(!unix_release("http://localhost:1420/reader.html"));
+        assert!(!unix_release("blob:http://localhost:1420/6f1c"));
+        assert!(!unix_release("https://example.com/"));
+        assert!(!unix_release("http://example.com/"));
+        assert!(!unix_release("http://127.0.0.1:8931/"));
+        assert!(!unix_release("file:///etc/passwd"));
+        assert!(!unix_release("data:text/html,x"));
+        assert!(!unix_release("javascript:alert(1)"));
+        assert!(!unix_release("tauri://evil/"));
+        assert!(!unix_release("blob:tauri://localhost.evil/6f1c"));
+        assert!(!unix_release("blob:http://evil/6f1c"));
+        assert!(!unix_release("about:config"));
+
+        // macOS / Linux dev
+        let unix_dev = |url: &str| check(url, false, true);
+        assert!(unix_dev("tauri://localhost/reader.html"));
+        assert!(unix_dev("http://localhost:1420/reader.html"));
+        assert!(unix_dev("blob:http://localhost:1420/6f1c"));
+        assert!(!unix_dev("http://tauri.localhost/reader.html"));
+        assert!(!unix_dev("http://example.com/"));
+        assert!(!unix_dev("https://example.com/"));
+
+        // Windows WebView2 release
+        let win_release = |url: &str| check(url, true, false);
+        assert!(win_release("http://tauri.localhost/reader.html"));
+        assert!(win_release("blob:http://tauri.localhost/6f1c"));
+        assert!(win_release("tauri://localhost/reader.html"));
+        assert!(win_release("blob:tauri://localhost/6f1c"));
+        assert!(win_release("about:srcdoc"));
+        assert!(win_release("about:blank"));
+        assert!(!win_release("http://tauri.localhost.evil/"));
+        assert!(!win_release("http://tauri.localhost:8080/reader.html"));
+        assert!(!win_release("blob:http://tauri.localhost.evil/6f1c"));
+        assert!(!win_release("blob:http://evil/6f1c"));
+        assert!(!win_release("http://example.com/"));
+        assert!(!win_release("http://localhost:1420/reader.html"));
+        assert!(!win_release("https://example.com/"));
+        assert!(!win_release("file:///etc/passwd"));
+        assert!(!win_release("javascript:alert(1)"));
+
+        // Windows WebView2 dev
+        let win_dev = |url: &str| check(url, true, true);
+        assert!(win_dev("http://tauri.localhost/reader.html"));
+        assert!(win_dev("blob:http://tauri.localhost/6f1c"));
+        assert!(win_dev("http://localhost:1420/reader.html"));
+        assert!(win_dev("blob:http://localhost:1420/6f1c"));
+        assert!(!win_dev("http://tauri.localhost.evil/"));
+        assert!(!win_dev("http://example.com/"));
+        assert!(!win_dev("https://example.com/"));
+
+        // Current platform wrapper
+        assert!(may_navigate(
+            &"tauri://localhost/reader.html".parse().unwrap()
+        ));
+        assert!(!may_navigate(&"https://example.com/".parse().unwrap()));
     }
 
     #[test]

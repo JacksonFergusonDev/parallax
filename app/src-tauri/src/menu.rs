@@ -11,6 +11,7 @@ use tauri::menu::{
     CheckMenuItem, IsMenuItem, Menu, MenuEvent, MenuItem, MenuItemKind, PredefinedMenuItem, Submenu,
 };
 use tauri::{AppHandle, Emitter, EventTarget, Manager, Runtime, State, WebviewWindowBuilder};
+use tauri_plugin_opener::OpenerExt;
 
 use crate::{about, reader, settings};
 
@@ -169,6 +170,16 @@ const BOOK_HISTORY: &[Command] = &[
 
 const LIBRARY_WINDOW: Command = key(command("window.library", "Library", App), "CmdOrCtrl+0");
 
+#[cfg(not(target_os = "macos"))]
+const CLOSE_WINDOW: Command = key(command("window.close", "Close Window", App), "CmdOrCtrl+W");
+#[cfg(not(target_os = "macos"))]
+const QUIT: Command = key(
+    command("app.quit", if cfg!(windows) { "Exit" } else { "Quit" }, App),
+    "CmdOrCtrl+Q",
+);
+#[cfg(not(target_os = "macos"))]
+const FULLSCREEN: Command = key(command("view.fullscreen", "Toggle Full Screen", App), "F11");
+
 const HELP: &[Command] = &[
     command("help.welcome", "Welcome to Parallax…", Main),
     command("help.guide", "Parallax Help", App),
@@ -273,15 +284,30 @@ pub fn focused(app: &AppHandle, label: &str) {
 /// Forgets a closed window: a closed main window can't run commands, and a
 /// closed reader can't be in front.
 pub fn closed(app: &AppHandle, label: &str) {
-    let state = app.state::<MenuState>();
-    let mut inner = state.lock();
-    if label == MAIN {
-        inner.main.clear();
+    {
+        let state = app.state::<MenuState>();
+        let mut inner = state.lock();
+        if label == MAIN {
+            inner.main.clear();
+        }
+        if inner.front.as_deref() == Some(label) {
+            inner.front = None;
+        }
+        inner.refresh();
     }
-    if inner.front.as_deref() == Some(label) {
-        inner.front = None;
+    #[cfg(not(target_os = "macos"))]
+    if label == MAIN || label.starts_with(reader::LABEL_PREFIX) {
+        let has_primary = app.webview_windows().keys().any(|other| {
+            other != label && (other == MAIN || other.starts_with(reader::LABEL_PREFIX))
+        });
+        if !has_primary {
+            for utility in [about::LABEL, settings::LABEL] {
+                if let Some(window) = app.get_webview_window(utility) {
+                    let _ = window.close();
+                }
+            }
+        }
     }
-    inner.refresh();
 }
 
 type Wry = tauri::Wry;
@@ -384,50 +410,10 @@ pub fn build(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
     let help = items.group(HELP)?;
 
     let sep = PredefinedMenuItem::separator(app)?;
-    let services = PredefinedMenuItem::services(app, None)?;
-    let hide = PredefinedMenuItem::hide(app, None)?;
-    let hide_others = PredefinedMenuItem::hide_others(app, None)?;
-    let show_all = PredefinedMenuItem::show_all(app, None)?;
-    let quit = PredefinedMenuItem::quit(app, None)?;
-    let app_menu = Submenu::with_items(
-        app,
-        "Parallax",
-        true,
-        &join(
-            &[
-                &[&about_item, &updates_item],
-                &[&settings_item],
-                &[&services],
-                &[&hide, &hide_others, &show_all],
-                &[&quit],
-            ],
-            &sep,
-        ),
-    )?;
-
-    let close = PredefinedMenuItem::close_window(app, None)?;
-    let file_menu =
-        Submenu::with_items(app, "File", true, &join(&[&refs(&file), &[&close]], &sep))?;
-
-    let undo = PredefinedMenuItem::undo(app, None)?;
-    let redo = PredefinedMenuItem::redo(app, None)?;
     let cut = PredefinedMenuItem::cut(app, None)?;
     let copy = PredefinedMenuItem::copy(app, None)?;
     let paste = PredefinedMenuItem::paste(app, None)?;
     let select_all = PredefinedMenuItem::select_all(app, None)?;
-    let edit_menu = Submenu::with_items(
-        app,
-        "Edit",
-        true,
-        &join(
-            &[
-                &[&undo, &redo],
-                &[&cut, &copy, &paste, &select_all],
-                &[&find],
-            ],
-            &sep,
-        ),
-    )?;
 
     let sort_menu = Submenu::with_items(
         app,
@@ -437,21 +423,6 @@ pub fn build(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
     )?;
     let mut layout_items = refs(&layouts);
     layout_items.push(&sort_menu);
-    let fullscreen = PredefinedMenuItem::fullscreen(app, None)?;
-    let view_menu = Submenu::with_items(
-        app,
-        "View",
-        true,
-        &join(
-            &[
-                &refs(&views),
-                &layout_items,
-                &refs(&text_size),
-                &[&fullscreen],
-            ],
-            &sep,
-        ),
-    )?;
 
     let library_menu = Submenu::with_items(
         app,
@@ -480,45 +451,208 @@ pub fn build(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
         &join(&[&refs(&book_panels), &refs(&book_history)], &sep),
     )?;
 
-    let minimize = PredefinedMenuItem::minimize(app, None)?;
-    let zoom = PredefinedMenuItem::maximize(app, None)?;
-    let front = PredefinedMenuItem::bring_all_to_front(app, None)?;
-    let window_menu = Submenu::with_items(
-        app,
-        "Window",
-        true,
-        &join(&[&[&minimize, &zoom], &[&library_window], &[&front]], &sep),
-    )?;
-    let help_menu = Submenu::with_items(
-        app,
-        "Help",
-        true,
-        &join(
-            &[&refs(&help[..1]), &refs(&help[1..4]), &refs(&help[4..])],
-            &sep,
-        ),
-    )?;
-
-    let menu = Menu::with_items(
-        app,
-        &[
-            &app_menu,
-            &file_menu,
-            &edit_menu,
-            &view_menu,
-            &library_menu,
-            &kobo_menu,
-            &book_menu,
-            &window_menu,
-            &help_menu,
-        ],
-    )?;
-    // macOS lists open windows in this menu and puts its search in Help.
     #[cfg(target_os = "macos")]
-    {
+    let menu = {
+        let services = PredefinedMenuItem::services(app, None)?;
+        let hide = PredefinedMenuItem::hide(app, None)?;
+        let hide_others = PredefinedMenuItem::hide_others(app, None)?;
+        let show_all = PredefinedMenuItem::show_all(app, None)?;
+        let quit = PredefinedMenuItem::quit(app, None)?;
+        let app_menu = Submenu::with_items(
+            app,
+            "Parallax",
+            true,
+            &join(
+                &[
+                    &[&about_item, &updates_item],
+                    &[&settings_item],
+                    &[&services],
+                    &[&hide, &hide_others, &show_all],
+                    &[&quit],
+                ],
+                &sep,
+            ),
+        )?;
+
+        let close = PredefinedMenuItem::close_window(app, None)?;
+        let file_menu =
+            Submenu::with_items(app, "File", true, &join(&[&refs(&file), &[&close]], &sep))?;
+
+        let undo = PredefinedMenuItem::undo(app, None)?;
+        let redo = PredefinedMenuItem::redo(app, None)?;
+        let edit_menu = Submenu::with_items(
+            app,
+            "Edit",
+            true,
+            &join(
+                &[
+                    &[&undo, &redo],
+                    &[&cut, &copy, &paste, &select_all],
+                    &[&find],
+                ],
+                &sep,
+            ),
+        )?;
+
+        let fullscreen = PredefinedMenuItem::fullscreen(app, None)?;
+        let view_menu = Submenu::with_items(
+            app,
+            "View",
+            true,
+            &join(
+                &[
+                    &refs(&views),
+                    &layout_items,
+                    &refs(&text_size),
+                    &[&fullscreen],
+                ],
+                &sep,
+            ),
+        )?;
+
+        let minimize = PredefinedMenuItem::minimize(app, None)?;
+        let zoom = PredefinedMenuItem::maximize(app, None)?;
+        let front = PredefinedMenuItem::bring_all_to_front(app, None)?;
+        let window_menu = Submenu::with_items(
+            app,
+            "Window",
+            true,
+            &join(&[&[&minimize, &zoom], &[&library_window], &[&front]], &sep),
+        )?;
+        let help_menu = Submenu::with_items(
+            app,
+            "Help",
+            true,
+            &join(
+                &[&refs(&help[..1]), &refs(&help[1..4]), &refs(&help[4..])],
+                &sep,
+            ),
+        )?;
+
+        let menu = Menu::with_items(
+            app,
+            &[
+                &app_menu,
+                &file_menu,
+                &edit_menu,
+                &view_menu,
+                &library_menu,
+                &kobo_menu,
+                &book_menu,
+                &window_menu,
+                &help_menu,
+            ],
+        )?;
+        // macOS lists open windows in this menu and puts its search in Help.
         window_menu.set_as_windows_menu_for_nsapp()?;
         help_menu.set_as_help_menu_for_nsapp()?;
-    }
+        menu
+    };
+
+    #[cfg(not(target_os = "macos"))]
+    let menu = {
+        let close_window = items.command(&CLOSE_WINDOW)?;
+        let quit = items.command(&QUIT)?;
+        let file_menu = Submenu::with_items(
+            app,
+            "File",
+            true,
+            &join(&[&refs(&file), &[&close_window], &[&quit]], &sep),
+        )?;
+
+        #[cfg(target_os = "windows")]
+        let edit_menu = {
+            let undo = PredefinedMenuItem::undo(app, None)?;
+            let redo = PredefinedMenuItem::redo(app, None)?;
+            Submenu::with_items(
+                app,
+                "Edit",
+                true,
+                &join(
+                    &[
+                        &[&undo, &redo],
+                        &[&cut, &copy, &paste, &select_all],
+                        &[&find],
+                        &[&settings_item],
+                    ],
+                    &sep,
+                ),
+            )?
+        };
+        #[cfg(not(target_os = "windows"))]
+        let edit_menu = Submenu::with_items(
+            app,
+            "Edit",
+            true,
+            &join(
+                &[
+                    &[&cut, &copy, &paste, &select_all],
+                    &[&find],
+                    &[&settings_item],
+                ],
+                &sep,
+            ),
+        )?;
+
+        let fullscreen = items.command(&FULLSCREEN)?;
+        let view_menu = Submenu::with_items(
+            app,
+            "View",
+            true,
+            &join(
+                &[
+                    &refs(&views),
+                    &layout_items,
+                    &refs(&text_size),
+                    &[&fullscreen],
+                ],
+                &sep,
+            ),
+        )?;
+
+        #[cfg(target_os = "windows")]
+        let window_menu = {
+            let minimize = PredefinedMenuItem::minimize(app, None)?;
+            let zoom = PredefinedMenuItem::maximize(app, None)?;
+            Submenu::with_items(
+                app,
+                "Window",
+                true,
+                &join(&[&[&minimize, &zoom], &[&library_window]], &sep),
+            )?
+        };
+        #[cfg(not(target_os = "windows"))]
+        let window_menu = Submenu::with_items(app, "Window", true, &[&library_window])?;
+
+        let help_menu = Submenu::with_items(
+            app,
+            "Help",
+            true,
+            &join(
+                &[
+                    &refs(&help[..1]),
+                    &refs(&help[1..4]),
+                    &refs(&help[4..]),
+                    &[&updates_item, &about_item],
+                ],
+                &sep,
+            ),
+        )?;
+
+        Menu::with_items(
+            app,
+            &[
+                &file_menu,
+                &edit_menu,
+                &view_menu,
+                &library_menu,
+                &kobo_menu,
+                &book_menu,
+                &window_menu,
+                &help_menu,
+            ],
+        )?
+    };
 
     let state = app.state::<MenuState>();
     let mut inner = state.lock();
@@ -555,8 +689,20 @@ pub fn open_help(app: AppHandle, page: &str) -> crate::CmdResult<()> {
     }
 }
 
-fn open_url(url: &str) {
-    let _ = std::process::Command::new("open").arg(url).status();
+fn open_url(app: &AppHandle, url: &str) {
+    let _ = app.opener().open_url(url, None::<&str>);
+}
+
+fn focused_window(app: &AppHandle) -> Option<tauri::WebviewWindow> {
+    if let Some(window) = app
+        .webview_windows()
+        .into_values()
+        .find(|w| w.is_focused().unwrap_or(false))
+    {
+        return Some(window);
+    }
+    let front = app.state::<MenuState>().lock().front.clone();
+    front.and_then(|label| app.get_webview_window(&label))
 }
 
 #[allow(clippy::needless_pass_by_value)]
@@ -588,10 +734,28 @@ pub fn run(app: &AppHandle, id: &str) {
         ("window.library", _) => {
             let _ = show_library(app);
         }
-        ("help.guide", _) => open_url(&format!("{REPOSITORY}#readme")),
-        ("help.devices", _) => open_url(&format!("{REPOSITORY}/blob/main/docs/device-support.md")),
-        ("help.releases", _) => open_url(&format!("{SITE}/download/#versions")),
-        ("help.issue", _) => open_url(&format!("{REPOSITORY}/issues/new")),
+        ("window.close", _) => {
+            if let Some(window) = focused_window(app) {
+                let _ = window.close();
+            }
+        }
+        ("app.quit", _) => app.exit(0),
+        ("view.fullscreen", _) => {
+            if let Some(window) = focused_window(app)
+                && let Ok(full) = window.is_fullscreen()
+            {
+                let _ = window.set_fullscreen(!full);
+            }
+        }
+        ("help.guide", _) => open_url(app, &format!("{REPOSITORY}#readme")),
+        ("help.devices", _) => {
+            open_url(
+                app,
+                &format!("{REPOSITORY}/blob/main/docs/device-support.md"),
+            );
+        }
+        ("help.releases", _) => open_url(app, &format!("{SITE}/download/#versions")),
+        ("help.issue", _) => open_url(app, &format!("{REPOSITORY}/issues/new")),
         (_, Some(Reader)) => to_reader(app, id),
         (_, Some(Front)) => {
             let reader = app
@@ -630,7 +794,7 @@ mod tests {
     use super::*;
 
     fn all() -> Vec<&'static Command> {
-        [
+        let commands = [
             FILE,
             VIEWS,
             LAYOUTS,
@@ -647,8 +811,17 @@ mod tests {
         ]
         .into_iter()
         .flatten()
-        .chain([&ABOUT, &SETTINGS, &FIND, &EJECT, &LIBRARY_WINDOW])
-        .collect()
+        .chain([
+            &ABOUT,
+            &CHECK_UPDATES,
+            &SETTINGS,
+            &FIND,
+            &EJECT,
+            &LIBRARY_WINDOW,
+        ]);
+        #[cfg(not(target_os = "macos"))]
+        let commands = commands.chain([&CLOSE_WINDOW, &QUIT, &FULLSCREEN]);
+        commands.collect()
     }
 
     #[test]

@@ -16,6 +16,7 @@ use parallax_device_kobo::{
 };
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter, EventTarget, Manager, State, WebviewUrl, WebviewWindowBuilder};
+use tauri_plugin_opener::OpenerExt;
 
 use crate::reader::{self, ReaderSettings};
 use crate::{AppState, CmdResult, about, err};
@@ -53,8 +54,8 @@ pub const SAVED_SEARCHES: &str = "saved_searches";
 /// The event main and Settings windows get when a setting changes.
 const CHANGED: &str = "setting-changed";
 /// The windows that may hear about settings: never a reader.
-const TRUSTED: [&str; 2] = ["main", SETTINGS_LABEL];
-const SETTINGS_LABEL: &str = "settings";
+const TRUSTED: [&str; 2] = ["main", LABEL];
+pub const LABEL: &str = "settings";
 
 enum Allowed {
     /// Free text up to this many characters.
@@ -251,6 +252,17 @@ impl AppTheme {
 /// Puts the saved theme on the app's windows.
 pub fn apply_theme(app: &AppHandle, theme: AppTheme) {
     app.set_theme(theme.native());
+}
+
+/// Applies the saved theme at launch. On Linux, skips `None` because `tao`
+/// translates `set_theme(None)` into `gtk-application-prefer-dark-theme = false`,
+/// overriding dark desktops on startup.
+pub fn apply_startup_theme(app: &AppHandle, theme: AppTheme) {
+    let native = theme.native();
+    if cfg!(target_os = "linux") && native.is_none() {
+        return;
+    }
+    app.set_theme(native);
 }
 
 /// Tells the main and Settings windows, and sends theme changes to About and readers.
@@ -463,7 +475,7 @@ pub enum Folder {
     Data,
 }
 
-/// Opens one of the app's own folders in Finder.
+/// Opens one of the app's own folders in the system file manager.
 #[tauri::command]
 pub fn show_folder(app: AppHandle, state: State<AppState>, folder: Folder) -> CmdResult<()> {
     let data = crate::app_data_dir(&app).map_err(err)?;
@@ -473,9 +485,8 @@ pub fn show_folder(app: AppHandle, state: State<AppState>, folder: Folder) -> Cm
         Folder::Data => data,
     };
     std::fs::create_dir_all(&path).map_err(err)?;
-    std::process::Command::new("open")
-        .arg(&path)
-        .status()
+    app.opener()
+        .open_path(path.to_string_lossy(), None::<&str>)
         .map_err(err)?;
     Ok(())
 }
@@ -497,11 +508,12 @@ pub async fn reader_settings_set(
 
 /// Opens the Settings window, or brings it forward.
 pub fn open_window(app: &AppHandle) -> tauri::Result<()> {
-    if let Some(window) = app.get_webview_window(SETTINGS_LABEL) {
+    if let Some(window) = app.get_webview_window(LABEL) {
         window.unminimize()?;
         return window.set_focus();
     }
-    WebviewWindowBuilder::new(app, SETTINGS_LABEL, WebviewUrl::App("settings.html".into()))
+    #[cfg_attr(target_os = "macos", allow(unused_variables))]
+    let window = WebviewWindowBuilder::new(app, LABEL, WebviewUrl::App("settings.html".into()))
         .title("Settings")
         .inner_size(680.0, 600.0)
         .min_inner_size(560.0, 460.0)
@@ -510,6 +522,8 @@ pub fn open_window(app: &AppHandle) -> tauri::Result<()> {
         // Shown once its settings are on screen, like the main window.
         .visible(false)
         .build()?;
+    #[cfg(not(target_os = "macos"))]
+    let _ = window.remove_menu();
     Ok(())
 }
 

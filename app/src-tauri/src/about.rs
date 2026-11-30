@@ -1,5 +1,6 @@
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, EventTarget, Manager, State, WebviewUrl, WebviewWindowBuilder};
+use tauri_plugin_opener::OpenerExt;
 
 use crate::{AppState, CmdResult, err, menu::REPOSITORY, settings::AppTheme};
 
@@ -12,7 +13,8 @@ pub fn open_window(app: &AppHandle) -> tauri::Result<()> {
         }
         return Ok(());
     }
-    WebviewWindowBuilder::new(app, LABEL, WebviewUrl::App("about.html".into()))
+    #[cfg_attr(target_os = "macos", allow(unused_variables))]
+    let window = WebviewWindowBuilder::new(app, LABEL, WebviewUrl::App("about.html".into()))
         .title("About Parallax")
         .inner_size(480.0, 430.0)
         .center()
@@ -21,6 +23,8 @@ pub fn open_window(app: &AppHandle) -> tauri::Result<()> {
         .maximizable(false)
         .visible(false)
         .build()?;
+    #[cfg(not(target_os = "macos"))]
+    let _ = window.remove_menu();
     Ok(())
 }
 
@@ -47,12 +51,6 @@ pub fn about_info(app: AppHandle, state: State<AppState>) -> AboutInfo {
 }
 
 #[tauri::command]
-pub fn about_open_repository() -> CmdResult<()> {
-    std::process::Command::new("open")
-        .arg(REPOSITORY)
-        .status()
-        .map_err(err)?
-        .success()
-        .then_some(())
-        .ok_or_else(|| "Could not open Parallax on GitHub.".to_owned())
+pub fn about_open_repository(app: AppHandle) -> CmdResult<()> {
+    app.opener().open_url(REPOSITORY, None::<&str>).map_err(err)
 }

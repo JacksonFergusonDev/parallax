@@ -32,6 +32,7 @@ use parallax_upscale::CoreMl;
 use serde::{Deserialize, Serialize};
 use tauri::ipc::{Channel, JavaScriptChannelId};
 use tauri::{AppHandle, Emitter, Manager, State, Webview};
+use tauri_plugin_opener::OpenerExt;
 
 mod about;
 #[cfg(feature = "e2e")]
@@ -1146,7 +1147,7 @@ fn enhance_apply(state: State<AppState>, accepted: Vec<Accepted>) -> CmdResult<V
 }
 
 #[tauri::command]
-fn open_metadata_source(url: String) -> CmdResult<()> {
+fn open_metadata_source(app: AppHandle, url: String) -> CmdResult<()> {
     use parallax_metadata::comics::Catalog;
 
     if ![Catalog::Mangainfo, Catalog::Metron]
@@ -1156,15 +1157,7 @@ fn open_metadata_source(url: String) -> CmdResult<()> {
     {
         return Err("Unknown metadata source".into());
     }
-    let status = std::process::Command::new("/usr/bin/open")
-        .arg(url)
-        .status()
-        .map_err(err)?;
-    if status.success() {
-        Ok(())
-    } else {
-        Err("Could not open the metadata source".into())
-    }
+    app.opener().open_url(url, None::<&str>).map_err(err)
 }
 
 /// Probable duplicates in the library.
@@ -1862,6 +1855,7 @@ pub fn run() {
     e2e::prepare(&mut context);
     let app = tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
         // Move the data before the window state plugin reads its saved layout.
         .plugin(
@@ -1895,7 +1889,7 @@ pub fn run() {
                 kindles: kindle::Shared::default(),
             });
             app.manage(reader::OpenBooks::default());
-            settings::apply_theme(app.handle(), settings::AppTheme::saved(&app.state()));
+            settings::apply_startup_theme(app.handle(), settings::AppTheme::saved(&app.state()));
             app.manage(menu::MenuState::default());
             app.manage(updates::Pending::default());
             app.set_menu(menu::build(app.handle())?)?;
