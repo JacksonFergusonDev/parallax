@@ -43,6 +43,8 @@ mod reader;
 mod settings;
 mod updates;
 mod watch;
+#[cfg(windows)]
+mod win_reader;
 
 /// Event carrying [`ImportProgress`] while series and genres are looked up.
 const ENHANCE_PROGRESS: &str = "enhance-progress";
