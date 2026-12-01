@@ -75,7 +75,7 @@ jobs:
           enable-cache: false
 
       - name: Fetch native kepubify
-        run: uv run --directory scripts --no-project python fetch_kepubify.py
+        uses: ./.github/actions/fetch-kepubify # zizmor: ignore[self-repository] actionlint resolves the local action with this syntax.
 
       - name: Restore full macOS Rust cache
         id: rust-cache

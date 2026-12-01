@@ -183,7 +183,7 @@ jobs:
           enable-cache: false
 
       - name: Fetch native kepubify
-        run: uv run --directory scripts --no-project python fetch_kepubify.py
+        uses: ./.github/actions/fetch-kepubify # zizmor: ignore[self-repository] actionlint resolves the local action with this syntax.
 
       - name: Install pnpm
         uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
@@ -262,7 +262,7 @@ jobs:
           enable-cache: false
 
       - name: Fetch native kepubify
-        run: uv run --directory scripts --no-project python fetch_kepubify.py
+        uses: ./.github/actions/fetch-kepubify # zizmor: ignore[self-repository] actionlint resolves the local action with this syntax.
 
       - name: Install pnpm
         uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
@@ -332,7 +332,7 @@ jobs:
           enable-cache: false
 
       - name: Fetch native kepubify
-        run: uv run --directory scripts --no-project python fetch_kepubify.py
+        uses: ./.github/actions/fetch-kepubify # zizmor: ignore[self-repository] actionlint resolves the local action with this syntax.
 
       - name: Install pnpm
         uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1

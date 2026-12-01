@@ -2,9 +2,11 @@
 
 import hashlib
 import time
+from email.message import Message
 from io import BytesIO
 from pathlib import Path
-from urllib.error import URLError
+from urllib.error import HTTPError, URLError
+from urllib.parse import parse_qs, urlsplit
 
 import pytest
 
@@ -49,3 +51,36 @@ def test_checksum_failure_preserves_existing_file(
         download.download_verified(URL, destination, SHA256)
     assert destination.read_bytes() == b"installed sidecar"
     assert list(tmp_path.iterdir()) == [destination]
+
+
+def test_expired_release_redirect_restarts_from_the_original_url(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    requests: list[str] = []
+    original = f"{URL}?download=1"
+
+    def open_url(url: str, *, timeout: int) -> BytesIO:
+        requests.append(url)
+        if len(requests) < 3:
+            raise HTTPError(
+                "https://release-assets.githubusercontent.com/expired",
+                618,
+                "jwt:expired",
+                Message(),
+                None,
+            )
+        return BytesIO(DATA)
+
+    monkeypatch.setattr(download, "urlopen", open_url)
+    monkeypatch.setattr(time, "sleep", lambda seconds: None)
+    destination = tmp_path / "kepubify"
+    assert download.download_verified(
+        original, destination, SHA256, refresh_expired_redirect=True
+    )
+    assert destination.read_bytes() == DATA
+    assert requests[0] == original
+    retries = [urlsplit(url) for url in requests[1:]]
+    assert all(url.geturl().split("?")[0] == URL for url in retries)
+    queries = [parse_qs(url.query) for url in retries]
+    assert all(query["download"] == ["1"] for query in queries)
+    assert queries[0]["retry"] != queries[1]["retry"]
