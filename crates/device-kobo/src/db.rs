@@ -167,7 +167,7 @@ impl KoboDb {
 
 /// Opens a database read-only with no locks or side files, for any schema.
 pub(crate) fn open_immutable(path: &Path) -> rusqlite::Result<Connection> {
-    let uri = format!("file:{}?immutable=1", uri_escape(&path.to_string_lossy()));
+    let uri = parallax_device::sqlite_file_uri(path, "immutable=1");
     Connection::open_with_flags(
         uri,
         OpenFlags::SQLITE_OPEN_READ_ONLY
@@ -239,13 +239,6 @@ pub fn parse_kobo_date(s: Option<String>) -> Option<DateTime<Utc>> {
         .map(|naive| naive.and_utc())
 }
 
-/// Escapes characters that are special in SQLite URI filenames.
-fn uri_escape(path: &str) -> String {
-    path.replace('%', "%25")
-        .replace('?', "%3f")
-        .replace('#', "%23")
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -260,7 +253,16 @@ mod tests {
     }
 
     #[test]
-    fn escapes_uri_specials() {
-        assert_eq!(uri_escape("/a?b#c%d"), "/a%3fb%23c%25d");
+    fn opens_immutable_with_uri_special_chars() {
+        let dir = tempfile::tempdir().unwrap();
+        let db_path = dir.path().join("a#b%c.sqlite");
+        {
+            let conn = Connection::open(&db_path).unwrap();
+            conn.execute_batch("CREATE TABLE t (x INTEGER); INSERT INTO t VALUES (42);")
+                .unwrap();
+        }
+        let conn = open_immutable(&db_path).unwrap();
+        let value: i64 = conn.query_row("SELECT x FROM t", [], |r| r.get(0)).unwrap();
+        assert_eq!(value, 42);
     }
 }

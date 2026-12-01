@@ -1755,8 +1755,10 @@ export class Paginator extends HTMLElement {
             } else if (!this.scrolled && !this.#stabilizing) {
                 // As in scrolled mode, a scroll that settles while a navigation
                 // renders its target is not the reader's position: detecting the
-                // primary view from it would trim the target as off screen
-                this.#afterScroll('container-scroll')
+                // primary view from it would trim the target as off screen, or
+                // clobber a section sharing a spread with the preceding section.
+                if (this.#justAnchored) this.#justAnchored = false
+                else this.#afterScroll('container-scroll')
             }
         }, 250)
         this.#container.addEventListener('scroll', () => {
@@ -3781,16 +3783,19 @@ export class Paginator extends HTMLElement {
         // don't set new anchor if relocation was to scroll to anchor
         if (reason === 'selection' || reason === 'navigation' || reason === 'anchor')
             this.#justAnchored = true
-        // The scroll that re-anchoring itself performs (a resize re-render)
-        // lands here through the debounced container scroll listener. Taking
-        // the reflowed page's visible range as the new anchor then moves the
-        // anchor to that page's start, which precedes the old anchor whenever
-        // the two layouts' page boundaries differ, so the next resize back
-        // settles one page earlier every time (readest#5808). A container
-        // scroll that keeps the anchor on the page is not a navigation away
-        // from it: keep the anchor.
-        else if (reason !== 'container-scroll' || !this.#anchorIsVisible(range))
-            this.#anchor = range
+        else {
+            this.#justAnchored = false
+            // The scroll that re-anchoring itself performs (a resize re-render)
+            // lands here through the debounced container scroll listener. Taking
+            // the reflowed page's visible range as the new anchor then moves the
+            // anchor to that page's start, which precedes the old anchor whenever
+            // the two layouts' page boundaries differ, so the next resize back
+            // settles one page earlier every time (readest#5808). A container
+            // scroll that keeps the anchor on the page is not a navigation away
+            // from it: keep the anchor.
+            if (reason !== 'container-scroll' || !this.#anchorIsVisible(range))
+                this.#anchor = range
+        }
 
         const index = visibleIndex ?? this.#primaryIndex
         const primaryView = this.#primaryView

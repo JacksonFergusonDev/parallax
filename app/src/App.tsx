@@ -89,7 +89,8 @@ import {
   type BookFacts,
   type LibraryFilter,
 } from "./libraryFilter";
-import { clickSelect, SELECTION_HINT } from "./selection";
+import { isPrimaryMod, shortcut } from "./platform";
+import { clickSelect, selectionHint } from "./selection";
 import {
   TransferEstimate,
   type BatchTransferProgress,
@@ -1038,25 +1039,24 @@ The pages and cover on your Kobo stay as they are, so comic page settings and co
     // Setup has the window to itself, so its shortcuts would act unseen.
     if (setup.open) return;
     const onKey = (e: KeyboardEvent) => {
-      const mod = e.metaKey || e.ctrlKey;
+      const mod = isPrimaryMod(e) && !e.shiftKey;
+      const key = e.key.toLowerCase();
       // App-wide shortcuts work even while typing.
-      if (mod && e.key === "f") {
+      if (mod && key === "f") {
         e.preventDefault();
         searchRef.current?.focus();
         searchRef.current?.select();
         return;
       }
-      if (mod && e.key === "o") {
+      if (mod && key === "o") {
         e.preventDefault();
         chooseFiles();
         return;
       }
-      if (mod && (e.key === "1" || e.key === "2" || e.key === "3")) {
+      if (mod && (key === "1" || key === "2" || key === "3")) {
         e.preventDefault();
         setSelected(new Set());
-        setView(
-          e.key === "1" ? "library" : e.key === "2" ? "device" : "reading",
-        );
+        setView(key === "1" ? "library" : key === "2" ? "device" : "reading");
         return;
       }
       const typing = (e.target as HTMLElement).closest(
@@ -1067,7 +1067,7 @@ The pages and cover on your Kobo stay as they are, so comic page settings and co
         return;
       }
       if (e.key === "Escape") setSelected(new Set());
-      if (mod && e.key === "a") {
+      if (mod && key === "a") {
         e.preventDefault();
         setSelected(new Set(visible.map((b) => b.id)));
       }
@@ -1488,7 +1488,7 @@ The pages and cover on your Kobo stay as they are, so comic page settings and co
             <button
               role="tab"
               aria-selected={activeView === "library"}
-              title="Library (⌘1)"
+              title={`Library (${shortcut("1")})`}
               className={activeView === "library" ? "active" : ""}
               onClick={() => setView("library")}
             >
@@ -1499,7 +1499,7 @@ The pages and cover on your Kobo stay as they are, so comic page settings and co
               <button
                 role="tab"
                 aria-selected={activeView === "device"}
-                title={`On ${deviceName} (⌘2)`}
+                title={`On ${deviceName} (${shortcut("2")})`}
                 className={activeView === "device" ? "active" : ""}
                 onClick={() => {
                   setSelected(new Set());
@@ -1513,7 +1513,7 @@ The pages and cover on your Kobo stay as they are, so comic page settings and co
             <button
               role="tab"
               aria-selected={activeView === "reading"}
-              title="Reading (⌘3)"
+              title={`Reading (${shortcut("3")})`}
               className={activeView === "reading" ? "active" : ""}
               onClick={() => {
                 setSelected(new Set());
@@ -1529,7 +1529,7 @@ The pages and cover on your Kobo stay as they are, so comic page settings and co
             className="search"
             type="search"
             aria-label="Search"
-            placeholder="Search title, author, series, tag  (⌘F)"
+            placeholder={`Search title, author, series, tag  (${shortcut("F")})`}
             value={query}
             onChange={(e) => setQuery(e.target.value)}
           />
@@ -1939,7 +1939,7 @@ The pages and cover on your Kobo stay as they are, so comic page settings and co
                 {notice.text}
               </span>
             ) : (
-              <span className="notice notice-info">{SELECTION_HINT}</span>
+              <span className="notice notice-info">{selectionHint()}</span>
             )}
             <span className="spacer" />
             {selected.size > 0 && (

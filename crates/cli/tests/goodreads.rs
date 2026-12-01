@@ -102,7 +102,7 @@ fn json_stats_from_an_export_without_saving_it() {
     let out = Command::new(env!("CARGO_BIN_EXE_parallax-cli"))
         .args(["--json", "goodreads", "stats", "--file"])
         .arg(fixture())
-        .env("HOME", dir.path())
+        .env("PARALLAX_DATA_DIR", dir.path())
         .output()
         .unwrap();
     assert!(

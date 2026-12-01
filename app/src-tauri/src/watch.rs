@@ -28,7 +28,7 @@ fn folder(state: &AppState) -> Option<PathBuf> {
 
 /// Starts watching; the thread lives as long as the app.
 pub fn start(app: &AppHandle) -> tauri::Result<()> {
-    let record = app.path().app_data_dir()?.join("watch-folder.json");
+    let record = parallax_core::app_data::data_dir()?.join("watch-folder.json");
     let app = app.clone();
     std::thread::Builder::new()
         .name("watch-folder".into())

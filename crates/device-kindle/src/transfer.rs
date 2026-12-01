@@ -58,13 +58,16 @@ pub fn file_name(title: &str, authors: &[String], extension: &str) -> String {
     safe = safe
         .trim_matches(|c: char| c == '.' || c.is_whitespace())
         .to_owned();
+    if safe.chars().count() > MAX_NAME_CHARS {
+        let short: String = safe.chars().take(MAX_NAME_CHARS).collect();
+        short
+            .trim_end_matches(|c: char| c == '.' || c.is_whitespace())
+            .clone_into(&mut safe);
+    }
     if safe.is_empty() {
         "Book".clone_into(&mut safe);
     }
-    if safe.chars().count() > MAX_NAME_CHARS {
-        let short: String = safe.chars().take(MAX_NAME_CHARS).collect();
-        short.trim_end().clone_into(&mut safe);
-    }
+    parallax_device::avoid_windows_reserved_name(&mut safe);
     format!("{safe}.{extension}")
 }
 
@@ -177,6 +180,23 @@ mod tests {
             file_name(&"a".repeat(300), &[], "azw3").len(),
             MAX_NAME_CHARS + 5
         );
+        let dot_at_boundary = format!("{}.tail", "a".repeat(MAX_NAME_CHARS - 1));
+        assert_eq!(
+            file_name(&dot_at_boundary, &[], "azw3"),
+            format!("{}.azw3", "a".repeat(MAX_NAME_CHARS - 1))
+        );
+        let space_at_boundary = format!("{} tail", "a".repeat(MAX_NAME_CHARS - 1));
+        assert_eq!(
+            file_name(&space_at_boundary, &[], "azw3"),
+            format!("{}.azw3", "a".repeat(MAX_NAME_CHARS - 1))
+        );
+        assert_eq!(file_name("CON", &[], "azw3"), "CON_.azw3");
+        assert_eq!(file_name("aux.draft", &[], "azw3"), "aux_.draft.azw3");
+        assert!(!parallax_device::is_windows_reserved_name(&file_name(
+            "NUL",
+            &[],
+            "azw3"
+        )));
     }
 
     #[test]

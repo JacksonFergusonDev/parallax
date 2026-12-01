@@ -21,8 +21,7 @@ use parallax_core::send::{SendOutcome, send_library_books, update_on_device};
 use parallax_covers::{Candidate, CoverQuery};
 use parallax_device::{Collection, DeviceInfo};
 use parallax_device_kobo::{
-    BackupInfo, BookCheck, DeviceState, KoboDevice, MACOS_VOLUMES, RestoreOutcome,
-    tidy_apple_double,
+    BackupInfo, BookCheck, DeviceState, KoboDevice, RestoreOutcome, tidy_apple_double,
 };
 use parallax_epub::MetadataEdit;
 use parallax_library::{
@@ -33,6 +32,7 @@ use parallax_upscale::CoreMl;
 use serde::{Deserialize, Serialize};
 use tauri::ipc::{Channel, JavaScriptChannelId};
 use tauri::{AppHandle, Emitter, Manager, State, Webview};
+use tauri_plugin_opener::OpenerExt;
 
 mod about;
 #[cfg(feature = "e2e")]
@@ -43,6 +43,8 @@ mod reader;
 mod settings;
 mod updates;
 mod watch;
+#[cfg(windows)]
+mod win_reader;
 
 /// Event carrying [`ImportProgress`] while series and genres are looked up.
 const ENHANCE_PROGRESS: &str = "enhance-progress";
@@ -209,12 +211,11 @@ async fn list_devices(state: State<'_, AppState>) -> CmdResult<Vec<DeviceInfo>> 
     let free_from_photos = kindle::free_from_photos(&state);
     // Removable-media reads can stall. Never perform them on the UI thread.
     tauri::async_runtime::spawn_blocking(move || {
-        let volumes = Path::new(MACOS_VOLUMES);
-        let mut devices: Vec<DeviceInfo> = KoboDevice::detect(volumes)
+        let mut devices: Vec<DeviceInfo> = KoboDevice::detect_mounted()
             .iter()
             .map(KoboDevice::info)
             .collect();
-        devices.extend(kindle::detect(&kindles, volumes, free_from_photos));
+        devices.extend(kindle::detect(&kindles, free_from_photos));
         devices
     })
     .await
@@ -317,17 +318,20 @@ async fn library_comic_spreads(state: State<'_, AppState>, id: i64) -> CmdResult
 
 #[tauri::command]
 async fn library_remove(
+    app: AppHandle,
     webview: Webview,
     state: State<'_, AppState>,
     ids: Vec<i64>,
     progress: Option<JavaScriptChannelId>,
 ) -> CmdResult<()> {
+    reader::close_windows(&app, Some(&ids));
     let progress = progress.map(|id| id.channel_on(webview));
     let library = state.library.clone();
     tauri::async_runtime::spawn_blocking(move || {
         let mut lib = library
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
+        app.state::<reader::OpenBooks>().release(Some(&ids));
         let detail = match ids.as_slice() {
             [id] => lib.book(*id).map_err(err)?.title,
             _ => format!("{} books", ids.len()),
@@ -427,8 +431,22 @@ fn library_snapshots(state: State<AppState>) -> Vec<Snapshot> {
 }
 
 #[tauri::command]
-fn library_restore(state: State<AppState>, file: String) -> CmdResult<SnapshotRestore> {
-    state.library().restore_snapshot(&file).map_err(err)
+async fn library_restore(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    file: String,
+) -> CmdResult<SnapshotRestore> {
+    reader::close_windows(&app, None);
+    let library = state.library.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let mut lib = library
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        app.state::<reader::OpenBooks>().release(None);
+        lib.restore_snapshot(&file).map_err(err)
+    })
+    .await
+    .map_err(err)?
 }
 
 /// Database backups of a Kobo, newest first.
@@ -1132,7 +1150,7 @@ fn enhance_apply(state: State<AppState>, accepted: Vec<Accepted>) -> CmdResult<V
 }
 
 #[tauri::command]
-fn open_metadata_source(url: String) -> CmdResult<()> {
+fn open_metadata_source(app: AppHandle, url: String) -> CmdResult<()> {
     use parallax_metadata::comics::Catalog;
 
     if ![Catalog::Mangainfo, Catalog::Metron]
@@ -1142,15 +1160,7 @@ fn open_metadata_source(url: String) -> CmdResult<()> {
     {
         return Err("Unknown metadata source".into());
     }
-    let status = std::process::Command::new("/usr/bin/open")
-        .arg(url)
-        .status()
-        .map_err(err)?;
-    if status.success() {
-        Ok(())
-    } else {
-        Err("Could not open the metadata source".into())
-    }
+    app.opener().open_url(url, None::<&str>).map_err(err)
 }
 
 /// Probable duplicates in the library.
@@ -1763,7 +1773,9 @@ fn cover_upscale_cancel(state: State<AppState>) {
 #[tauri::command]
 async fn cover_colors(app: AppHandle, paths: Vec<PathBuf>) -> CmdResult<Vec<Option<[u8; 3]>>> {
     let roots = [
-        app.path().app_data_dir().map_err(err)?.join("library"),
+        parallax_core::app_data::data_dir()
+            .map_err(err)?
+            .join("library"),
         app.path()
             .app_cache_dir()
             .map_err(err)?
@@ -1848,12 +1860,13 @@ pub fn run() {
     e2e::prepare(&mut context);
     let app = tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
         // Move the data before the window state plugin reads its saved layout.
         .plugin(
             tauri::plugin::Builder::<_, ()>::new("parallax-data")
-                .setup(|app, _| {
-                    parallax_core::app_data::migrate(&app.path().app_data_dir()?)?;
+                .setup(|_, _| {
+                    parallax_core::app_data::migrate(&parallax_core::app_data::data_dir()?)?;
                     Ok(())
                 })
                 .build(),
@@ -1870,8 +1883,12 @@ pub fn run() {
                 .build(),
         )
         .setup(|app| {
-            let data = app.path().app_data_dir()?;
+            let data = parallax_core::app_data::data_dir()?;
             let library = Library::open(data.join("library"))?;
+            // tauri.conf.json scopes covers to `$APPDATA`, which doesn't follow
+            // PARALLAX_DATA_DIR, so allow the library actually in use.
+            app.asset_protocol_scope()
+                .allow_directory(data.join("library").join("books"), true)?;
             let previews = app.path().app_cache_dir()?.join("upscale-previews");
             let model = find_upscale_model(app.handle());
             app.manage(AppState {

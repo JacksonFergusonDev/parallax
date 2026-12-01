@@ -62,7 +62,7 @@ import {
 } from "../device";
 import { applySort } from "../sort";
 import { deviceStateLabel } from "../library";
-import { clickSelect, SELECTION_HINT } from "../selection";
+import { clickSelect, selectionHint } from "../selection";
 import { deviceReviewGroups } from "../duplicates";
 import { AboutKobo } from "./AboutKobo";
 import { AboutKindle } from "./AboutKindle";
@@ -842,7 +842,7 @@ export function DeviceView({
         ) : notice ? (
           <span className={`notice notice-${notice.kind}`}>{notice.text}</span>
         ) : (
-          <span className="notice notice-info">{SELECTION_HINT}</span>
+          <span className="notice notice-info">{selectionHint()}</span>
         )}
         <span className="spacer" />
         <button className="secondary" onClick={eject} disabled={busy !== null}>

@@ -83,14 +83,41 @@ enum Source {
 /// Where calibre says its library is, else calibre's default folder, if it
 /// exists.
 pub fn default_library() -> Option<PathBuf> {
-    let home = std::env::var_os("HOME").map(PathBuf::from);
+    default_library_with(cfg!(windows), |name| std::env::var_os(name))
+}
+
+fn default_library_with(
+    is_windows: bool,
+    mut env: impl FnMut(&str) -> Option<std::ffi::OsString>,
+) -> Option<PathBuf> {
+    let mut non_empty = |name: &str| env(name).filter(|v| !v.is_empty()).map(PathBuf::from);
+    let home = non_empty("HOME").or_else(|| {
+        if is_windows {
+            non_empty("USERPROFILE")
+        } else {
+            None
+        }
+    });
     let mut prefs = Vec::new();
-    if let Some(home) = &home {
-        prefs.push(home.join("Library/Preferences/calibre/global.py.json"));
-        prefs.push(home.join(".config/calibre/global.py.json"));
+    if let Some(config_dir) = non_empty("CALIBRE_CONFIG_DIRECTORY") {
+        prefs.push(config_dir.join("global.py.json"));
     }
-    if let Some(appdata) = std::env::var_os("APPDATA") {
-        prefs.push(PathBuf::from(appdata).join("calibre/global.py.json"));
+    if let Some(home) = &home {
+        prefs.push(
+            home.join("Library")
+                .join("Preferences")
+                .join("calibre")
+                .join("global.py.json"),
+        );
+    }
+    if !is_windows && let Some(xdg) = non_empty("XDG_CONFIG_HOME") {
+        prefs.push(xdg.join("calibre").join("global.py.json"));
+    }
+    if let Some(home) = &home {
+        prefs.push(home.join(".config").join("calibre").join("global.py.json"));
+    }
+    if let Some(appdata) = non_empty("APPDATA") {
+        prefs.push(appdata.join("calibre").join("global.py.json"));
     }
     let configured = prefs.iter().find_map(|p| {
         let json: serde_json::Value =
@@ -110,13 +137,7 @@ pub fn read_library(root: &Path) -> Result<Vec<CalibreBook>, Error> {
         return Err(Error::NotALibrary(root.to_owned()));
     }
     // Immutable: no locks, no journal files, nothing written next to it.
-    let uri = format!(
-        "file:{}?mode=ro&immutable=1",
-        db_path
-            .to_string_lossy()
-            .replace('?', "%3f")
-            .replace('#', "%23")
-    );
+    let uri = parallax_device::sqlite_file_uri(&db_path, "mode=ro&immutable=1");
     let conn = Connection::open_with_flags(
         uri,
         OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_URI,
@@ -453,4 +474,76 @@ fn import_one(
     }
     link(library, added.id)?;
     Ok(CalibreImport::Added { book_id: added.id })
+}
+
+#[cfg(test)]
+mod tests {
+    use std::ffi::OsString;
+
+    use super::*;
+
+    fn touch_library(dir: &Path) {
+        std::fs::create_dir_all(dir).unwrap();
+        std::fs::write(dir.join("metadata.db"), b"").unwrap();
+    }
+
+    fn write_prefs(file: &Path, library: &Path) {
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        let json = serde_json::json!({ "library_path": library });
+        std::fs::write(file, json.to_string()).unwrap();
+    }
+
+    fn env_from<'a>(vars: &'a [(&'a str, PathBuf)]) -> impl FnMut(&str) -> Option<OsString> + 'a {
+        move |key| {
+            vars.iter()
+                .find(|(k, _)| *k == key)
+                .map(|(_, v)| v.as_os_str().to_os_string())
+        }
+    }
+
+    #[test]
+    fn default_library_honors_calibre_config_and_xdg_on_unix() {
+        let root = tempfile::tempdir().unwrap();
+        let xdg = root.path().join("xdg");
+        let xdg_lib = root.path().join("from-xdg");
+        touch_library(&xdg_lib);
+        write_prefs(&xdg.join("calibre/global.py.json"), &xdg_lib);
+
+        let home = root.path().join("home");
+        let vars = [("HOME", home.clone()), ("XDG_CONFIG_HOME", xdg.clone())];
+        assert_eq!(
+            default_library_with(false, env_from(&vars)),
+            Some(xdg_lib.clone())
+        );
+
+        let override_cfg = root.path().join("calibre-cfg");
+        let override_lib = root.path().join("from-override");
+        touch_library(&override_lib);
+        write_prefs(&override_cfg.join("global.py.json"), &override_lib);
+
+        let vars = [
+            ("HOME", home),
+            ("XDG_CONFIG_HOME", xdg),
+            ("CALIBRE_CONFIG_DIRECTORY", override_cfg),
+        ];
+        assert_eq!(
+            default_library_with(false, env_from(&vars)),
+            Some(override_lib)
+        );
+    }
+
+    #[test]
+    fn default_library_falls_back_to_userprofile_on_windows() {
+        let root = tempfile::tempdir().unwrap();
+        let profile = root.path().join("profile");
+        let default_lib = profile.join("Calibre Library");
+        touch_library(&default_lib);
+
+        let vars = [("USERPROFILE", profile)];
+        assert_eq!(
+            default_library_with(true, env_from(&vars)),
+            Some(default_lib)
+        );
+        assert_eq!(default_library_with(false, env_from(&vars)), None);
+    }
 }

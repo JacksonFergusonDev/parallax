@@ -3,7 +3,6 @@
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
-use std::process::Command;
 use std::time::{Duration, Instant};
 
 use crate::KoboDevice;
@@ -25,23 +24,8 @@ pub struct SentBook {
 
 impl KoboDevice {
     /// Bytes available to a new file on the mounted volume.
-    #[cfg(unix)]
     pub fn free_bytes(&self) -> Result<u64> {
-        let fs = nix::sys::statvfs::statvfs(self.mount())
-            .map_err(|e| io_err(self.mount(), io::Error::from_raw_os_error(e as i32)))?;
-        let block = if fs.fragment_size() == 0 {
-            fs.block_size()
-        } else {
-            fs.fragment_size()
-        };
-        let bytes = u128::from(block) * u128::from(fs.blocks_available());
-        Ok(u64::try_from(bytes).unwrap_or(u64::MAX))
-    }
-
-    /// Bytes available to a new file on the mounted volume.
-    #[cfg(windows)]
-    pub fn free_bytes(&self) -> Result<u64> {
-        fs4::available_space(self.mount()).map_err(|e| io_err(self.mount(), e))
+        parallax_device::available_space(self.mount()).map_err(|e| io_err(self.mount(), e))
     }
 
     /// Copies `src` to `dest` (relative to the mount point). Writes to a
@@ -158,30 +142,24 @@ impl KoboDevice {
         })
     }
 
-    /// Unmounts the volume so Nickel imports new books. macOS only for now.
+    /// Unmounts the volume so Nickel imports new books.
     pub fn eject(&self) -> Result<()> {
-        let out = Command::new("diskutil")
-            .arg("eject")
-            .arg(self.mount())
-            .output()
-            .map_err(|e| Error::Eject(e.to_string()))?;
-        if out.status.success() {
-            Ok(())
-        } else {
-            Err(Error::Eject(
-                String::from_utf8_lossy(&out.stderr).trim().to_owned(),
-            ))
-        }
+        parallax_device::eject_volume(self.mount()).map_err(|e| Error::Eject(e.to_string()))
     }
 
     /// Stops Spotlight from indexing the volume (and littering it with
-    /// `.Spotlight-V100`). Best effort.
+    /// `.Spotlight-V100`). Best effort; macOS only.
+    #[cfg(target_os = "macos")]
     fn disable_indexing(&self) {
         let marker = self.mount().join(".metadata_never_index");
         if !marker.exists() && File::create(&marker).is_ok() {
             remove_apple_double(&marker);
         }
     }
+
+    #[cfg(not(target_os = "macos"))]
+    #[allow(clippy::unused_self, reason = "macOS implementation uses self")]
+    fn disable_indexing(&self) {}
 }
 
 /// macOS attaches `com.apple.provenance` to every file a process creates and
@@ -267,11 +245,14 @@ pub fn device_file_name(name: &str) -> String {
         }
         out.push(c);
     }
+    let mut out = out
+        .trim_end_matches(|c: char| c == '.' || c.is_whitespace())
+        .to_owned();
     if out.is_empty() {
-        "book".to_owned()
-    } else {
-        out
+        return "book".to_owned();
     }
+    parallax_device::avoid_windows_reserved_name(&mut out);
+    out
 }
 
 fn io_err(path: &Path, source: io::Error) -> Error {
@@ -294,5 +275,26 @@ mod tests {
         assert_eq!(device_file_name("  .hidden?. "), "hidden_");
         assert_eq!(device_file_name("..."), "book");
         assert!(device_file_name(&"x".repeat(400)).len() <= 180);
+    }
+
+    #[test]
+    fn trims_trailing_dots_and_spaces_after_truncation() {
+        let with_dot = format!("{}.tail", "a".repeat(179));
+        assert_eq!(device_file_name(&with_dot), "a".repeat(179));
+        let with_space = format!("{} tail", "a".repeat(179));
+        assert_eq!(device_file_name(&with_space), "a".repeat(179));
+    }
+
+    #[test]
+    fn avoids_windows_reserved_device_names() {
+        assert_eq!(device_file_name("CON"), "CON_");
+        assert_eq!(device_file_name("nul"), "nul_");
+        assert_eq!(device_file_name("COM1.part"), "COM1_.part");
+        assert_eq!(device_file_name("LPT9 .vol"), "LPT9 _.vol");
+        for sample in ["CON", "PRN", "AUX", "NUL", "COM3", "LPT1.foo"] {
+            assert!(!parallax_device::is_windows_reserved_name(
+                &device_file_name(sample)
+            ));
+        }
     }
 }

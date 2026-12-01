@@ -8,6 +8,7 @@ import {
   type BackupPolicy,
   type BackupSettings,
 } from "../api";
+import { showInFileManagerLabel } from "../platform";
 import { Choices, Row } from "./panes";
 
 const MB = 1_000_000;
@@ -160,7 +161,7 @@ export function BackupsPane({
         </p>
         <div className="settings-inline">
           <button onClick={() => void showFolder("backups")}>
-            Show in Finder
+            {showInFileManagerLabel()}
           </button>
           <button
             className="danger"

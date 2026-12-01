@@ -1,3 +1,5 @@
+import { isPrimaryMod } from "../platform";
+
 /** How far to scroll before a page turns. */
 const TURN_AFTER = 40;
 /** A trackpad keeps sending events as it coasts; this quiet ends the gesture. */
@@ -57,16 +59,18 @@ interface KeyPress {
 }
 
 export function keyAction(event: KeyPress): Key | null {
-  if (event.ctrlKey || event.altKey) return null;
-  if (event.metaKey) {
+  if (event.altKey) return null;
+  if (isPrimaryMod(event)) {
+    const key = event.key.toLowerCase();
     if (event.key === "=" || event.key === "+") return "larger";
     if (event.key === "-") return "smaller";
-    if (event.key === "f") return "find";
-    if (event.key === "g") return event.shiftKey ? "findPrevious" : "findNext";
+    if (key === "f") return "find";
+    if (key === "g") return event.shiftKey ? "findPrevious" : "findNext";
     if (event.key === "[" && !event.typing) return "back";
     if (event.key === "]" && !event.typing) return "forward";
     return null;
   }
+  if (event.metaKey || event.ctrlKey) return null;
   if (event.typing) return event.key === "Escape" ? "close" : null;
   switch (event.key) {
     case "ArrowLeft":

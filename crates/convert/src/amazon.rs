@@ -170,11 +170,14 @@ impl ChildProcess {
 
 impl Converter for ChildProcess {
     fn convert(&self, input: &Path, output: &Path) -> Result<()> {
-        let out = Command::new(&self.exe)
-            .arg(self.arg)
-            .arg(input)
-            .arg(output)
-            .output()?;
+        let mut command = Command::new(&self.exe);
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt;
+            const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+            command.creation_flags(CREATE_NO_WINDOW);
+        }
+        let out = command.arg(self.arg).arg(input).arg(output).output()?;
         let failed = |message: String| {
             let _ = fs::remove_file(output);
             Error::Amazon {

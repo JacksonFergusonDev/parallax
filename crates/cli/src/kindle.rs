@@ -12,7 +12,6 @@ use parallax_core::send::SendOutcome;
 use parallax_device::DeviceInfo;
 use parallax_device_kindle::detect::{self, Unavailable};
 use parallax_device_kindle::{Connections, KindleDevice, MetaCache};
-use parallax_device_kobo::MACOS_VOLUMES;
 use parallax_library::Library;
 
 use crate::output::{Reporter, success, table, warning};
@@ -86,8 +85,9 @@ pub enum KindleCommand {
     },
 }
 
-/// Kindles found, and MTP ones that couldn't be opened. `free_from_photos`
-/// lets Parallax stop macOS's photo import service when it holds one.
+/// Kindles found under `volumes`, and MTP ones that couldn't be opened.
+/// `free_from_photos` lets Parallax stop macOS's photo import service when it
+/// holds one.
 pub fn detect_all(
     connections: &Connections,
     volumes: &Path,
@@ -99,10 +99,27 @@ pub fn detect_all(
     (found, unavailable)
 }
 
-/// Every connected Kindle's info, for `devices`.
-pub fn infos(volumes: &Path) -> Vec<DeviceInfo> {
+/// Kindles found on mounted drives and over MTP, and MTP ones that couldn't be
+/// opened. `free_from_photos` lets Parallax stop macOS's photo import service
+/// when it holds one.
+pub fn detect_mounted(
+    connections: &Connections,
+    free_from_photos: bool,
+) -> (Vec<KindleDevice>, Vec<Unavailable>) {
+    let mut found = detect::mounted_drives();
+    let (mtp, unavailable) = connections.refresh(free_from_photos);
+    found.extend(mtp);
+    (found, unavailable)
+}
+
+/// Every connected Kindle's info, for `devices`. When `volumes` is `Some`,
+/// scans that directory for drive-mode Kindles; otherwise scans mounted volumes.
+pub fn infos(volumes: Option<&Path>) -> Vec<DeviceInfo> {
     let connections = Connections::default();
-    let (found, unavailable) = detect_all(&connections, volumes, true);
+    let (found, unavailable) = match volumes {
+        Some(dir) => detect_all(&connections, dir, true),
+        None => detect_mounted(&connections, true),
+    };
     let mut infos: Vec<DeviceInfo> = found.iter().map(KindleDevice::info).collect();
     for u in unavailable {
         let (_, model) = detect::model_for(&u.serial, u.product.as_deref());
@@ -113,7 +130,7 @@ pub fn infos(volumes: &Path) -> Vec<DeviceInfo> {
 }
 
 fn find(connections: &Connections, key: Option<&str>) -> Result<KindleDevice> {
-    let (found, unavailable) = detect_all(connections, Path::new(MACOS_VOLUMES), true);
+    let (found, unavailable) = detect_mounted(connections, true);
     let device = match key {
         Some(key) => found
             .into_iter()

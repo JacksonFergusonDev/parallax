@@ -4,6 +4,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { invoke } from "@tauri-apps/api/core";
 import type { DeviceInfo } from "../api";
+import { setPlatformForTest } from "../platform";
 import { DEFAULT_SETTINGS } from "../reader/backend";
 import { SetupFlow } from "./SetupFlow";
 
@@ -163,6 +164,7 @@ describe("first-run setup", () => {
   afterEach(() => {
     act(() => root.unmount());
     host.remove();
+    setPlatformForTest(null);
   });
 
   it("skips in one click from any step but the last", async () => {
@@ -339,45 +341,133 @@ describe("first-run setup", () => {
     await settle();
   };
 
-  it("moves through setup from the keyboard", async () => {
-    await key("Enter");
-    expect(title()).toBe("Connect your Kobo");
-    // Return goes on without a Kobo while it waits for one.
-    await key("Enter");
-    expect(title()).toBe("Add your books");
-    await key("ArrowLeft", { metaKey: true });
-    expect(title()).toBe("Connect your Kobo");
-    await key("Enter", { metaKey: true });
-    expect(title()).toBe("Add your books");
-    // Plain Return on a focused button presses that button instead.
-    await key("Enter", {}, button("Choose Files…"));
-    expect(title()).toBe("Add your books");
-    await key("Enter", { metaKey: true }, button("Choose Files…"));
-    expect(title()).toBe("Import from Goodreads");
-    // With nothing focused the keys still work, but not inside a dialog
-    // opened over setup.
-    await key("Enter", {}, document.body);
-    expect(title()).toBe("Choose your settings");
-    const dialog = document.body.appendChild(document.createElement("div"));
-    await key("Enter", { metaKey: true }, dialog);
-    expect(title()).toBe("Choose your settings");
-    dialog.remove();
-  });
+  it.each([
+    {
+      platform: "macos" as const,
+      mod: { metaKey: true },
+      other: { ctrlKey: true },
+    },
+    {
+      platform: "windows" as const,
+      mod: { ctrlKey: true },
+      other: { metaKey: true },
+    },
+    {
+      platform: "linux" as const,
+      mod: { ctrlKey: true },
+      other: { metaKey: true },
+    },
+  ])(
+    "moves through setup from the keyboard on $platform",
+    async ({ platform, mod, other }) => {
+      setPlatformForTest(platform);
+      await render();
+      await key("Enter");
+      expect(title()).toBe("Connect your Kobo");
+      // Return goes on without a Kobo while it waits for one.
+      await key("Enter");
+      expect(title()).toBe("Add your books");
+      // The wrong platform modifier and AltGr do not trigger shortcuts.
+      await key("ArrowLeft", other);
+      expect(title()).toBe("Add your books");
+      await key("ArrowLeft", { ...mod, altKey: true });
+      expect(title()).toBe("Add your books");
+      await key("ArrowLeft", mod);
+      expect(title()).toBe("Connect your Kobo");
+      await key("Enter", mod);
+      expect(title()).toBe("Add your books");
+      // Plain Return on a focused button presses that button instead.
+      await key("Enter", {}, button("Choose Files…"));
+      expect(title()).toBe("Add your books");
+      await key("Enter", mod, button("Choose Files…"));
+      expect(title()).toBe("Import from Goodreads");
+      // With nothing focused the keys still work, but not inside a dialog
+      // opened over setup.
+      await key("Enter", {}, document.body);
+      expect(title()).toBe("Choose your settings");
+      const dialog = document.body.appendChild(document.createElement("div"));
+      await key("Enter", mod, dialog);
+      expect(title()).toBe("Choose your settings");
+      dialog.remove();
+    },
+  );
 
-  it("shows each button's shortcut", async () => {
+  it("shows each button's shortcut on macOS", async () => {
+    setPlatformForTest("macos");
+    await render();
     await click("Get Started");
     const keys = [...host.querySelectorAll(".setup-footer kbd")].map(
       (k) => k.textContent,
     );
     expect(keys).toEqual(["⌘.", "⌘←", "↩"]);
+    expect(button("Skip Setup")?.getAttribute("aria-keyshortcuts")).toBe(
+      "Meta+Period",
+    );
+    expect(button("Back")?.getAttribute("aria-keyshortcuts")).toBe(
+      "Meta+ArrowLeft",
+    );
+    expect(
+      button("Continue Without a Kobo")?.getAttribute("aria-keyshortcuts"),
+    ).toBe("Enter Meta+Enter");
   });
 
-  it("skips on Command-period, but never on Escape", async () => {
+  it.each(["windows", "linux"] as const)(
+    "shows Ctrl shortcuts across setup on %s",
+    async (platform) => {
+      setPlatformForTest(platform);
+      await render();
+      expect(host.textContent).toContain("Ctrl+←");
+      expect(host.textContent).toContain("Ctrl+.");
+      await click("Get Started");
+      const keys = [...host.querySelectorAll(".setup-footer kbd")].map(
+        (k) => k.textContent,
+      );
+      expect(keys).toEqual(["Ctrl+.", "Ctrl+←", "↩"]);
+      expect(button("Skip Setup")?.getAttribute("aria-keyshortcuts")).toBe(
+        "Control+Period",
+      );
+      expect(button("Back")?.getAttribute("aria-keyshortcuts")).toBe(
+        "Control+ArrowLeft",
+      );
+      expect(
+        button("Continue Without a Kobo")?.getAttribute("aria-keyshortcuts"),
+      ).toBe("Enter Control+Enter");
+      // Step through to the tour to check its shortcut labels too.
+      await click("Continue Without a Kobo");
+      for (let i = 0; i < 4; i++) await click("Continue");
+      expect(title()).toBe("Finding your way around");
+      expect(host.textContent).toContain("Ctrl+1");
+      expect(host.textContent).toContain("Ctrl+2");
+      expect(host.textContent).toContain("Ctrl+3");
+      expect(host.textContent).toContain("Ctrl+E to eject");
+      expect(host.textContent).toContain("Ctrl+O");
+      expect(host.textContent).toContain("Ctrl+,");
+      expect(host.textContent).not.toContain("⌘");
+    },
+  );
+
+  it("skips on Command-period on macOS, but never on Escape", async () => {
+    setPlatformForTest("macos");
+    await render();
     await key("Escape");
     expect(props.onFinish).not.toHaveBeenCalled();
     await key(".", { metaKey: true });
     expect(props.onFinish).toHaveBeenCalledWith("skipped");
   });
+
+  it.each(["windows", "linux"] as const)(
+    "skips on Ctrl-period on %s, but never on Escape",
+    async (platform) => {
+      setPlatformForTest(platform);
+      await render();
+      await key("Escape");
+      expect(props.onFinish).not.toHaveBeenCalled();
+      await key(".", { metaKey: true });
+      expect(props.onFinish).not.toHaveBeenCalled();
+      await key(".", { ctrlKey: true });
+      expect(props.onFinish).toHaveBeenCalledWith("skipped");
+    },
+  );
 
   it("finishes with a summary and opens the library", async () => {
     await render({ device: kobo(), libraryBooks: 5 });

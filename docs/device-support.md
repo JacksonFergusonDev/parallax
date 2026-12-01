@@ -1,6 +1,6 @@
 # Device support
 
-The recorded hardware tests are for the Kobo Libra 2 running firmware 4.38 with database schema 174. They cover EPUB transfers, collections, metadata changes, and other workflows available in early November 2026. Kindle support is new and hasn't been tested on a Kindle yet; see [Kindle](#kindle).
+The recorded hardware tests are for the Kobo Libra 2 on macOS running firmware 4.38 with database schema 174. They cover EPUB transfers, collections, metadata changes, and other workflows available in early November 2026. Physical-device checks on Linux and Windows have not been recorded yet, and Kindle support is new and hasn't been tested on a Kindle yet; see [Kindle](#kindle).
 
 ## Read-only devices
 
@@ -14,7 +14,7 @@ Parallax tells you when a model has no recorded hardware checks yet, once per mo
 
 ## Kindle
 
-Connect your Kindle by USB and unlock it. Most Kindles before 2024 appear in Finder as a drive. The Scribe (firmware 5.16.3 and later), 2024 and later Paperwhites and the Colorsoft don't; they use MTP, which Parallax opens itself. Either way, an **On Kindle** tab appears.
+Connect your Kindle by USB and unlock it. Most Kindles before 2024 appear on your computer as a USB drive. The Scribe (firmware 5.16.3 and later), 2024 and later Paperwhites and the Colorsoft don't; they use MTP, which Parallax opens itself. Either way, an **On Kindle** tab appears.
 
 What works:
 
@@ -29,17 +29,18 @@ What doesn't: a Kindle keeps its collections and its read status where Parallax 
 
 ### If Parallax can't open your Kindle
 
-On a Mac, other apps can hold a Kindle that uses MTP, and then Parallax shows why it can't open it.
+Other apps or system services can hold a Kindle that uses MTP, and then Parallax shows why it can't open it.
 
-- macOS's photo import service grabs these Kindles as they connect. With **Settings › Kindle › Free your Kindle from photo import** on (the default), Parallax stops it while it opens your Kindle, and macOS starts it again when it's needed.
-- Amazon's Send to Kindle app, Android File Transfer, OpenMTP and MacDroid also hold the Kindle. Quit them, then unplug your Kindle and plug it in again.
+- **macOS:** macOS's photo import service grabs MTP Kindles as they connect. With **Settings › Kindle › Free your Kindle from photo import** on (the default), Parallax stops it while it opens your Kindle, and macOS starts it again when it's needed. Amazon's Send to Kindle app, Android File Transfer, OpenMTP and MacDroid also hold the Kindle; quit them, then unplug your Kindle and plug it in again.
+- **Linux:** The `.deb` package installs `/lib/udev/rules.d/69-parallax-kindle.rules` so your account can reach Amazon USB devices (`idVendor` `1949`). If you use the AppImage or `parallax-cli` without the `.deb`, add `SUBSYSTEM=="usb", ATTR{idVendor}=="1949", MODE="0660", TAG+="uaccess"` to a udev rule under `/etc/udev/rules.d/` and reload udev. If Files or Dolphin mounts the Kindle through `gvfs` or `kio`, unmount it there before opening it in Parallax so nothing else holds the MTP connection.
+- **Windows:** Parallax reaches MTP Kindles through native Windows Portable Devices (WPD), so no driver swap is needed. If the Kindle is busy, close File Explorer windows browsing the Kindle and quit Amazon's Send to Kindle app, then unplug and reconnect it.
 
 ### Send to Kindle by email
 
 **Email to Kindle** in the library sends the selected books to your Kindle's email address, and Amazon delivers them to your Kindles and Kindle apps. It works with any Kindle and needs no cable.
 
 1. On Amazon, open **Manage Your Content and Devices › Preferences › Personal Document Settings**. Note your Kindle's email address, which ends in `@kindle.com`, and add the address you'll send from to the **Approved Personal Document E-mail List**.
-2. In Parallax, open **Settings › Kindle** and enter your Kindle's email, your email provider's outgoing mail server, your user name and password. Many providers need an app password made for Parallax. It's kept in your Mac's keychain.
+2. In Parallax, open **Settings › Kindle** and enter your Kindle's email, your email provider's outgoing mail server, your user name and password. Many providers need an app password made for Parallax. It's kept in your system's keychain or credential store.
 3. Select books in the library and choose **Email to Kindle**. Each book goes as an EPUB in its own email. Books over about 37 MB can't be emailed, as Amazon takes up to 50 MB per email.
 
 Parallax can tell you an email was sent, but not whether Amazon accepted it. If a book doesn't arrive, check that your sending address is on the approved list.

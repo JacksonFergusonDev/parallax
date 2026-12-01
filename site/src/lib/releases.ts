@@ -28,6 +28,18 @@ export interface Release {
   page: string;
   /** The universal macOS disk image. */
   dmg?: Asset;
+  /** The Windows x64 NSIS installer. */
+  windowsX64?: Asset;
+  /** The Windows ARM64 NSIS installer. */
+  windowsArm64?: Asset;
+  /** The Linux x64 AppImage. */
+  linuxX64AppImage?: Asset;
+  /** The Linux x64 Debian package. */
+  linuxX64Deb?: Asset;
+  /** The Linux ARM64 AppImage. */
+  linuxArm64AppImage?: Asset;
+  /** The Linux ARM64 Debian package. */
+  linuxArm64Deb?: Asset;
   /** CLI archives by Rust target, such as aarch64-apple-darwin. */
   cli: Record<string, Asset>;
 }
@@ -49,7 +61,8 @@ interface GitHubRelease {
   assets: GitHubAsset[];
 }
 
-const CLI_ASSET = /^parallax-cli-.+-(aarch64-apple-darwin|x86_64-apple-darwin)\.tar\.gz$/;
+const CLI_ASSET =
+  /^parallax-cli-.+-(?:(aarch64-apple-darwin|x86_64-apple-darwin|x86_64-unknown-linux-gnu|aarch64-unknown-linux-gnu)\.tar\.gz|(x86_64-pc-windows-msvc|aarch64-pc-windows-msvc)\.zip)$/;
 
 export function toRelease(raw: GitHubRelease): Release | undefined {
   if (raw.draft || !raw.published_at) return undefined;
@@ -58,10 +71,14 @@ export function toRelease(raw: GitHubRelease): Release | undefined {
     url: a.browser_download_url,
     size: a.size,
   });
-  const dmg = raw.assets.find((a) => a.name.endsWith('_universal.dmg'));
+  const find = (suffix: string) => {
+    const match = raw.assets.find((a) => a.name.endsWith(suffix));
+    return match && asset(match);
+  };
   const cli: Record<string, Asset> = {};
   for (const a of raw.assets) {
-    const target = CLI_ASSET.exec(a.name)?.[1];
+    const match = CLI_ASSET.exec(a.name);
+    const target = match?.[1] ?? match?.[2];
     if (target) cli[target] = asset(a);
   }
   return {
@@ -72,7 +89,13 @@ export function toRelease(raw: GitHubRelease): Release | undefined {
     prerelease: raw.prerelease,
     notes: raw.body ?? '',
     page: raw.html_url,
-    dmg: dmg && asset(dmg),
+    dmg: find('_universal.dmg'),
+    windowsX64: find('_x64-setup.exe'),
+    windowsArm64: find('_arm64-setup.exe'),
+    linuxX64AppImage: find('_amd64.AppImage'),
+    linuxX64Deb: find('_amd64.deb'),
+    linuxArm64AppImage: find('_aarch64.AppImage'),
+    linuxArm64Deb: find('_arm64.deb'),
     cli,
   };
 }
@@ -118,9 +141,21 @@ async function fetchReleases(): Promise<GitHubRelease[]> {
   return (await response.json()) as GitHubRelease[];
 }
 
-/** The newest release that isn't a prerelease and has a disk image. */
+export function hasDesktopAsset(release: Release): boolean {
+  return Boolean(
+    release.dmg ||
+    release.windowsX64 ||
+    release.windowsArm64 ||
+    release.linuxX64AppImage ||
+    release.linuxX64Deb ||
+    release.linuxArm64AppImage ||
+    release.linuxArm64Deb,
+  );
+}
+
+/** The newest release that isn't a prerelease and has at least one desktop installer. */
 export function latest(releases: Release[]): Release | undefined {
-  return releases.find((r) => !r.prerelease && r.dmg);
+  return releases.find((r) => !r.prerelease && hasDesktopAsset(r));
 }
 
 export function formatSize(bytes: number): string {

@@ -53,8 +53,8 @@ pub const SAVED_SEARCHES: &str = "saved_searches";
 /// The event main and Settings windows get when a setting changes.
 const CHANGED: &str = "setting-changed";
 /// The windows that may hear about settings: never a reader.
-const TRUSTED: [&str; 2] = ["main", SETTINGS_LABEL];
-const SETTINGS_LABEL: &str = "settings";
+const TRUSTED: [&str; 2] = ["main", LABEL];
+pub const LABEL: &str = "settings";
 
 enum Allowed {
     /// Free text up to this many characters.
@@ -239,6 +239,7 @@ impl AppTheme {
 
     /// The window appearance macOS draws title bars and controls in, which
     /// is also what `prefers-color-scheme` reports to every window.
+    #[cfg(not(target_os = "linux"))]
     fn native(self) -> Option<tauri::Theme> {
         match self {
             Self::Light | Self::Sepia => Some(tauri::Theme::Light),
@@ -248,9 +249,13 @@ impl AppTheme {
     }
 }
 
-/// Puts the saved theme on the app's windows.
+/// Puts the saved theme on the app's windows. Leave GTK's native theme to
+/// the desktop so switching back to System follows the live OS preference.
 pub fn apply_theme(app: &AppHandle, theme: AppTheme) {
+    #[cfg(not(target_os = "linux"))]
     app.set_theme(theme.native());
+    #[cfg(target_os = "linux")]
+    let _ = (app, theme);
 }
 
 /// Tells the main and Settings windows, and sends theme changes to About and readers.
@@ -463,20 +468,17 @@ pub enum Folder {
     Data,
 }
 
-/// Opens one of the app's own folders in Finder.
+/// Opens one of the app's own folders in the system file manager.
 #[tauri::command]
-pub fn show_folder(app: AppHandle, state: State<AppState>, folder: Folder) -> CmdResult<()> {
-    let data = app.path().app_data_dir().map_err(err)?;
+pub fn show_folder(state: State<AppState>, folder: Folder) -> CmdResult<()> {
+    let data = parallax_core::app_data::data_dir().map_err(err)?;
     let path = match folder {
         Folder::Library => data.join("library"),
         Folder::Backups => state.backup_root.clone(),
         Folder::Data => data,
     };
     std::fs::create_dir_all(&path).map_err(err)?;
-    std::process::Command::new("open")
-        .arg(&path)
-        .status()
-        .map_err(err)?;
+    tauri_plugin_opener::open_path(&path, None::<&str>).map_err(err)?;
     Ok(())
 }
 
@@ -497,11 +499,12 @@ pub async fn reader_settings_set(
 
 /// Opens the Settings window, or brings it forward.
 pub fn open_window(app: &AppHandle) -> tauri::Result<()> {
-    if let Some(window) = app.get_webview_window(SETTINGS_LABEL) {
+    if let Some(window) = app.get_webview_window(LABEL) {
         window.unminimize()?;
         return window.set_focus();
     }
-    WebviewWindowBuilder::new(app, SETTINGS_LABEL, WebviewUrl::App("settings.html".into()))
+    #[cfg_attr(target_os = "macos", allow(unused_variables))]
+    let window = WebviewWindowBuilder::new(app, LABEL, WebviewUrl::App("settings.html".into()))
         .title("Settings")
         .inner_size(680.0, 600.0)
         .min_inner_size(560.0, 460.0)
@@ -510,6 +513,8 @@ pub fn open_window(app: &AppHandle) -> tauri::Result<()> {
         // Shown once its settings are on screen, like the main window.
         .visible(false)
         .build()?;
+    #[cfg(not(target_os = "macos"))]
+    let _ = window.remove_menu();
     Ok(())
 }
 
@@ -609,6 +614,9 @@ mod tests {
         }
     }
 
+    // Linux leaves the native appearance to the desktop, so `native` is
+    // only defined elsewhere.
+    #[cfg(not(target_os = "linux"))]
     #[test]
     fn themes_set_the_native_appearance() {
         assert_eq!(
@@ -620,6 +628,10 @@ mod tests {
             Some(tauri::Theme::Dark)
         );
         assert_eq!(AppTheme::parse(Some("contrast")).native(), None);
+    }
+
+    #[test]
+    fn no_saved_theme_follows_the_system() {
         assert_eq!(AppTheme::parse(None), AppTheme::System);
     }
 }

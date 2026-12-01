@@ -1,4 +1,5 @@
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { setPlatformForTest } from "../platform";
 import { keyAction, percent, wheelPager, within } from "./paging";
 
 const wheel = (deltaY: number, timeStamp: number, deltaX = 0) => ({
@@ -41,6 +42,8 @@ describe("wheelPager", () => {
 });
 
 describe("keyAction", () => {
+  afterEach(() => setPlatformForTest(null));
+
   const press = (key: string, extra = {}) => ({
     key,
     shiftKey: false,
@@ -57,33 +60,76 @@ describe("keyAction", () => {
     expect(keyAction(press("Escape"))).toBe("close");
   });
 
-  it("finds with ⌘F and ⌘G", () => {
+  it("maps macOS primary-modifier shortcuts and ignores Ctrl/Alt", () => {
+    setPlatformForTest("macos");
     expect(keyAction(press("f", { metaKey: true }))).toBe("find");
+    expect(keyAction(press("F", { metaKey: true }))).toBe("find");
     expect(keyAction(press("g", { metaKey: true }))).toBe("findNext");
     expect(keyAction(press("g", { metaKey: true, shiftKey: true }))).toBe(
       "findPrevious",
     );
-  });
-
-  it("goes back and forward with ⌘[ and ⌘], but not while typing", () => {
+    expect(keyAction(press("G", { metaKey: true, shiftKey: true }))).toBe(
+      "findPrevious",
+    );
     expect(keyAction(press("[", { metaKey: true }))).toBe("back");
     expect(keyAction(press("]", { metaKey: true }))).toBe("forward");
     expect(keyAction(press("[", { metaKey: true, typing: true }))).toBeNull();
+    expect(keyAction(press("=", { metaKey: true }))).toBe("larger");
+    expect(keyAction(press("+", { metaKey: true }))).toBe("larger");
+    expect(keyAction(press("-", { metaKey: true }))).toBe("smaller");
+    expect(keyAction(press("g", { typing: true, metaKey: true }))).toBe(
+      "findNext",
+    );
+    expect(keyAction(press("w", { metaKey: true }))).toBeNull();
+    expect(keyAction(press("ArrowLeft", { metaKey: true }))).toBeNull();
+
+    // Non-primary modifiers are ignored on macOS.
+    expect(keyAction(press("f", { ctrlKey: true }))).toBeNull();
+    expect(keyAction(press("g", { ctrlKey: true }))).toBeNull();
+    expect(keyAction(press("ArrowLeft", { ctrlKey: true }))).toBeNull();
+    expect(keyAction(press("f", { metaKey: true, ctrlKey: true }))).toBeNull();
+    expect(keyAction(press("f", { metaKey: true, altKey: true }))).toBeNull();
+    expect(keyAction(press("ArrowLeft", { altKey: true }))).toBeNull();
   });
+
+  it.each(["windows", "linux"] as const)(
+    "maps %s Ctrl shortcuts and ignores Meta/Alt",
+    (platform) => {
+      setPlatformForTest(platform);
+      expect(keyAction(press("f", { ctrlKey: true }))).toBe("find");
+      expect(keyAction(press("F", { ctrlKey: true }))).toBe("find");
+      expect(keyAction(press("g", { ctrlKey: true }))).toBe("findNext");
+      expect(keyAction(press("G", { ctrlKey: true, shiftKey: true }))).toBe(
+        "findPrevious",
+      );
+      expect(keyAction(press("[", { ctrlKey: true }))).toBe("back");
+      expect(keyAction(press("]", { ctrlKey: true }))).toBe("forward");
+      expect(keyAction(press("[", { ctrlKey: true, typing: true }))).toBeNull();
+      expect(keyAction(press("=", { ctrlKey: true }))).toBe("larger");
+      expect(keyAction(press("+", { ctrlKey: true }))).toBe("larger");
+      expect(keyAction(press("-", { ctrlKey: true }))).toBe("smaller");
+      expect(keyAction(press("g", { typing: true, ctrlKey: true }))).toBe(
+        "findNext",
+      );
+      expect(keyAction(press("w", { ctrlKey: true }))).toBeNull();
+      expect(keyAction(press("ArrowLeft", { ctrlKey: true }))).toBeNull();
+
+      // Meta and Alt are ignored on Windows/Linux.
+      expect(keyAction(press("f", { metaKey: true }))).toBeNull();
+      expect(keyAction(press("g", { metaKey: true }))).toBeNull();
+      expect(keyAction(press("ArrowLeft", { metaKey: true }))).toBeNull();
+      expect(
+        keyAction(press("f", { ctrlKey: true, metaKey: true })),
+      ).toBeNull();
+      expect(keyAction(press("f", { ctrlKey: true, altKey: true }))).toBeNull();
+      expect(keyAction(press("ArrowLeft", { altKey: true }))).toBeNull();
+    },
+  );
 
   it("lets typing in a field through", () => {
     expect(keyAction(press(" ", { typing: true }))).toBeNull();
     expect(keyAction(press("ArrowRight", { typing: true }))).toBeNull();
     expect(keyAction(press("Escape", { typing: true }))).toBe("close");
-    expect(keyAction(press("g", { typing: true, metaKey: true }))).toBe(
-      "findNext",
-    );
-  });
-
-  it("leaves system shortcuts alone", () => {
-    expect(keyAction(press("w", { metaKey: true }))).toBeNull();
-    expect(keyAction(press("ArrowLeft", { metaKey: true }))).toBeNull();
-    expect(keyAction(press("=", { metaKey: true }))).toBe("larger");
   });
 });
 

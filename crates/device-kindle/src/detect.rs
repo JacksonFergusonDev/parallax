@@ -1,4 +1,4 @@
-//! Finding Kindles: as a drive under `/Volumes`, or over MTP.
+//! Finding Kindles: as a mounted drive, or over MTP.
 //!
 //! calibre recognises a drive-mode Kindle by its USB ids (vendor 0x1949) and
 //! an MTP one by its MTP interface (`devices/kindle/driver.py`,
@@ -7,12 +7,11 @@
 //! Amazon USB device is connected. Its serial number comes from USB.
 
 use std::collections::{HashMap, HashSet};
-use std::fs;
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 
 use nusb::MaybeFuture;
-use parallax_device::Transport;
+use parallax_device::{Transport, Volume};
 
 use crate::mtp::{self, MtpStorage};
 use crate::storage::{DriveStorage, Storage};
@@ -41,13 +40,24 @@ pub fn usb_kindles() -> Vec<UsbKindle> {
         .collect()
 }
 
+/// Whether `root` looks like a Kindle's storage. `label` is the volume's
+/// filesystem label when known (for example on Windows, where `root` is a drive
+/// letter like `E:\`). `amazon_on_usb` says an Amazon USB device is connected,
+/// for drives not named Kindle.
+pub fn is_kindle_drive_named(root: &Path, label: Option<&str>, amazon_on_usb: bool) -> bool {
+    let label_named = label.is_some_and(|l| l.to_lowercase().contains("kindle"));
+    let path_named = root
+        .file_name()
+        .is_some_and(|n| n.to_string_lossy().to_lowercase().contains("kindle"));
+    root.join("documents").is_dir()
+        && root.join("system").is_dir()
+        && (label_named || path_named || amazon_on_usb)
+}
+
 /// Whether `root` looks like a Kindle's storage. `amazon_on_usb` says an
 /// Amazon USB device is connected, for drives not named Kindle.
 pub fn is_kindle_drive(root: &Path, amazon_on_usb: bool) -> bool {
-    let named = root
-        .file_name()
-        .is_some_and(|n| n.to_string_lossy().to_lowercase().contains("kindle"));
-    root.join("documents").is_dir() && root.join("system").is_dir() && (named || amazon_on_usb)
+    is_kindle_drive_named(root, None, amazon_on_usb)
 }
 
 /// The firmware a drive-mode Kindle reports, when it says.
@@ -64,59 +74,93 @@ fn drive_firmware(storage: &DriveStorage) -> String {
         .unwrap_or_default()
 }
 
-/// Kindles mounted directly under `volumes_root` (normally `/Volumes`).
-pub fn drives(volumes_root: &Path) -> Vec<KindleDevice> {
-    let Ok(entries) = fs::read_dir(volumes_root) else {
-        return Vec::new();
-    };
-    let usb = usb_kindles();
+/// Amazon USB devices that aren't offering MTP (drive-mode candidates).
+fn drive_usb_kindles() -> Vec<UsbKindle> {
     let mtp_serials: HashSet<String> = mtp::candidates().into_iter().map(|c| c.serial).collect();
     // A drive-mode Kindle is the Amazon device that isn't offering MTP.
-    let drive_usb: Vec<&UsbKindle> = usb
-        .iter()
-        .filter(|u| u.serial.as_ref().is_none_or(|s| !mtp_serials.contains(s)))
-        .collect();
-    let mut roots: Vec<_> = entries
-        .flatten()
-        .map(|e| e.path())
-        .filter(|p| is_kindle_drive(p, !drive_usb.is_empty()))
-        .collect();
-    roots.sort();
-    let only_usb = (roots.len() == 1 && drive_usb.len() == 1).then(|| drive_usb[0]);
-    roots
+    usb_kindles()
         .into_iter()
-        .map(|root| {
-            let storage = DriveStorage::new(&root);
-            let serial = only_usb.and_then(|u| u.serial.clone()).unwrap_or_else(|| {
-                // No USB serial to go on: name it after the volume, which
-                // is stable for one Kindle.
-                format!(
-                    "kindle-{}",
-                    root.file_name().unwrap_or_default().to_string_lossy()
-                )
-            });
-            let firmware = drive_firmware(&storage);
-            KindleDevice::new(
-                Arc::new(storage),
-                root.to_string_lossy().into_owned(),
-                serial,
-                firmware,
-                Transport::Drive,
-                only_usb.and_then(|u| u.product.as_deref()),
-            )
-        })
+        .filter(|u| u.serial.as_ref().is_none_or(|s| !mtp_serials.contains(s)))
         .collect()
 }
 
-/// Opens a drive-mode Kindle at `root`, as [`drives`] found it.
+/// Identify a drive even when the USB serial cannot be associated with it.
+fn fallback_serial(root: &Path) -> String {
+    #[cfg(windows)]
+    if let Some(id) = parallax_device::windows_volume_id(root) {
+        return format!("kindle-{id}");
+    }
+
+    // Preserve the existing identity for macOS volumes. Mount names within
+    // /Volumes are unique. Elsewhere use the full path, not a shared label.
+    let name = if cfg!(target_os = "macos") && root.parent() == Some(Path::new("/Volumes")) {
+        root.file_name()
+            .map_or_else(|| root.to_string_lossy(), std::ffi::OsStr::to_string_lossy)
+    } else {
+        root.to_string_lossy()
+    };
+    format!("kindle-{name}")
+}
+
+fn drive_device(root: &Path, usb: Option<&UsbKindle>) -> KindleDevice {
+    let storage = DriveStorage::new(root);
+    let serial = usb
+        .and_then(|u| u.serial.clone())
+        .unwrap_or_else(|| fallback_serial(root));
+    let firmware = drive_firmware(&storage);
+    KindleDevice::new(
+        Arc::new(storage),
+        root.to_string_lossy().into_owned(),
+        serial,
+        firmware,
+        Transport::Drive,
+        usb.and_then(|u| u.product.as_deref()),
+    )
+}
+
+/// Kindles among the given mounted `volumes`.
+pub fn drives_in_volumes(volumes: &[Volume]) -> Vec<KindleDevice> {
+    drives_for_usb(volumes, &drive_usb_kindles())
+}
+
+fn drives_for_usb(volumes: &[Volume], drive_usb: &[UsbKindle]) -> Vec<KindleDevice> {
+    let mut matched: Vec<&Volume> = volumes
+        .iter()
+        .filter(|v| is_kindle_drive_named(&v.mount, v.label.as_deref(), !drive_usb.is_empty()))
+        .collect();
+    matched.sort_by(|a, b| a.mount.cmp(&b.mount));
+    let only_usb = (matched.len() == 1 && drive_usb.len() == 1).then(|| &drive_usb[0]);
+    matched
+        .into_iter()
+        .map(|vol| drive_device(&vol.mount, only_usb))
+        .collect()
+}
+
+/// Kindles mounted on any volume on this computer.
+pub fn mounted_drives() -> Vec<KindleDevice> {
+    drives_in_volumes(&parallax_device::mounted_volumes())
+}
+
+/// Kindles mounted directly under `volumes_root` (for example `/Volumes` or a
+/// test fixture directory).
+pub fn drives(volumes_root: &Path) -> Vec<KindleDevice> {
+    drives_in_volumes(&parallax_device::volumes_in_dir(volumes_root))
+}
+
+/// Opens a drive-mode Kindle directly at `root`.
 pub fn open_drive(root: &Path) -> Result<KindleDevice> {
     if !is_kindle_drive(root, true) {
         return Err(Error::NotAKindle(root.display().to_string()));
     }
-    drives(root.parent().unwrap_or(root))
+    // Use precisely the same serial association as discovery, even when
+    // several mounts are candidates for the same Amazon USB device.
+    if let Some(device) = mounted_drives()
         .into_iter()
-        .find(|k| Path::new(k.key()) == root)
-        .ok_or_else(|| Error::NotAKindle(root.display().to_string()))
+        .find(|device| Path::new(device.key()) == root)
+    {
+        return Ok(device);
+    }
+    Ok(drive_device(root, None))
 }
 
 /// Why an MTP Kindle couldn't be opened.
@@ -137,9 +181,21 @@ pub struct Connections {
 }
 
 /// The message for a Kindle another program is holding.
+#[cfg(target_os = "macos")]
 pub const BUSY: &str = "Another app is using your Kindle. Quit Amazon's Send to Kindle, Android File Transfer or OpenMTP, then unplug your Kindle and plug it in again.";
+/// The message for a Kindle another program is holding.
+#[cfg(target_os = "linux")]
+pub const BUSY: &str = "Another app is using your Kindle. Unmount your Kindle in your file manager (such as Files or Dolphin) and close any other app using it, then unplug your Kindle and plug it in again.";
+/// The message for a Kindle another program is holding.
+#[cfg(windows)]
+pub const BUSY: &str = "Another app is using your Kindle. Close any File Explorer windows showing your Kindle or quit Amazon's Send to Kindle, then unplug your Kindle and plug it in again.";
+/// The message for a Kindle another program is holding.
+#[cfg(not(any(target_os = "macos", target_os = "linux", windows)))]
+pub const BUSY: &str = "Another app is using your Kindle. Close any app using it, then unplug your Kindle and plug it in again.";
 /// The same when macOS's photo import service holds it and Parallax may not stop it.
 pub const BUSY_CAMERA: &str = "macOS's photo import service is using your Kindle. Turn on Settings › Kindle › Free your Kindle from photo import, or quit other apps that use your Kindle, then plug it in again.";
+/// The message when the OS denies USB access to an MTP Kindle.
+pub const PERMISSION_DENIED: &str = r#"Parallax doesn't have permission to open your Kindle over USB. On Linux, add a udev rule for Amazon vendor ID 1949 (SUBSYSTEM=="usb", ATTR{idVendor}=="1949", TAG+="uaccess"), reload udev rules, then unplug your Kindle and plug it in again."#;
 
 impl Connections {
     fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
@@ -163,7 +219,7 @@ impl Connections {
             let existing = Self::lock(&self.open).get(&candidate.serial).cloned();
             let storage = match existing {
                 Some(storage) => storage,
-                None => match open_mtp(&candidate.serial, stop_camera_daemon) {
+                None => match open_mtp(candidate.location_id, stop_camera_daemon) {
                     Ok(storage) => {
                         let storage = Arc::new(storage);
                         Self::lock(&self.open).insert(candidate.serial.clone(), storage.clone());
@@ -180,6 +236,7 @@ impl Connections {
                                     BUSY.to_owned()
                                 }
                                 Error::MtpBusy => BUSY_CAMERA.to_owned(),
+                                Error::MtpPermission => PERMISSION_DENIED.to_owned(),
                                 other => other.to_string(),
                             },
                         });
@@ -187,7 +244,7 @@ impl Connections {
                     }
                 },
             };
-            devices.push(mtp_device(storage));
+            devices.push(mtp_device(&candidate.serial, storage));
         }
         (devices, unavailable)
     }
@@ -195,7 +252,10 @@ impl Connections {
     /// The open Kindle with this key (`mtp:<serial>`), without touching USB.
     pub fn get(&self, key: &str) -> Option<KindleDevice> {
         let serial = key.strip_prefix(MTP_PREFIX)?;
-        Self::lock(&self.open).get(serial).cloned().map(mtp_device)
+        Self::lock(&self.open)
+            .get(serial)
+            .cloned()
+            .map(|storage| mtp_device(serial, storage))
     }
 
     /// Closes the connection so the Kindle can be unplugged, and leaves it
@@ -216,21 +276,30 @@ impl Connections {
     }
 }
 
-fn mtp_device(storage: Arc<MtpStorage>) -> KindleDevice {
+fn mtp_device(serial: &str, storage: Arc<MtpStorage>) -> KindleDevice {
     let identity = storage.identity().clone();
     let product = (!identity.model.is_empty()).then(|| identity.model.clone());
+    // Key by the candidate's USB serial so `KindleDevice.key` always matches
+    // `Connections::open` and `Connections::ejected`, even if a platform
+    // backend (such as Windows WPD) formats `device_info().serial_number`
+    // differently.
+    let device_serial = if serial.is_empty() {
+        identity.serial
+    } else {
+        serial.to_owned()
+    };
     KindleDevice::new(
         storage,
-        format!("{MTP_PREFIX}{}", identity.serial),
-        identity.serial,
+        format!("{MTP_PREFIX}{serial}"),
+        device_serial,
         identity.device_version,
         Transport::Mtp,
         product.as_deref(),
     )
 }
 
-fn open_mtp(serial: &str, stop_camera_daemon: bool) -> Result<MtpStorage> {
-    match MtpStorage::open(serial) {
+fn open_mtp(location_id: u64, stop_camera_daemon: bool) -> Result<MtpStorage> {
+    match MtpStorage::open_at(location_id) {
         Err(Error::MtpBusy) if stop_camera_daemon && cfg!(target_os = "macos") => {
             // ptpcamerad claims MTP devices as they connect, and launchd
             // restarts it on demand, so stop it and open straight away; mtp-rs
@@ -238,7 +307,7 @@ fn open_mtp(serial: &str, stop_camera_daemon: bool) -> Result<MtpStorage> {
             for _ in 0..10 {
                 stop_ptpcamerad();
                 std::thread::sleep(std::time::Duration::from_millis(150));
-                match MtpStorage::open(serial) {
+                match MtpStorage::open_at(location_id) {
                     Err(Error::MtpBusy) => {}
                     other => return other,
                 }
@@ -251,11 +320,15 @@ fn open_mtp(serial: &str, stop_camera_daemon: bool) -> Result<MtpStorage> {
 
 /// Stops macOS's photo import daemon, which runs as the user. It restarts the
 /// next time something needs it.
+#[cfg(target_os = "macos")]
 fn stop_ptpcamerad() {
     let _ = std::process::Command::new("/usr/bin/pkill")
         .args(["-x", "ptpcamerad"])
         .status();
 }
+
+#[cfg(not(target_os = "macos"))]
+fn stop_ptpcamerad() {}
 
 /// The model to show for a Kindle, from its serial or what USB calls it.
 pub fn model_for(serial: &str, product: Option<&str>) -> (models::Model, String) {
@@ -271,6 +344,8 @@ pub fn model_for(serial: &str, product: Option<&str>) -> (models::Model, String)
 
 #[cfg(test)]
 mod tests {
+    use std::fs;
+
     use super::*;
 
     #[test]
@@ -288,7 +363,79 @@ mod tests {
         assert!(is_kindle_drive(&kindle, false));
         assert!(!is_kindle_drive(&other, false));
         assert!(is_kindle_drive(&other, true));
+        assert!(is_kindle_drive_named(&other, Some("Kindle"), false));
+        assert!(is_kindle_drive_named(&other, Some("KINDLE"), false));
+        assert!(!is_kindle_drive_named(&other, Some("BACKUP"), false));
         assert!(!is_kindle_drive(&usb, true));
+    }
+
+    #[test]
+    fn drives_in_volumes_uses_volume_label() {
+        let dir = tempfile::tempdir().unwrap();
+        let mount = dir.path().join("DRIVE_E");
+        fs::create_dir_all(mount.join("documents")).unwrap();
+        fs::create_dir_all(mount.join("system")).unwrap();
+        fs::write(mount.join("system/version.txt"), "Kindle 5.16.2\n").unwrap();
+
+        let volumes = [Volume {
+            mount: mount.clone(),
+            label: Some("Kindle".to_owned()),
+        }];
+        let found = drives_in_volumes(&volumes);
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].key(), mount.to_string_lossy());
+        assert_eq!(found[0].info().firmware, "Kindle 5.16.2");
+        if found[0].serial().starts_with("kindle-") {
+            assert_eq!(found[0].serial(), fallback_serial(&volumes[0].mount));
+        }
+    }
+
+    #[test]
+    fn open_drive_works_directly_on_custom_path() {
+        let dir = tempfile::tempdir().unwrap();
+        let custom = dir.path().join("E_DRIVE");
+        fs::create_dir_all(custom.join("documents")).unwrap();
+        fs::create_dir_all(custom.join("system")).unwrap();
+        fs::write(custom.join("system/version.txt"), "Kindle 5.15.1\n").unwrap();
+
+        let device = open_drive(&custom).unwrap();
+        assert_eq!(device.key(), custom.to_string_lossy());
+        assert_eq!(device.transport(), Transport::Drive);
+        assert_eq!(device.info().firmware, "Kindle 5.15.1");
+        if device.serial().starts_with("kindle-") {
+            assert_eq!(device.serial(), fallback_serial(&custom));
+        }
+
+        let missing = dir.path().join("NotAKindle");
+        fs::create_dir_all(missing.join("documents")).unwrap();
+        assert!(matches!(open_drive(&missing), Err(Error::NotAKindle(_))));
+    }
+
+    #[test]
+    fn shared_labels_and_a_single_usb_candidate_do_not_share_an_identity() {
+        let dir = tempfile::tempdir().unwrap();
+        let volumes = ["first", "second"].map(|name| {
+            let mount = dir.path().join(name);
+            fs::create_dir_all(mount.join("documents")).unwrap();
+            fs::create_dir_all(mount.join("system")).unwrap();
+            Volume {
+                mount,
+                label: Some("Kindle".to_owned()),
+            }
+        });
+        let usb = [UsbKindle {
+            serial: Some("real-usb-serial".to_owned()),
+            product_id: 0,
+            product: None,
+        }];
+        let found = drives_for_usb(&volumes, &usb);
+        assert_eq!(found.len(), 2);
+        assert_ne!(found[0].serial(), found[1].serial());
+        assert!(
+            found
+                .iter()
+                .all(|device| device.serial().starts_with("kindle-"))
+        );
     }
 
     #[test]

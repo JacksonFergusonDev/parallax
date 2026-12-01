@@ -27,13 +27,57 @@ enum OpenBook {
     Comic(Box<Cbz>),
 }
 
-/// Books open in reader windows, by book id.
 #[derive(Default)]
-pub struct OpenBooks(Mutex<HashMap<i64, Arc<Mutex<OpenBook>>>>);
+enum ReaderFile {
+    #[default]
+    Pending,
+    Open(OpenBook),
+    Closed,
+}
+
+type ReaderSlot = Arc<Mutex<ReaderFile>>;
+
+/// One slot per reader window, by book id. A closed slot cannot be reopened,
+/// even by requests that cloned it before the window closed.
+#[derive(Default)]
+pub struct OpenBooks(Mutex<HashMap<i64, ReaderSlot>>);
 
 impl OpenBooks {
-    fn lock(&self) -> MutexGuard<'_, HashMap<i64, Arc<Mutex<OpenBook>>>> {
+    fn lock(&self) -> MutexGuard<'_, HashMap<i64, ReaderSlot>> {
         self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn is_current(&self, id: i64, slot: &ReaderSlot) -> bool {
+        self.lock()
+            .get(&id)
+            .is_some_and(|current| Arc::ptr_eq(current, slot))
+    }
+
+    fn close_slot(slot: &ReaderSlot) {
+        *slot.lock().unwrap_or_else(PoisonError::into_inner) = ReaderFile::Closed;
+    }
+
+    fn window_closed(&self, id: i64, slot: &ReaderSlot) {
+        let mut readers = self.lock();
+        Self::close_slot(slot);
+        if readers
+            .get(&id)
+            .is_some_and(|current| Arc::ptr_eq(current, slot))
+        {
+            readers.remove(&id);
+        }
+    }
+
+    /// Waits for active file reads. Call under the library lock before changing
+    /// the files so a concurrent reader cannot open a handle into the old library.
+    pub fn release(&self, ids: Option<&[i64]>) {
+        self.lock().retain(|id, slot| {
+            if ids.is_some_and(|ids| !ids.contains(id)) {
+                return true;
+            }
+            Self::close_slot(slot);
+            false
+        });
     }
 }
 
@@ -180,6 +224,18 @@ pub async fn store_settings(
 pub fn push_app_theme(app: &AppHandle, theme: AppTheme) {
     if let Ok(json) = serde_json::to_string(&theme) {
         push(app, "appTheme", &json, None);
+    }
+}
+
+/// Requests closure of matching reader windows. File handles are released
+/// separately while the library is locked for the mutation.
+pub fn close_windows(app: &AppHandle, ids: Option<&[i64]>) {
+    for (label, window) in app.webview_windows() {
+        if let Ok(id) = book_id(&label)
+            && ids.is_none_or(|ids| ids.contains(&id))
+        {
+            let _ = window.close();
+        }
     }
 }
 
@@ -334,14 +390,25 @@ fn book_id(label: &str) -> CmdResult<i64> {
 
 /// The reader's own page and the frames it makes. Everything else is a book
 /// trying to take a frame somewhere else.
-fn may_navigate(url: &Url) -> bool {
+fn may_navigate_for(url: &Url, is_windows: bool, is_dev: bool) -> bool {
     match url.scheme() {
         "tauri" => url.host_str() == Some("localhost"),
-        "blob" => url.path().starts_with("tauri://localhost/") || tauri::is_dev(),
+        "blob" => {
+            is_dev
+                || url.path().starts_with("tauri://localhost/")
+                || (is_windows && url.path().starts_with("http://tauri.localhost/"))
+        }
         "about" => matches!(url.path(), "blank" | "srcdoc"),
-        "http" => tauri::is_dev() && url.host_str() == Some("localhost"),
+        "http" => {
+            (is_dev && url.host_str() == Some("localhost"))
+                || (is_windows && url.host_str() == Some("tauri.localhost") && url.port().is_none())
+        }
         _ => false,
     }
+}
+
+fn may_navigate(url: &Url) -> bool {
+    may_navigate_for(url, cfg!(windows), tauri::is_dev())
 }
 
 /// Opens `id` in its own window, or brings that window forward.
@@ -387,57 +454,80 @@ pub async fn reader_open(app: AppHandle, state: State<'_, AppState>, id: i64) ->
         .on_new_window(|_, _| NewWindowResponse::Deny);
     #[cfg(feature = "e2e")]
     let builder = crate::e2e::reader_window(builder);
-    let window = builder.build().map_err(err)?;
+    let open = app.state::<OpenBooks>();
+    let slot = ReaderSlot::default();
+    {
+        let mut readers = open.lock();
+        if readers.contains_key(&id) {
+            return Ok(());
+        }
+        readers.insert(id, slot.clone());
+    }
+    let window = match builder.build() {
+        Ok(window) => window,
+        Err(error) => {
+            open.window_closed(id, &slot);
+            return Err(err(error));
+        }
+    };
+    #[cfg(windows)]
+    crate::win_reader::guard_subframes(&window, may_navigate);
     let handle = app.clone();
+    let window_slot = slot.clone();
     window.on_window_event(move |event| {
         if matches!(event, WindowEvent::Destroyed) {
-            handle.state::<OpenBooks>().lock().remove(&id);
+            handle.state::<OpenBooks>().window_closed(id, &window_slot);
         }
     });
+    if !open.is_current(id, &slot) {
+        window.close().map_err(err)?;
+    }
     Ok(())
 }
 
 /// What the window needs to start: the book's files and where it left off.
 #[tauri::command]
 pub async fn reader_book(
+    app: AppHandle,
     webview: Webview,
     state: State<'_, AppState>,
     open: State<'_, OpenBooks>,
+    speech_available: bool,
 ) -> CmdResult<ReaderBook> {
     let id = book_id(webview.label())?;
+    let slot = open
+        .lock()
+        .get(&id)
+        .cloned()
+        .ok_or("the reader is closed")?;
     let library = state.library.clone();
     let app_theme = AppTheme::saved(&state);
-    let (path, book, position, settings) = tauri::async_runtime::spawn_blocking(move || {
+    let window_slot = slot.clone();
+    let (book, can_speak) = tauri::async_runtime::spawn_blocking(move || {
         let lib = library.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut file = slot.lock().unwrap_or_else(PoisonError::into_inner);
+        if matches!(*file, ReaderFile::Closed) {
+            return Err("the reader is closed".into());
+        }
+        let Book {
+            title,
+            format,
+            direction,
+            ..
+        } = lib.book(id).map_err(err)?;
+        let position = lib.reader_position(id).map_err(err)?;
         let settings = saved_settings(&lib);
-        CmdResult::Ok((
-            lib.book_file(id),
-            lib.book(id).map_err(err)?,
-            lib.reader_position(id).map_err(err)?,
-            settings,
-        ))
-    })
-    .await
-    .map_err(err)??;
-
-    let existing = open.lock().get(&id).cloned();
-    let Book {
-        title,
-        format,
-        direction,
-        ..
-    } = book;
-    let (book, entries, comic) = tauri::async_runtime::spawn_blocking(move || {
-        let book = match existing {
-            Some(book) => book,
-            None => Arc::new(Mutex::new(match format {
+        if matches!(*file, ReaderFile::Pending) {
+            let path = lib.book_file(id);
+            *file = ReaderFile::Open(match format {
                 Format::Epub => OpenBook::Epub(Box::new(BookFile::open(&path).map_err(err)?)),
                 Format::Cbz => OpenBook::Comic(Box::new(Cbz::open(&path).map_err(err)?)),
-            })),
-        };
-        let (entries, comic) = match &mut *book.lock().unwrap_or_else(PoisonError::into_inner) {
-            OpenBook::Epub(epub) => (epub.entries().map_err(err)?, None),
-            OpenBook::Comic(cbz) => {
+            });
+        }
+        drop(lib);
+        let (entries, comic) = match &mut *file {
+            ReaderFile::Open(OpenBook::Epub(epub)) => (epub.entries().map_err(err)?, None),
+            ReaderFile::Open(OpenBook::Comic(cbz)) => {
                 let pages = (0..cbz.pages().len())
                     .map(|i| {
                         let (width, height) =
@@ -455,20 +545,31 @@ pub async fn reader_book(
                     }),
                 )
             }
+            ReaderFile::Pending | ReaderFile::Closed => return Err("the reader is closed".into()),
         };
-        CmdResult::Ok((book, entries, comic))
+        CmdResult::Ok((
+            ReaderBook {
+                title,
+                entries,
+                comic,
+                position,
+                settings,
+                app_theme,
+            },
+            format == Format::Epub && speech_available,
+        ))
     })
     .await
     .map_err(err)??;
-    open.lock().insert(id, book);
-    Ok(ReaderBook {
-        title,
-        entries,
-        comic,
-        position,
-        settings,
-        app_theme,
+    let label = webview.label().to_owned();
+    let handle = app.clone();
+    app.run_on_main_thread(move || {
+        if handle.state::<OpenBooks>().is_current(id, &window_slot) {
+            crate::menu::reader_speech(&handle, label, can_speak);
+        }
     })
+    .map_err(err)?;
+    Ok(book)
 }
 
 /// One file from the window's book.
@@ -486,14 +587,15 @@ pub async fn reader_entry(
         .ok_or_else(|| "the book isn't open".to_owned())?;
     let data = tauri::async_runtime::spawn_blocking(move || {
         match &mut *book.lock().unwrap_or_else(PoisonError::into_inner) {
-            OpenBook::Epub(epub) => epub.read(&name).map_err(err),
-            OpenBook::Comic(cbz) => {
+            ReaderFile::Open(OpenBook::Epub(epub)) => epub.read(&name).map_err(err),
+            ReaderFile::Open(OpenBook::Comic(cbz)) => {
                 let index = comic_page_index(&name, cbz.pages().len())?;
                 let bytes = cbz.read_page(index).map_err(err)?;
                 parallax_comic::shape::image_dimensions(&bytes)
                     .ok_or("this comic page is not a supported image")?;
                 Ok(bytes)
             }
+            ReaderFile::Pending | ReaderFile::Closed => Err("the book isn't open".to_owned()),
         }
     })
     .await
@@ -630,18 +732,73 @@ mod tests {
 
     #[test]
     fn frames_stay_inside_the_reader() {
-        let allowed = |url: &str| may_navigate(&url.parse().unwrap());
-        assert!(allowed("tauri://localhost/reader.html"));
-        assert!(allowed("about:srcdoc"));
-        assert!(allowed("about:blank"));
-        assert!(allowed("blob:tauri://localhost/6f1c"));
-        assert!(!allowed("https://example.com/"));
-        assert!(!allowed("http://127.0.0.1:8931/"));
-        assert!(!allowed("file:///etc/passwd"));
-        assert!(!allowed("data:text/html,x"));
-        assert!(!allowed("javascript:alert(1)"));
-        assert!(!allowed("tauri://evil/"));
-        assert!(!allowed("about:config"));
+        let check = |url: &str, is_windows: bool, is_dev: bool| {
+            may_navigate_for(&url.parse().unwrap(), is_windows, is_dev)
+        };
+
+        // macOS / Linux release
+        let unix_release = |url: &str| check(url, false, false);
+        assert!(unix_release("tauri://localhost/reader.html"));
+        assert!(unix_release("about:srcdoc"));
+        assert!(unix_release("about:blank"));
+        assert!(unix_release("blob:tauri://localhost/6f1c"));
+        assert!(!unix_release("http://tauri.localhost/reader.html"));
+        assert!(!unix_release("blob:http://tauri.localhost/6f1c"));
+        assert!(!unix_release("http://localhost:1420/reader.html"));
+        assert!(!unix_release("blob:http://localhost:1420/6f1c"));
+        assert!(!unix_release("https://example.com/"));
+        assert!(!unix_release("http://example.com/"));
+        assert!(!unix_release("http://127.0.0.1:8931/"));
+        assert!(!unix_release("file:///etc/passwd"));
+        assert!(!unix_release("data:text/html,x"));
+        assert!(!unix_release("javascript:alert(1)"));
+        assert!(!unix_release("tauri://evil/"));
+        assert!(!unix_release("blob:tauri://localhost.evil/6f1c"));
+        assert!(!unix_release("blob:http://evil/6f1c"));
+        assert!(!unix_release("about:config"));
+
+        // macOS / Linux dev
+        let unix_dev = |url: &str| check(url, false, true);
+        assert!(unix_dev("tauri://localhost/reader.html"));
+        assert!(unix_dev("http://localhost:1420/reader.html"));
+        assert!(unix_dev("blob:http://localhost:1420/6f1c"));
+        assert!(!unix_dev("http://tauri.localhost/reader.html"));
+        assert!(!unix_dev("http://example.com/"));
+        assert!(!unix_dev("https://example.com/"));
+
+        // Windows WebView2 release
+        let win_release = |url: &str| check(url, true, false);
+        assert!(win_release("http://tauri.localhost/reader.html"));
+        assert!(win_release("blob:http://tauri.localhost/6f1c"));
+        assert!(win_release("tauri://localhost/reader.html"));
+        assert!(win_release("blob:tauri://localhost/6f1c"));
+        assert!(win_release("about:srcdoc"));
+        assert!(win_release("about:blank"));
+        assert!(!win_release("http://tauri.localhost.evil/"));
+        assert!(!win_release("http://tauri.localhost:8080/reader.html"));
+        assert!(!win_release("blob:http://tauri.localhost.evil/6f1c"));
+        assert!(!win_release("blob:http://evil/6f1c"));
+        assert!(!win_release("http://example.com/"));
+        assert!(!win_release("http://localhost:1420/reader.html"));
+        assert!(!win_release("https://example.com/"));
+        assert!(!win_release("file:///etc/passwd"));
+        assert!(!win_release("javascript:alert(1)"));
+
+        // Windows WebView2 dev
+        let win_dev = |url: &str| check(url, true, true);
+        assert!(win_dev("http://tauri.localhost/reader.html"));
+        assert!(win_dev("blob:http://tauri.localhost/6f1c"));
+        assert!(win_dev("http://localhost:1420/reader.html"));
+        assert!(win_dev("blob:http://localhost:1420/6f1c"));
+        assert!(!win_dev("http://tauri.localhost.evil/"));
+        assert!(!win_dev("http://example.com/"));
+        assert!(!win_dev("https://example.com/"));
+
+        // Current platform wrapper
+        assert!(may_navigate(
+            &"tauri://localhost/reader.html".parse().unwrap()
+        ));
+        assert!(!may_navigate(&"https://example.com/".parse().unwrap()));
     }
 
     #[test]

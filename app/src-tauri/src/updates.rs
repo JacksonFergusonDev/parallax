@@ -1,14 +1,17 @@
-//! New versions of Parallax. Each release publishes `latest.json`, signed
-//! update archives and their signatures (`.github/workflows/release.yml`);
-//! the updater plugin checks the latest one against the public key in
-//! `tauri.conf.json`, so only a build signed with the release key installs.
+//! New versions of Parallax. Each release publishes `latest.json` covering
+//! macOS, Linux, and Windows alongside the signed update archives/installers
+//! and their signatures (`.github/workflows/release.yml`); the updater plugin
+//! checks the latest one against the public key in `tauri.conf.json`, so only
+//! a build signed with the release key installs.
 //!
 //! Parallax checks a few seconds after launch and then daily, unless
 //! `updates_auto` is `off`, and **Parallax › Check for Updates…** checks now.
 //! It never installs on its own: the main window shows a banner, and the
 //! update installs and Parallax restarts only when the user says so. With
 //! `updates_download` on, an automatic check downloads the update first, so
-//! the banner offers a restart and installing is quick.
+//! the banner offers a restart and installing is quick. On Windows, NSIS
+//! updates launch the installer with `/R` and exit the process immediately;
+//! macOS and Linux restart via `app.restart()` after installation finishes.
 
 use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
@@ -197,6 +200,11 @@ pub fn update_available(pending: State<Pending>) -> Option<Available> {
 
 /// Installs the waiting update, downloading it first unless that's done,
 /// then restarts Parallax.
+///
+/// `latest.json` covers macOS, Linux, and Windows. On Windows NSIS installs,
+/// `install()` and `download_and_install()` launch the installer with `/R` and
+/// exit the process immediately, so `app.restart()` runs on macOS and Linux
+/// only.
 #[tauri::command]
 pub async fn update_install(app: AppHandle, pending: State<'_, Pending>) -> CmdResult<()> {
     let (update, ready) = pending

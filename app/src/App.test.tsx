@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ask, message, open, save } from "@tauri-apps/plugin-dialog";
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import App from "./App";
+import { setPlatformForTest } from "./platform";
 import { readCache } from "./readCache";
 import type {
   Book,
@@ -180,6 +181,7 @@ beforeEach(() => {
 afterEach(async () => {
   await act(async () => root.unmount());
   container.remove();
+  setPlatformForTest(null);
   vi.useRealTimers();
   vi.unstubAllGlobals();
 });
@@ -826,7 +828,8 @@ describe("permanent library details", () => {
 });
 
 describe("selection and collections", () => {
-  it("selects one book per click and more with ⌘ in both views", async () => {
+  it("selects one book per click and more with ⌘ in both views on macOS", async () => {
+    setPlatformForTest("macos");
     currentBooks = [
       koboBook,
       { ...koboBook, id: "file:///mnt/onboard/b.epub" },
@@ -849,6 +852,118 @@ describe("selection and collections", () => {
     );
     expect(pressed("On Kobo")).toBe(2);
     expect(panel("On Kobo").textContent).toContain("⌘-click to select several");
+  });
+
+  it.each(["windows", "linux"] as const)(
+    "uses Ctrl hints, labels and keyboard shortcuts on %s",
+    async (platform) => {
+      setPlatformForTest(platform);
+      const normal = vi.mocked(invoke).getMockImplementation()!;
+      vi.mocked(invoke).mockImplementation(async (command, args) => {
+        if (command === "setting_get")
+          return (args as { key?: string })?.key === "setup" ? "done" : null;
+        if (command === "kobo_firmware_check") return null;
+        return normal(command, args);
+      });
+      currentBooks = [
+        koboBook,
+        { ...koboBook, id: "file:///mnt/onboard/b.epub" },
+      ];
+      await render();
+      expect(button("Library").title).toBe("Library (Ctrl+1)");
+      expect(button("On Kobo").title).toBe("On Kobo (Ctrl+2)");
+      expect(button("Reading").title).toBe("Reading (Ctrl+3)");
+      const search = container.querySelector<HTMLInputElement>("input.search")!;
+      expect(search.placeholder).toContain("(Ctrl+F)");
+      expect(panel("Library").textContent).toContain(
+        "Ctrl-click to select several",
+      );
+
+      const press = (key: string, init: KeyboardEventInit) =>
+        act(async () => {
+          document.body.dispatchEvent(
+            new KeyboardEvent("keydown", { key, bubbles: true, ...init }),
+          );
+        });
+
+      // AltGr (Ctrl+Alt) and Meta do not switch tabs on Windows/Linux.
+      await press("2", { ctrlKey: true, altKey: true });
+      await press("2", { metaKey: true });
+      expect(panel("Library").hidden).toBe(false);
+
+      // Ctrl+A selects all books in Library.
+      await press("a", { ctrlKey: true });
+      expect(
+        panel("Library")
+          .querySelector("button.card")
+          ?.getAttribute("aria-pressed"),
+      ).toBe("true");
+
+      // Ctrl+2 switches to On Kobo, Ctrl-click selects several, Ctrl+1 returns.
+      await press("2", { ctrlKey: true });
+      expect(panel("On Kobo").hidden).toBe(false);
+      expect(panel("On Kobo").textContent).toContain(
+        "Ctrl-click to select several",
+      );
+      const cards =
+        panel("On Kobo").querySelectorAll<HTMLButtonElement>("button.card");
+      await click(cards[0]);
+      await act(async () =>
+        cards[1].dispatchEvent(
+          new MouseEvent("click", { bubbles: true, ctrlKey: true }),
+        ),
+      );
+      expect(
+        [...cards].filter((c) => c.getAttribute("aria-pressed") === "true"),
+      ).toHaveLength(2);
+
+      await press("1", { ctrlKey: true });
+      expect(panel("Library").hidden).toBe(false);
+
+      // Ctrl+F focuses search (including uppercase with Caps Lock).
+      await press("F", { ctrlKey: true });
+      expect(document.activeElement).toBe(search);
+    },
+  );
+
+  it("shows ⌘ labels and handles ⌘ shortcuts on macOS", async () => {
+    setPlatformForTest("macos");
+    const normal = vi.mocked(invoke).getMockImplementation()!;
+    vi.mocked(invoke).mockImplementation(async (command, args) => {
+      if (command === "setting_get")
+        return (args as { key?: string })?.key === "setup" ? "done" : null;
+      if (command === "kobo_firmware_check") return null;
+      return normal(command, args);
+    });
+    await render();
+    expect(button("Library").title).toBe("Library (⌘1)");
+    expect(button("On Kobo").title).toBe("On Kobo (⌘2)");
+    expect(button("Reading").title).toBe("Reading (⌘3)");
+    const search = container.querySelector<HTMLInputElement>("input.search")!;
+    expect(search.placeholder).toContain("(⌘F)");
+    expect(panel("Library").textContent).toContain("⌘-click to select several");
+
+    await act(async () => {
+      document.body.dispatchEvent(
+        new KeyboardEvent("keydown", {
+          key: "2",
+          ctrlKey: true,
+          bubbles: true,
+        }),
+      );
+    });
+    expect(panel("Library").hidden).toBe(false);
+
+    await act(async () => {
+      document.body.dispatchEvent(
+        new KeyboardEvent("keydown", {
+          key: "2",
+          metaKey: true,
+          bubbles: true,
+        }),
+      );
+    });
+    expect(panel("On Kobo").hidden).toBe(false);
   });
 
   it("filters the Library by what's on the Kobo and drops hidden selections", async () => {
