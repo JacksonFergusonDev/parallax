@@ -360,3 +360,38 @@ jobs:
           CARGO_TARGET_DIR: target
           READER_E2E_NO_BUILD: "1"
         run: node --test scripts/reader-e2e.mjs
+
+  prune-macos-caches:
+    name: Prune superseded macOS caches
+    if: ${{ !cancelled() && github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+    needs: [native, webview]
+    runs-on: ubuntu-26.04-arm
+    timeout-minutes: 5
+    permissions:
+      actions: write
+    steps:
+      - name: Delete superseded main macOS Rust caches
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          # Keep only the newest macos-target-v1-<target>-<job>-* cache per
+          # (target, job) on refs/heads/main so older source-tree snapshots do
+          # not push the repository over GitHub's 10 GB cache limit and evict
+          # the Linux and Windows dependency caches.
+          ids=$(gh api --paginate \
+            "repos/${REPO}/actions/caches?ref=refs/heads/main&per_page=100" \
+            --jq '.actions_caches[] | select(.key | startswith("macos-target-v1-")) | {id, key, created_at}' \
+            | jq -sr '
+                map(select(.key | test("^macos-target-v1-.+?-[0-9]{8}\\.")) | . + {
+                  group: (.key | capture("^(?<g>macos-target-v1-.+?)-[0-9]{8}\\.").g)
+                })
+                | group_by(.group)
+                | map(sort_by(.created_at) | reverse | .[1:][].id)
+                | .[]
+              ')
+          for id in $ids; do
+            echo "Deleting superseded cache ${id}"
+            gh api -X DELETE "repos/${REPO}/actions/caches/${id}" >/dev/null || true
+          done
