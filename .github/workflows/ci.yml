@@ -140,14 +140,18 @@ jobs:
       - name: Test the built site
         run: pnpm test
 
-  macos:
-    name: macOS
+  native:
+    name: Native
     uses: ./.github/workflows/native.yml # zizmor: ignore[self-repository] actionlint resolves the local workflow with this syntax.
     with:
       targets: >-
         [
           {"platform": "macOS arm64", "os": "macos-15", "target": "aarch64-apple-darwin"},
-          {"platform": "macOS x64", "os": "macos-15-intel", "target": "x86_64-apple-darwin"}
+          {"platform": "macOS x64", "os": "macos-15-intel", "target": "x86_64-apple-darwin"},
+          {"platform": "Linux x64", "os": "ubuntu-24.04", "target": "x86_64-unknown-linux-gnu"},
+          {"platform": "Linux arm64", "os": "ubuntu-24.04-arm", "target": "aarch64-unknown-linux-gnu"},
+          {"platform": "Windows x64", "os": "windows-2025", "target": "x86_64-pc-windows-msvc", "vcpkg-triplet": "x64-windows-static-md"},
+          {"platform": "Windows arm64", "os": "windows-11-arm", "target": "aarch64-pc-windows-msvc", "vcpkg-triplet": "arm64-windows-static-md"}
         ]
 
   webview:
@@ -218,3 +222,133 @@ jobs:
 
       - name: Mark the completed build for caching
         uses: JacksonFergusonDev/ci-cd-release-infrastructure/.github/actions/macos-rust-cache-finish@9191e6cfc82f70ee77878546e7600bfb52978efc # v1.0.0
+
+  webview-linux:
+    name: WebKitGTK integration
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install Linux system libraries and Xvfb
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libarchive-dev libwebkit2gtk-4.1-dev libxdo-dev libayatana-appindicator3-dev librsvg2-dev \
+            xvfb dbus-x11
+
+      - name: Install native Rust toolchain
+        uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # v1
+        with:
+          toolchain: 1.100.0-x86_64-unknown-linux-gnu
+
+      - name: Restore Rust cache
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          key: x86_64-unknown-linux-gnu-e2e
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        with:
+          enable-cache: false
+
+      - name: Fetch native kepubify
+        run: uv run --directory scripts --no-project python fetch_kepubify.py
+
+      - name: Install pnpm
+        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          package_json_file: app/package.json
+
+      - name: Install Node
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "26"
+          cache: pnpm
+          cache-dependency-path: app/pnpm-lock.yaml
+
+      - name: Install frontend dependencies
+        run: pnpm --dir app install --frozen-lockfile
+
+      - name: Build frontend for WebKitGTK
+        run: pnpm --dir app build
+
+      - name: Build WebKitGTK test executables
+        run: cargo build --locked -p parallax-app -p parallax-cli --features parallax-app/e2e
+
+      - name: Test reader and Settings in WebKitGTK
+        env:
+          CARGO_TARGET_DIR: target
+          READER_E2E_NO_BUILD: "1"
+          WEBKIT_DISABLE_DMABUF_RENDERER: "1"
+        run: xvfb-run -a -s "-screen 0 1280x960x24" dbus-run-session -- node --test scripts/reader-e2e.mjs
+
+  webview-windows:
+    name: WebView2 integration
+    runs-on: windows-2025
+    timeout-minutes: 35
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install native Rust toolchain
+        uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # v1
+        with:
+          toolchain: 1.100.0-x86_64-pc-windows-msvc
+
+      - name: Restore Rust cache
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          key: x86_64-pc-windows-msvc-e2e
+
+      - name: Install Windows libarchive
+        shell: pwsh
+        env:
+          VCPKGRS_TRIPLET: x64-windows-static-md
+        run: |
+          $root = $env:VCPKG_INSTALLATION_ROOT
+          & "$root/vcpkg.exe" install "libarchive[core,bzip2,lz4,lzma,zstd]:${env:VCPKGRS_TRIPLET}" --classic
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          "VCPKG_ROOT=$root" >> $env:GITHUB_ENV
+          "VCPKGRS_TRIPLET=$env:VCPKGRS_TRIPLET" >> $env:GITHUB_ENV
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        with:
+          enable-cache: false
+
+      - name: Fetch native kepubify
+        run: uv run --directory scripts --no-project python fetch_kepubify.py
+
+      - name: Install pnpm
+        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          package_json_file: app/package.json
+
+      - name: Install Node
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "26"
+          cache: pnpm
+          cache-dependency-path: app/pnpm-lock.yaml
+
+      - name: Install frontend dependencies
+        run: pnpm --dir app install --frozen-lockfile
+
+      - name: Build frontend for WebView2
+        run: pnpm --dir app build
+
+      - name: Build WebView2 test executables
+        run: cargo build --locked -p parallax-app -p parallax-cli --features parallax-app/e2e
+
+      - name: Test reader and Settings in WebView2
+        env:
+          CARGO_TARGET_DIR: target
+          READER_E2E_NO_BUILD: "1"
+        run: node --test scripts/reader-e2e.mjs

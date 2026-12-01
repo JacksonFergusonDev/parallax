@@ -6,7 +6,8 @@
 //! - `PARALLAX_E2E_STEPS`: scripts to run in that window, separated by `@@`, two
 //!   seconds apart. They stand in for a person turning pages. A step
 //!   `menu:<id>` chooses that menu command instead. A reader's steps start
-//!   once it shows its place, and it sets `location.hash` to `#e2e-ready`.
+//!   once it shows its place, and Settings' steps start once its tabs and
+//!   initial pane render; either sets `location.hash` to `#e2e-ready`.
 //! - `PARALLAX_E2E_SECS`: how long to wait after the last step before quitting.
 //! - `PARALLAX_E2E_WAIT=1`: treat `PARALLAX_E2E_SECS` as a backstop instead. Quit
 //!   once a step sets `location.hash` to `#e2e-done`, or exit with status 1 and
@@ -51,7 +52,15 @@ pub fn start(app: &App) {
         let label = if let Some(id) = book {
             let opened = reader::reader_open(app.clone(), app.state::<AppState>(), id).await;
             eprintln!("e2e: reader_open {opened:?}");
-            format!("reader-{id}")
+            let label = format!("reader-{id}");
+            // Headless Linux under bare xvfb-run may never deliver WindowEvent::Focused(true),
+            // so mark the reader frontmost explicitly on the main thread for `menu:<id>` steps.
+            let menu_app = app.clone();
+            let menu_label = label.clone();
+            let _ = app.run_on_main_thread(move || {
+                crate::menu::focused(&menu_app, &menu_label);
+            });
+            label
         } else {
             eprintln!("e2e: settings {:?}", settings::open_window(&app));
             "settings".to_owned()
@@ -65,6 +74,8 @@ pub fn start(app: &App) {
             sleep(Duration::from_secs(4));
             if book.is_some() {
                 wait_for_reader(&app, &label);
+            } else {
+                wait_for_settings(&app, &label);
             }
             for step in steps.split("@@").filter(|s| !s.is_empty()) {
                 if let Some(id) = step.strip_prefix("menu:") {
@@ -107,10 +118,11 @@ pub fn start(app: &App) {
     });
 }
 
-/// Waits until the reader shows where it is, which it does once it listens
-/// for menu commands, so a slow runner doesn't drop a step's command. Gives
-/// up after a while and lets the steps run, so a failure says what broke.
-fn wait_for_reader<R: Runtime>(app: &tauri::AppHandle<R>, label: &str) {
+/// Waits until `condition` holds in `label`'s document, signaling readiness
+/// via `location.hash = '#e2e-ready'`, so a slow runner doesn't drop steps.
+/// Gives up after [`READY_SECS`] and lets the steps run, so a failure says
+/// what broke.
+fn wait_for_ready<R: Runtime>(app: &tauri::AppHandle<R>, label: &str, condition: &str, name: &str) {
     const READY: &str = "e2e-ready";
     let deadline = Instant::now() + Duration::from_secs(READY_SECS);
     while Instant::now() < deadline {
@@ -127,15 +139,35 @@ fn wait_for_reader<R: Runtime>(app: &tauri::AppHandle<R>, label: &str) {
         {
             return;
         }
-        let _ = window.eval(format!(
-            "if (document.getElementById('progress')?.textContent) location.hash = '{READY}'"
-        ));
+        let _ = window.eval(format!("if ({condition}) location.hash = '{READY}'"));
         sleep(Duration::from_millis(250));
     }
-    eprintln!("e2e: the reader wasn't ready within {READY_SECS}s");
+    eprintln!("e2e: {name} wasn't ready within {READY_SECS}s");
 }
 
-/// How long the reader gets to open before the steps run anyway.
+/// Waits until the reader shows where it is, which it does once it listens
+/// for menu commands, so a slow runner doesn't drop a step's command.
+fn wait_for_reader<R: Runtime>(app: &tauri::AppHandle<R>, label: &str) {
+    wait_for_ready(
+        app,
+        label,
+        "document.getElementById('progress')?.textContent",
+        "the reader",
+    );
+}
+
+/// Waits until Settings mounts its tabs and initial pane, so cold WebView2 or
+/// software WebKitGTK launches don't drop steps on a fixed sleep.
+fn wait_for_settings<R: Runtime>(app: &tauri::AppHandle<R>, label: &str) {
+    wait_for_ready(
+        app,
+        label,
+        "document.querySelector('[role=\"tab\"]') && document.querySelector('#settings-pane')?.childElementCount",
+        "Settings",
+    );
+}
+
+/// How long a window gets to finish opening before the steps run anyway.
 const READY_SECS: u64 = 30;
 
 fn percent_decode(text: &str) -> String {
