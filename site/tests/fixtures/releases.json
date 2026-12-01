@@ -1,17 +1,168 @@
 [
   {
-    "tag_name": "v0.2.0-beta.1",
-    "name": "Parallax 0.2.0 beta 1",
+    "tag_name": "v0.3.0-beta.1",
+    "name": "Parallax 0.3.0 beta 1",
     "draft": false,
     "prerelease": true,
-    "published_at": "2027-02-01T10:00:00Z",
+    "published_at": "2027-03-01T10:00:00Z",
     "body": "A beta of the next version.",
-    "html_url": "https://github.com/JacksonFergusonDev/parallax/releases/tag/v0.2.0-beta.1",
+    "html_url": "https://github.com/JacksonFergusonDev/parallax/releases/tag/v0.3.0-beta.1",
     "assets": [
       {
-        "name": "Parallax_0.2.0-beta.1_universal.dmg",
+        "name": "Parallax_0.3.0-beta.1_universal.dmg",
         "browser_download_url": "https://example.test/beta.dmg",
         "size": 50000000
+      }
+    ]
+  },
+  {
+    "tag_name": "v0.2.0",
+    "name": "Parallax 0.2.0",
+    "draft": false,
+    "prerelease": false,
+    "published_at": "2027-02-15T10:00:00Z",
+    "body": "## Added\n\n- Desktop builds for Windows and Linux alongside macOS.",
+    "html_url": "https://github.com/JacksonFergusonDev/parallax/releases/tag/v0.2.0",
+    "assets": [
+      {
+        "name": "Parallax_0.2.0_universal.dmg",
+        "browser_download_url": "https://example.test/Parallax_0.2.0_universal.dmg",
+        "size": 48200000
+      },
+      {
+        "name": "Parallax_0.2.0_universal.app.tar.gz",
+        "browser_download_url": "https://example.test/Parallax_0.2.0_universal.app.tar.gz",
+        "size": 47000000
+      },
+      {
+        "name": "Parallax_0.2.0_universal.app.tar.gz.sig",
+        "browser_download_url": "https://example.test/Parallax_0.2.0_universal.app.tar.gz.sig",
+        "size": 512
+      },
+      {
+        "name": "Parallax_0.2.0_x64-setup.exe",
+        "browser_download_url": "https://example.test/Parallax_0.2.0_x64-setup.exe",
+        "size": 41500000
+      },
+      {
+        "name": "Parallax_0.2.0_x64-setup.exe.sig",
+        "browser_download_url": "https://example.test/Parallax_0.2.0_x64-setup.exe.sig",
+        "size": 512
+      },
+      {
+        "name": "Parallax_0.2.0_arm64-setup.exe",
+        "browser_download_url": "https://example.test/Parallax_0.2.0_arm64-setup.exe",
+        "size": 40100000
+      },
+      {
+        "name": "Parallax_0.2.0_arm64-setup.exe.sig",
+        "browser_download_url": "https://example.test/Parallax_0.2.0_arm64-setup.exe.sig",
+        "size": 512
+      },
+      {
+        "name": "Parallax_0.2.0_amd64.AppImage",
+        "browser_download_url": "https://example.test/Parallax_0.2.0_amd64.AppImage",
+        "size": 52300000
+      },
+      {
+        "name": "Parallax_0.2.0_amd64.AppImage.sig",
+        "browser_download_url": "https://example.test/Parallax_0.2.0_amd64.AppImage.sig",
+        "size": 512
+      },
+      {
+        "name": "Parallax_0.2.0_amd64.deb",
+        "browser_download_url": "https://example.test/Parallax_0.2.0_amd64.deb",
+        "size": 39800000
+      },
+      {
+        "name": "Parallax_0.2.0_amd64.deb.sig",
+        "browser_download_url": "https://example.test/Parallax_0.2.0_amd64.deb.sig",
+        "size": 512
+      },
+      {
+        "name": "Parallax_0.2.0_aarch64.AppImage",
+        "browser_download_url": "https://example.test/Parallax_0.2.0_aarch64.AppImage",
+        "size": 51100000
+      },
+      {
+        "name": "Parallax_0.2.0_aarch64.AppImage.sig",
+        "browser_download_url": "https://example.test/Parallax_0.2.0_aarch64.AppImage.sig",
+        "size": 512
+      },
+      {
+        "name": "Parallax_0.2.0_arm64.deb",
+        "browser_download_url": "https://example.test/Parallax_0.2.0_arm64.deb",
+        "size": 38900000
+      },
+      {
+        "name": "Parallax_0.2.0_arm64.deb.sig",
+        "browser_download_url": "https://example.test/Parallax_0.2.0_arm64.deb.sig",
+        "size": 512
+      },
+      {
+        "name": "parallax-cli-0.2.0-aarch64-apple-darwin.tar.gz",
+        "browser_download_url": "https://example.test/cli-0.2.0-mac-arm.tar.gz",
+        "size": 9100000
+      },
+      {
+        "name": "parallax-cli-0.2.0-aarch64-apple-darwin.tar.gz.sha256",
+        "browser_download_url": "https://example.test/cli-0.2.0-mac-arm.tar.gz.sha256",
+        "size": 96
+      },
+      {
+        "name": "parallax-cli-0.2.0-x86_64-apple-darwin.tar.gz",
+        "browser_download_url": "https://example.test/cli-0.2.0-mac-x64.tar.gz",
+        "size": 9400000
+      },
+      {
+        "name": "parallax-cli-0.2.0-x86_64-apple-darwin.tar.gz.sha256",
+        "browser_download_url": "https://example.test/cli-0.2.0-mac-x64.tar.gz.sha256",
+        "size": 96
+      },
+      {
+        "name": "parallax-cli-0.2.0-x86_64-unknown-linux-gnu.tar.gz",
+        "browser_download_url": "https://example.test/cli-0.2.0-linux-x64.tar.gz",
+        "size": 9800000
+      },
+      {
+        "name": "parallax-cli-0.2.0-x86_64-unknown-linux-gnu.tar.gz.sha256",
+        "browser_download_url": "https://example.test/cli-0.2.0-linux-x64.tar.gz.sha256",
+        "size": 96
+      },
+      {
+        "name": "parallax-cli-0.2.0-aarch64-unknown-linux-gnu.tar.gz",
+        "browser_download_url": "https://example.test/cli-0.2.0-linux-arm.tar.gz",
+        "size": 9600000
+      },
+      {
+        "name": "parallax-cli-0.2.0-aarch64-unknown-linux-gnu.tar.gz.sha256",
+        "browser_download_url": "https://example.test/cli-0.2.0-linux-arm.tar.gz.sha256",
+        "size": 96
+      },
+      {
+        "name": "parallax-cli-0.2.0-x86_64-pc-windows-msvc.zip",
+        "browser_download_url": "https://example.test/cli-0.2.0-win-x64.zip",
+        "size": 10200000
+      },
+      {
+        "name": "parallax-cli-0.2.0-x86_64-pc-windows-msvc.zip.sha256",
+        "browser_download_url": "https://example.test/cli-0.2.0-win-x64.zip.sha256",
+        "size": 96
+      },
+      {
+        "name": "parallax-cli-0.2.0-aarch64-pc-windows-msvc.zip",
+        "browser_download_url": "https://example.test/cli-0.2.0-win-arm.zip",
+        "size": 9900000
+      },
+      {
+        "name": "parallax-cli-0.2.0-aarch64-pc-windows-msvc.zip.sha256",
+        "browser_download_url": "https://example.test/cli-0.2.0-win-arm.zip.sha256",
+        "size": 96
+      },
+      {
+        "name": "latest.json",
+        "browser_download_url": "https://example.test/latest.json",
+        "size": 1200
       }
     ]
   },
@@ -63,7 +214,7 @@
     ]
   },
   {
-    "tag_name": "v0.2.0",
+    "tag_name": "v0.3.0",
     "name": "Draft",
     "draft": true,
     "prerelease": false,

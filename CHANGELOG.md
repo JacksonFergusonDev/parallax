@@ -4,12 +4,17 @@ What changed in each release of Parallax, for people using it. The release workf
 
 ## Unreleased
 
+- **Linux and Windows support.** Parallax now ships for Linux (x64 and arm64 AppImage and `.deb` packages, with a udev rule for USB Kindles in the `.deb`) and Windows (x64 and arm64 installers, with native Windows Portable Devices support for MTP Kindles), alongside macOS. Keyboard shortcuts use Ctrl on Windows and Linux, **Check for Updates…** lives in the **Help** menu, and prebuilt `parallax-cli` archives are available for all six platforms. Cover upscaling stays macOS 15+ only, and physical-device testing on Linux and Windows is still open.
+- Parallax and its CLI use the same library folder. Calibre import also handles Windows network shares and folder names containing backslashes on macOS and Linux. If Parallax cannot move a removed book into its holding folder, the book stays in your library.
+- Windows checks that your reader is safe to unplug before reporting a successful eject. Two drive-mode Kindles with the same volume name are kept separate.
+- On Linux, switching back to the System theme follows your desktop. Read Aloud is available when the reader's web view supports speech.
+- The download page offers an installer for your system when one is available and lists the requirements for Linux.
 - The site's feature cards are narrower with more space between them, and each heading now carries an icon.
 - **Find metadata** now fills in missing descriptions too, from Apple Books, or Google Books when you've added a key. Books that already have a description keep it, and a description is only ticked for you when the match is sure and the book is in English. The menu item is now **Library › Find Metadata…**, matching the toolbar.
 - Your place in a book is kept the same on your Kobo and in Parallax's reader. When your Kobo connects, each book opens where you last read it, on either one. Turn this off with **Keep your place the same on your Kobo and in Parallax** in Settings › Kobo. `parallax-cli library reconcile` does the same.
 - **PDF comics** can be added like any other comic. Scanned pages are kept exactly as they are, and other pages are drawn as images. Each PDF becomes a CBZ in your library, so you can read it in Parallax and send it to your Kobo, and its title and author come along.
 - **Kindle support**, new and not yet tested on a Kindle. Connect a Kindle by USB and it appears in an **On Kindle** tab, whether it shows up as a drive (most Kindles before 2024) or not (the Scribe, 2024 and later Paperwhites and the Colorsoft). Send library books to it: Parallax converts them to AZW3, adds page numbers laid out from the book's paragraphs, as calibre's accurate method does, and gives each its cover on the Kindle's home screen. Comics and manga are prepared for your Kindle's screen and sent as full-screen comics. Update books there without losing your place, remove them, and add books from the Kindle to your library. When your Kindle connects, its reading progress and highlights are copied into your library, including highlights missing from its clippings file, whose text is read from the book, and covers Amazon replaced with generic ones are put back, as calibre does. Collections and the Kindle's own read status are kept where Parallax can't reach them, so they aren't shown or changed.
-- **Email to Kindle** sends selected books to your Kindle's email address with Amazon's Send to Kindle, so they reach any Kindle or Kindle app without a cable. Set it up in Settings › Kindle with your email account; the password is kept in your Mac's keychain.
+- **Email to Kindle** sends selected books to your Kindle's email address with Amazon's Send to Kindle, so they reach any Kindle or Kindle app without a cable. Set it up in Settings › Kindle with your email account; the password is kept in your system's keychain or credential store.
 - On a Mac, macOS's photo import service grabs recent Kindles as they connect, which keeps other apps out. Parallax stops it while it opens your Kindle, and macOS starts it again when it's needed. Turn this off with **Free your Kindle from photo import** in Settings › Kindle.
 - The library's labels and filters name the device you've connected, such as **On Kindle** and **Send to Kindle**.
 - `parallax-cli kindle` lists, sends, updates, removes and adds books, syncs progress and highlights, emails books and ejects, for Kindles as drives or over MTP. `parallax-cli devices` lists Kindles too.
@@ -17,10 +22,6 @@ What changed in each release of Parallax, for people using it. The release workf
 - Adding a ZIP file exported from Parallax brings back each book's identifiers, publisher, description and language, and whether a comic is manga. If the file includes settings, Parallax asks before using them.
 - KEPUB files you add, such as `Dune.kepub.epub`, are stored as plain EPUBs, as books added from a Kobo are.
 - `parallax-cli library save` takes `--organise` and `--format kepub`, and its ZIP files carry the same details for importing. `--compression` is gone: ZIP files always use normal compression.
-- If Parallax cannot move a removed book into its holding folder, the book stays in your library.
-- Windows confirms safe removal before Parallax tells you to unplug. Two Kindles with the same volume label are kept separate. Calibre import handles Windows network shares and folder names with backslashes on macOS and Linux.
-- Parallax and its CLI share the same library folder. On Linux, System theme follows your desktop.
-- Read Aloud is available when the reader's web view supports speech.
 
 ## 0.1.3 (2026-11-14)
 

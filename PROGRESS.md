@@ -10,16 +10,17 @@ The maintainer handoff: where things stand, what's open and what's next. Update 
 - Kobo library management, native collections, reading stats, backups with revert, and device reports. The reference Libra 2 results cover the workflows tested on each date. Untested or read-only Kobos are explained in setup or with a main-window banner, and `TESTED_MODELS` in `crates/device-kobo/src/support.rs` lists models with hardware results.
 - Desktop EPUB and comic readers, reading places kept in step between a Kobo and the desktop reader, comic preparation for Kobo and Kindle, comic metadata lookups, PDF comics imported as CBZ, and ZIP, RAR and 7z bundle import.
 - First-run setup covers connecting a Kobo, importing its books, settings, appearance and a short tour. Browser mock flags: `?setup` (with `&kobo=later` or `&kobo=none`), `?untested`, `?readonly`.
-- Releases: a tag-driven workflow builds the universal Mac app and per-architecture CLI archives, publishes a GitHub release from CHANGELOG.md, redeploys the site in `site/` and updates the Homebrew formula. The app checks for signed updates and can download them in the background.
-- Verification: prek runs quick checks on commit and builds, lints, type checks and tests on push. CI checks both Mac architectures, with the WKWebView suite split across two Apple silicon jobs, and Linux and Windows builds in the manual Portability workflow. Renovate opens weekly dependency PRs for manual review.
+- Releases: a tag-driven workflow builds the universal macOS app (`.dmg` and `.app.tar.gz`), Linux AppImage and `.deb` packages (x64 and arm64, with `/lib/udev/rules.d/69-parallax-kindle.rules` in the `.deb`), Windows NSIS installers (x64 and arm64), and 6-target CLI archives (`.tar.gz` and `.zip`), writes the 12-entry `latest.json` updater manifest, publishes a GitHub release from CHANGELOG.md, redeploys the site in `site/` and updates the Homebrew formula. The app checks for signed updates and can download them in the background.
+- Verification: prek runs quick checks on commit and builds, lints, type checks and tests on push. CI checks all six native Rust and desktop targets (macOS arm64 and x64, Linux x64 and arm64, Windows x64 and arm64) and runs the desktop E2E suite (`scripts/reader-e2e.mjs`) on macOS WKWebView (two parallel Apple silicon jobs), Linux WebKitGTK, and Windows WebView2. The manual Portability workflow remains for ad-hoc Linux and Windows native runs. Renovate opens weekly dependency PRs for manual review.
 
 ## Current
 
-- 0.1.3 is released. Unreleased: Kindle support, Export Library, PDF comics and Kobo place sync. Releases are signed ad hoc until there's a Developer ID.
+- 0.1.3 is released. Unreleased: cross-platform Linux and Windows desktop app and CLI support (builds, WebView E2E, and release pipeline), Kindle support, Export Library, PDF comics and Kobo place sync. macOS releases are signed ad hoc until there's a Developer ID, and Windows installers are unsigned.
 
 ## Unresolved
 
-- The hardware checklist tracks open Kobo verification. Only the Libra 2 has a physical-device record so far.
+- The hardware checklist tracks open Kobo verification. Only the Libra 2 on macOS has a physical-device record so far.
+- Physical-device verification on Linux and Windows is open for both Kobo (mount discovery, eject, database writes) and Kindle (USB drive, Linux udev and `gvfs`/`kio` MTP handling, Windows WPD MTP).
 - Every Kindle hardware check is open. A friend's Kindle is available for a first run. The riskiest parts are MTP on macOS (photo import service, other apps holding the device), thumbnails and APNX on the device, KRDS fields and positions on current firmware (highlight text assumes KF8 positions are byte offsets), and fixed-layout comics, which lack the RESC record KindleGen writes.
 - Kobo place sync with the desktop reader is untested on hardware: check that Nickel opens at a `ChapterIDBookmarked` Parallax writes.
 - Check VoiceOver and reader input, the real desktop cover-upscale review flow, and authenticated Metron lookups.
