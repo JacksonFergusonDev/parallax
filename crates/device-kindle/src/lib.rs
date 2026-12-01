@@ -25,7 +25,7 @@ pub mod text;
 pub mod thumbnails;
 pub mod transfer;
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use parallax_device::{Capabilities, DeviceInfo, DeviceKind, Transport};
@@ -58,6 +58,8 @@ pub enum Error {
     NotAKindle(String),
     #[error("{}", detect::BUSY)]
     MtpBusy,
+    #[error("{}", detect::PERMISSION_DENIED)]
+    MtpPermission,
     #[error("the Kindle didn't respond as expected: {0}")]
     Mtp(String),
     #[error("the Kindle's files changed while Parallax was reading them; try again")]
@@ -212,23 +214,9 @@ impl KindleDevice {
         if self.transport == Transport::Mtp {
             return Ok(());
         }
-        let status = std::process::Command::new("/usr/sbin/diskutil")
-            .arg("eject")
-            .arg(&self.key)
-            .status()
-            .map_err(|source| Error::Io {
-                path: PathBuf::from(&self.key),
-                source,
-            })?;
-        if status.success() {
-            Ok(())
-        } else {
-            Err(Error::Io {
-                path: PathBuf::from(&self.key),
-                source: std::io::Error::other(
-                    "diskutil couldn't eject it; close any files open on it",
-                ),
-            })
-        }
+        parallax_device::eject_volume(Path::new(&self.key)).map_err(|source| Error::Io {
+            path: PathBuf::from(&self.key),
+            source,
+        })
     }
 }

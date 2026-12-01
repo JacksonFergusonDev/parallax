@@ -209,27 +209,8 @@ impl Storage for DriveStorage {
     }
 
     fn free_space(&self) -> Option<u64> {
-        free_space(&self.root)
+        parallax_device::available_space(&self.root).ok()
     }
-}
-
-#[cfg(unix)]
-fn free_space(path: &Path) -> Option<u64> {
-    // `df -k` is everywhere on macOS and Linux and saves an unsafe statvfs.
-    let out = std::process::Command::new("df")
-        .arg("-k")
-        .arg(path)
-        .output()
-        .ok()?;
-    let text = String::from_utf8_lossy(&out.stdout);
-    let line = text.lines().nth(1)?;
-    let available: u64 = line.split_whitespace().nth(3)?.parse().ok()?;
-    Some(available * 1024)
-}
-
-#[cfg(not(unix))]
-fn free_space(_: &Path) -> Option<u64> {
-    None
 }
 
 #[cfg(test)]

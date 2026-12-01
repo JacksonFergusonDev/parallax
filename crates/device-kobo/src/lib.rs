@@ -22,7 +22,7 @@ mod writer;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use parallax_device::{Capabilities, DeviceInfo, DeviceKind, Transport};
+use parallax_device::{Capabilities, DeviceInfo, DeviceKind, Transport, Volume};
 
 pub use annotations::{Annotation, AnnotationKind};
 pub use backups::{
@@ -88,17 +88,24 @@ impl KoboDevice {
         })
     }
 
-    /// Every Kobo mounted directly under `volumes_root` (normally `/Volumes`).
-    pub fn detect(volumes_root: &Path) -> Vec<Self> {
-        let Ok(entries) = fs::read_dir(volumes_root) else {
-            return Vec::new();
-        };
-        let mut found: Vec<Self> = entries
-            .flatten()
-            .filter_map(|e| Self::open(e.path()).ok())
+    /// Every Kobo currently mounted on this computer.
+    pub fn detect_mounted() -> Vec<Self> {
+        Self::detect_in_volumes(&parallax_device::mounted_volumes())
+    }
+
+    /// Every Kobo found among `volumes`, sorted by mount path.
+    pub fn detect_in_volumes(volumes: &[Volume]) -> Vec<Self> {
+        let mut found: Vec<Self> = volumes
+            .iter()
+            .filter_map(|v| Self::open(&v.mount).ok())
             .collect();
         found.sort_by(|a, b| a.mount.cmp(&b.mount));
         found
+    }
+
+    /// Every Kobo mounted directly under `volumes_root` (normally `/Volumes`).
+    pub fn detect(volumes_root: &Path) -> Vec<Self> {
+        Self::detect_in_volumes(&parallax_device::volumes_in_dir(volumes_root))
     }
 
     pub fn mount(&self) -> &Path {

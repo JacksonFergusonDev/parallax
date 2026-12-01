@@ -21,8 +21,7 @@ use parallax_core::send::{SendOutcome, send_library_books, update_on_device};
 use parallax_covers::{Candidate, CoverQuery};
 use parallax_device::{Collection, DeviceInfo};
 use parallax_device_kobo::{
-    BackupInfo, BookCheck, DeviceState, KoboDevice, MACOS_VOLUMES, RestoreOutcome,
-    tidy_apple_double,
+    BackupInfo, BookCheck, DeviceState, KoboDevice, RestoreOutcome, tidy_apple_double,
 };
 use parallax_epub::MetadataEdit;
 use parallax_library::{
@@ -218,12 +217,11 @@ async fn list_devices(state: State<'_, AppState>) -> CmdResult<Vec<DeviceInfo>> 
     let free_from_photos = kindle::free_from_photos(&state);
     // Removable-media reads can stall. Never perform them on the UI thread.
     tauri::async_runtime::spawn_blocking(move || {
-        let volumes = Path::new(MACOS_VOLUMES);
-        let mut devices: Vec<DeviceInfo> = KoboDevice::detect(volumes)
+        let mut devices: Vec<DeviceInfo> = KoboDevice::detect_mounted()
             .iter()
             .map(KoboDevice::info)
             .collect();
-        devices.extend(kindle::detect(&kindles, volumes, free_from_photos));
+        devices.extend(kindle::detect(&kindles, free_from_photos));
         devices
     })
     .await

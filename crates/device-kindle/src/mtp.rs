@@ -25,18 +25,24 @@ use crate::{AMAZON_VENDOR_ID, Error, Result};
 /// Upload chunk size.
 const CHUNK: usize = 512 * 1024;
 
+/// Known Kindle MTP (vendor, product) USB IDs (2024+ Scribe, 12th-gen
+/// Paperwhite, Colorsoft). Passed to mtp-rs so Kindles are recognised even when
+/// a host doesn't expose standard MTP class descriptors.
+pub const KNOWN_MTP_PIDS: &[(u16, u16)] = &[(AMAZON_VENDOR_ID, 0x9981)];
+
 /// A Kindle on USB that offers MTP, found without opening it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MtpCandidate {
     pub serial: String,
     pub product_id: u16,
     pub product: Option<String>,
+    pub location_id: u64,
 }
 
 /// Kindles offering MTP. Listing doesn't open them, so it never competes
 /// with another app for the device.
 pub fn candidates() -> Vec<MtpCandidate> {
-    MtpDevice::list_devices()
+    MtpDevice::list_devices_with_known(KNOWN_MTP_PIDS)
         .unwrap_or_default()
         .into_iter()
         .filter(|d| d.vendor_id == AMAZON_VENDOR_ID)
@@ -45,6 +51,7 @@ pub fn candidates() -> Vec<MtpCandidate> {
                 serial: d.serial_number?,
                 product_id: d.product_id,
                 product: d.product,
+                location_id: d.location_id,
             })
         })
         .collect()
@@ -93,6 +100,8 @@ fn mtp(e: impl Into<mtp_rs::Error>) -> Error {
     let e = e.into();
     if e.is_exclusive_access() {
         Error::MtpBusy
+    } else if e.is_permission_denied() {
+        Error::MtpPermission
     } else if e.is_stale_handle() {
         Error::MtpStale
     } else {
@@ -103,7 +112,27 @@ fn mtp(e: impl Into<mtp_rs::Error>) -> Error {
 impl MtpStorage {
     /// Opens the Kindle with this USB serial number.
     pub fn open(serial: &str) -> Result<Self> {
-        let device = block_on(MtpDevice::builder().open_by_serial(serial)).map_err(mtp)?;
+        let device = block_on(
+            MtpDevice::builder()
+                .known_devices(KNOWN_MTP_PIDS)
+                .open_by_serial(serial),
+        )
+        .map_err(mtp)?;
+        Self::from_device(device)
+    }
+
+    /// Opens the Kindle at this USB `location_id` (from [`MtpCandidate::location_id`]).
+    ///
+    /// Preferred over [`Self::open`] once a candidate has been found: on Windows
+    /// WPD it targets that physical USB device directly, avoiding unrelated WPD
+    /// devices and serial-format mismatches.
+    pub fn open_at(location_id: u64) -> Result<Self> {
+        let device = block_on(
+            MtpDevice::builder()
+                .known_devices(KNOWN_MTP_PIDS)
+                .open_by_location(location_id),
+        )
+        .map_err(mtp)?;
         Self::from_device(device)
     }
 

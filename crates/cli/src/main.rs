@@ -31,8 +31,7 @@ use parallax_core::send::{
 };
 use parallax_device::{DeviceBook, ReadStatus};
 use parallax_device_kobo::{
-    BookCheck, KoboDb, KoboDevice, MACOS_VOLUMES, ONBOARD_PREFIX, remove_orphaned_images,
-    tidy_apple_double,
+    BookCheck, KoboDb, KoboDevice, ONBOARD_PREFIX, remove_orphaned_images, tidy_apple_double,
 };
 use parallax_epub::{Contributor, MetadataEdit};
 use parallax_library::{ImportOutcome, Library, Rule, RuleKind};
@@ -56,9 +55,9 @@ struct Cli {
 enum Command {
     /// List connected e-readers.
     Devices {
-        /// Directory to scan for mounted volumes.
-        #[arg(long, default_value = MACOS_VOLUMES)]
-        volumes: PathBuf,
+        /// Directory to scan for mounted volumes (default: this computer's mounted volumes).
+        #[arg(long)]
+        volumes: Option<PathBuf>,
     },
     /// Kobo commands.
     #[command(subcommand)]
@@ -73,7 +72,7 @@ enum Command {
         /// EPUB, KEPUB or Amazon (AZW3, MOBI, AZW, PRC, KFX) files.
         #[arg(required = true)]
         files: Vec<PathBuf>,
-        /// Mount point of the Kobo (default: the first one found in /Volumes).
+        /// Mount point of the Kobo (default: the first mounted one found).
         #[arg(long)]
         mount: Option<PathBuf>,
         /// Leave the Kobo mounted afterwards.
@@ -546,7 +545,7 @@ enum KoboCommand {
 
 #[derive(Args)]
 struct Source {
-    /// Mount point of the Kobo (default: the first one found in /Volumes).
+    /// Mount point of the Kobo (default: the first mounted one found).
     #[arg(long, conflicts_with = "db")]
     mount: Option<PathBuf>,
     /// Read a KoboReader.sqlite file directly instead of a device.
@@ -566,12 +565,10 @@ impl Source {
 fn find_kobo(mount: Option<&Path>) -> Result<KoboDevice> {
     match mount {
         Some(mount) => Ok(KoboDevice::open(mount)?),
-        None => KoboDevice::detect(Path::new(MACOS_VOLUMES))
+        None => KoboDevice::detect_mounted()
             .into_iter()
             .next()
-            .with_context(|| {
-                format!("no Kobo found in {MACOS_VOLUMES}; connect it and tap Connect")
-            }),
+            .context("no Kobo found; connect it and tap Connect"),
     }
 }
 
@@ -584,11 +581,12 @@ fn main() -> Result<()> {
     }
     match cli.command {
         Command::Devices { volumes } => {
-            let mut infos: Vec<_> = KoboDevice::detect(&volumes)
-                .iter()
-                .map(KoboDevice::info)
-                .collect();
-            infos.extend(kindle::infos(&volumes));
+            let kobos = match &volumes {
+                Some(dir) => KoboDevice::detect(dir),
+                None => KoboDevice::detect_mounted(),
+            };
+            let mut infos: Vec<_> = kobos.iter().map(KoboDevice::info).collect();
+            infos.extend(kindle::infos(volumes.as_deref()));
             if cli.json {
                 return print_json(&infos);
             }
