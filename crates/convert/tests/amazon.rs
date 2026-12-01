@@ -296,7 +296,7 @@ fn to_kepub_goes_through_epub() {
 fn a_child_that_dies_is_an_error_not_a_crash() {
     let dir = tempfile::tempdir().unwrap();
     let out = dir.path().join("out.epub");
-    let err = parallax_convert::amazon::ChildProcess::new("/usr/bin/false")
+    let err = parallax_convert::amazon::ChildProcess::new("false")
         .convert(&fixture("book.azw3"), &out)
         .unwrap_err();
     assert!(err.to_string().contains("crashed"), "{err}");

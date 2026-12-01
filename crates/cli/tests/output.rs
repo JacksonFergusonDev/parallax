@@ -48,7 +48,13 @@ fn library() -> (TempDir, i64, String) {
 #[test]
 fn default_library_and_backups_survive_the_name_change() {
     let home = tempfile::tempdir().unwrap();
-    let support = home.path().join("Library/Application Support");
+    let support = if cfg!(target_os = "macos") {
+        home.path().join("Library/Application Support")
+    } else if cfg!(target_os = "windows") {
+        home.path().to_path_buf()
+    } else {
+        home.path().join(".local/share")
+    };
     let legacy = support.join("dev.erc.companion");
     let current = support.join("dev.parallax.app");
     fs::create_dir_all(legacy.join("device-backups")).unwrap();
@@ -58,7 +64,10 @@ fn default_library_and_backups_survive_the_name_change() {
 
     let list = || {
         let output = Command::new(env!("CARGO_BIN_EXE_parallax-cli"))
+            .env_remove("PARALLAX_DATA_DIR")
+            .env_remove("XDG_DATA_HOME")
             .env("HOME", home.path())
+            .env("APPDATA", home.path())
             .args(["library", "ls", "--json"])
             .output()
             .unwrap();
@@ -75,6 +84,23 @@ fn default_library_and_backups_survive_the_name_change() {
     fs::create_dir(&legacy).unwrap();
     list();
     assert!(legacy.is_dir());
+}
+
+#[test]
+fn data_dir_env_overrides_default_library_location() {
+    let data = tempfile::tempdir().unwrap();
+    let (library, id, title) = library();
+    fs::rename(library.path(), data.path().join("library")).unwrap();
+
+    let output = Command::new(env!("CARGO_BIN_EXE_parallax-cli"))
+        .env("PARALLAX_DATA_DIR", data.path())
+        .args(["library", "ls", "--json"])
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{:?}", output.stderr);
+    let books: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(books[0]["id"], id);
+    assert_eq!(books[0]["title"], title);
 }
 
 #[test]

@@ -466,7 +466,7 @@ pub enum Folder {
 /// Opens one of the app's own folders in Finder.
 #[tauri::command]
 pub fn show_folder(app: AppHandle, state: State<AppState>, folder: Folder) -> CmdResult<()> {
-    let data = app.path().app_data_dir().map_err(err)?;
+    let data = crate::app_data_dir(&app).map_err(err)?;
     let path = match folder {
         Folder::Library => data.join("library"),
         Folder::Backups => state.backup_root.clone(),

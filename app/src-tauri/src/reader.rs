@@ -183,6 +183,32 @@ pub fn push_app_theme(app: &AppHandle, theme: AppTheme) {
     }
 }
 
+/// Closes any open reader windows for `ids` and drops their open file handles
+/// immediately, before those books are removed from disk.
+pub fn close_books(app: &AppHandle, ids: &[i64]) {
+    for id in ids {
+        if let Some(window) = app.get_webview_window(&format!("{LABEL_PREFIX}{id}")) {
+            let _ = window.close();
+        }
+    }
+    let state = app.state::<OpenBooks>();
+    let mut open = state.lock();
+    for id in ids {
+        open.remove(id);
+    }
+}
+
+/// Closes every open reader window and drops all open book file handles
+/// immediately, before the library directory is replaced.
+pub fn close_all(app: &AppHandle) {
+    for (label, window) in app.webview_windows() {
+        if label.starts_with(LABEL_PREFIX) {
+            let _ = window.close();
+        }
+    }
+    app.state::<OpenBooks>().lock().clear();
+}
+
 /// The reader commands the menu sends, as the reader knows them.
 pub(crate) const COMMANDS: [&str; 8] = [
     "edit.find",

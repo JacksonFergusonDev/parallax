@@ -289,13 +289,15 @@ fn safe_component(name: &str) -> String {
             c => c,
         })
         .collect();
-    let trimmed = cleaned.trim().trim_matches('.').trim();
+    let trimmed = cleaned.trim_matches(|c: char| c.is_whitespace() || c == '.');
     let short: String = trimmed.chars().take(120).collect();
-    let short = short.trim_end();
+    let short = short.trim_end_matches(|c: char| c.is_whitespace() || c == '.');
     if short.is_empty() {
         "Unknown".to_owned()
     } else {
-        short.to_owned()
+        let mut safe = short.to_owned();
+        parallax_device::avoid_windows_reserved_name(&mut safe);
+        safe
     }
 }
 
@@ -732,5 +734,41 @@ mod tests {
         assert!(check_template("books").is_err());
         assert!(check_template("{name}").is_err());
         assert!(check_template("{title").is_err());
+    }
+
+    #[test]
+    fn safe_component_avoids_windows_reserved_names_and_trailing_dots() {
+        for reserved in [
+            "CON", "con", "Prn", "AUX", "NUL", "COM1", "com9", "LPT1", "lpt9",
+        ] {
+            let safe = safe_component(reserved);
+            assert_eq!(safe, format!("{reserved}_"));
+            assert!(!parallax_device::is_windows_reserved_name(&safe));
+        }
+
+        assert_eq!(safe_component("NUL.txt"), "NUL_.txt");
+        assert!(!parallax_device::is_windows_reserved_name(&safe_component(
+            "NUL.txt"
+        )));
+        assert_eq!(safe_component("aux.tar.gz"), "aux_.tar.gz");
+        assert!(!parallax_device::is_windows_reserved_name(&safe_component(
+            "aux.tar.gz"
+        )));
+        assert_eq!(safe_component("CON .txt"), "CON _.txt");
+        assert!(!parallax_device::is_windows_reserved_name(&safe_component(
+            "CON .txt"
+        )));
+        assert_eq!(safe_component("CON."), "CON_");
+
+        assert_eq!(safe_component("COM0"), "COM0");
+        assert_eq!(safe_component("LPT0"), "LPT0");
+        assert_eq!(safe_component("COM10"), "COM10");
+        assert_eq!(safe_component("Conan"), "Conan");
+
+        let dot_at_limit = format!("{}.extra", "a".repeat(119));
+        assert_eq!(safe_component(&dot_at_limit), "a".repeat(119));
+
+        let spaces_and_dots_at_limit = format!("{} . .extra", "b".repeat(116));
+        assert_eq!(safe_component(&spaces_and_dots_at_limit), "b".repeat(116));
     }
 }
