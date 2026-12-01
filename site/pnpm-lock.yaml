@@ -193,7 +193,7 @@ importers:
         version: https://codeload.github.com/JacksonFergusonDev/house-style/tar.gz/e2513cae974a051c3a189f61bc8607265dc2fb5a
       marked:
         specifier: ^18.0.0
-        version: 18.2.1
+        version: 18.3.0
     devDependencies:
       '@astrojs/check':
         specifier: 0.9.12
@@ -1344,8 +1344,8 @@ packages:
   magicast@0.5.5:
     resolution: {integrity: sha512-UicdXN8zQ3JHlxVq+28afMXPr1z7WNY6+7EJnzTdQWkTAlMLF5fNCCKxJHBQwGaNGR11581EiQmQzx73+MvszA==}
 
-  marked@18.2.1:
-    resolution: {integrity: sha512-ii4bxCTCqqwpT86XZWgJNs+ZnAIZksmLGYMViWA7PDIXYIeNo1x6cDdX3JOip9NM/cI6p8z57FxliACboTruMA==}
+  marked@18.3.0:
+    resolution: {integrity: sha512-ed8zmPXlBb3UfGXN5iHMQyMhFpdqLgoV5umUXx/Q1R+FW3q8VpqpyoKUwlENL9appo2UMvNLURDVaT3AMOryGA==}
     engines: {node: '>= 20'}
     hasBin: true
 
@@ -2996,7 +2996,7 @@ snapshots:
       '@babel/types': 7.29.14
       source-map-js: 1.2.2
 
-  marked@18.2.1: {}
+  marked@18.3.0: {}
 
   mdast-util-to-hast@13.2.2:
     dependencies:
