@@ -22,7 +22,7 @@ import { shortcut } from "../platform";
 import {
   bookLoader,
   deleteHighlight,
-  highlights as loadHighlights,
+  readerHighlights as loadHighlights,
   onMenuCommand,
   onSettingsPush,
   openedBook,
@@ -32,6 +32,7 @@ import {
   saveSettings,
   type Highlight,
   type HighlightColor,
+  type ReadHighlight,
   type OpenedBook,
   type Position,
   type Settings,
@@ -451,8 +452,9 @@ async function setUpHighlights(
   titles: { of(section: number): string },
   go: (target: string) => void,
   readFrom: (range: Range) => void,
+  showNotes: () => void,
 ) {
-  let list: Highlight[] = await loadHighlights().catch((error) => {
+  let list: ReadHighlight[] = await loadHighlights().catch((error) => {
     console.error(error);
     return [];
   });
@@ -465,7 +467,7 @@ async function setUpHighlights(
       return -1;
     }
   };
-  const chapterOf = (h: Highlight) => titles.of(sectionOf(h.cfi));
+  const chapterOf = (h: ReadHighlight) => titles.of(sectionOf(h.cfi));
 
   const marker = element("marker");
   const noteForm = element<HTMLFormElement>("note-form");
@@ -549,7 +551,7 @@ async function setUpHighlights(
   };
 
   const replace = (saved: Highlight) => {
-    list = [...list.filter((h) => h.id !== saved.id), saved];
+    list = [...list.filter((h) => !("id" in h) || h.id !== saved.id), saved];
     index = byCfi();
     view.addAnnotation({ value: saved.cfi }).catch(console.error);
     renderList();
@@ -562,7 +564,7 @@ async function setUpHighlights(
   ) => {
     const cfi = view.getCFI(section, range);
     const existing = index.get(cfi);
-    if (existing) return update(existing, { color });
+    if (existing && "id" in existing) return update(existing, { color });
     const fractions = view.getSectionFractions();
     const start = fractions[section] ?? 0;
     const end = fractions[section + 1] ?? start;
@@ -589,9 +591,11 @@ async function setUpHighlights(
   };
   const remove = async (h: Highlight) => {
     await deleteHighlight(h.id);
-    list = list.filter((x) => x.id !== h.id);
+    list = list.filter((x) => !("id" in x) || x.id !== h.id);
     index = byCfi();
-    view.deleteAnnotation({ value: h.cfi }).catch(console.error);
+    if (index.has(h.cfi))
+      view.addAnnotation({ value: h.cfi }).catch(console.error);
+    else view.deleteAnnotation({ value: h.cfi }).catch(console.error);
     renderList();
   };
   const failed = (error: unknown) => {
@@ -660,8 +664,10 @@ async function setUpHighlights(
   view.addEventListener("show-annotation", (event) => {
     const { value, range } = (event as CustomEvent<ShowAnnotation>).detail;
     const highlight = index.get(value);
-    if (highlight)
+    if (!highlight) return;
+    if ("id" in highlight)
       openMarker({ kind: "existing", highlight, range }, boxInWindow(range));
+    else showNotes();
   });
 
   element("copy-notes").addEventListener("click", async () => {
@@ -900,6 +906,7 @@ async function read(opened: OpenedBook) {
     footer.titles,
     go,
     speech.readFrom,
+    () => panels.open("notes"),
   );
   marks.current = highlights;
 

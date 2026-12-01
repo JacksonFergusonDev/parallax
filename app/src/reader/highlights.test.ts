@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { describe, expect, it, vi } from "vitest";
-import type { Highlight } from "./backend";
+import type { DeviceHighlight, Highlight, ReadHighlight } from "./backend";
 import {
   asMarkdown,
   highlightList,
@@ -31,6 +31,28 @@ describe("highlights", () => {
   it("keep reading order, then the order they were made", () => {
     const list = [highlight(3, 0.5), highlight(1, 0.9), highlight(2, 0.5)];
     expect(inReadingOrder(list).map((h) => h.id)).toEqual([2, 3, 1]);
+  });
+
+  it("orders Kobo highlights by position and marks their source", () => {
+    const kobo: DeviceHighlight = {
+      source: "kobo",
+      cfi: "epubcfi(/6/2!/4/4,/1:0,/1:6)",
+      href: "c1.xhtml",
+      fraction: 0.7,
+      text: "On the Kobo",
+      note: "Remember this",
+      color: "yellow",
+    };
+    const desktop = highlight(2, 0.3, {
+      cfi: "epubcfi(/6/4!/4/4,/1:0,/1:6)",
+    });
+    const both: ReadHighlight[] = [desktop, kobo];
+    expect(inReadingOrder(both)).toEqual([kobo, desktop]);
+    const list = highlightList(both, () => "A chapter", vi.fn());
+    expect(list.querySelector(".chapter")?.textContent).toBe(
+      "A chapter · From Kobo",
+    );
+    expect(list.querySelector(".note")?.textContent).toBe("Remember this");
   });
 
   it("show long passages cut short, on one line", () => {

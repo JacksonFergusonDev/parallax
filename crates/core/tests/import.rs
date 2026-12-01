@@ -306,3 +306,42 @@ fn annotations_are_copied_and_kept_after_deletion() {
     assert_eq!(stored.len(), 2);
     assert!(!stored.iter().find(|a| a.id == "h1").unwrap().on_device);
 }
+
+#[test]
+fn kobo_span_highlights_use_the_range_in_the_desktop_epub() {
+    let dir = tempfile::tempdir().unwrap();
+    let kobo = fake_kobo(dir.path());
+    let mut library = Library::open(dir.path().join("lib")).unwrap();
+    let outcomes =
+        import_from_device(&mut library, &kobo, Some(&[cid(KEPUB)]), |_, _, _| {}).unwrap();
+    let DeviceImport::Added { book_id } = *outcome_for(&outcomes, &cid(KEPUB)) else {
+        panic!();
+    };
+
+    let conn = Connection::open(kobo.db_path()).unwrap();
+    let chapter = format!("/mnt/onboard/{KEPUB}!!c2.xhtml");
+    let span = r"span#kobo\.3\.2";
+    for (id, quote) in [
+        ("mapped", "Kepubify wraps sentences"),
+        ("mismatch", "a different passage"),
+    ] {
+        conn.execute(
+            "INSERT INTO Bookmark (BookmarkID, VolumeID, ContentID, StartContainerPath, StartContainerChildIndex, StartOffset,
+                 EndContainerPath, EndContainerChildIndex, EndOffset, Text, Annotation, ChapterProgress, Hidden, Type)
+             VALUES (?1, ?2, ?3, ?4, -99, 0, ?4, -99, 24, ?5, 'My Kobo note', 0.5, 'false', 'highlight')",
+            rusqlite::params![id, cid(KEPUB), chapter, span, quote],
+        ).unwrap();
+    }
+
+    assert_eq!(sync_annotations(&mut library, &kobo).unwrap(), 2);
+    assert_eq!(library.annotations(book_id).unwrap().len(), 2);
+    let placements = library.device_reader_highlights(book_id).unwrap();
+    assert_eq!(placements.len(), 1);
+    let placement = &placements[0];
+    assert_eq!(placement.cfi, "epubcfi(/6/4!/4/6,/1:36,/1:60)");
+    assert_eq!(placement.href, "c2.xhtml");
+    assert_eq!(placement.text, "Kepubify wraps sentences");
+    assert_eq!(placement.note.as_deref(), Some("My Kobo note"));
+    assert_eq!(sync_annotations(&mut library, &kobo).unwrap(), 0);
+    assert_eq!(library.device_reader_highlights(book_id).unwrap().len(), 1);
+}

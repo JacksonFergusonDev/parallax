@@ -19,6 +19,11 @@ use roxmltree::{Document, Node, ParsingOptions};
 
 use crate::{Error, Result, open_zip, opf, read_entry, resolve_href};
 
+mod kobo_highlights;
+pub use kobo_highlights::{
+    HighlightLocation, KoboHighlight, KoboSpanPoint, kobo_highlight_locations,
+};
+
 /// Characters of text compared to find a place. Long enough to be unique in a
 /// chapter, short enough to survive small differences in markup.
 const MATCH_CHARS: usize = 48;

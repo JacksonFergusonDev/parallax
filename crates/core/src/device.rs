@@ -561,10 +561,54 @@ pub fn sync_annotations(
     let all = device.open_db()?.annotations(None)?;
     let mut changed = 0;
     for copy in &copies {
-        let items: Vec<parallax_library::Annotation> = all
+        use parallax_epub::positions::{KoboHighlight, KoboSpanPoint, kobo_highlight_locations};
+
+        let mut annotations: Vec<_> = all
             .iter()
             .filter(|a| a.book == copy.content_id)
-            .map(|a| parallax_library::Annotation {
+            .map(|a| (a, None))
+            .collect();
+        let anchors: Vec<_> = annotations
+            .iter()
+            .enumerate()
+            .filter_map(|(index, (a, _))| {
+                let range = a.span_range.as_ref()?;
+                let text = a.text.as_deref()?;
+                if !matches!(a.kind, AnnotationKind::Highlight | AnnotationKind::Note) {
+                    return None;
+                }
+                Some((
+                    index,
+                    KoboHighlight {
+                        chapter: &range.chapter,
+                        start: KoboSpanPoint {
+                            span: &range.start,
+                            offset: range.start_offset,
+                        },
+                        end: KoboSpanPoint {
+                            span: &range.end,
+                            offset: range.end_offset,
+                        },
+                        text,
+                    },
+                ))
+            })
+            .collect();
+        let (indices, highlights): (Vec<_>, Vec<_>) = anchors.into_iter().unzip();
+        if !highlights.is_empty()
+            && let Ok(locations) = kobo_highlight_locations(
+                &library.book_file(copy.book_id),
+                &device.mount().join(&copy.device_path),
+                &highlights,
+            )
+        {
+            for (index, location) in indices.into_iter().zip(locations) {
+                annotations[index].1 = location;
+            }
+        }
+        let items: Vec<_> = annotations
+            .into_iter()
+            .map(|(a, reader_location)| parallax_library::Annotation {
                 id: a.id.clone(),
                 device_serial: serial.clone(),
                 kind: match a.kind {
@@ -581,6 +625,7 @@ pub fn sync_annotations(
                 created: a.created.clone(),
                 modified: a.modified.clone(),
                 on_device: true,
+                reader_location,
             })
             .collect();
         changed += library

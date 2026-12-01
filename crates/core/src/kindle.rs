@@ -484,6 +484,7 @@ fn annotation(serial: &str, clip: &Clipping) -> parallax_library::Annotation {
         created: clip.added.as_deref().and_then(clipping_date),
         modified: None,
         on_device: true,
+        reader_location: None,
     }
 }
 
@@ -548,6 +549,7 @@ fn krds_annotations(
                 .map(|d| d.to_rfc3339()),
             modified: None,
             on_device: true,
+            reader_location: None,
         });
     }
     out

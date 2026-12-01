@@ -174,6 +174,10 @@ const MIGRATIONS: &[&str] = &[
     // 19: where in the book each device had it open (Nickel's
     // ChapterIDBookmarked), so the place can be put back after it's sent again.
     "ALTER TABLE reading ADD COLUMN chapter TEXT;",
+    // 20: verified reader ranges for annotations copied from a device.
+    "ALTER TABLE annotations ADD COLUMN reader_cfi TEXT;
+     ALTER TABLE annotations ADD COLUMN reader_href TEXT;
+     ALTER TABLE annotations ADD COLUMN reader_fraction REAL;",
 ];
 
 /// The schema version this build creates.
@@ -182,10 +186,14 @@ pub fn latest() -> usize {
 }
 
 pub fn migrate(conn: &Connection) -> rusqlite::Result<()> {
+    migrate_to(conn, latest())
+}
+
+pub(crate) fn migrate_to(conn: &Connection, version: usize) -> rusqlite::Result<()> {
     conn.pragma_update(None, "foreign_keys", true)?;
     conn.pragma_update(None, "journal_mode", "wal")?;
     let current: usize = conn.pragma_query_value(None, "user_version", |r| r.get(0))?;
-    for (i, sql) in MIGRATIONS.iter().enumerate().skip(current) {
+    for (i, sql) in MIGRATIONS.iter().take(version).enumerate().skip(current) {
         let tx = conn.unchecked_transaction()?;
         tx.execute_batch(sql)?;
         tx.pragma_update(None, "user_version", i + 1)?;

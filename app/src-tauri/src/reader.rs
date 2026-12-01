@@ -6,7 +6,9 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use parallax_comic::Cbz;
 use parallax_epub::{BookFile, Entry, has_drm};
-use parallax_library::{Book, Direction, Format, HighlightDraft, ReaderHighlight, ReaderPosition};
+use parallax_library::{
+    Book, DeviceReaderHighlight, Direction, Format, HighlightDraft, ReaderHighlight, ReaderPosition,
+};
 use serde::{Deserialize, Serialize};
 use tauri::ipc::Response;
 use tauri::utils::config::BackgroundThrottlingPolicy;
@@ -638,20 +640,30 @@ pub async fn reader_save_settings(
     store_settings(&app, &state, settings, Some(webview.label())).await
 }
 
+#[derive(Serialize)]
+#[serde(untagged)]
+pub enum StoredHighlight {
+    Device(DeviceReaderHighlight),
+    Reader(ReaderHighlight),
+}
+
 /// The window's book's highlights, in reading order.
 #[tauri::command]
 pub async fn reader_highlights(
     webview: Webview,
     state: State<'_, AppState>,
-) -> CmdResult<Vec<ReaderHighlight>> {
+) -> CmdResult<Vec<StoredHighlight>> {
     let id = book_id(webview.label())?;
     let library = state.library.clone();
     tauri::async_runtime::spawn_blocking(move || {
-        library
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .reader_highlights(id)
-            .map_err(err)
+        let lib = library.lock().unwrap_or_else(PoisonError::into_inner);
+        let device = lib.device_reader_highlights(id).map_err(err)?;
+        let reader = lib.reader_highlights(id).map_err(err)?;
+        Ok(device
+            .into_iter()
+            .map(StoredHighlight::Device)
+            .chain(reader.into_iter().map(StoredHighlight::Reader))
+            .collect())
     })
     .await
     .map_err(err)?

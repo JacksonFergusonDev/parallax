@@ -41,7 +41,9 @@ pub use format::{Direction, Format, Kind};
 pub use goodreads::{GoodreadsImport, GoodreadsImportRecord, GoodreadsRow, GoodreadsWrite};
 pub use rules::{Rule, RuleKind};
 pub use snapshots::{REMOVED_KEPT_DAYS, SNAPSHOTS_KEPT, Snapshot, SnapshotRestore};
-pub use stores::{Annotation, HighlightDraft, ReaderHighlight, ReaderPosition, Reading};
+pub use stores::{
+    Annotation, DeviceReaderHighlight, HighlightDraft, ReaderHighlight, ReaderPosition, Reading,
+};
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
