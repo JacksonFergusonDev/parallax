@@ -1,6 +1,7 @@
 // Highlights and notes: their colours on the page, the list of them, placing
 // the little toolbar beside a selection, and copying them out.
-import type { Highlight, HighlightColor } from "./backend";
+import { compare as compareCfi } from "foliate-js/epubcfi.js";
+import type { HighlightColor, ReadHighlight } from "./backend";
 
 export const COLORS: HighlightColor[] = ["yellow", "green", "blue", "pink"];
 
@@ -30,8 +31,16 @@ export const shortened = (text: string, max = MAX_SHOWN) => {
 };
 
 /** Reading order, then the order they were made in. */
-export const inReadingOrder = (list: Highlight[]) =>
-  [...list].sort((a, b) => a.fraction - b.fraction || a.id - b.id);
+export function inReadingOrder<H extends ReadHighlight>(list: H[]) {
+  // Kobo locations and the reader estimate fractions differently. Compare
+  // their exact locations whenever the list contains highlights from both.
+  const useCfi = list.some((highlight) => "source" in highlight);
+  return [...list].sort(
+    (a, b) =>
+      (useCfi ? compareCfi(a.cfi, b.cfi) : a.fraction - b.fraction) ||
+      ("id" in a && "id" in b ? a.id - b.id : 0),
+  );
+}
 
 interface Box {
   left: number;
@@ -95,10 +104,10 @@ export function offsetIn(range: Range): number {
 }
 
 /** The list in the Notes panel. Text comes from the book, so it's text only. */
-export function highlightList(
-  list: Highlight[],
-  chapterOf: (highlight: Highlight) => string,
-  choose: (highlight: Highlight) => void,
+export function highlightList<H extends ReadHighlight>(
+  list: H[],
+  chapterOf: (highlight: H) => string,
+  choose: (highlight: H) => void,
 ): HTMLOListElement {
   const ol = document.createElement("ol");
   for (const highlight of inReadingOrder(list)) {
@@ -107,7 +116,10 @@ export function highlightList(
     button.dataset.color = highlight.color;
     const chapter = document.createElement("span");
     chapter.className = "chapter";
-    chapter.textContent = chapterOf(highlight);
+    chapter.textContent =
+      "source" in highlight
+        ? [chapterOf(highlight), "From Kobo"].filter(Boolean).join(" · ")
+        : chapterOf(highlight);
     const quote = document.createElement("span");
     quote.className = "quote";
     quote.textContent = shortened(highlight.text);
@@ -126,10 +138,10 @@ export function highlightList(
 }
 
 /** All of a book's highlights as Markdown, for pasting elsewhere. */
-export function asMarkdown(
+export function asMarkdown<H extends ReadHighlight>(
   title: string,
-  list: Highlight[],
-  chapterOf: (highlight: Highlight) => string,
+  list: H[],
+  chapterOf: (highlight: H) => string,
 ): string {
   const lines = [`# ${title}`, ""];
   let chapter: string | null = null;

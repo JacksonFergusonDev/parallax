@@ -41,16 +41,95 @@ pub struct Annotation {
     pub position: f64,
     pub created: Option<String>,
     pub modified: Option<String>,
+    #[serde(skip)]
+    pub span_range: Option<SpanRange>,
 }
 
-/// The file part of a chapter ContentID: `…kepub.epub!!OEBPS/c1.xhtml` and
-/// the table-of-contents form `…!!OEBPS/c1.xhtml-2` both give `OEBPS/c1.xhtml`.
-fn chapter_file(content_id: &str) -> Option<&str> {
-    let (_, file) = content_id.split_once("!!")?;
-    let file = file.split('#').next().unwrap_or(file);
-    Some(match file.rsplit_once('-') {
-        Some((stem, n)) if !n.is_empty() && n.chars().all(|c| c.is_ascii_digit()) => stem,
-        _ => file,
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SpanRange {
+    pub chapter: String,
+    pub start: String,
+    pub start_offset: usize,
+    pub end: String,
+    pub end_offset: usize,
+}
+
+impl SpanRange {
+    fn from_row(row: &rusqlite::Row<'_>) -> Option<Self> {
+        fn span(path: &str) -> Option<String> {
+            let span = path.strip_prefix("span#")?.replace("\\.", ".");
+            let (paragraph, segment) = span.strip_prefix("kobo.")?.split_once('.')?;
+            paragraph.parse::<u32>().ok()?;
+            segment.parse::<u32>().ok()?;
+            Some(span)
+        }
+
+        let start_child: Option<i64> = row.get(13).ok()?;
+        let end_child: Option<i64> = row.get(14).ok()?;
+        // Nickel's sentinel and a direct first child both denote the only
+        // text child of a supported span.
+        if ![start_child, end_child]
+            .into_iter()
+            .all(|index| matches!(index, None | Some(-99 | 0)))
+        {
+            return None;
+        }
+        let volume: String = row.get(1).ok()?;
+        let content: String = row.get(2).ok()?;
+        let chapter = chapter_path(&content, Some(&volume))?;
+        Some(Self {
+            chapter,
+            start: span(&row.get::<_, String>(9).ok()?)?,
+            start_offset: usize::try_from(row.get::<_, i64>(10).ok()?).ok()?,
+            end: span(&row.get::<_, String>(11).ok()?)?,
+            end_offset: usize::try_from(row.get::<_, i64>(12).ok()?).ok()?,
+        })
+    }
+}
+
+/// The chapter path inside the archive from a Kobo `ContentID`: supports both
+/// `…kepub.epub!!OEBPS/c1.xhtml` and `…kepub.epub!OEBPS!c1.xhtml`, strips any
+/// `#fragment`, and ignores `!` inside the book's own path when `volume` is
+/// given.
+fn chapter_path(content_id: &str, volume: Option<&str>) -> Option<String> {
+    let tail = volume.and_then(|v| {
+        content_id.strip_prefix(v).or_else(|| {
+            v.strip_prefix("file://")
+                .and_then(|p| content_id.strip_prefix(p))
+        })
+    });
+    let raw = if let Some(rest) = tail {
+        let (package, href) = rest.strip_prefix('!')?.split_once('!')?;
+        if package.is_empty() {
+            href.to_owned()
+        } else {
+            format!("{package}/{href}")
+        }
+    } else {
+        let mut parts = content_id.rsplitn(3, '!');
+        let href = parts.next()?;
+        let package = parts.next()?;
+        parts.next()?;
+        if package.is_empty() {
+            href.to_owned()
+        } else {
+            format!("{package}/{href}")
+        }
+    };
+    let path = raw.split('#').next().unwrap_or(&raw);
+    (!path.is_empty()).then(|| path.to_owned())
+}
+
+/// The file part of a chapter ContentID: `…kepub.epub!!OEBPS/c1.xhtml`,
+/// `…kepub.epub!OEBPS!c1.xhtml`, and the table-of-contents form
+/// `…!!OEBPS/c1.xhtml-2` all give `OEBPS/c1.xhtml`.
+fn chapter_file(content_id: &str, volume: Option<&str>) -> Option<String> {
+    let path = chapter_path(content_id, volume)?;
+    Some(match path.rsplit_once('-') {
+        Some((stem, n)) if !n.is_empty() && n.chars().all(|c| c.is_ascii_digit()) => {
+            stem.to_owned()
+        }
+        _ => path,
     })
 }
 
@@ -76,6 +155,7 @@ impl KoboDb {
             Option<String>,
             Option<String>,
             String,
+            Option<SpanRange>,
         );
         let conn = self.connection();
         // Older schemas lack some of these columns; read NULL instead.
@@ -92,7 +172,8 @@ impl KoboDb {
         };
         let mut stmt = conn.prepare(&format!(
             "SELECT BookmarkID, VolumeID, ContentID, {text}, {note}, {progress},
-                    {created}, {modified}, coalesce({kind}, '')
+                    {created}, {modified}, coalesce({kind}, ''),
+                    {start}, {start_offset}, {end}, {end_offset}, {start_child}, {end_child}
              FROM Bookmark
              WHERE coalesce({hidden}, 'false') NOT IN ('true', 1)
                AND (?1 IS NULL OR VolumeID = ?1)",
@@ -103,6 +184,12 @@ impl KoboDb {
             modified = col("DateModified"),
             kind = col("Type"),
             hidden = col("Hidden"),
+            start = col("StartContainerPath"),
+            start_offset = col("StartOffset"),
+            end = col("EndContainerPath"),
+            end_offset = col("EndOffset"),
+            start_child = col("StartContainerChildIndex"),
+            end_child = col("EndContainerChildIndex"),
         ))?;
         let rows: Vec<Row> = stmt
             .query_map([book], |r| {
@@ -116,6 +203,7 @@ impl KoboDb {
                     r.get(6)?,
                     r.get(7)?,
                     r.get(8)?,
+                    SpanRange::from_row(r),
                 ))
             })?
             .collect::<rusqlite::Result<_>>()?;
@@ -135,8 +223,8 @@ impl KoboDb {
                 Ok((r.get::<_, String>(0)?, r.get::<_, Option<i64>>(1)?))
             })? {
                 let (id, index) = row?;
-                if let (Some(file), Some(index)) = (chapter_file(&id), index) {
-                    spine.insert(file.to_owned(), index);
+                if let (Some(file), Some(index)) = (chapter_file(&id, Some(&volume)), index) {
+                    spine.insert(file, index);
                 }
             }
             let mut toc = Vec::new();
@@ -152,9 +240,10 @@ impl KoboDb {
                 ))
             })? {
                 let (id, title, order) = row?;
-                if let (Some(index), Some(title)) =
-                    (chapter_file(&id).and_then(|f| spine.get(f)), clean(title))
-                {
+                if let (Some(index), Some(title)) = (
+                    chapter_file(&id, Some(&volume)).and_then(|f| spine.get(&f)),
+                    clean(title),
+                ) {
                     toc.push((*index, order, title));
                 }
             }
@@ -165,9 +254,22 @@ impl KoboDb {
         let mut out: Vec<Annotation> = rows
             .into_iter()
             .map(
-                |(id, volume, content, text, note, progress, created, modified, kind)| {
+                |(
+                    id,
+                    volume,
+                    content,
+                    text,
+                    note,
+                    progress,
+                    created,
+                    modified,
+                    kind,
+                    span_range,
+                )| {
                     let (spine, toc) = &books[&volume];
-                    let index = chapter_file(&content).and_then(|f| spine.get(f)).copied();
+                    let index = chapter_file(&content, Some(&volume))
+                        .and_then(|f| spine.get(&f))
+                        .copied();
                     let chapter = index.and_then(|i| {
                         toc.iter()
                             .rev()
@@ -192,6 +294,7 @@ impl KoboDb {
                         position: index.unwrap_or(0) as f64 + progress.clamp(0.0, 1.0),
                         created,
                         modified,
+                        span_range,
                     }
                 },
             )
@@ -255,18 +358,32 @@ mod tests {
     #[test]
     fn chapter_files_from_content_ids() {
         let book = "/mnt/onboard/KEpub/A.kepub.epub";
+        let volume = format!("file://{book}");
         assert_eq!(
-            chapter_file(&format!("{book}!!OEBPS/xhtml/c1.xhtml")),
+            chapter_file(&format!("{book}!!OEBPS/xhtml/c1.xhtml"), Some(&volume)).as_deref(),
             Some("OEBPS/xhtml/c1.xhtml")
         );
         assert_eq!(
-            chapter_file(&format!("{book}!!OEBPS/xhtml/c1.xhtml-2")),
+            chapter_file(&format!("{book}!OEBPS!xhtml/c1.xhtml"), Some(&volume)).as_deref(),
             Some("OEBPS/xhtml/c1.xhtml")
         );
         assert_eq!(
-            chapter_file(&format!("{book}!!OEBPS/part-two.xhtml")),
+            chapter_file(&format!("{book}!!OEBPS/xhtml/c1.xhtml-2"), Some(&volume)).as_deref(),
+            Some("OEBPS/xhtml/c1.xhtml")
+        );
+        assert_eq!(
+            chapter_file(&format!("{book}!!OEBPS/part-two.xhtml"), Some(&volume)).as_deref(),
             Some("OEBPS/part-two.xhtml")
         );
-        assert_eq!(chapter_file("file:///mnt/onboard/x.epub"), None);
+        assert_eq!(
+            chapter_path(
+                "/mnt/onboard/Author/Whoa!.kepub.epub!!c1.xhtml#kobo.1.1",
+                Some("file:///mnt/onboard/Author/Whoa!.kepub.epub")
+            )
+            .as_deref(),
+            Some("c1.xhtml")
+        );
+        assert_eq!(chapter_file("file:///mnt/onboard/x.epub", None), None);
+        assert_eq!(chapter_file("file:///mnt/onboard/Whoa!.epub", None), None);
     }
 }

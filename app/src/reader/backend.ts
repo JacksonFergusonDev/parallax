@@ -56,6 +56,9 @@ export interface Highlight extends HighlightDraft {
   updatedAt: string;
 }
 
+export type DeviceHighlight = HighlightDraft & { source: "kobo" };
+export type ReadHighlight = Highlight | DeviceHighlight;
+
 export interface Position {
   href: string;
   cfi: string;
@@ -169,8 +172,20 @@ const fromStored = ({
   updatedAt: updated_at,
 });
 
+type StoredDeviceHighlight = Omit<HighlightDraft, "color">;
+
+const storedHighlights = () =>
+  invoke<(StoredHighlight | StoredDeviceHighlight)[]>("reader_highlights");
+
 export const highlights = async () =>
-  (await invoke<StoredHighlight[]>("reader_highlights")).map(fromStored);
+  (await storedHighlights()).filter((entry) => "id" in entry).map(fromStored);
+
+export const readerHighlights = async (): Promise<ReadHighlight[]> =>
+  (await storedHighlights()).map((entry) =>
+    "id" in entry
+      ? fromStored(entry)
+      : { ...entry, source: "kobo", color: "yellow" },
+  );
 
 /** Adds `highlight`, or with `id` changes that one. */
 export const saveHighlight = async (

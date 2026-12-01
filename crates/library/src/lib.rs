@@ -43,7 +43,9 @@ pub use goodreads::{GoodreadsImport, GoodreadsImportRecord, GoodreadsRow, Goodre
 pub use metadata_origins::{MetadataField, MetadataOrigin, MetadataOrigins, MetadataSources};
 pub use rules::{Rule, RuleKind};
 pub use snapshots::{REMOVED_KEPT_DAYS, SNAPSHOTS_KEPT, Snapshot, SnapshotRestore};
-pub use stores::{Annotation, HighlightDraft, ReaderHighlight, ReaderPosition, Reading};
+pub use stores::{
+    Annotation, DeviceReaderHighlight, HighlightDraft, ReaderHighlight, ReaderPosition, Reading,
+};
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {

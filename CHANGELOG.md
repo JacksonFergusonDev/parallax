@@ -4,6 +4,7 @@ What changed in each release of Parallax, for people using it. The release workf
 
 ## Unreleased
 
+- Highlights and notes from a KEPUB on your Kobo appear on the matching passages when you open a book in Parallax's reader after connecting your device. Open the reader's Notes panel to see them alongside your desktop highlights.
 - **Find Metadata** previews the details it proposes and keeps a record of their sources on each book. When you clear a series, series number, credits or tags, later lookups respect that edit.
 - **Linux and Windows support.** Parallax now ships for Linux (x64 and arm64 AppImage and `.deb` packages, with a udev rule for USB Kindles in the `.deb`) and Windows (x64 and arm64 installers, with native Windows Portable Devices support for MTP Kindles), alongside macOS. Keyboard shortcuts use Ctrl on Windows and Linux, **Check for Updates…** lives in the **Help** menu, and prebuilt `parallax-cli` archives are available for all six platforms. Cover upscaling stays macOS 15+ only, and physical-device testing on Linux and Windows is still open.
 - Parallax and its CLI use the same library folder. Calibre import also handles Windows network shares and folder names containing backslashes on macOS and Linux. If Parallax cannot move a removed book into its holding folder, the book stays in your library.

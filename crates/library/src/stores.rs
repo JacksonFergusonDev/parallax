@@ -4,6 +4,7 @@
 
 use std::collections::{HashMap, HashSet};
 
+use parallax_epub::positions::HighlightLocation;
 use rusqlite::{OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 
@@ -26,6 +27,18 @@ pub struct Annotation {
     pub modified: Option<String>,
     /// False once it's been deleted on the device.
     pub on_device: bool,
+    #[serde(skip)]
+    pub reader_location: Option<HighlightLocation>,
+}
+
+/// A device annotation whose range was verified against the reader's EPUB.
+#[derive(Debug, Clone, Serialize)]
+pub struct DeviceReaderHighlight {
+    pub cfi: String,
+    pub href: String,
+    pub fraction: f64,
+    pub text: String,
+    pub note: Option<String>,
 }
 
 /// Reading progress as a device last reported it.
@@ -380,25 +393,34 @@ impl Library {
         device_serial: &str,
         items: &[Annotation],
     ) -> Result<usize> {
+        type StoredAnnotation = (Option<String>, Option<String>, bool, Option<String>);
         let tx = self.conn.transaction()?;
         let mut changed = 0;
         for a in items {
-            let current: Option<(Option<String>, Option<String>, bool)> = tx
+            let location = a.reader_location.as_ref();
+            let cfi = location.map(|l| l.cfi.as_str());
+            let href = location.map(|l| l.href.as_str());
+            let fraction = location.map(|l| l.fraction);
+            let current: Option<StoredAnnotation> = tx
                 .query_row(
-                    "SELECT text, note, on_device FROM annotations
+                    "SELECT text, note, on_device, reader_cfi FROM annotations
                      WHERE device_serial = ?1 AND bookmark_id = ?2",
                     params![device_serial, a.id],
-                    |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+                    |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
                 )
                 .optional()?;
-            if current != Some((a.text.clone(), a.note.clone(), true)) {
+            if current
+                .as_ref()
+                .map(|(text, note, on_device, cfi)| (text, note, *on_device, cfi.as_deref()))
+                != Some((&a.text, &a.note, true, cfi))
+            {
                 changed += 1;
             }
             tx.execute(
                 "INSERT OR REPLACE INTO annotations
                      (device_serial, bookmark_id, book_id, kind, text, note, chapter, position,
-                      created, modified, on_device)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, 1)",
+                      created, modified, on_device, reader_cfi, reader_href, reader_fraction)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, 1, ?11, ?12, ?13)",
                 params![
                     device_serial,
                     a.id,
@@ -409,7 +431,10 @@ impl Library {
                     a.chapter,
                     a.position,
                     a.created,
-                    a.modified
+                    a.modified,
+                    cfi,
+                    href,
+                    fraction
                 ],
             )?;
         }
@@ -436,7 +461,7 @@ impl Library {
     pub fn annotations(&self, book_id: i64) -> Result<Vec<Annotation>> {
         let mut stmt = self.conn.prepare(
             "SELECT bookmark_id, device_serial, kind, text, note, chapter, position, created,
-                    modified, on_device
+                    modified, on_device, reader_cfi, reader_href, reader_fraction
              FROM annotations WHERE book_id = ?1
              ORDER BY position, coalesce(created, '')",
         )?;
@@ -453,10 +478,40 @@ impl Library {
                     created: r.get(7)?,
                     modified: r.get(8)?,
                     on_device: r.get(9)?,
+                    reader_location: match r.get::<_, Option<String>>(10)? {
+                        Some(cfi) => Some(HighlightLocation {
+                            cfi,
+                            href: r.get(11)?,
+                            fraction: r.get(12)?,
+                        }),
+                        None => None,
+                    },
                 })
             })?
             .collect::<rusqlite::Result<_>>()?;
         Ok(rows)
+    }
+
+    /// Active device highlights whose range was verified against the reader's
+    /// EPUB. Removed annotations stay in `annotations` as a library backup.
+    pub fn device_reader_highlights(&self, book_id: i64) -> Result<Vec<DeviceReaderHighlight>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT reader_cfi, reader_href, reader_fraction, text, note
+             FROM annotations WHERE book_id = ?1 AND on_device = 1
+               AND kind IN ('highlight', 'note')
+               AND reader_cfi IS NOT NULL AND text IS NOT NULL
+             ORDER BY reader_fraction, device_serial, bookmark_id",
+        )?;
+        let rows = stmt.query_map([book_id], |r| {
+            Ok(DeviceReaderHighlight {
+                cfi: r.get(0)?,
+                href: r.get(1)?,
+                fraction: r.get(2)?,
+                text: r.get(3)?,
+                note: r.get(4)?,
+            })
+        })?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
 
     /// A book's highlights and notes (bookmarks not counted).

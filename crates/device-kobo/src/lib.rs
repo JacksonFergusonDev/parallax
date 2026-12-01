@@ -24,7 +24,7 @@ use std::path::{Path, PathBuf};
 
 use parallax_device::{Capabilities, DeviceInfo, DeviceKind, Transport, Volume};
 
-pub use annotations::{Annotation, AnnotationKind};
+pub use annotations::{Annotation, AnnotationKind, SpanRange};
 pub use backups::{
     BACKUPS_KEPT, BackupInfo, BackupPolicy, DAILY_BACKUPS_KEPT, DEFAULT_MAX_BYTES, Keep,
     REMOVAL_BACKUPS_KEPT, REMOVED_KEPT_DAYS, RestoreOutcome, backups_size, delete_all_backups,

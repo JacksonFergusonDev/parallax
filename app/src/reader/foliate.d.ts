@@ -148,3 +148,7 @@ declare module "foliate-js/footnotes.js" {
     handle(book: Book, event: Event): Promise<void> | undefined;
   }
 }
+
+declare module "foliate-js/epubcfi.js" {
+  export function compare(a: string, b: string): number;
+}

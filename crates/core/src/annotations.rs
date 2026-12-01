@@ -79,6 +79,7 @@ mod tests {
             created: None,
             modified: None,
             on_device,
+            reader_location: None,
         }
     }
 
