@@ -492,11 +492,13 @@ impl Library {
         Ok(rows)
     }
 
-    /// Device highlights kept in the library, including backed-up annotations.
+    /// Active device highlights whose range was verified against the reader's
+    /// EPUB. Removed annotations stay in `annotations` as a library backup.
     pub fn device_reader_highlights(&self, book_id: i64) -> Result<Vec<DeviceReaderHighlight>> {
         let mut stmt = self.conn.prepare(
             "SELECT reader_cfi, reader_href, reader_fraction, text, note
-             FROM annotations WHERE book_id = ?1 AND kind IN ('highlight', 'note')
+             FROM annotations WHERE book_id = ?1 AND on_device = 1
+               AND kind IN ('highlight', 'note')
                AND reader_cfi IS NOT NULL AND text IS NOT NULL
              ORDER BY reader_fraction, device_serial, bookmark_id",
         )?;

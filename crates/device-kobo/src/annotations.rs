@@ -74,17 +74,9 @@ impl SpanRange {
         {
             return None;
         }
+        let volume: String = row.get(1).ok()?;
         let content: String = row.get(2).ok()?;
-        // Some firmware separates the package directory and item href with
-        // a second bang (book!OEBPS!chapter.xhtml).
-        let mut parts = content.rsplitn(3, '!');
-        let href = parts.next()?;
-        let chapter = match parts.next() {
-            Some(package) if parts.next().is_some() && !package.is_empty() => {
-                format!("{package}/{href}")
-            }
-            _ => href.to_owned(),
-        };
+        let chapter = chapter_path(&content, Some(&volume))?;
         Some(Self {
             chapter,
             start: span(&row.get::<_, String>(9).ok()?)?,
@@ -95,14 +87,49 @@ impl SpanRange {
     }
 }
 
-/// The file part of a chapter ContentID: `…kepub.epub!!OEBPS/c1.xhtml` and
-/// the table-of-contents form `…!!OEBPS/c1.xhtml-2` both give `OEBPS/c1.xhtml`.
-fn chapter_file(content_id: &str) -> Option<&str> {
-    let (_, file) = content_id.split_once("!!")?;
-    let file = file.split('#').next().unwrap_or(file);
-    Some(match file.rsplit_once('-') {
-        Some((stem, n)) if !n.is_empty() && n.chars().all(|c| c.is_ascii_digit()) => stem,
-        _ => file,
+/// The chapter path inside the archive from a Kobo `ContentID`: supports both
+/// `…kepub.epub!!OEBPS/c1.xhtml` and `…kepub.epub!OEBPS!c1.xhtml`, strips any
+/// `#fragment`, and ignores `!` inside the book's own path when `volume` is
+/// given.
+fn chapter_path(content_id: &str, volume: Option<&str>) -> Option<String> {
+    let tail = volume.and_then(|v| {
+        content_id.strip_prefix(v).or_else(|| {
+            v.strip_prefix("file://")
+                .and_then(|p| content_id.strip_prefix(p))
+        })
+    });
+    let raw = if let Some(rest) = tail {
+        let (package, href) = rest.strip_prefix('!')?.split_once('!')?;
+        if package.is_empty() {
+            href.to_owned()
+        } else {
+            format!("{package}/{href}")
+        }
+    } else {
+        let mut parts = content_id.rsplitn(3, '!');
+        let href = parts.next()?;
+        let package = parts.next()?;
+        parts.next()?;
+        if package.is_empty() {
+            href.to_owned()
+        } else {
+            format!("{package}/{href}")
+        }
+    };
+    let path = raw.split('#').next().unwrap_or(&raw);
+    (!path.is_empty()).then(|| path.to_owned())
+}
+
+/// The file part of a chapter ContentID: `…kepub.epub!!OEBPS/c1.xhtml`,
+/// `…kepub.epub!OEBPS!c1.xhtml`, and the table-of-contents form
+/// `…!!OEBPS/c1.xhtml-2` all give `OEBPS/c1.xhtml`.
+fn chapter_file(content_id: &str, volume: Option<&str>) -> Option<String> {
+    let path = chapter_path(content_id, volume)?;
+    Some(match path.rsplit_once('-') {
+        Some((stem, n)) if !n.is_empty() && n.chars().all(|c| c.is_ascii_digit()) => {
+            stem.to_owned()
+        }
+        _ => path,
     })
 }
 
@@ -196,8 +223,8 @@ impl KoboDb {
                 Ok((r.get::<_, String>(0)?, r.get::<_, Option<i64>>(1)?))
             })? {
                 let (id, index) = row?;
-                if let (Some(file), Some(index)) = (chapter_file(&id), index) {
-                    spine.insert(file.to_owned(), index);
+                if let (Some(file), Some(index)) = (chapter_file(&id, Some(&volume)), index) {
+                    spine.insert(file, index);
                 }
             }
             let mut toc = Vec::new();
@@ -213,9 +240,10 @@ impl KoboDb {
                 ))
             })? {
                 let (id, title, order) = row?;
-                if let (Some(index), Some(title)) =
-                    (chapter_file(&id).and_then(|f| spine.get(f)), clean(title))
-                {
+                if let (Some(index), Some(title)) = (
+                    chapter_file(&id, Some(&volume)).and_then(|f| spine.get(&f)),
+                    clean(title),
+                ) {
                     toc.push((*index, order, title));
                 }
             }
@@ -239,7 +267,9 @@ impl KoboDb {
                     span_range,
                 )| {
                     let (spine, toc) = &books[&volume];
-                    let index = chapter_file(&content).and_then(|f| spine.get(f)).copied();
+                    let index = chapter_file(&content, Some(&volume))
+                        .and_then(|f| spine.get(&f))
+                        .copied();
                     let chapter = index.and_then(|i| {
                         toc.iter()
                             .rev()
@@ -328,18 +358,32 @@ mod tests {
     #[test]
     fn chapter_files_from_content_ids() {
         let book = "/mnt/onboard/KEpub/A.kepub.epub";
+        let volume = format!("file://{book}");
         assert_eq!(
-            chapter_file(&format!("{book}!!OEBPS/xhtml/c1.xhtml")),
+            chapter_file(&format!("{book}!!OEBPS/xhtml/c1.xhtml"), Some(&volume)).as_deref(),
             Some("OEBPS/xhtml/c1.xhtml")
         );
         assert_eq!(
-            chapter_file(&format!("{book}!!OEBPS/xhtml/c1.xhtml-2")),
+            chapter_file(&format!("{book}!OEBPS!xhtml/c1.xhtml"), Some(&volume)).as_deref(),
             Some("OEBPS/xhtml/c1.xhtml")
         );
         assert_eq!(
-            chapter_file(&format!("{book}!!OEBPS/part-two.xhtml")),
+            chapter_file(&format!("{book}!!OEBPS/xhtml/c1.xhtml-2"), Some(&volume)).as_deref(),
+            Some("OEBPS/xhtml/c1.xhtml")
+        );
+        assert_eq!(
+            chapter_file(&format!("{book}!!OEBPS/part-two.xhtml"), Some(&volume)).as_deref(),
             Some("OEBPS/part-two.xhtml")
         );
-        assert_eq!(chapter_file("file:///mnt/onboard/x.epub"), None);
+        assert_eq!(
+            chapter_path(
+                "/mnt/onboard/Author/Whoa!.kepub.epub!!c1.xhtml#kobo.1.1",
+                Some("file:///mnt/onboard/Author/Whoa!.kepub.epub")
+            )
+            .as_deref(),
+            Some("c1.xhtml")
+        );
+        assert_eq!(chapter_file("file:///mnt/onboard/x.epub", None), None);
+        assert_eq!(chapter_file("file:///mnt/onboard/Whoa!.epub", None), None);
     }
 }

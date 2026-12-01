@@ -344,4 +344,17 @@ fn kobo_span_highlights_use_the_range_in_the_desktop_epub() {
     assert_eq!(placement.note.as_deref(), Some("My Kobo note"));
     assert_eq!(sync_annotations(&mut library, &kobo).unwrap(), 0);
     assert_eq!(library.device_reader_highlights(book_id).unwrap().len(), 1);
+
+    // Deleting the highlight on the Kobo keeps the library backup while
+    // removing it from the desktop reader page.
+    conn.execute("DELETE FROM Bookmark WHERE BookmarkID = 'mapped'", [])
+        .unwrap();
+    assert_eq!(sync_annotations(&mut library, &kobo).unwrap(), 1);
+    assert_eq!(library.annotations(book_id).unwrap().len(), 2);
+    assert!(
+        library
+            .device_reader_highlights(book_id)
+            .unwrap()
+            .is_empty()
+    );
 }
