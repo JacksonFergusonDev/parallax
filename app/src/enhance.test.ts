@@ -45,7 +45,13 @@ describe("enhance selection", () => {
     const sel = initialSelection(proposals);
     expect(countChanges(sel)).toBe(2);
     expect(toAccepted(proposals, sel)).toEqual([
-      { book_id: 1, series: ["Discworld", "1"], genres: ["Fantasy"] },
+      {
+        book_id: 1,
+        series: ["Discworld", "1"],
+        genres: ["Fantasy"],
+        series_source: "Wikidata",
+        genre_sources: { Fantasy: ["Open Library"] },
+      },
     ]);
   });
 
@@ -55,8 +61,18 @@ describe("enhance selection", () => {
     sel = toggleSeries(sel, 1);
     sel = toggleSeries(sel, 2);
     expect(toAccepted(proposals, sel)).toEqual([
-      { book_id: 1, series: null, genres: ["Fantasy", "Humor"] },
-      { book_id: 2, series: ["Dover Thrift Editions", null], genres: [] },
+      {
+        book_id: 1,
+        series: null,
+        genres: ["Fantasy", "Humor"],
+        genre_sources: { Fantasy: ["Open Library"], Humor: ["Apple Books"] },
+      },
+      {
+        book_id: 2,
+        series: ["Dover Thrift Editions", null],
+        genres: [],
+        series_source: "Wikidata",
+      },
     ]);
   });
 
@@ -93,7 +109,14 @@ describe("enhance selection", () => {
     const selection = initialSelection([proposal]);
     expect(toAccepted([proposal], selection)).toEqual([]);
     expect(toAccepted([proposal], toggleDetails(selection, 4))).toEqual([
-      { book_id: 4, series: null, genres: [], record, details },
+      {
+        book_id: 4,
+        series: null,
+        genres: [],
+        record,
+        details,
+        details_source: "Mangainfo",
+      },
     ]);
   });
 });

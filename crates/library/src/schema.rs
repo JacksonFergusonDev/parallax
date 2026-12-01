@@ -174,7 +174,9 @@ const MIGRATIONS: &[&str] = &[
     // 19: where in the book each device had it open (Nickel's
     // ChapterIDBookmarked), so the place can be put back after it's sent again.
     "ALTER TABLE reading ADD COLUMN chapter TEXT;",
-    // 20: verified reader ranges for annotations copied from a device.
+    // 20: remember where lookup values came from and which fields were edited by hand.
+    "ALTER TABLE books ADD COLUMN metadata_origins TEXT NOT NULL DEFAULT '{}';",
+    // 21: verified reader ranges for annotations copied from a device.
     "ALTER TABLE annotations ADD COLUMN reader_cfi TEXT;
      ALTER TABLE annotations ADD COLUMN reader_href TEXT;
      ALTER TABLE annotations ADD COLUMN reader_fraction REAL;",

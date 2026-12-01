@@ -18,6 +18,7 @@ mod color;
 mod comics;
 mod format;
 mod goodreads;
+mod metadata_origins;
 mod rules;
 mod schema;
 mod snapshots;
@@ -39,6 +40,7 @@ pub use color::{dominant_color, dominant_colors};
 pub use comics::COMICS_KIND;
 pub use format::{Direction, Format, Kind};
 pub use goodreads::{GoodreadsImport, GoodreadsImportRecord, GoodreadsRow, GoodreadsWrite};
+pub use metadata_origins::{MetadataField, MetadataOrigin, MetadataOrigins, MetadataSources};
 pub use rules::{Rule, RuleKind};
 pub use snapshots::{REMOVED_KEPT_DAYS, SNAPSHOTS_KEPT, Snapshot, SnapshotRestore};
 pub use stores::{
@@ -59,6 +61,8 @@ pub enum Error {
     NotAComic(i64),
     #[error("no book with id {0}")]
     NotFound(i64),
+    #[error("metadata for book {0} changed while the lookup was being applied")]
+    MetadataChanged(i64),
     #[error("title can't be empty")]
     EmptyTitle,
     #[error("not a supported image: {0}")]
@@ -120,6 +124,8 @@ pub struct Book {
     pub published: Option<String>,
     pub description: Option<String>,
     pub identifiers: Vec<Identifier>,
+    #[serde(skip_serializing_if = "MetadataOrigins::is_empty")]
+    pub metadata_origins: MetadataOrigins,
     /// `None` when the EPUB couldn't be measured.
     pub words: Option<u64>,
     pub pages: Option<u64>,
@@ -142,6 +148,10 @@ pub struct Book {
 }
 
 impl Book {
+    pub fn metadata_locked(&self, field: MetadataField) -> bool {
+        self.metadata_origins.get(&field) == Some(&MetadataOrigin::Manual)
+    }
+
     pub fn edit(&self) -> MetadataEdit {
         MetadataEdit {
             title: self.title.clone(),
@@ -417,23 +427,68 @@ impl Library {
     }
 
     pub fn update(&mut self, id: i64, edit: &MetadataEdit) -> Result<Book> {
+        let tx = self.conn.unchecked_transaction()?;
+        let current = self.book(id)?;
+        let mut book = self.write_metadata(id, edit)?;
+        for field in MetadataField::ALL {
+            if field.locked_by_manual_edit(&current, &book) {
+                book.metadata_origins.insert(field, MetadataOrigin::Manual);
+            }
+        }
+        self.write_metadata_origins(&book)?;
+        tx.commit()?;
+        Ok(book)
+    }
+
+    /// Applies metadata from an import without marking it as edited by hand.
+    pub fn update_from_import(&mut self, id: i64, edit: &MetadataEdit) -> Result<Book> {
         self.write_metadata(id, edit)
     }
 
     /// Applies an enrichment and its source in the same transaction.
-    pub fn update_with_details(
+    pub fn update_from_lookup(
         &mut self,
-        id: i64,
+        expected: &Book,
         edit: &MetadataEdit,
         identifiers: &[Identifier],
         publisher: Option<&str>,
         description: Option<&str>,
+        sources: &MetadataSources,
     ) -> Result<Book> {
         let tx = self.conn.unchecked_transaction()?;
+        let id = expected.id;
+        let current = self.book(id)?;
+        if current != *expected {
+            return Err(Error::MetadataChanged(id));
+        }
         self.write_metadata(id, edit)?;
-        let book = self.write_details(id, identifiers, publisher, description, None)?;
+        let mut book = self.write_details(id, identifiers, publisher, description, None)?;
+        for (&field, sources) in sources {
+            if !sources.is_empty() && field.changed(&current, &book) {
+                let mut sources = sources.clone();
+                if field == MetadataField::Tags
+                    && let Some(MetadataOrigin::Lookup(previous)) =
+                        book.metadata_origins.get(&field)
+                {
+                    sources.extend(previous.iter().cloned());
+                }
+                sources.sort();
+                sources.dedup();
+                book.metadata_origins
+                    .insert(field, MetadataOrigin::Lookup(sources));
+            }
+        }
+        self.write_metadata_origins(&book)?;
         tx.commit()?;
         Ok(book)
+    }
+
+    fn write_metadata_origins(&self, book: &Book) -> Result<()> {
+        self.conn.execute(
+            "UPDATE books SET metadata_origins = ?1 WHERE id = ?2",
+            params![json(&book.metadata_origins), book.id],
+        )?;
+        Ok(())
     }
 
     fn write_metadata(&self, id: i64, edit: &MetadataEdit) -> Result<Book> {
@@ -885,6 +940,8 @@ fn book_from_row(row: &Row) -> rusqlite::Result<Book> {
         publisher: row.get("publisher")?,
         published: row.get("published")?,
         description: row.get("description")?,
+        metadata_origins: serde_json::from_str(&row.get::<_, String>("metadata_origins")?)
+            .unwrap_or_default(),
         identifiers: serde_json::from_str(&row.get::<_, String>("identifiers")?)
             .unwrap_or_default(),
         words: row.get("words")?,
@@ -1011,6 +1068,7 @@ mod tests {
             publisher: None,
             published: None,
             description: None,
+            metadata_origins: MetadataOrigins::new(),
             identifiers: ids
                 .iter()
                 .map(|(scheme, value)| Identifier {

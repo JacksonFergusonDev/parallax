@@ -30,26 +30,211 @@ const MATCH_CHARS: usize = 48;
 /// The shortest text worth matching on.
 const MIN_MATCH_CHARS: usize = 12;
 
-/// The chapter path and span id of a Kobo place, `None` for anything else
-/// (an Adobe position in a plain EPUB, or no fragment).
+/// The chapter path and span fragment of a Kobo place, `None` for anything else
+/// (an Adobe position in a plain EPUB, or no fragment). Accepts both firmware
+/// 4.x (`chapter#kobo.3.1`) and 6.x (`chapter#kobo.3.1:204`).
 pub fn split_kobo_place(chapter: &str) -> Option<(&str, &str)> {
     let (path, span) = chapter.split_once('#')?;
-    (span.starts_with("kobo.") && !path.is_empty()).then_some((path, span))
+    split_kobo_span(span)?;
+    (!path.is_empty()).then_some((path, span))
 }
 
-/// The text from a span onwards in a KEPUB chapter, whitespace collapsed.
+/// Splits a Kobo span fragment into its element id and optional UTF-16 offset
+/// (written by Kobo firmware 6.x as `kobo.N.M:offset`).
+fn split_kobo_span(fragment: &str) -> Option<(&str, usize)> {
+    let (span, offset) = match fragment.split_once(':') {
+        Some((span, offset)) => (span, offset.parse::<usize>().ok()?),
+        None => (fragment, 0),
+    };
+    span.starts_with("kobo.").then_some((span, offset))
+}
+
+/// The desktop reader anchor for a Kobo bookmark.
+pub struct ReaderAnchor {
+    pub href: String,
+    pub cfi: String,
+    pub quote: Option<String>,
+}
+
+/// Maps a bookmark from the actual device copy to the desktop EPUB.
+/// Span locations are matched by quote. For plain EPUB Adobe points, the
+/// library and device chapters must have the same XHTML before using the
+/// point's DOM path and byte offset.
+pub fn reader_anchor_for_kobo_bookmark(
+    device_book: &Path,
+    library_epub: &Path,
+    bookmark: &str,
+) -> Result<Option<ReaderAnchor>> {
+    if let Some((href, span)) = split_kobo_place(bookmark) {
+        let Some(quote) = kobo_span_text(device_book, href, span)? else {
+            return Ok(None);
+        };
+        return Ok(
+            cfi_and_href_for_quote(library_epub, href, &quote)?.map(|(href, cfi)| ReaderAnchor {
+                href,
+                cfi,
+                quote: Some(quote),
+            }),
+        );
+    }
+    let (href, fragment) = bookmark.split_once('#').unwrap_or((bookmark, ""));
+    if href.is_empty() || (!fragment.is_empty() && !fragment.starts_with("point(")) {
+        return Ok(None);
+    }
+
+    let Some(device_xhtml) = read_chapter(device_book, href)? else {
+        return Ok(None);
+    };
+    let mut zip = open_zip(library_epub)?;
+    let container = read_entry(&mut zip, "META-INF/container.xml")?;
+    let opf_path = opf::rootfile_path(&container)?;
+    let package = read_entry(&mut zip, &opf_path)?;
+    let Some((spine, href)) = spine_step(&parse(&package)?, &opf_path, href) else {
+        return Ok(None);
+    };
+    let xhtml = read_entry(&mut zip, &href)?;
+    let doc = parse(&xhtml)?;
+    let Some(body) = doc
+        .root_element()
+        .children()
+        .find(|n| n.has_tag_name("body"))
+    else {
+        return Ok(None);
+    };
+    let (steps, quote) = if fragment.is_empty() {
+        // A bare path can be a KEPUB chapter with no spans. Its markup can
+        // differ, so compare the visible chapter text before using the start.
+        let text = Text::of(&doc).plain;
+        if text != Text::of(&parse(&device_xhtml)?).plain {
+            return Ok(None);
+        }
+        (
+            element_steps(body),
+            text.chars().take(MATCH_CHARS * 2).collect(),
+        )
+    } else {
+        if device_xhtml != xhtml {
+            return Ok(None);
+        }
+        let Some(anchor) = adobe_anchor(&doc, body, fragment) else {
+            return Ok(None);
+        };
+        anchor
+    };
+    Ok(Some(ReaderAnchor {
+        href,
+        cfi: format!("epubcfi({spine}!{steps})"),
+        quote: (!quote.is_empty()).then_some(quote),
+    }))
+}
+
+/// NickelInkSync's scope notes document the Kobo Adobe point format: a
+/// one-based path from HTML over elements and text (comments are skipped),
+/// with a UTF-8 byte offset into the final text. Foliate CFIs use UTF-16.
+/// <https://github.com/dkuester/NickelInkSync/blob/main/SCOPE.md>
+fn adobe_anchor(doc: &Document, body: Node, fragment: &str) -> Option<(String, String)> {
+    let (path, offset) = fragment
+        .strip_prefix("point(/1/")?
+        .strip_suffix(')')?
+        .rsplit_once(':')?;
+    let mut node = doc.root_element();
+    for step in path.split('/') {
+        let index = step.parse::<usize>().ok()?.checked_sub(1)?;
+        let mut previous_was_text = false;
+        node = node
+            .children()
+            .filter(|child| child.is_element() || child.is_text())
+            .filter(|child| {
+                let adjacent_text = child.is_text() && previous_was_text;
+                previous_was_text = child.is_text();
+                !adjacent_text
+            })
+            .nth(index)?;
+    }
+    if !node.is_text() || !node.ancestors().any(|ancestor| ancestor == body) {
+        return None;
+    }
+    if node
+        .ancestors()
+        .any(|ancestor| ancestor.has_tag_name("script") || ancestor.has_tag_name("style"))
+        || doc.descendants().any(|candidate| {
+            candidate.attribute("cfi-skip").is_some() || candidate.attribute("cfi-inert").is_some()
+        })
+    {
+        return None;
+    }
+
+    let parent = node.parent_element()?;
+    let preceding_elements = node
+        .prev_siblings()
+        .skip(1)
+        .filter(Node::is_element)
+        .count();
+    let step = preceding_elements * 2 + 1;
+    let mut offset = offset.parse::<usize>().ok()?;
+    let mut units = 0;
+    // Nickel joins text around comments, as CFI does. Find the concrete
+    // text node at the byte offset and count UTF-16 units from the start.
+    let (node, suffix) = node
+        .next_siblings()
+        .take_while(|sibling| !sibling.is_element())
+        .filter(Node::is_text)
+        .find_map(|sibling| {
+            let text = sibling.text()?;
+            if offset <= text.len() {
+                return Some((sibling, text));
+            }
+            offset -= text.len();
+            units += text.encode_utf16().count();
+            None
+        })?;
+    let prefix = suffix.get(..offset)?;
+    units += prefix.encode_utf16().count();
+    let steps = format!("{}/{step}:{units}", element_steps(parent));
+    let visible = Text::of(doc);
+    let next_text = visible
+        .runs
+        .iter()
+        .skip_while(|run| run.node != node)
+        .skip(1)
+        .filter_map(|run| run.node.text())
+        .flat_map(str::chars);
+    let quote = suffix[offset..]
+        .chars()
+        .chain(next_text)
+        .take(MATCH_CHARS * 4)
+        .collect::<String>();
+    let quote: String = quote
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+        .chars()
+        .take(MATCH_CHARS * 2)
+        .collect();
+    Some((steps, quote))
+}
+
+/// The text from a span (with optional `:offset` UTF-16 code-unit offset from
+/// Kobo firmware 6.x) onwards in a KEPUB chapter, whitespace collapsed.
 pub fn kobo_span_text(kepub: &Path, chapter: &str, span: &str) -> Result<Option<String>> {
     let Some(xhtml) = read_chapter(kepub, chapter)? else {
         return Ok(None);
     };
     let doc = parse(&xhtml)?;
-    let Some(start) = doc
+    Ok(kobo_span_text_in_doc(&doc, span))
+}
+
+fn kobo_span_text_in_doc(doc: &Document, span: &str) -> Option<String> {
+    let (span_id, utf16_offset) = split_kobo_span(span)?;
+    let start = doc
         .descendants()
-        .find(|n| n.is_element() && n.attribute("id") == Some(span))
-    else {
-        return Ok(None);
-    };
-    let text = Text::of(&doc);
+        .find(|n| n.is_element() && n.attribute("id") == Some(span_id))?;
+    let text = Text::of(doc);
+    if utf16_offset > 0
+        && let Some(quote) = quote_from_span_offset(&text, start, utf16_offset)
+    {
+        return Some(quote);
+    }
     // The first text inside or after the span.
     let at = text
         .runs
@@ -58,14 +243,58 @@ pub fn kobo_span_text(kepub: &Path, chapter: &str, span: &str) -> Result<Option<
             run.node.ancestors().any(|a| a == start)
                 || run.node.range().start >= start.range().start
         })
-        .map(|run| run.start);
-    Ok(at.map(|at| text.plain.chars().skip(at).take(MATCH_CHARS * 2).collect()))
+        .map(|run| run.start)?;
+    Some(text.plain.chars().skip(at).take(MATCH_CHARS * 2).collect())
+}
+
+fn quote_from_span_offset(text: &Text, start: Node, mut utf16_offset: usize) -> Option<String> {
+    for (run_index, run) in text.runs.iter().enumerate() {
+        if !run.node.ancestors().any(|a| a == start) {
+            continue;
+        }
+        let s = run.node.text()?;
+        for (byte_index, ch) in s.char_indices() {
+            if utf16_offset == 0 {
+                let next_text = text.runs[run_index + 1..]
+                    .iter()
+                    .filter_map(|next| next.node.text())
+                    .flat_map(str::chars);
+                let quote: String = s[byte_index..]
+                    .chars()
+                    .chain(next_text)
+                    .take(MATCH_CHARS * 4)
+                    .collect();
+                let collapsed: String = quote
+                    .split_whitespace()
+                    .collect::<Vec<_>>()
+                    .join(" ")
+                    .chars()
+                    .take(MATCH_CHARS * 2)
+                    .collect();
+                return (!collapsed.is_empty()).then_some(collapsed);
+            }
+            let len = ch.len_utf16();
+            if utf16_offset < len {
+                return None;
+            }
+            utf16_offset -= len;
+        }
+    }
+    None
 }
 
 /// A CFI for the place in the EPUB's `href` chapter whose text starts with
 /// `quote`, or failing that the chapter's start. `None` when the chapter
 /// isn't in the book's spine.
 pub fn cfi_for_quote(epub: &Path, href: &str, quote: &str) -> Result<Option<String>> {
+    Ok(cfi_and_href_for_quote(epub, href, quote)?.map(|(_, cfi)| cfi))
+}
+
+fn cfi_and_href_for_quote(
+    epub: &Path,
+    href: &str,
+    quote: &str,
+) -> Result<Option<(String, String)>> {
     let mut zip = open_zip(epub)?;
     let container = read_entry(&mut zip, "META-INF/container.xml")?;
     let opf_path = opf::rootfile_path(&container)?;
@@ -80,10 +309,11 @@ pub fn cfi_for_quote(epub: &Path, href: &str, quote: &str) -> Result<Option<Stri
     let doc = parse(&xhtml)?;
     let target =
         find(&Text::of(&doc), quote).or_else(|| doc.descendants().find(|n| n.has_tag_name("body")));
-    Ok(Some(match target {
+    let cfi = match target {
         Some(node) => format!("epubcfi({base}!{})", element_steps(node)),
         None => format!("epubcfi({base}!/4)"),
-    }))
+    };
+    Ok(Some((path, cfi)))
 }
 
 /// The Kobo place (`chapter#kobo.x.y`) in a KEPUB chapter whose text starts
@@ -147,6 +377,7 @@ fn spine_step(package: &Document, opf_path: &str, href: &str) -> Option<(String,
     let spine = root.children().find(|n| n.has_tag_name("spine"))?;
     let wanted = href.rsplit('/').next().unwrap_or(href);
     let mut by_name = None;
+    let mut ambiguous = false;
     for itemref in spine.children().filter(Node::is_element) {
         let idref = itemref.attribute("idref")?;
         let Some(path) = items
@@ -162,10 +393,10 @@ fn spine_step(package: &Document, opf_path: &str, href: &str) -> Option<(String,
             return Some((step, path));
         }
         if path.rsplit('/').next() == Some(wanted) {
-            by_name = Some((step, path));
+            ambiguous |= by_name.replace((step, path)).is_some();
         }
     }
-    by_name
+    if ambiguous { None } else { by_name }
 }
 
 /// Steps from `<html>` down to `node`: `/4/2/6`.
@@ -282,8 +513,63 @@ mod tests {
             split_kobo_place("OEBPS/ch2.xhtml#kobo.3.1"),
             Some(("OEBPS/ch2.xhtml", "kobo.3.1"))
         );
+        assert_eq!(
+            split_kobo_place("OEBPS/ch2.xhtml#kobo.17.1:204"),
+            Some(("OEBPS/ch2.xhtml", "kobo.17.1:204"))
+        );
+        assert_eq!(split_kobo_place("OEBPS/ch2.xhtml#kobo.17.1:bad"), None);
         assert_eq!(split_kobo_place("OEBPS/ch2.xhtml"), None);
         assert_eq!(split_kobo_place("OEBPS/ch2.xhtml#point(/1/4/2:0)"), None);
+    }
+
+    #[test]
+    fn kobo_span_text_handles_firmware_6_utf16_offsets() {
+        let doc = parse(
+            "<html><body><p><span id=\"kobo.17.1\">😀 alt See hören und mehr Text.</span></p></body></html>",
+        )
+        .unwrap();
+        assert_eq!(
+            kobo_span_text_in_doc(&doc, "kobo.17.1:3").as_deref(),
+            Some("alt See hören und mehr Text.")
+        );
+        // Inside a surrogate pair falls back to the span's start.
+        assert_eq!(
+            kobo_span_text_in_doc(&doc, "kobo.17.1:1").as_deref(),
+            Some("😀 alt See hören und mehr Text.")
+        );
+    }
+
+    #[test]
+    fn adobe_point_converts_byte_offset_to_utf16_and_skips_comments() {
+        let doc = parse("<html><head/><body> \n<!-- comment --><p>Aé😀The rest of this paragraph.</p></body></html>").unwrap();
+        let body = doc
+            .descendants()
+            .find(|node| node.has_tag_name("body"))
+            .unwrap();
+        assert_eq!(
+            adobe_anchor(&doc, body, "point(/1/2/2/1:7)"),
+            Some((
+                "/4/2/1:4".to_owned(),
+                "The rest of this paragraph.".to_owned()
+            ))
+        );
+        assert_eq!(adobe_anchor(&doc, body, "point(/1/2/2/1:2)"), None);
+        assert_eq!(adobe_anchor(&doc, body, "point(/1/2/2/1:999)"), None);
+        assert_eq!(adobe_anchor(&doc, body, "point(/1/2/0/1:0)"), None);
+    }
+
+    #[test]
+    fn adobe_point_counts_text_on_both_sides_of_a_comment() {
+        let doc = parse("<html><body><p>é<!-- comment -->😀The rest</p></body></html>").unwrap();
+        let body = doc
+            .descendants()
+            .find(|node| node.has_tag_name("body"))
+            .unwrap();
+        assert_eq!(
+            adobe_anchor(&doc, body, "point(/1/1/1/1:6)"),
+            Some(("/2/2/1:3".to_owned(), "The rest".to_owned()))
+        );
+        assert_eq!(adobe_anchor(&doc, body, "point(/1/1/1/2:0)"), None);
     }
 
     #[test]

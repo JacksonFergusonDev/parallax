@@ -11,6 +11,7 @@ import {
   setCoverFromFile,
   setCoverFromUrl,
   type Book,
+  type MetadataField,
   type CoverInfo,
   type MetadataEdit,
 } from "../api";
@@ -82,6 +83,44 @@ function Description({ html }: { html: string }) {
 }
 
 /** The book's details that aren't edited here; missing ones are left out. */
+const metadataLabels: Record<MetadataField, string> = {
+  authors: "Authors",
+  contributors: "Contributors",
+  series: "Series",
+  series_index: "Series number",
+  tags: "Tags",
+  publisher: "Publisher",
+  description: "Description",
+};
+
+function MetadataOrigins({ book }: { book: Book }) {
+  const fields = Object.entries(book.metadata_origins ?? {}) as [
+    MetadataField,
+    NonNullable<Book["metadata_origins"]>[MetadataField],
+  ][];
+  if (!fields.length) return null;
+  return (
+    <details className="metadata-origins">
+      <summary>Metadata sources</summary>
+      <dl className="facts">
+        {fields.map(
+          ([field, origin]) =>
+            origin && (
+              <Fragment key={field}>
+                <dt>{metadataLabels[field]}</dt>
+                <dd className="wrap">
+                  {origin.kind === "manual"
+                    ? "Edited by you"
+                    : origin.sources.join(", ")}
+                </dd>
+              </Fragment>
+            ),
+        )}
+      </dl>
+    </details>
+  );
+}
+
 function Facts({ book }: { book: Book }) {
   const comic = book.format === "cbz";
   const [spreads, setSpreads] = useState<number | null>(null);
@@ -562,6 +601,7 @@ export function EditPanel({
       })}
       <GoodreadsShelves book={book} onChanged={onGoodreadsChanged} />
       <Facts book={book} />
+      <MetadataOrigins book={book} />
     </aside>
   );
 }

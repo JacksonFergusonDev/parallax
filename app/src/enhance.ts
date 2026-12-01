@@ -107,9 +107,8 @@ export function toAccepted(proposals: Proposal[], sel: Selection): Accepted[] {
       c.series && p.series
         ? ([p.series.name, p.series.index] as [string, string | null])
         : null;
-    const genres = p.genres
-      .filter((g) => c.genres.has(g.name))
-      .map((g) => g.name);
+    const selectedGenres = p.genres.filter((g) => c.genres.has(g.name));
+    const genres = selectedGenres.map((g) => g.name);
     const details = c.details ? p.details : undefined;
     if (!series && !genres.length && !details) return [];
     const label = p.record?.catalog === "mangainfo" ? "Mangainfo" : "Metron";
@@ -127,6 +126,16 @@ export function toAccepted(proposals: Proposal[], sel: Selection): Accepted[] {
         genres,
         ...(details && { details }),
         ...(record && { record }),
+        ...(series && { series_source: p.series?.source }),
+        ...(genres.length && {
+          genre_sources: Object.fromEntries(
+            selectedGenres.map((g) => [g.name, g.sources]),
+          ),
+        }),
+        ...(details &&
+          (details.source ?? record) && {
+            details_source: details.source ?? label,
+          }),
       },
     ];
   });

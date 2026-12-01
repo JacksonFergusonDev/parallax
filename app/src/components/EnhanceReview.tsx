@@ -174,6 +174,7 @@ export function EnhanceReview({ ids, mount, onApplied, kobo, onClose }: Props) {
                       <div className="row-sub">{book?.authors.join(", ")}</div>
                       <ProposalChanges
                         proposal={p}
+                        book={book}
                         choice={choice}
                         onToggleSeries={() =>
                           setSelection((s) => toggleSeries(s, p.book_id))
@@ -259,6 +260,7 @@ export function EnhanceReview({ ids, mount, onApplied, kobo, onClose }: Props) {
 /** The ticks for one book's proposed metadata. */
 export function ProposalChanges({
   proposal,
+  book,
   choice,
   onToggleSeries,
   onToggleGenre,
@@ -266,6 +268,7 @@ export function ProposalChanges({
   onResolveIssue,
 }: {
   proposal: Proposal;
+  book: Book | undefined;
   choice: Choice | undefined;
   onToggleSeries: () => void;
   onToggleGenre: (genre: string) => void;
@@ -273,6 +276,7 @@ export function ProposalChanges({
   onResolveIssue: (issue: number) => Promise<void>;
 }) {
   const { series, genres, details, record } = proposal;
+  const numberOnly = !!book?.series && !!series?.index;
   const [showSynopsis, setShowSynopsis] = useState(false);
   const description =
     details?.description && plainDescription(details.description);
@@ -288,14 +292,21 @@ export function ProposalChanges({
             checked={choice?.series ?? false}
             onChange={onToggleSeries}
           />
-          <span className="enhance-field">Series</span>
+          <span className="enhance-field">
+            {numberOnly ? "Series number" : "Series"}
+          </span>
           <span>
-            {series.name}
-            {series.index ? ` #${series.index}` : ""}
+            {numberOnly ? series.index : series.name}
+            {!numberOnly && series.index ? ` #${series.index}` : ""}
           </span>
           <span className="muted">{series.source}</span>
           {!series.confident && <span className="unsure">unsure</span>}
         </label>
+      )}
+      {genres.length > 0 && !!book?.tags.length && (
+        <div className="row-sub">
+          <strong>Current tags</strong> {book.tags.join(", ")}
+        </div>
       )}
       {genres.map((g) => (
         <label key={g.name} className="enhance-change">
@@ -329,7 +340,9 @@ export function ProposalChanges({
             {!details.confident && <span className="unsure">Review</span>}
           </label>
           {details.authors.length > 0 && (
-            <div>{details.authors.join(", ")}</div>
+            <div>
+              <strong>Authors</strong> {details.authors.join(", ")}
+            </div>
           )}
           {details.contributors.map((c) => (
             <div key={`${c.name}:${c.role}`}>
@@ -337,7 +350,11 @@ export function ProposalChanges({
               {ROLES.find(([code]) => code === c.role)?.[1] ?? c.role}
             </div>
           ))}
-          {details.publisher && <div>{details.publisher}</div>}
+          {details.publisher && (
+            <div>
+              <strong>Publisher</strong> {details.publisher}
+            </div>
+          )}
           {description && (
             <>
               <button

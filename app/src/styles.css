@@ -840,6 +840,14 @@ label .hint {
   font-size: var(--text-small);
 }
 
+.metadata-origins {
+  margin-block-start: var(--space-3);
+}
+
+.metadata-origins .facts {
+  margin-block-start: var(--space-2);
+}
+
 .facts dt {
   color: var(--muted);
 }
