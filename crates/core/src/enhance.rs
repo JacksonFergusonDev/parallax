@@ -592,7 +592,9 @@ pub fn apply(library: &mut Library, accepted: &[Accepted]) -> parallax_library::
                 (MetadataField::Publisher, vec![source.clone()]),
             ]);
         }
-        if edit == book.edit() && description.is_none() && publisher.is_none() {
+        let adds_identifiers = identifiers.iter().any(|id| !book.identifiers.contains(id));
+        if edit == book.edit() && description.is_none() && publisher.is_none() && !adds_identifiers
+        {
             continue;
         }
         updated.push(library.update_from_lookup(

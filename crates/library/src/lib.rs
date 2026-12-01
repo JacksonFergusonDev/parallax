@@ -429,7 +429,7 @@ impl Library {
         let current = self.book(id)?;
         let mut book = self.write_metadata(id, edit)?;
         for field in MetadataField::ALL {
-            if field.changed(&current, &book) {
+            if field.locked_by_manual_edit(&current, &book) {
                 book.metadata_origins.insert(field, MetadataOrigin::Manual);
             }
         }

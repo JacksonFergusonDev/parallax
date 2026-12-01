@@ -38,6 +38,19 @@ impl MetadataField {
             Self::Description => before.description != after.description,
         }
     }
+
+    /// Whether a manual edit should lock this field against later lookups.
+    /// Adding personal tags (such as `to-read`) leaves genre lookup enabled;
+    /// removing or clearing tags locks them.
+    pub(crate) fn locked_by_manual_edit(self, before: &Book, after: &Book) -> bool {
+        match self {
+            Self::Tags => before
+                .tags
+                .iter()
+                .any(|old| !after.tags.iter().any(|new| new.eq_ignore_ascii_case(old))),
+            _ => self.changed(before, after),
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

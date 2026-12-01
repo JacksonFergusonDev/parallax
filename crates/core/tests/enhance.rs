@@ -147,3 +147,94 @@ fn an_edit_made_during_review_takes_precedence_over_a_stale_proposal() {
     assert!(proposed.genres.is_empty());
     assert!(proposed.details.is_some());
 }
+
+#[test]
+fn adding_a_custom_tag_still_allows_genre_lookup() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut library = Library::open(dir.path().join("lib")).unwrap();
+    let epub = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures/epub/minimal.epub");
+    let ImportOutcome::Added { book, .. } = library.import(&epub).unwrap() else {
+        panic!("expected a book");
+    };
+    let mut edit = book.edit();
+    edit.tags = vec!["to-read".into()];
+    let tagged = library.update(book.id, &edit).unwrap();
+    assert!(!tagged.metadata_locked(MetadataField::Tags));
+
+    let applied = enhance::apply(
+        &mut library,
+        &[Accepted {
+            book_id: book.id,
+            genres: vec!["Fantasy".into()],
+            genre_sources: [("Fantasy".into(), vec!["Apple Books".into()])].into(),
+            ..Accepted::default()
+        }],
+    )
+    .unwrap();
+    assert_eq!(applied.len(), 1);
+    assert_eq!(applied[0].tags, ["to-read", "Fantasy"]);
+    assert_eq!(
+        applied[0].metadata_origins.get(&MetadataField::Tags),
+        Some(&MetadataOrigin::Lookup(vec!["Apple Books".into()]))
+    );
+}
+
+#[test]
+fn applying_a_catalog_record_saves_identifiers_when_other_fields_are_filled() {
+    use parallax_library::{Direction, Kind};
+    use parallax_metadata::comics::{Catalog, CatalogRecord};
+
+    let dir = tempfile::tempdir().unwrap();
+    let mut library = Library::open(dir.path().join("lib")).unwrap();
+    let cbz = dir.path().join("issue.cbz");
+    {
+        let file = std::fs::File::create(&cbz).unwrap();
+        let mut zip = zip::ZipWriter::new(file);
+        let options = zip::write::SimpleFileOptions::default();
+        zip.start_file("001.png", options).unwrap();
+        let img = image::RgbaImage::from_pixel(4, 4, image::Rgba([255, 255, 255, 255]));
+        let mut bytes = std::io::Cursor::new(Vec::new());
+        img.write_to(&mut bytes, image::ImageFormat::Png).unwrap();
+        std::io::Write::write_all(&mut zip, bytes.get_ref()).unwrap();
+        zip.finish().unwrap();
+    }
+    let ImportOutcome::Added { book: comic, .. } = library.import(&cbz).unwrap() else {
+        panic!("expected a comic");
+    };
+    let comic = library
+        .set_comic_kind(comic.id, Kind::Comic, Direction::Ltr)
+        .unwrap();
+    let mut edit = comic.edit();
+    edit.authors = vec!["Writer".into()];
+    library.update(comic.id, &edit).unwrap();
+    library
+        .fill_details(comic.id, &[], Some("Publisher"), Some("Synopsis"), None)
+        .unwrap();
+
+    let applied = enhance::apply(
+        &mut library,
+        &[Accepted {
+            book_id: comic.id,
+            details: Some(enhance::Details {
+                authors: vec!["Other Writer".into()],
+                contributors: Vec::new(),
+                publisher: Some("Other Publisher".into()),
+                description: Some("Other Synopsis".into()),
+            }),
+            record: Some(CatalogRecord {
+                catalog: Catalog::Metron,
+                url: "https://metron.cloud/issue/42/".into(),
+                issue_id: Some(42),
+            }),
+            ..Accepted::default()
+        }],
+    )
+    .unwrap();
+    assert_eq!(applied.len(), 1);
+    assert!(
+        applied[0]
+            .identifiers
+            .iter()
+            .any(|id| id.scheme.as_deref() == Some("metron") && id.value == "42")
+    );
+}
