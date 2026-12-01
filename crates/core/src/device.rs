@@ -449,7 +449,8 @@ pub fn sync_reader_places(
             && let Some(place) = kobo_place_for_quote(&device_book, &reader.href, quote)
                 .ok()
                 .flatten()
-            && kobo_place != Some(&place)
+            && kobo_place.map(|p| p.split_once(':').map_or(p.as_str(), |(base, _)| base))
+                != Some(place.as_str())
         {
             #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
             let percent = (reader.fraction.clamp(0.0, 1.0) * 100.0).round() as u8;
