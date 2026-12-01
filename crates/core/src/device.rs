@@ -363,16 +363,17 @@ const PLACE_SLACK_SECS: i64 = 60;
 
 /// Keeps your place the same on a Kobo and in the desktop reader: for each
 /// library EPUB on the Kobo, whichever was read last wins. The Kobo's place
-/// (a chapter and `koboSpan`) is found in the KEPUB on the Kobo and matched
-/// by its text to a CFI in the library EPUB; the reader's place is matched
-/// the other way by the text it starts with. Run it after [`sync_reading`].
+/// (a chapter start, a `koboSpan`, or an Adobe point) is located in
+/// the exact book on the Kobo and mapped to a CFI in the library EPUB. A
+/// desktop place is matched to a KEPUB span by the text it starts with.
+/// Run it after [`sync_reading`].
 pub fn sync_reader_places(
     library: &Library,
     device: &KoboDevice,
     backup_root: &Path,
 ) -> parallax_device_kobo::Result<PlacesSynced> {
     use parallax_epub::positions::{
-        cfi_for_quote, kobo_place_for_quote, kobo_span_text, split_kobo_place,
+        ReaderAnchor, kobo_place_for_quote, reader_anchor_for_kobo_bookmark,
     };
 
     let serial = device.version().serial.clone();
@@ -395,8 +396,8 @@ pub fn sync_reader_places(
         let Ok(book) = library.book(copy.book_id) else {
             continue;
         };
-        let kepub = device.mount().join(&copy.device_path);
-        if book.format != Format::Epub || !kepub.is_file() {
+        let device_book = device.mount().join(&copy.device_path);
+        if book.format != Format::Epub || !device_book.is_file() {
             continue;
         }
         let Some(on_kobo) = kobo_books.iter().find(|b| b.id == copy.content_id) else {
@@ -410,9 +411,7 @@ pub fn sync_reader_places(
             .as_deref()
             .and_then(time);
         let kobo_at = on_kobo.last_read;
-        let kobo_place = chapters
-            .get(&copy.content_id)
-            .and_then(|c| split_kobo_place(c));
+        let kobo_place = chapters.get(&copy.content_id);
         let newer = |a: Option<chrono::DateTime<chrono::Utc>>,
                      b: Option<chrono::DateTime<chrono::Utc>>| match (a, b) {
             (Some(a), Some(b)) => (a - b).num_seconds() > PLACE_SLACK_SECS,
@@ -421,23 +420,22 @@ pub fn sync_reader_places(
         };
         if newer(kobo_at, reader_at)
             && on_kobo.read_status == ReadStatus::Reading
-            && let Some((chapter, span)) = kobo_place
+            && let Some(bookmark) = kobo_place
         {
             let library_file = library.book_file(copy.book_id);
-            let Some(quote) = kobo_span_text(&kepub, chapter, span).ok().flatten() else {
-                continue;
-            };
-            let Some(cfi) = cfi_for_quote(&library_file, chapter, &quote).ok().flatten() else {
+            let Ok(Some(ReaderAnchor { href, cfi, quote })) =
+                reader_anchor_for_kobo_bookmark(&device_book, &library_file, bookmark)
+            else {
                 continue;
             };
             let at = kobo_at
                 .unwrap_or_else(chrono::Utc::now)
                 .to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
             let position = parallax_library::ReaderPosition {
-                href: chapter.to_owned(),
+                href,
                 cfi,
                 fraction: f64::from(on_kobo.percent_read) / 100.0,
-                quote: Some(quote),
+                quote,
             };
             if library
                 .set_reader_position_at(copy.book_id, &position, &at)
@@ -448,9 +446,10 @@ pub fn sync_reader_places(
         } else if newer(reader_at, kobo_at)
             && let Some(reader) = reader
             && let Some(quote) = reader.quote.as_deref()
-            && let Some(place) = kobo_place_for_quote(&kepub, &reader.href, quote)
+            && let Some(place) = kobo_place_for_quote(&device_book, &reader.href, quote)
                 .ok()
                 .flatten()
+            && kobo_place != Some(&place)
         {
             #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
             let percent = (reader.fraction.clamp(0.0, 1.0) * 100.0).round() as u8;

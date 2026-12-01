@@ -987,7 +987,62 @@ fn keeps_the_place_the_same_on_the_kobo_and_in_the_reader() {
     assert_eq!(chapter, "c1.xhtml#kobo.3.2");
     assert_eq!(percent, 30);
     assert_eq!(last_read, "2026-11-02T09:00:00Z");
+    let position = library.reader_position(book.id).unwrap().unwrap();
+    library
+        .set_reader_position_at(book.id, &position, "2026-11-03T09:00:00Z")
+        .unwrap();
+    let synced = sync_reader_places(&library, &kobo, &backups).unwrap();
+    assert_eq!((synced.to_reader, synced.to_kobo), (0, 0));
+
     sync_reading(&library, &kobo).unwrap();
     let again = sync_reader_places(&library, &kobo, &backups).unwrap();
     assert_eq!((again.to_reader, again.to_kobo), (0, 0));
+}
+
+#[test]
+fn reads_plain_epub_bookmarks_and_chapter_starts_from_the_kobo() {
+    use parallax_core::device::sync_reader_places;
+    use rusqlite::Connection;
+
+    let dir = tempfile::tempdir().unwrap();
+    let mount = dir.path().join("KOBOeReader");
+    fs::create_dir_all(mount.join(".kobo")).unwrap();
+    fs::write(mount.join(".kobo/version"), VERSION).unwrap();
+    empty_database(&mount);
+    let kobo = KoboDevice::open(&mount).unwrap();
+    let backups = dir.path().join("backups");
+    let mut library = Library::open(dir.path().join("lib")).unwrap();
+    let ImportOutcome::Added { book, .. } = library.import(&fixture("minimal.epub")).unwrap()
+    else {
+        panic!();
+    };
+    let device_path = "minimal.epub";
+    let id = "file:///mnt/onboard/minimal.epub";
+    fs::copy(library.book_file(book.id), mount.join(device_path)).unwrap();
+    library
+        .record_device_copy(book.id, &kobo.version().serial, device_path, id)
+        .unwrap();
+
+    let conn = Connection::open(mount.join(".kobo/KoboReader.sqlite")).unwrap();
+    conn.execute(
+        "INSERT INTO content (ContentID, ContentType, MimeType, ___UserID, Title, Accessibility, IsDownloaded, ReadStatus, ___PercentRead, ChapterIDBookmarked, DateLastRead)
+         VALUES (?1, 6, 'application/epub+zip', 'epub_user', 'Parallax Test Book', -1, 'true', 1, 40, 'c2.xhtml', '2026-11-01T20:00:00Z')",
+        [id],
+    ).unwrap();
+    let synced = sync_reader_places(&library, &kobo, &backups).unwrap();
+    assert_eq!((synced.to_reader, synced.to_kobo), (1, 0));
+    let position = library.reader_position(book.id).unwrap().unwrap();
+    assert_eq!(position.href, "c2.xhtml");
+    assert_eq!(position.cfi, "epubcfi(/6/4!/4)");
+
+    conn.execute(
+        "UPDATE content SET ChapterIDBookmarked = 'c1.xhtml#point(/1/3/2/1:0)', DateLastRead = '2026-11-02T20:00:00Z' WHERE ContentID = ?1",
+        [id],
+    ).unwrap();
+    let synced = sync_reader_places(&library, &kobo, &backups).unwrap();
+    assert_eq!((synced.to_reader, synced.to_kobo), (1, 0));
+    let position = library.reader_position(book.id).unwrap().unwrap();
+    assert_eq!(position.href, "c1.xhtml");
+    assert_eq!(position.cfi, "epubcfi(/6/2!/4/4/1:0)");
+    assert!(!backups.exists());
 }

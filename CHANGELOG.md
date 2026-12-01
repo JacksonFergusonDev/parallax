@@ -22,6 +22,7 @@ What changed in each release of Parallax, for people using it. The release workf
 - Adding a ZIP file exported from Parallax brings back each book's identifiers, publisher, description and language, and whether a comic is manga. If the file includes settings, Parallax asks before using them.
 - KEPUB files you add, such as `Dune.kepub.epub`, are stored as plain EPUBs, as books added from a Kobo are.
 - `parallax-cli library save` takes `--organise` and `--format kepub`, and its ZIP files carry the same details for importing. `--compression` is gone: ZIP files always use normal compression.
+- Parallax can pick up where you left off in a plain EPUB on your Kobo and open at chapter starts that Kobo saves without a more precise position.
 
 ## 0.1.3 (2026-11-14)
 
