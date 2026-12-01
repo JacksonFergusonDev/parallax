@@ -1,24 +1,25 @@
 # Releases Parallax when a version tag is pushed (`just release 1.2.3` pushes
-# `main` and the tag together). It reruns CI on the tagged commit, builds a
-# universal Mac app and the CLI for each Mac architecture, publishes them as a
-# GitHub release with CHANGELOG.md's notes, then redeploys the site so its
-# download button names the new version, and updates the Homebrew formula.
+# `main` and the tag together). It reruns CI on the tagged commit, builds the
+# desktop app for macOS, Linux, and Windows and the CLI for all six targets,
+# publishes them as a GitHub release with CHANGELOG.md's notes, then redeploys
+# the site so its download button names the new version, and updates the
+# Homebrew formula.
 #
 # Run it by hand (Actions › Release › Run workflow, or `gh workflow run
 # release.yml --ref BRANCH`), or open a pull request that changes the release
-# files listed under `pull_request`, for a dry run: it checks the manifests agree,
-# reruns CI, builds and signs the app and both CLIs, writes latest.json and
+# files listed under `pull_request`, for a dry run: it checks the manifests
+# agree, reruns CI, builds and signs the apps and CLIs, writes latest.json and
 # the Homebrew formula, and uploads them all as workflow artifacts, but creates
 # no release, deploys no site and pushes nothing to the tap. It builds the
 # version the manifests say, with the changelog's Unreleased notes.
 #
 # Secrets (engineering/releasing.md says how to make each):
-# - TAURI_SIGNING_PRIVATE_KEY: signs the update archive. Required; without it
-#   installed copies couldn't verify the update.
+# - TAURI_SIGNING_PRIVATE_KEY: signs the update archives/installers. Required;
+#   without it installed copies couldn't verify the update.
 # - APPLE_CERTIFICATE, APPLE_CERTIFICATE_PASSWORD, APPLE_SIGNING_IDENTITY,
 #   APPLE_ID, APPLE_PASSWORD, APPLE_TEAM_ID: Developer ID signing and
-#   notarization. Optional; without them the app is signed ad hoc, and macOS
-#   makes people allow it in System Settings › Privacy & Security.
+#   notarization. Optional; without them the Mac app is signed ad hoc, and
+#   macOS makes people allow it in System Settings › Privacy & Security.
 # - TAP_GITHUB_TOKEN: pushes to JacksonFergusonDev/homebrew-tap. Optional;
 #   without it the formula update is skipped.
 name: Release
@@ -34,6 +35,7 @@ on:
       - "scripts/fetch_kepubify.py"
       - "scripts/build_upscale_model.py"
       - "app/src-tauri/tauri*.conf.json"
+      - "app/src-tauri/linux/**"
 
 permissions: {}
 
@@ -68,7 +70,7 @@ jobs:
 
   # One app for Apple silicon and Intel, so the site needs one download button:
   # browsers can't reliably tell the two kinds of Mac apart.
-  app:
+  app-macos:
     name: Build the Mac app
     needs: verify
     runs-on: macos-26
@@ -182,7 +184,7 @@ jobs:
       - name: Collect the release files
         run: |
           bundle=target/universal-apple-darwin/release/bundle
-          out="$RUNNER_TEMP/app"
+          out="$RUNNER_TEMP/app-macos"
           mkdir -p "$out"
           cp "$bundle/dmg/Parallax_${VERSION}_universal.dmg" "$out/"
           cp "$bundle/macos/Parallax.app.tar.gz" "$out/Parallax_${VERSION}_universal.app.tar.gz"
@@ -190,31 +192,44 @@ jobs:
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
-          name: app
-          path: ${{ runner.temp }}/app/
+          name: app-macos
+          path: ${{ runner.temp }}/app-macos/
           if-no-files-found: error
 
-  cli:
-    name: Build the CLI / ${{ matrix.target }}
+  app-linux:
+    name: Build the Linux app / ${{ matrix.target }}
     needs: verify
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 40
+    timeout-minutes: 90
     permissions:
       contents: read
     strategy:
+      fail-fast: false
       matrix:
         include:
-          - os: macos-15
-            target: aarch64-apple-darwin
-          - os: macos-15-intel
-            target: x86_64-apple-darwin
+          - os: ubuntu-24.04
+            target: x86_64-unknown-linux-gnu
+            deb_arch: amd64
+            appimage_arch: amd64
+          - os: ubuntu-24.04-arm
+            target: aarch64-unknown-linux-gnu
+            deb_arch: arm64
+            appimage_arch: aarch64
     env:
       VERSION: ${{ needs.verify.outputs.version }}
       TARGET: ${{ matrix.target }}
+      DEB_ARCH: ${{ matrix.deb_arch }}
+      APPIMAGE_ARCH: ${{ matrix.appimage_arch }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+
+      - name: Install Linux system libraries
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libarchive-dev libwebkit2gtk-4.1-dev libxdo-dev libayatana-appindicator3-dev librsvg2-dev patchelf
 
       - name: Install native Rust toolchain
         uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # v1
@@ -229,10 +244,246 @@ jobs:
       - name: Fetch kepubify for this architecture
         run: uv run --directory scripts --no-project python fetch_kepubify.py --target "$TARGET"
 
+      - name: Install pnpm
+        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          package_json_file: app/package.json
+
+      - name: Install Node
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "26"
+          package-manager-cache: false
+
+      - name: Install frontend dependencies
+        run: pnpm --dir app install --frozen-lockfile
+
+      - name: Choose how to sign
+        env:
+          UPDATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+        run: |
+          if [[ -z "$UPDATE_KEY" ]]; then
+            if [[ "$DRY_RUN" != "true" ]]; then
+              echo "::error::TAURI_SIGNING_PRIVATE_KEY isn't set, so installed copies couldn't verify this update."
+              exit 1
+            fi
+            pnpm --dir app exec tauri signer generate --ci --password "" --write-keys "$RUNNER_TEMP/dry-run.key"
+            echo "::warning::TAURI_SIGNING_PRIVATE_KEY isn't set: this dry run signs the update with a throwaway key."
+          fi
+
+      - name: Build the app
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+          # linuxdeploy's bundled strip fails on newer Ubuntu 24.04 .relr.dyn sections.
+          NO_STRIP: "true"
+        run: |
+          if [[ -z "$TAURI_SIGNING_PRIVATE_KEY" ]]; then
+            TAURI_SIGNING_PRIVATE_KEY="$(cat "$RUNNER_TEMP/dry-run.key")"
+            export TAURI_SIGNING_PRIVATE_KEY TAURI_SIGNING_PRIVATE_KEY_PASSWORD=""
+          fi
+          pnpm --dir app tauri build --target "$TARGET" --bundles appimage,deb \
+            --config src-tauri/tauri.release.conf.json
+
+      - name: Collect the release files
+        run: |
+          bundle="target/${TARGET}/release/bundle"
+          out="$RUNNER_TEMP/app-linux"
+          mkdir -p "$out"
+          cp "$bundle/appimage/Parallax_${VERSION}_${APPIMAGE_ARCH}.AppImage" "$out/"
+          cp "$bundle/appimage/Parallax_${VERSION}_${APPIMAGE_ARCH}.AppImage.sig" "$out/"
+          cp "$bundle/deb/Parallax_${VERSION}_${DEB_ARCH}.deb" "$out/"
+          cp "$bundle/deb/Parallax_${VERSION}_${DEB_ARCH}.deb.sig" "$out/"
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: app-linux-${{ matrix.target }}
+          path: ${{ runner.temp }}/app-linux/
+          if-no-files-found: error
+
+  app-windows:
+    name: Build the Windows app / ${{ matrix.target }}
+    needs: verify
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
+    permissions:
+      contents: read
+    defaults:
+      run:
+        shell: bash
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-2025
+            target: x86_64-pc-windows-msvc
+            vcpkg-triplet: x64-windows-static-md
+            nsis_arch: x64
+          - os: windows-11-arm
+            target: aarch64-pc-windows-msvc
+            vcpkg-triplet: arm64-windows-static-md
+            nsis_arch: arm64
+    env:
+      VERSION: ${{ needs.verify.outputs.version }}
+      TARGET: ${{ matrix.target }}
+      NSIS_ARCH: ${{ matrix.nsis_arch }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install native Rust toolchain
+        uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # v1
+        with:
+          toolchain: 1.100.0-${{ matrix.target }}
+
+      - name: Install Windows libarchive
+        shell: pwsh
+        env:
+          VCPKGRS_TRIPLET: ${{ matrix.vcpkg-triplet }}
+        run: |
+          $root = $env:VCPKG_INSTALLATION_ROOT
+          & "$root/vcpkg.exe" install "libarchive[core,bzip2,lz4,lzma,zstd]:${env:VCPKGRS_TRIPLET}" --classic
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          "VCPKG_ROOT=$root" >> $env:GITHUB_ENV
+          "VCPKGRS_TRIPLET=$env:VCPKGRS_TRIPLET" >> $env:GITHUB_ENV
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        with:
+          enable-cache: false
+
+      - name: Fetch kepubify for this architecture
+        run: uv run --directory scripts --no-project python fetch_kepubify.py --target "$TARGET"
+
+      - name: Install pnpm
+        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          package_json_file: app/package.json
+
+      - name: Install Node
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "26"
+          package-manager-cache: false
+
+      - name: Install frontend dependencies
+        run: pnpm --dir app install --frozen-lockfile
+
+      - name: Choose how to sign
+        env:
+          UPDATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+        run: |
+          if [[ -z "$UPDATE_KEY" ]]; then
+            if [[ "$DRY_RUN" != "true" ]]; then
+              echo "::error::TAURI_SIGNING_PRIVATE_KEY isn't set, so installed copies couldn't verify this update."
+              exit 1
+            fi
+            pnpm --dir app exec tauri signer generate --ci --password "" --write-keys "$RUNNER_TEMP/dry-run.key"
+            echo "::warning::TAURI_SIGNING_PRIVATE_KEY isn't set: this dry run signs the update with a throwaway key."
+          fi
+
+      - name: Build the app
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: |
+          if [[ -z "$TAURI_SIGNING_PRIVATE_KEY" ]]; then
+            TAURI_SIGNING_PRIVATE_KEY="$(cat "$RUNNER_TEMP/dry-run.key")"
+            export TAURI_SIGNING_PRIVATE_KEY TAURI_SIGNING_PRIVATE_KEY_PASSWORD=""
+          fi
+          pnpm --dir app tauri build --target "$TARGET" --bundles nsis \
+            --config src-tauri/tauri.release.conf.json
+
+      - name: Collect the release files
+        run: |
+          bundle="target/${TARGET}/release/bundle"
+          out="$RUNNER_TEMP/app-windows"
+          mkdir -p "$out"
+          cp "$bundle/nsis/Parallax_${VERSION}_${NSIS_ARCH}-setup.exe" "$out/"
+          cp "$bundle/nsis/Parallax_${VERSION}_${NSIS_ARCH}-setup.exe.sig" "$out/"
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: app-windows-${{ matrix.target }}
+          path: ${{ runner.temp }}/app-windows/
+          if-no-files-found: error
+
+  cli:
+    name: Build the CLI / ${{ matrix.target }}
+    needs: verify
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-15
+            target: aarch64-apple-darwin
+            archive_ext: tar.gz
+          - os: macos-15-intel
+            target: x86_64-apple-darwin
+            archive_ext: tar.gz
+          - os: ubuntu-24.04
+            target: x86_64-unknown-linux-gnu
+            archive_ext: tar.gz
+          - os: ubuntu-24.04-arm
+            target: aarch64-unknown-linux-gnu
+            archive_ext: tar.gz
+          - os: windows-2025
+            target: x86_64-pc-windows-msvc
+            vcpkg-triplet: x64-windows-static-md
+            archive_ext: zip
+          - os: windows-11-arm
+            target: aarch64-pc-windows-msvc
+            vcpkg-triplet: arm64-windows-static-md
+            archive_ext: zip
+    env:
+      VERSION: ${{ needs.verify.outputs.version }}
+      TARGET: ${{ matrix.target }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install native Rust toolchain
+        uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # v1
+        with:
+          toolchain: 1.100.0-${{ matrix.target }}
+
+      - name: Install Linux system libraries
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libarchive-dev
+
+      - name: Install Windows libarchive
+        if: runner.os == 'Windows'
+        shell: pwsh
+        env:
+          VCPKGRS_TRIPLET: ${{ matrix.vcpkg-triplet }}
+        run: |
+          $root = $env:VCPKG_INSTALLATION_ROOT
+          & "$root/vcpkg.exe" install "libarchive[core,bzip2,lz4,lzma,zstd]:${env:VCPKGRS_TRIPLET}" --classic
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          "VCPKG_ROOT=$root" >> $env:GITHUB_ENV
+          "VCPKGRS_TRIPLET=$env:VCPKGRS_TRIPLET" >> $env:GITHUB_ENV
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        with:
+          enable-cache: false
+
+      - name: Fetch kepubify for this architecture
+        run: uv run --directory scripts --no-project python fetch_kepubify.py --target "$TARGET"
+
       - name: Build the CLI
         run: cargo build --locked --release -p parallax-cli --target "$TARGET"
 
       - name: Package it with kepubify
+        if: matrix.archive_ext == 'tar.gz'
         run: |
           stage="$RUNNER_TEMP/stage"
           mkdir -p "$stage" "$RUNNER_TEMP/cli"
@@ -242,7 +493,32 @@ jobs:
           "$stage/parallax-cli" --version | grep -F "$VERSION"
           archive="$RUNNER_TEMP/cli/parallax-cli-${VERSION}-${TARGET}.tar.gz"
           tar -czf "$archive" -C "$stage" parallax-cli kepubify LICENSE
-          (cd "$RUNNER_TEMP/cli" && shasum -a 256 "$(basename "$archive")" > "$(basename "$archive").sha256")
+          if command -v sha256sum >/dev/null 2>&1; then
+            (cd "$RUNNER_TEMP/cli" && sha256sum "$(basename "$archive")" > "$(basename "$archive").sha256")
+          else
+            (cd "$RUNNER_TEMP/cli" && shasum -a 256 "$(basename "$archive")" > "$(basename "$archive").sha256")
+          fi
+
+      - name: Package it with kepubify (Windows)
+        if: matrix.archive_ext == 'zip'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $stage = Join-Path $env:RUNNER_TEMP "stage"
+          $outDir = Join-Path $env:RUNNER_TEMP "cli"
+          New-Item -ItemType Directory -Force -Path $stage, $outDir | Out-Null
+          Copy-Item "target/$env:TARGET/release/parallax-cli.exe" (Join-Path $stage "parallax-cli.exe")
+          Copy-Item "app/src-tauri/binaries/kepubify-$env:TARGET.exe" (Join-Path $stage "kepubify.exe")
+          Copy-Item "LICENSE" (Join-Path $stage "LICENSE")
+          $versionOut = & (Join-Path $stage "parallax-cli.exe") --version
+          if ($LASTEXITCODE -ne 0 -or -not ($versionOut -match [regex]::Escape($env:VERSION))) {
+            throw "Unexpected version output: $versionOut"
+          }
+          $name = "parallax-cli-$env:VERSION-$env:TARGET.zip"
+          $archive = Join-Path $outDir $name
+          Compress-Archive -Path (Join-Path $stage "*") -DestinationPath $archive -Force
+          $hash = (Get-FileHash -Path $archive -Algorithm SHA256).Hash.ToLower()
+          [System.IO.File]::WriteAllText("$archive.sha256", "$hash  $name`n")
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
@@ -254,7 +530,7 @@ jobs:
   # uploads them as an artifact instead of publishing.
   publish:
     name: Publish the GitHub release
-    needs: [ verify, ci, app, cli ]
+    needs: [ verify, ci, app-macos, app-linux, app-windows, cli ]
     runs-on: ubuntu-26.04-arm
     timeout-minutes: 10
     permissions:
@@ -272,30 +548,91 @@ jobs:
           merge-multiple: true
 
       # The updater reads this from the latest release. Apple silicon and
-      # Intel Macs both install the universal app.
+      # Intel Macs both install the universal app; Linux offers AppImage and
+      # Debian packages; Windows installs via NSIS.
       - name: Write the update manifest
         working-directory: ${{ runner.temp }}/release
         run: |
-          archive="Parallax_${VERSION}_universal.app.tar.gz"
-          url="https://github.com/${GH_REPO}/releases/download/${TAG}/${archive}"
+          base="https://github.com/${GH_REPO}/releases/download/${TAG}"
+          macos="Parallax_${VERSION}_universal.app.tar.gz"
+          linux_x64_appimage="Parallax_${VERSION}_amd64.AppImage"
+          linux_x64_deb="Parallax_${VERSION}_amd64.deb"
+          linux_arm64_appimage="Parallax_${VERSION}_aarch64.AppImage"
+          linux_arm64_deb="Parallax_${VERSION}_arm64.deb"
+          win_x64="Parallax_${VERSION}_x64-setup.exe"
+          win_arm64="Parallax_${VERSION}_arm64-setup.exe"
           jq -n \
             --arg version "$VERSION" \
             --rawfile notes notes.md \
             --arg date "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
-            --rawfile signature "${archive}.sig" \
-            --arg url "$url" \
-            '{version: $version, notes: $notes, pub_date: $date,
+            --arg base "$base" \
+            --arg macos "$macos" \
+            --rawfile macos_sig "${macos}.sig" \
+            --arg linux_x64_appimage "$linux_x64_appimage" \
+            --rawfile linux_x64_appimage_sig "${linux_x64_appimage}.sig" \
+            --arg linux_x64_deb "$linux_x64_deb" \
+            --rawfile linux_x64_deb_sig "${linux_x64_deb}.sig" \
+            --arg linux_arm64_appimage "$linux_arm64_appimage" \
+            --rawfile linux_arm64_appimage_sig "${linux_arm64_appimage}.sig" \
+            --arg linux_arm64_deb "$linux_arm64_deb" \
+            --rawfile linux_arm64_deb_sig "${linux_arm64_deb}.sig" \
+            --arg win_x64 "$win_x64" \
+            --rawfile win_x64_sig "${win_x64}.sig" \
+            --arg win_arm64 "$win_arm64" \
+            --rawfile win_arm64_sig "${win_arm64}.sig" \
+            '{
+              version: $version,
+              notes: $notes,
+              pub_date: $date,
               platforms: {
-                "darwin-aarch64": {signature: $signature, url: $url},
-                "darwin-x86_64": {signature: $signature, url: $url}}}' \
+                "darwin-aarch64": {signature: $macos_sig, url: "\($base)/\($macos)"},
+                "darwin-x86_64": {signature: $macos_sig, url: "\($base)/\($macos)"},
+                "linux-x86_64": {signature: $linux_x64_appimage_sig, url: "\($base)/\($linux_x64_appimage)"},
+                "linux-x86_64-appimage": {signature: $linux_x64_appimage_sig, url: "\($base)/\($linux_x64_appimage)"},
+                "linux-x86_64-deb": {signature: $linux_x64_deb_sig, url: "\($base)/\($linux_x64_deb)"},
+                "linux-aarch64": {signature: $linux_arm64_appimage_sig, url: "\($base)/\($linux_arm64_appimage)"},
+                "linux-aarch64-appimage": {signature: $linux_arm64_appimage_sig, url: "\($base)/\($linux_arm64_appimage)"},
+                "linux-aarch64-deb": {signature: $linux_arm64_deb_sig, url: "\($base)/\($linux_arm64_deb)"},
+                "windows-x86_64": {signature: $win_x64_sig, url: "\($base)/\($win_x64)"},
+                "windows-x86_64-nsis": {signature: $win_x64_sig, url: "\($base)/\($win_x64)"},
+                "windows-aarch64": {signature: $win_arm64_sig, url: "\($base)/\($win_arm64)"},
+                "windows-aarch64-nsis": {signature: $win_arm64_sig, url: "\($base)/\($win_arm64)"}
+              }
+            }' \
             > latest.json
 
       - name: Check every release file is there
         working-directory: ${{ runner.temp }}/release
         run: |
-          for file in "Parallax_${VERSION}_universal.dmg" "Parallax_${VERSION}_universal.app.tar.gz" \
-            "Parallax_${VERSION}_universal.app.tar.gz.sig" latest.json \
-            "parallax-cli-${VERSION}-aarch64-apple-darwin.tar.gz" "parallax-cli-${VERSION}-x86_64-apple-darwin.tar.gz"; do
+          for file in \
+            "Parallax_${VERSION}_universal.dmg" \
+            "Parallax_${VERSION}_universal.app.tar.gz" \
+            "Parallax_${VERSION}_universal.app.tar.gz.sig" \
+            "Parallax_${VERSION}_amd64.AppImage" \
+            "Parallax_${VERSION}_amd64.AppImage.sig" \
+            "Parallax_${VERSION}_amd64.deb" \
+            "Parallax_${VERSION}_amd64.deb.sig" \
+            "Parallax_${VERSION}_aarch64.AppImage" \
+            "Parallax_${VERSION}_aarch64.AppImage.sig" \
+            "Parallax_${VERSION}_arm64.deb" \
+            "Parallax_${VERSION}_arm64.deb.sig" \
+            "Parallax_${VERSION}_x64-setup.exe" \
+            "Parallax_${VERSION}_x64-setup.exe.sig" \
+            "Parallax_${VERSION}_arm64-setup.exe" \
+            "Parallax_${VERSION}_arm64-setup.exe.sig" \
+            "parallax-cli-${VERSION}-aarch64-apple-darwin.tar.gz" \
+            "parallax-cli-${VERSION}-aarch64-apple-darwin.tar.gz.sha256" \
+            "parallax-cli-${VERSION}-x86_64-apple-darwin.tar.gz" \
+            "parallax-cli-${VERSION}-x86_64-apple-darwin.tar.gz.sha256" \
+            "parallax-cli-${VERSION}-x86_64-unknown-linux-gnu.tar.gz" \
+            "parallax-cli-${VERSION}-x86_64-unknown-linux-gnu.tar.gz.sha256" \
+            "parallax-cli-${VERSION}-aarch64-unknown-linux-gnu.tar.gz" \
+            "parallax-cli-${VERSION}-aarch64-unknown-linux-gnu.tar.gz.sha256" \
+            "parallax-cli-${VERSION}-x86_64-pc-windows-msvc.zip" \
+            "parallax-cli-${VERSION}-x86_64-pc-windows-msvc.zip.sha256" \
+            "parallax-cli-${VERSION}-aarch64-pc-windows-msvc.zip" \
+            "parallax-cli-${VERSION}-aarch64-pc-windows-msvc.zip.sha256" \
+            latest.json; do
             [[ -s "$file" ]] || { echo "::error::Missing ${file}"; exit 1; }
           done
           jq . latest.json
@@ -319,8 +656,24 @@ jobs:
           flags=(--draft --verify-tag --title "Parallax ${VERSION}" --notes-file notes.md)
           if [[ "$PRERELEASE" == "true" ]]; then flags+=(--prerelease); fi
           gh release create "$TAG" "${flags[@]}" \
-            Parallax_*_universal.dmg Parallax_*_universal.app.tar.gz Parallax_*_universal.app.tar.gz.sig \
-            parallax-cli-*.tar.gz parallax-cli-*.tar.gz.sha256 latest.json
+            "Parallax_${VERSION}_universal.dmg" \
+            "Parallax_${VERSION}_universal.app.tar.gz" \
+            "Parallax_${VERSION}_universal.app.tar.gz.sig" \
+            "Parallax_${VERSION}_amd64.AppImage" \
+            "Parallax_${VERSION}_amd64.AppImage.sig" \
+            "Parallax_${VERSION}_amd64.deb" \
+            "Parallax_${VERSION}_amd64.deb.sig" \
+            "Parallax_${VERSION}_aarch64.AppImage" \
+            "Parallax_${VERSION}_aarch64.AppImage.sig" \
+            "Parallax_${VERSION}_arm64.deb" \
+            "Parallax_${VERSION}_arm64.deb.sig" \
+            "Parallax_${VERSION}_x64-setup.exe" \
+            "Parallax_${VERSION}_x64-setup.exe.sig" \
+            "Parallax_${VERSION}_arm64-setup.exe" \
+            "Parallax_${VERSION}_arm64-setup.exe.sig" \
+            parallax-cli-*.tar.gz parallax-cli-*.tar.gz.sha256 \
+            parallax-cli-*.zip parallax-cli-*.zip.sha256 \
+            latest.json
           if [[ "$PRERELEASE" == "true" ]]; then
             gh release edit "$TAG" --draft=false
           else

@@ -1,0 +1,2 @@
+# Allow logged-in users to reach Amazon Kindles (including MTP models) over USB.
+SUBSYSTEM=="usb", ATTR{idVendor}=="1949", MODE="0660", TAG+="uaccess"
