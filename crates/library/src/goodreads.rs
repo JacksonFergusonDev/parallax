@@ -322,7 +322,13 @@ mod tests {
 
     #[test]
     fn books_saved_before_import_records_get_one() {
-        let (dir, mut lib) = lib();
+        let dir = tempfile::tempdir().unwrap();
+        let conn = rusqlite::Connection::open(dir.path().join("library.sqlite")).unwrap();
+        crate::schema::migrate_to(&conn, 17).unwrap();
+        let mut lib = Library {
+            root: dir.path().to_owned(),
+            conn,
+        };
         let book =
             |added: &str, read: &str| format!(r#"{{"date_added":"{added}","date_read":{read}}}"#);
         lib.goodreads_write(&[
@@ -330,12 +336,6 @@ mod tests {
             add("2", &book("2023-01-05", r#""2025-06-30""#)),
         ])
         .unwrap();
-        lib.conn
-            .execute_batch(
-                "DROP TABLE goodreads_imports; ALTER TABLE reading DROP COLUMN chapter;
-                 PRAGMA user_version = 17;",
-            )
-            .unwrap();
         drop(lib);
         let lib = Library::open(dir.path()).unwrap();
         let (last, count) = lib.goodreads_last_import().unwrap().unwrap();

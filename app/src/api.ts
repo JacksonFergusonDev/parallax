@@ -49,6 +49,18 @@ export interface Contributor {
   role: string;
 }
 
+export type MetadataField =
+  | "authors"
+  | "contributors"
+  | "series"
+  | "series_index"
+  | "tags"
+  | "publisher"
+  | "description";
+
+export type MetadataOrigin =
+  { kind: "manual" } | { kind: "lookup"; sources: string[] };
+
 export interface Book {
   id: number;
   /** From your saved Goodreads shelves; added by the app, not the library. */
@@ -66,6 +78,7 @@ export interface Book {
   published: string | null;
   description: string | null;
   identifiers: Identifier[];
+  metadata_origins?: Partial<Record<MetadataField, MetadataOrigin>>;
   /** Null when the EPUB couldn't be measured. */
   words: number | null;
   pages: number | null;
@@ -414,6 +427,9 @@ export interface Accepted {
   genres: string[];
   details?: ComicDetails;
   record?: CatalogRecord;
+  series_source?: string;
+  genre_sources?: Record<string, string[]>;
+  details_source?: string;
 }
 
 export type DeviceImport =

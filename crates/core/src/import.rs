@@ -159,7 +159,9 @@ fn import_one(
                 let mut edit = added.edit();
                 edit.series = Some(series.clone());
                 edit.series_index.clone_from(&book.series_number);
-                library.update(added.id, &edit).map_err(|e| e.to_string())?;
+                library
+                    .update_from_import(added.id, &edit)
+                    .map_err(|e| e.to_string())?;
             }
             (added.id, true)
         }

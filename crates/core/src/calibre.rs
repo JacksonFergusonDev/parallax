@@ -455,7 +455,9 @@ fn import_one(
     edit.series.clone_from(&book.series);
     edit.series_index.clone_from(&book.series_index);
     edit.tags.clone_from(&book.tags);
-    library.update(added.id, &edit).map_err(|e| e.to_string())?;
+    library
+        .update_from_import(added.id, &edit)
+        .map_err(|e| e.to_string())?;
     library
         .fill_details(
             added.id,

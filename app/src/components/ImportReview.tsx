@@ -623,6 +623,7 @@ export function ImportReview({
                       {proposal && (
                         <ProposalChanges
                           proposal={proposal}
+                          book={book}
                           choice={selection.get(id)}
                           onToggleSeries={() =>
                             setSelection((s) => toggleSeries(s, id))

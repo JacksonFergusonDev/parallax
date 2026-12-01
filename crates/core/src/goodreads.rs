@@ -1095,6 +1095,7 @@ mod tests {
             publisher: None,
             published: None,
             description: None,
+            metadata_origins: parallax_library::MetadataOrigins::new(),
             identifiers: isbn
                 .map(|v| parallax_epub::Identifier {
                     scheme: Some("isbn".into()),

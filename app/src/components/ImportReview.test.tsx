@@ -165,7 +165,14 @@ describe("ImportReview", () => {
     expect(host.textContent).toContain("Book details");
     await click("Save and continue");
     expect(calls("enhance_apply")[0][1]).toEqual({
-      accepted: [{ book_id: 1, series: null, genres: ["Fantasy"] }],
+      accepted: [
+        {
+          book_id: 1,
+          series: null,
+          genres: ["Fantasy"],
+          genre_sources: { Fantasy: ["Open Library"] },
+        },
+      ],
     });
     expect(onChanged).toHaveBeenCalled();
     expect(host.textContent).toContain("Updated the details of 1 book");
