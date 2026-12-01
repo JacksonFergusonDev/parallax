@@ -1523,6 +1523,17 @@ fn library_command(lib: &mut Library, command: LibraryCommand, json: bool) -> Re
                         .as_ref()
                         .filter(|d| d.confident)
                         .map(|d| d.values.clone()),
+                    series_source: p.series.as_ref().map(|series| series.source.clone()),
+                    genre_sources: p
+                        .genres
+                        .iter()
+                        .filter(|g| g.confident)
+                        .map(|g| (g.name.clone(), g.sources.clone()))
+                        .collect(),
+                    details_source: p
+                        .details
+                        .as_ref()
+                        .and_then(|details| details.source.clone()),
                     record,
                 });
             }

@@ -96,6 +96,7 @@ mod tests {
             publisher: None,
             published: None,
             description: None,
+            metadata_origins: parallax_library::MetadataOrigins::new(),
             identifiers: vec![],
             words: None,
             pages: None,

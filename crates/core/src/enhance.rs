@@ -20,7 +20,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use parallax_device::DeviceBook;
 use parallax_device_kobo::KoboDevice;
 use parallax_epub::{Contributor, Identifier};
-use parallax_library::{Book, Kind, Library};
+use parallax_library::{Book, Kind, Library, MetadataField, MetadataSources};
 use parallax_metadata::comics::{Catalog, CatalogRecord, IssueChoice, MatchError};
 use parallax_metadata::genres;
 
@@ -114,6 +114,12 @@ pub struct Accepted {
     pub details: Option<Details>,
     #[serde(default)]
     pub record: Option<CatalogRecord>,
+    #[serde(default)]
+    pub series_source: Option<String>,
+    #[serde(default)]
+    pub genre_sources: HashMap<String, Vec<String>>,
+    #[serde(default)]
+    pub details_source: Option<String>,
 }
 
 /// What a connected Kobo knows about library books, by library id.
@@ -200,15 +206,23 @@ pub fn proposal(book: &Book, clues: &DeviceClues, lookup: Option<&Lookup>) -> Pr
             confident: true,
         });
     out.series = match &book.series {
-        None => kobo_series.or(online_series),
+        None if can_fill_series(book) => kobo_series.or(online_series).map(|mut series| {
+            if book.metadata_locked(MetadataField::SeriesIndex) {
+                series.index = None;
+            }
+            series
+        }),
         // Same series, number missing: propose just the number.
-        Some(current) if book.series_index.is_none() => kobo_series
+        Some(current) if can_fill_series_index(book) => kobo_series
             .into_iter()
             .chain(online_series)
             .find(|s| s.name.eq_ignore_ascii_case(current) && s.index.is_some()),
-        Some(_) => None,
+        _ => None,
     };
 
+    if book.metadata_locked(MetadataField::Tags) {
+        return out;
+    }
     let mut have: Vec<String> = book.tags.iter().map(|t| genre_key(t)).collect();
     let mut add = |name: String, sources: Vec<String>, confident: bool| {
         let key = genre_key(&name);
@@ -239,25 +253,43 @@ pub fn has_genre(book: &Book) -> bool {
     book.tags.iter().any(|t| genres::from_label(t).is_some())
 }
 
+fn can_fill_series(book: &Book) -> bool {
+    book.series.is_none() && !book.metadata_locked(MetadataField::Series)
+}
+
+fn can_fill_series_index(book: &Book) -> bool {
+    book.series_index.is_none() && !book.metadata_locked(MetadataField::SeriesIndex)
+}
+
 fn lacks_description(book: &Book) -> bool {
-    book.description
-        .as_deref()
-        .is_none_or(|d| d.trim().is_empty())
+    !book.metadata_locked(MetadataField::Description)
+        && book
+            .description
+            .as_deref()
+            .is_none_or(|d| d.trim().is_empty())
+}
+
+fn lacks_authors(book: &Book) -> bool {
+    book.authors.is_empty() && !book.metadata_locked(MetadataField::Authors)
+}
+
+fn lacks_contributors(book: &Book) -> bool {
+    book.contributors.as_ref().is_none_or(Vec::is_empty)
+        && !book.metadata_locked(MetadataField::Contributors)
 }
 
 /// Whether there are still gaps an online lookup might fill.
 fn needs_lookup(book: &Book) -> bool {
-    book.series.is_none()
-        || book.series_index.is_none()
-        || !has_genre(book)
+    can_fill_series(book)
+        || (book.series.is_some() && can_fill_series_index(book))
+        || (!book.metadata_locked(MetadataField::Tags) && !has_genre(book))
         || (book.kind == Kind::Book && lacks_description(book))
         || (book.kind != Kind::Book
-            && (book.authors.is_empty()
-                || book.description.is_none()
+            && (lacks_authors(book)
+                || lacks_description(book)
                 || (book.publisher.is_none()
                     && (book.kind == Kind::Comic || book.isbn().is_some()))
-                || (book.kind == Kind::Comic
-                    && book.contributors.as_ref().is_none_or(Vec::is_empty))))
+                || (book.kind == Kind::Comic && lacks_contributors(book))))
 }
 
 pub struct Options {
@@ -321,12 +353,12 @@ fn propose_book(
                 }
                 let mut result = proposal(book, clues, Some(&lookup));
                 let details = Details {
-                    authors: if book.authors.is_empty() {
+                    authors: if lacks_authors(book) {
                         found.authors
                     } else {
                         Vec::new()
                     },
-                    contributors: if book.contributors.as_ref().is_none_or(Vec::is_empty) {
+                    contributors: if lacks_contributors(book) {
                         found
                             .contributors
                             .into_iter()
@@ -338,9 +370,7 @@ fn propose_book(
                     } else {
                         Vec::new()
                     },
-                    description: book
-                        .description
-                        .is_none()
+                    description: lacks_description(book)
                         .then_some(found.description)
                         .flatten(),
                     publisher: book
@@ -355,7 +385,7 @@ fn propose_book(
                         // Manga credits and synopses describe the series. Review
                         // them before applying them to an individual volume.
                         confident: found.confidence == Confidence::High && book.kind == Kind::Comic,
-                        source: None,
+                        source: Some(found.record.catalog.label().to_owned()),
                     });
                 }
                 if result.details.is_some()
@@ -482,67 +512,96 @@ pub fn apply(library: &mut Library, accepted: &[Accepted]) -> parallax_library::
         }
         let book = library.book(a.book_id)?;
         let mut edit = book.edit();
-        if let Some((name, index)) = &a.series
-            && (book.series.is_none()
-                || (book.series_index.is_none()
-                    && book
-                        .series
-                        .as_ref()
-                        .is_some_and(|series| series.eq_ignore_ascii_case(name))))
-        {
-            edit.series = Some(name.clone());
-            edit.series_index.clone_from(index);
-        }
-        for g in &a.genres {
-            if !edit.tags.iter().any(|t| t.eq_ignore_ascii_case(g)) {
-                edit.tags.push(g.clone());
+        let mut sources = MetadataSources::new();
+        if let Some((name, index)) = &a.series {
+            if can_fill_series(&book) {
+                edit.series = Some(name.clone());
+                sources.extend(
+                    a.series_source
+                        .iter()
+                        .map(|s| (MetadataField::Series, vec![s.clone()])),
+                );
+            }
+            if can_fill_series_index(&book)
+                && edit
+                    .series
+                    .as_deref()
+                    .is_some_and(|series| series.eq_ignore_ascii_case(name))
+            {
+                edit.series_index.clone_from(index);
+                sources.extend(
+                    a.series_source
+                        .iter()
+                        .map(|s| (MetadataField::SeriesIndex, vec![s.clone()])),
+                );
             }
         }
-        if book.kind == Kind::Book {
-            // A book takes only a description from the details.
-            let description = a.details.as_ref().and_then(|d| d.description.as_deref());
-            updated.push(match description {
-                Some(description) => {
-                    library.update_with_details(a.book_id, &edit, &[], None, Some(description))?
+        if !book.metadata_locked(MetadataField::Tags) {
+            for g in &a.genres {
+                if !edit.tags.iter().any(|t| genre_key(t) == genre_key(g)) {
+                    edit.tags.push(g.clone());
+                    if let Some(genre_sources) = a.genre_sources.get(g) {
+                        sources
+                            .entry(MetadataField::Tags)
+                            .or_default()
+                            .extend(genre_sources.iter().cloned());
+                    }
                 }
-                None => library.update(a.book_id, &edit)?,
-            });
-            continue;
+            }
         }
         let details = a.details.as_ref();
-        if let Some(details) = details {
-            if edit.authors.is_empty() {
-                edit.authors.clone_from(&details.authors);
-            }
-            if edit.contributors.as_ref().is_none_or(Vec::is_empty)
-                && !details.contributors.is_empty()
-            {
-                edit.contributors = Some(details.contributors.clone());
-            }
-        }
+        let description = details
+            .filter(|_| lacks_description(&book))
+            .and_then(|d| d.description.as_deref());
+        let mut publisher = None;
         let mut identifiers = Vec::new();
-        if let Some(record) = &a.record
-            && record.catalog.allows_url(&record.url)
-        {
-            identifiers.push(Identifier {
-                scheme: Some(record.catalog.scheme().into()),
-                value: record.url.clone(),
-            });
-            if record.catalog == Catalog::Metron
-                && let Some(id) = record.issue_id
+        if book.kind != Kind::Book {
+            if let Some(details) = details {
+                if lacks_authors(&book) {
+                    edit.authors.clone_from(&details.authors);
+                }
+                if lacks_contributors(&book) && !details.contributors.is_empty() {
+                    edit.contributors = Some(details.contributors.clone());
+                }
+                if book.publisher.is_none() && !book.metadata_locked(MetadataField::Publisher) {
+                    publisher = details.publisher.as_deref();
+                }
+            }
+            if let Some(record) = &a.record
+                && record.catalog.allows_url(&record.url)
             {
                 identifiers.push(Identifier {
-                    scheme: Some("metron".into()),
-                    value: id.to_string(),
+                    scheme: Some(record.catalog.scheme().into()),
+                    value: record.url.clone(),
                 });
+                if record.catalog == Catalog::Metron
+                    && let Some(id) = record.issue_id
+                {
+                    identifiers.push(Identifier {
+                        scheme: Some("metron".into()),
+                        value: id.to_string(),
+                    });
+                }
             }
         }
-        updated.push(library.update_with_details(
-            a.book_id,
+        if let Some(source) = &a.details_source {
+            sources.extend([
+                (MetadataField::Authors, vec![source.clone()]),
+                (MetadataField::Contributors, vec![source.clone()]),
+                (MetadataField::Description, vec![source.clone()]),
+                (MetadataField::Publisher, vec![source.clone()]),
+            ]);
+        }
+        if edit == book.edit() && description.is_none() && publisher.is_none() {
+            continue;
+        }
+        updated.push(library.update_from_lookup(
+            &book,
             &edit,
             &identifiers,
-            details.and_then(|d| d.publisher.as_deref()),
-            details.and_then(|d| d.description.as_deref()),
+            publisher,
+            description,
+            &sources,
         )?);
     }
     Ok(updated)
@@ -567,6 +626,7 @@ mod tests {
             publisher: None,
             published: None,
             description: None,
+            metadata_origins: parallax_library::MetadataOrigins::new(),
             identifiers: vec![],
             words: None,
             pages: None,
