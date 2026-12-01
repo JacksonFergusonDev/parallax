@@ -10,6 +10,7 @@ license.workspace = true
 chrono.workspace = true
 compress-tools.workspace = true
 csv.workspace = true
+dirs = "7"
 parallax-comic.workspace = true
 parallax-convert.workspace = true
 parallax-device.workspace = true

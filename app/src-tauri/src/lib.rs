@@ -32,6 +32,7 @@ use parallax_upscale::CoreMl;
 use serde::{Deserialize, Serialize};
 use tauri::ipc::{Channel, JavaScriptChannelId};
 use tauri::{AppHandle, Emitter, Manager, State, Webview};
+use tauri_plugin_opener::OpenerExt;
 
 mod about;
 #[cfg(feature = "e2e")]
@@ -42,6 +43,8 @@ mod reader;
 mod settings;
 mod updates;
 mod watch;
+#[cfg(windows)]
+mod win_reader;
 
 /// Event carrying [`ImportProgress`] while series and genres are looked up.
 const ENHANCE_PROGRESS: &str = "enhance-progress";
@@ -202,15 +205,6 @@ fn err(e: impl ToString) -> String {
     e.to_string()
 }
 
-/// Where the app keeps its library and backups: `PARALLAX_DATA_DIR` when set,
-/// otherwise Tauri's platform app data directory.
-pub(crate) fn app_data_dir<R: tauri::Runtime>(app: &AppHandle<R>) -> tauri::Result<PathBuf> {
-    match parallax_core::app_data::data_dir_override() {
-        Some(dir) => Ok(dir),
-        None => app.path().app_data_dir(),
-    }
-}
-
 #[tauri::command]
 async fn list_devices(state: State<'_, AppState>) -> CmdResult<Vec<DeviceInfo>> {
     let kindles = state.kindles.clone();
@@ -330,13 +324,14 @@ async fn library_remove(
     ids: Vec<i64>,
     progress: Option<JavaScriptChannelId>,
 ) -> CmdResult<()> {
-    reader::close_books(&app, &ids);
+    reader::close_windows(&app, Some(&ids));
     let progress = progress.map(|id| id.channel_on(webview));
     let library = state.library.clone();
     tauri::async_runtime::spawn_blocking(move || {
         let mut lib = library
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
+        app.state::<reader::OpenBooks>().release(Some(&ids));
         let detail = match ids.as_slice() {
             [id] => lib.book(*id).map_err(err)?.title,
             _ => format!("{} books", ids.len()),
@@ -436,13 +431,22 @@ fn library_snapshots(state: State<AppState>) -> Vec<Snapshot> {
 }
 
 #[tauri::command]
-fn library_restore(
+async fn library_restore(
     app: AppHandle,
-    state: State<AppState>,
+    state: State<'_, AppState>,
     file: String,
 ) -> CmdResult<SnapshotRestore> {
-    reader::close_all(&app);
-    state.library().restore_snapshot(&file).map_err(err)
+    reader::close_windows(&app, None);
+    let library = state.library.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let mut lib = library
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        app.state::<reader::OpenBooks>().release(None);
+        lib.restore_snapshot(&file).map_err(err)
+    })
+    .await
+    .map_err(err)?
 }
 
 /// Database backups of a Kobo, newest first.
@@ -1146,7 +1150,7 @@ fn enhance_apply(state: State<AppState>, accepted: Vec<Accepted>) -> CmdResult<V
 }
 
 #[tauri::command]
-fn open_metadata_source(url: String) -> CmdResult<()> {
+fn open_metadata_source(app: AppHandle, url: String) -> CmdResult<()> {
     use parallax_metadata::comics::Catalog;
 
     if ![Catalog::Mangainfo, Catalog::Metron]
@@ -1156,15 +1160,7 @@ fn open_metadata_source(url: String) -> CmdResult<()> {
     {
         return Err("Unknown metadata source".into());
     }
-    let status = std::process::Command::new("/usr/bin/open")
-        .arg(url)
-        .status()
-        .map_err(err)?;
-    if status.success() {
-        Ok(())
-    } else {
-        Err("Could not open the metadata source".into())
-    }
+    app.opener().open_url(url, None::<&str>).map_err(err)
 }
 
 /// Probable duplicates in the library.
@@ -1777,7 +1773,9 @@ fn cover_upscale_cancel(state: State<AppState>) {
 #[tauri::command]
 async fn cover_colors(app: AppHandle, paths: Vec<PathBuf>) -> CmdResult<Vec<Option<[u8; 3]>>> {
     let roots = [
-        app_data_dir(&app).map_err(err)?.join("library"),
+        parallax_core::app_data::data_dir()
+            .map_err(err)?
+            .join("library"),
         app.path()
             .app_cache_dir()
             .map_err(err)?
@@ -1862,12 +1860,13 @@ pub fn run() {
     e2e::prepare(&mut context);
     let app = tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
         // Move the data before the window state plugin reads its saved layout.
         .plugin(
             tauri::plugin::Builder::<_, ()>::new("parallax-data")
-                .setup(|app, _| {
-                    parallax_core::app_data::migrate(&app_data_dir(app)?)?;
+                .setup(|_, _| {
+                    parallax_core::app_data::migrate(&parallax_core::app_data::data_dir()?)?;
                     Ok(())
                 })
                 .build(),
@@ -1884,8 +1883,12 @@ pub fn run() {
                 .build(),
         )
         .setup(|app| {
-            let data = app_data_dir(app.handle())?;
+            let data = parallax_core::app_data::data_dir()?;
             let library = Library::open(data.join("library"))?;
+            // tauri.conf.json scopes covers to `$APPDATA`, which doesn't follow
+            // PARALLAX_DATA_DIR, so allow the library actually in use.
+            app.asset_protocol_scope()
+                .allow_directory(data.join("library").join("books"), true)?;
             let previews = app.path().app_cache_dir()?.join("upscale-previews");
             let model = find_upscale_model(app.handle());
             app.manage(AppState {
