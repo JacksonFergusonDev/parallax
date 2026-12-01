@@ -27,6 +27,7 @@ import { koboNotice, rememberKoboNotice } from "../koboNotice";
 import { summarizeDeviceImport } from "../device";
 import { useBookProgress } from "../bookProgress";
 import { BookProgressBar } from "../components/BookProgressBar";
+import { ariaShortcut, isPrimaryMod, shortcut } from "../platform";
 import { ThemePicker } from "../components/ThemePicker";
 import { Check, Choices } from "../settings/panes";
 import { useSettings } from "../settings/useSettings";
@@ -111,7 +112,7 @@ export function SetupFlow(props: Props) {
     // a dialog's opened over it, such as the file picker or an import.
     const target = e.target as HTMLElement;
     if (target !== document.body && !root.current?.contains(target)) return;
-    const command = e.metaKey && !e.ctrlKey && !e.altKey && !e.shiftKey;
+    const command = isPrimaryMod(e) && !e.shiftKey;
     const plain = !e.metaKey && !e.ctrlKey && !e.altKey && !e.shiftKey;
     let action: (() => void) | null = null;
     if (e.key === "Enter" && command) action = go;
@@ -213,10 +214,10 @@ export function SetupFlow(props: Props) {
               className="setup-skip"
               onClick={() => onFinish("skipped")}
               title="Setup won't show again. Run it any time from Help › Welcome to Parallax."
-              aria-keyshortcuts="Meta+Period"
+              aria-keyshortcuts={ariaShortcut("Period")}
             >
               Skip Setup
-              <Keys>⌘.</Keys>
+              <Keys>{shortcut(".")}</Keys>
             </button>
           ) : (
             <span />
@@ -238,16 +239,19 @@ export function SetupFlow(props: Props) {
           )}
           <div className="setup-nav">
             {canGoBack && (
-              <button onClick={back} aria-keyshortcuts="Meta+ArrowLeft">
+              <button
+                onClick={back}
+                aria-keyshortcuts={ariaShortcut("ArrowLeft")}
+              >
                 Back
-                <Keys>⌘←</Keys>
+                <Keys>{shortcut("←")}</Keys>
               </button>
             )}
             <button
               key={waiting ? "without" : "primary"}
               className={waiting ? undefined : "primary"}
               onClick={go}
-              aria-keyshortcuts="Enter Meta+Enter"
+              aria-keyshortcuts={`Enter ${ariaShortcut("Enter")}`}
             >
               {waiting ? "Continue Without a Kobo" : primary}
               <Keys>↩</Keys>
@@ -327,8 +331,8 @@ function Welcome(props: StepProps) {
         your library and set things up the way you like.
       </p>
       <p className="setup-hint muted">
-        Press <kbd>↩</kbd> to continue, <kbd>⌘←</kbd> to go back or{" "}
-        <kbd>⌘.</kbd> to skip setup.
+        Press <kbd>↩</kbd> to continue, <kbd>{shortcut("←")}</kbd> to go back or{" "}
+        <kbd>{shortcut(".")}</kbd> to skip setup.
       </p>
     </div>
   );
@@ -388,7 +392,7 @@ function Connect({
         </div>
       ) : (
         <ol className="setup-steps">
-          <li>Plug your Kobo into this Mac with a USB cable.</li>
+          <li>Plug your Kobo into this computer with a USB cable.</li>
           <li>
             On the Kobo, tap <strong>Connect</strong> when it asks to connect to
             your computer.
@@ -501,9 +505,9 @@ function Books({
       {device ? (
         <>
           <p className="setup-lead">
-            Parallax keeps a copy of each book in your library on this Mac, so
-            you can read, organise and send them back whenever you like. Nothing
-            on your Kobo changes.
+            Parallax keeps a copy of each book in your library on this computer,
+            so you can read, organise and send them back whenever you like.
+            Nothing on your Kobo changes.
           </p>
           <div className="setup-panel" aria-live="polite">
             {operation ? (
@@ -538,7 +542,7 @@ function Books({
           </div>
           <p className="setup-hint muted">
             Books bought from the Kobo Store are usually copy-protected, so they
-            stay on the Kobo. You can also add books from this Mac:
+            stay on the Kobo. You can also add books from this computer:
           </p>
           {others}
         </>
@@ -781,7 +785,7 @@ function Appearance({
       <Title {...props}>Choose a look</Title>
       <p className="setup-lead">
         Every window follows it, and books open in matching colours. System and
-        High contrast switch between light and dark with macOS.
+        High contrast switch between light and dark with your system.
       </p>
       <div className="setup-themes">
         <ThemePicker value={theme} onChange={onTheme} />
@@ -794,25 +798,25 @@ const TOUR = [
   {
     icon: LibraryBig,
     name: "Library",
-    keys: "⌘1",
+    keys: () => shortcut("1"),
     text: "Every book you own. Select one to read it, edit its details or find a better cover.",
   },
   {
     icon: Tablet,
     name: "On Kobo",
-    keys: "⌘2",
+    keys: () => shortcut("2"),
     text: "Appears while your Kobo is connected: what's on it, its collections and its health.",
   },
   {
     icon: BookOpen,
     name: "Reading",
-    keys: "⌘3",
+    keys: () => shortcut("3"),
     text: "What you're reading, how far you've got and how much time you've spent.",
   },
   {
     icon: Send,
     name: "Send to Kobo",
-    keys: "⌘E to eject",
+    keys: () => `${shortcut("E")} to eject`,
     text: "Select books and send them. Eject before unplugging so the Kobo can add them.",
   },
 ];
@@ -829,7 +833,7 @@ function Tour(props: StepProps) {
             </span>
             <div>
               <p className="setup-tour-name">
-                {name} <kbd>{keys}</kbd>
+                {name} <kbd>{keys()}</kbd>
               </p>
               <p className="muted">{text}</p>
             </div>
@@ -837,8 +841,8 @@ function Tour(props: StepProps) {
         ))}
       </ul>
       <p className="setup-hint muted">
-        Add books with ⌘O or by dropping them on the window. Settings (⌘,) has
-        everything else.
+        Add books with {shortcut("O")} or by dropping them on the window.
+        Settings ({shortcut(",")}) has everything else.
       </p>
     </>
   );

@@ -20,6 +20,7 @@ What changed in each release of Parallax, for people using it. The release workf
 - If Parallax cannot move a removed book into its holding folder, the book stays in your library.
 - Windows confirms safe removal before Parallax tells you to unplug. Two Kindles with the same volume label are kept separate. Calibre import handles Windows network shares and folder names with backslashes on macOS and Linux.
 - Parallax and its CLI share the same library folder. On Linux, System theme follows your desktop.
+- Read Aloud is available when the reader's web view supports speech.
 
 ## 0.1.3 (2026-11-14)
 

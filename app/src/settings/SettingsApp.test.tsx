@@ -4,6 +4,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { invoke } from "@tauri-apps/api/core";
 import { ask, open } from "@tauri-apps/plugin-dialog";
+import { setPlatformForTest, type Platform } from "../platform";
 import { DEFAULT_SETTINGS } from "../reader/backend";
 import { deletesNow, formatBytes } from "./BackupsPane";
 import { SettingsApp } from "./SettingsApp";
@@ -89,11 +90,20 @@ describe("Settings window", () => {
         t.textContent?.includes(name),
       ) as HTMLElement,
     );
+  const remountFor = async (platform: Platform) => {
+    setPlatformForTest(platform);
+    localStorage.clear();
+    act(() => root.unmount());
+    root = createRoot(host);
+    await act(async () => root.render(<SettingsApp />));
+    await settle();
+  };
 
   beforeEach(async () => {
     (
       globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }
     ).IS_REACT_ACT_ENVIRONMENT = true;
+    setPlatformForTest("macos");
     window.matchMedia = vi.fn(() => ({
       matches: false,
       addEventListener: vi.fn(),
@@ -117,6 +127,16 @@ describe("Settings window", () => {
         case "backup_settings_set":
           policy = a.policy as typeof policy;
           return { policy, used_bytes: 2_000_000 };
+        case "kindle_email_settings":
+          return {
+            to: "",
+            host: "",
+            port: null,
+            user: "",
+            from: "",
+            tls: false,
+            password_saved: false,
+          };
         case "reader_settings_set":
         case "settings_reset":
           return null;
@@ -133,6 +153,7 @@ describe("Settings window", () => {
   afterEach(() => {
     act(() => root.unmount());
     host.remove();
+    setPlatformForTest(null);
     vi.clearAllMocks();
     delete document.documentElement.dataset.theme;
   });
@@ -288,5 +309,128 @@ describe("Settings window", () => {
     await tab("Library");
     expect(localStorage.getItem("settings-tab")).toBe("library");
     expect(host.textContent).toContain("Review books when added");
+  });
+
+  it("uses macOS labels and shows the Kindle photo-import option", async () => {
+    expect(host.textContent).toContain("Light or dark as your system is set.");
+    expect(host.textContent).toContain(
+      "Check for Updates… in the Parallax menu checks now.",
+    );
+
+    await tab("Library");
+    expect(button("Show in Finder")).toBeTruthy();
+    vi.mocked(open).mockResolvedValueOnce("/Users/me/Downloads");
+    await click(button("Choose folder…"));
+    expect(host.textContent).toContain("moves to the Trash.");
+    expect(labelled("Move added files to the Trash")).toBeTruthy();
+
+    await tab("Kindle");
+    expect(host.textContent).toContain("It's kept in your Mac's keychain.");
+    expect(labelled("Free your Kindle from photo import")).toBeTruthy();
+
+    await tab("Backups");
+    expect(button("Show in Finder")).toBeTruthy();
+
+    await tab("Advanced");
+    expect(button("Show in Finder")).toBeTruthy();
+  });
+
+  it("uses Windows labels and hides the macOS-only Kindle option", async () => {
+    await remountFor("windows");
+    expect(host.textContent).toContain("Light or dark as your system is set.");
+    expect(host.textContent).toContain(
+      "Check for Updates… in the Help menu checks now.",
+    );
+
+    await tab("Library");
+    expect(button("Show in File Explorer")).toBeTruthy();
+    vi.mocked(open).mockResolvedValueOnce("C:\\Users\\me\\Downloads");
+    await click(button("Choose folder…"));
+    expect(host.textContent).toContain("moves to the Recycle Bin.");
+    expect(labelled("Move added files to the Recycle Bin")).toBeTruthy();
+
+    await tab("Kindle");
+    expect(host.textContent).toContain(
+      "It's kept in Windows Credential Manager.",
+    );
+    expect(host.textContent).not.toContain(
+      "Free your Kindle from photo import",
+    );
+
+    await tab("Backups");
+    expect(button("Show in File Explorer")).toBeTruthy();
+
+    await tab("Advanced");
+    expect(button("Show in File Explorer")).toBeTruthy();
+  });
+
+  it("uses Linux labels and hides the macOS-only Kindle option", async () => {
+    await remountFor("linux");
+    expect(host.textContent).toContain("Light or dark as your system is set.");
+    expect(host.textContent).toContain(
+      "Check for Updates… in the Help menu checks now.",
+    );
+
+    await tab("Library");
+    expect(button("Open Folder")).toBeTruthy();
+    vi.mocked(open).mockResolvedValueOnce("/home/me/Downloads");
+    await click(button("Choose folder…"));
+    expect(host.textContent).toContain("moves to the Trash.");
+    expect(labelled("Move added files to the Trash")).toBeTruthy();
+
+    await tab("Kindle");
+    expect(host.textContent).toContain("It's kept in your system's keyring.");
+    expect(host.textContent).not.toContain(
+      "Free your Kindle from photo import",
+    );
+
+    await tab("Backups");
+    expect(button("Open Folder")).toBeTruthy();
+
+    await tab("Advanced");
+    expect(button("Open Folder")).toBeTruthy();
+  });
+
+  it("hides Read aloud controls when speechSynthesis is unavailable", async () => {
+    const had = "speechSynthesis" in window;
+    const saved = window.speechSynthesis;
+    if (had) {
+      delete (window as { speechSynthesis?: SpeechSynthesis }).speechSynthesis;
+    }
+    try {
+      await tab("Reader");
+      expect(host.textContent).toContain(
+        "Read aloud isn't available on this system.",
+      );
+      expect(host.querySelector("select")).toBeNull();
+
+      Object.defineProperty(window, "speechSynthesis", {
+        configurable: true,
+        writable: true,
+        value: {
+          getVoices: () => [],
+          addEventListener: vi.fn(),
+          removeEventListener: vi.fn(),
+        },
+      });
+      await remountFor("macos");
+      await tab("Reader");
+      expect(host.textContent).not.toContain(
+        "Read aloud isn't available on this system.",
+      );
+      expect(select("Voice")).toBeTruthy();
+      expect(select("Speed")).toBeTruthy();
+    } finally {
+      if (had) {
+        Object.defineProperty(window, "speechSynthesis", {
+          configurable: true,
+          writable: true,
+          value: saved,
+        });
+      } else {
+        delete (window as { speechSynthesis?: SpeechSynthesis })
+          .speechSynthesis;
+      }
+    }
   });
 });

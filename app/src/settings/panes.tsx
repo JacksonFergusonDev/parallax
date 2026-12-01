@@ -8,6 +8,7 @@ import {
 } from "../api";
 import { appTheme } from "../design/theme";
 import { ThemePicker } from "../components/ThemePicker";
+import { showInFileManagerLabel, trashName, updateMenuName } from "../platform";
 import type { Values } from "./useSettings";
 
 export interface PaneProps {
@@ -130,7 +131,7 @@ export function GeneralPane({ values, set }: PaneProps) {
         label="Appearance"
         hint={
           theme === "system" || theme === "contrast"
-            ? "Light or dark as macOS is set."
+            ? "Light or dark as your system is set."
             : undefined
         }
       >
@@ -177,7 +178,7 @@ export function GeneralPane({ values, set }: PaneProps) {
           values={values}
           set={set}
           name="updates_auto"
-          hint="Parallax checks when it opens and once a day. Check for Updates… in the Parallax menu checks now."
+          hint={`Parallax checks when it opens and once a day. Check for Updates… in ${updateMenuName()} checks now.`}
         >
           Check for updates automatically
         </Check>
@@ -293,9 +294,9 @@ function WatchFolder(props: PaneProps) {
           {...props}
           name="watch_folder_trash"
           defaultOn={false}
-          hint="Once a book is in your library, its file in the folder moves to the Trash. Your library keeps its own copy."
+          hint={`Once a book is in your library, its file in the folder moves to the ${trashName()}. Your library keeps its own copy.`}
         >
-          Move added files to the Trash
+          Move added files to the {trashName()}
         </Check>
       )}
     </Row>
@@ -339,7 +340,7 @@ export function LibraryPane(props: PaneProps) {
       <Row label="Library folder">
         <div className="settings-inline">
           <button onClick={() => void showFolder("library")}>
-            Show in Finder
+            {showInFileManagerLabel()}
           </button>
         </div>
       </Row>
@@ -740,7 +741,7 @@ export function AdvancedPane({
       <Row label="App data" hint="Your library, settings and Kobo backups.">
         <div className="settings-inline">
           <button onClick={() => void showFolder("data")}>
-            Show in Finder
+            {showInFileManagerLabel()}
           </button>
         </div>
       </Row>

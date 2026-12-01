@@ -1,5 +1,6 @@
-import { describe, expect, it } from "vitest";
-import { clickSelect } from "./selection";
+import { afterEach, describe, expect, it } from "vitest";
+import { setPlatformForTest } from "./platform";
+import { clickSelect, selectionHint } from "./selection";
 
 const plain = { shiftKey: false, metaKey: false, ctrlKey: false };
 const cmd = { ...plain, metaKey: true };
@@ -31,5 +32,24 @@ describe("clickSelect", () => {
     expect([...s].sort()).toEqual(["b", "c", "d"]);
     s = clickSelect(s, "c", order, anchor, { ...plain, ctrlKey: true });
     expect([...s].sort()).toEqual(["b", "d"]);
+  });
+});
+
+describe("selectionHint", () => {
+  afterEach(() => setPlatformForTest(null));
+
+  it("shows ⌘-click on macOS and Ctrl-click on Windows and Linux", () => {
+    setPlatformForTest("macos");
+    expect(selectionHint()).toBe(
+      "⌘-click to select several · Shift-click for a range",
+    );
+    setPlatformForTest("windows");
+    expect(selectionHint()).toBe(
+      "Ctrl-click to select several · Shift-click for a range",
+    );
+    setPlatformForTest("linux");
+    expect(selectionHint()).toBe(
+      "Ctrl-click to select several · Shift-click for a range",
+    );
   });
 });
