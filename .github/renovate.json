@@ -19,6 +19,20 @@
         "python"
       ],
       "allowedVersions": "/^3\\.12(?:\\.|$)/"
+    },
+    {
+      "description": "Keep Linux build and WebKitGTK runners on Ubuntu 24.04 LTS for glibc compatibility.",
+      "matchManagers": [
+        "github-actions"
+      ],
+      "matchDepTypes": [
+        "github-runner"
+      ],
+      "matchPackageNames": [
+        "ubuntu"
+      ],
+      "matchCurrentVersion": "/^24\\.04/",
+      "allowedVersions": "/^24\\.04/"
     }
   ]
 }
