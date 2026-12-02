@@ -32,6 +32,8 @@ on:
   pull_request:
     paths:
       - ".github/workflows/release.yml"
+      - ".github/actions/fetch-kepubify/**"
+      - "scripts/download.py"
       - "scripts/fetch_kepubify.py"
       - "scripts/build_upscale_model.py"
       - "app/src-tauri/tauri*.conf.json"
@@ -95,7 +97,17 @@ jobs:
         with:
           enable-cache: false
 
-      - name: Fetch kepubify for both architectures
+      - name: Fetch kepubify for Apple silicon
+        uses: ./.github/actions/fetch-kepubify # zizmor: ignore[self-repository] actionlint resolves the local action with this syntax.
+        with:
+          target: aarch64-apple-darwin
+
+      - name: Fetch kepubify for Intel Macs
+        uses: ./.github/actions/fetch-kepubify # zizmor: ignore[self-repository] actionlint resolves the local action with this syntax.
+        with:
+          target: x86_64-apple-darwin
+
+      - name: Join the verified kepubify binaries
         run: uv run --directory scripts --no-project python fetch_kepubify.py --target universal-apple-darwin
 
       # Built fresh rather than restored from a cache a pull request could write.
@@ -242,7 +254,9 @@ jobs:
           enable-cache: false
 
       - name: Fetch kepubify for this architecture
-        run: uv run --directory scripts --no-project python fetch_kepubify.py --target "$TARGET"
+        uses: ./.github/actions/fetch-kepubify # zizmor: ignore[self-repository] actionlint resolves the local action with this syntax.
+        with:
+          target: ${{ matrix.target }}
 
       - name: Install pnpm
         uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
@@ -354,7 +368,9 @@ jobs:
           enable-cache: false
 
       - name: Fetch kepubify for this architecture
-        run: uv run --directory scripts --no-project python fetch_kepubify.py --target "$TARGET"
+        uses: ./.github/actions/fetch-kepubify # zizmor: ignore[self-repository] actionlint resolves the local action with this syntax.
+        with:
+          target: ${{ matrix.target }}
 
       - name: Install pnpm
         uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
@@ -477,7 +493,9 @@ jobs:
           enable-cache: false
 
       - name: Fetch kepubify for this architecture
-        run: uv run --directory scripts --no-project python fetch_kepubify.py --target "$TARGET"
+        uses: ./.github/actions/fetch-kepubify # zizmor: ignore[self-repository] actionlint resolves the local action with this syntax.
+        with:
+          target: ${{ matrix.target }}
 
       - name: Build the CLI
         run: cargo build --locked --release -p parallax-cli --target "$TARGET"

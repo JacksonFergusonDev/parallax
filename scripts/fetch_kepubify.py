@@ -13,7 +13,8 @@ from pathlib import Path
 from download import download_verified
 
 VERSION = "v4.0.4"
-DESTINATION = Path(__file__).resolve().parents[1] / "app/src-tauri/binaries"
+ROOT = Path(__file__).resolve().parents[1]
+DESTINATION = ROOT / "app/src-tauri/binaries"
 UNIVERSAL = "universal-apple-darwin"
 MAC_TARGETS = ("aarch64-apple-darwin", "x86_64-apple-darwin")
 
@@ -73,7 +74,9 @@ def fetch(target: str) -> Path:
     asset, sha256 = RELEASES[target]
     url = f"https://github.com/pgaskin/kepubify/releases/download/{VERSION}/{asset}"
     destination = sidecar(target)
-    if download_verified(url, destination, sha256, executable=True):
+    if download_verified(
+        url, destination, sha256, executable=True, refresh_expired_redirect=True
+    ):
         print(f"fetched kepubify {VERSION} for {target}")
     return destination
 
@@ -92,10 +95,24 @@ def fetch_universal() -> Path:
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--target", help="Rust target (default: the host's)")
+    parser.add_argument(
+        "--cache-info",
+        action="store_true",
+        help="Print the native GitHub Actions cache inputs",
+    )
     args = parser.parse_args(argv)
     try:
         target = args.target or host_target()
-        if target == UNIVERSAL:
+        if args.cache_info:
+            if target not in RELEASES:
+                raise ValueError(
+                    f"kepubify has no configured native cache for {target}"
+                )
+            _, sha256 = RELEASES[target]
+            path = sidecar(target).relative_to(ROOT).as_posix()
+            print(f"path={path}")
+            print(f"key=kepubify-{VERSION}-{target}-{sha256}")
+        elif target == UNIVERSAL:
             fetch_universal()
         else:
             fetch(target)

@@ -1,0 +1,35 @@
+name: Fetch verified kepubify
+description: Restore and verify the pinned native kepubify sidecar, downloading it on a miss.
+inputs:
+  target:
+    description: Rust target triple. Defaults to the host target.
+    required: false
+runs:
+  using: composite
+  steps:
+    - name: Identify the pinned sidecar
+      id: sidecar
+      shell: bash
+      env:
+        TARGET: ${{ inputs.target }}
+      run: uv run --directory scripts --no-project python fetch_kepubify.py --target "$TARGET" --cache-info >> "$GITHUB_OUTPUT"
+
+    - name: Restore the pinned sidecar
+      id: cache
+      uses: actions/cache/restore@cdf6c1fa76f9f475f3d7449005a359c84ca0f306 # v5.0.3
+      with:
+        path: ${{ steps.sidecar.outputs.path }}
+        key: ${{ steps.sidecar.outputs.key }}
+
+    - name: Verify or download the sidecar
+      shell: bash
+      env:
+        TARGET: ${{ inputs.target }}
+      run: uv run --directory scripts --no-project python fetch_kepubify.py --target "$TARGET"
+
+    - name: Save the verified sidecar from the default branch
+      if: github.event_name == 'push' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch) && steps.cache.outputs.cache-hit != 'true'
+      uses: actions/cache/save@cdf6c1fa76f9f475f3d7449005a359c84ca0f306 # v5.0.3
+      with:
+        path: ${{ steps.sidecar.outputs.path }}
+        key: ${{ steps.sidecar.outputs.key }}
