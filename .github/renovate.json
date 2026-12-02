@@ -33,6 +33,16 @@
       ],
       "matchCurrentVersion": "/^24\\.04/",
       "allowedVersions": "/^24\\.04/"
+    },
+    {
+      "description": "Keep windows-core aligned with the windows-strings version webview2-com 0.39 expects.",
+      "matchManagers": [
+        "cargo"
+      ],
+      "matchPackageNames": [
+        "windows-core"
+      ],
+      "allowedVersions": "/^0\\.62(?:\\.|$)/"
     }
   ]
 }
