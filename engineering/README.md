@@ -11,6 +11,10 @@
 - [Releasing](releasing.md) covers cutting a release, signing keys and secrets, the site's deployment, and how the CLI is distributed.
 - [Hardware checks](hardware-checks.md) provide repeatable procedures for Kobos, and [Kindle hardware checks](kindle-hardware-checks.md) for Kindles. [Hardware results](hardware-results.md) record which device, firmware, and workflows were actually tested.
 
+## EPUB export checks
+
+CI validates edited EPUB 2 and EPUB 3 exports with [W3C EPUBCheck](https://github.com/w3c/epubcheck). Run `python3 scripts/check_epub_exports.py` from the repository root with Java 21 and the Rust build dependencies installed. The script downloads and verifies the pinned validator in a temporary directory, then checks original and exported fixtures with NCX and EPUB navigation, edited metadata, and custom covers.
+
 ## Decisions and measurements
 
 - [EPUB reader architecture](decisions/epub-reader.md)
