@@ -21,7 +21,7 @@ use crate::{Error, Result, open_zip, opf, read_entry, resolve_href};
 
 mod kobo_highlights;
 pub use kobo_highlights::{
-    HighlightLocation, KoboHighlight, KoboSpanPoint, kobo_highlight_locations,
+    HighlightLocation, KoboHighlight, KoboSpanPoint, kobo_highlight_locations, kobo_locations_match,
 };
 
 /// Characters of text compared to find a place. Long enough to be unique in a

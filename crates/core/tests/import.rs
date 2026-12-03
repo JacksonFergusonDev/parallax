@@ -309,8 +309,16 @@ fn annotations_are_copied_and_kept_after_deletion() {
 
 #[test]
 fn kobo_span_highlights_use_the_range_in_the_desktop_epub() {
+    check_device_highlight_placement(false);
+    check_device_highlight_placement(true);
+}
+
+fn check_device_highlight_placement(use_v4_device_copy: bool) {
     let dir = tempfile::tempdir().unwrap();
     let kobo = fake_kobo(dir.path());
+    if use_v4_device_copy {
+        fs::copy(fixture("minimal-v4.kepub.epub"), kobo.mount().join(KEPUB)).unwrap();
+    }
     let mut library = Library::open(dir.path().join("lib")).unwrap();
     let outcomes =
         import_from_device(&mut library, &kobo, Some(&[cid(KEPUB)]), |_, _, _| {}).unwrap();
