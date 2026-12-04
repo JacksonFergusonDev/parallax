@@ -495,6 +495,19 @@ export interface StatBook {
   on_device: boolean;
 }
 
+export type KoReaderStats =
+  | { status: "unavailable" }
+  | { status: "available"; total_secs: number; books: KoReaderBook[] };
+
+export interface KoReaderBook {
+  id: number;
+  title: string;
+  authors: string | null;
+  time_secs: number;
+  last_open: string | null;
+  library_book_id: number | null;
+}
+
 export interface ReadingStats {
   device_model: string;
   total_secs: number;
@@ -502,6 +515,7 @@ export interface ReadingStats {
   reading: StatBook[];
   finished: StatBook[];
   most_time: StatBook[];
+  koreader?: KoReaderStats;
 }
 
 export interface SavedStats {
