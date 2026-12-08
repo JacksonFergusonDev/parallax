@@ -251,10 +251,9 @@ jobs:
           toolchain: 1.100.0-x86_64-unknown-linux-gnu
 
       - name: Restore Rust cache
-        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        uses: JacksonFergusonDev/ci-cd-release-infrastructure/.github/actions/rust-cache@a9135f4e0de3a5b141476963502d6a21c4b08f20 # ci/shared-rust-cache
         with:
           key: x86_64-unknown-linux-gnu-e2e
-          save-if: ${{ github.ref == 'refs/heads/main' }}
 
       - name: Install uv
         uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
@@ -310,10 +309,9 @@ jobs:
           toolchain: 1.100.0-x86_64-pc-windows-msvc
 
       - name: Restore Rust cache
-        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        uses: JacksonFergusonDev/ci-cd-release-infrastructure/.github/actions/rust-cache@a9135f4e0de3a5b141476963502d6a21c4b08f20 # ci/shared-rust-cache
         with:
           key: x86_64-pc-windows-msvc-e2e
-          save-if: ${{ github.ref == 'refs/heads/main' }}
 
       - name: Install Windows libarchive
         shell: pwsh
@@ -361,37 +359,13 @@ jobs:
           READER_E2E_NO_BUILD: "1"
         run: node --test scripts/reader-e2e.mjs
 
-  prune-macos-caches:
-    name: Prune superseded macOS caches
+  # Keep only the newest Rust cache per job and target on main, so superseded
+  # caches don't push the repository past GitHub's 10 GB limit and evict the
+  # ones pull requests restore from.
+  prune-rust-caches:
+    name: Prune superseded Rust caches
     if: ${{ !cancelled() && github.event_name == 'push' && github.ref == 'refs/heads/main' }}
-    needs: [native, webview]
-    runs-on: ubuntu-26.04-arm
-    timeout-minutes: 5
+    needs: [native, webview, webview-linux, webview-windows]
     permissions:
       actions: write
-    steps:
-      - name: Delete superseded main macOS Rust caches
-        env:
-          GH_TOKEN: ${{ github.token }}
-          REPO: ${{ github.repository }}
-        run: |
-          set -euo pipefail
-          # Keep only the newest macos-target-v1-<target>-<job>-* cache per
-          # (target, job) on refs/heads/main so older source-tree snapshots do
-          # not push the repository over GitHub's 10 GB cache limit and evict
-          # the Linux and Windows dependency caches.
-          ids=$(gh api --paginate \
-            "repos/${REPO}/actions/caches?ref=refs/heads/main&per_page=100" \
-            --jq '.actions_caches[] | select(.key | startswith("macos-target-v1-")) | {id, key, created_at}' \
-            | jq -sr '
-                map(select(.key | test("^macos-target-v1-.+?-[0-9]{8}\\.")) | . + {
-                  group: (.key | capture("^(?<g>macos-target-v1-.+?)-[0-9]{8}\\.").g)
-                })
-                | group_by(.group)
-                | map(sort_by(.created_at) | reverse | .[1:][].id)
-                | .[]
-              ')
-          for id in $ids; do
-            echo "Deleting superseded cache ${id}"
-            gh api -X DELETE "repos/${REPO}/actions/caches/${id}" >/dev/null || true
-          done
+    uses: JacksonFergusonDev/ci-cd-release-infrastructure/.github/workflows/prune-rust-caches.yml@a9135f4e0de3a5b141476963502d6a21c4b08f20 # ci/shared-rust-cache
