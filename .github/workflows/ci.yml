@@ -382,7 +382,7 @@ jobs:
   prune-rust-caches:
     name: Prune superseded Rust caches
     if: ${{ !cancelled() && github.event_name == 'push' && github.ref == 'refs/heads/main' }}
-    needs: [native, webview, webview-linux, webview-windows]
+    needs: [native, native-portability, webview, webview-linux, webview-windows]
     permissions:
       actions: write
     uses: JacksonFergusonDev/ci-cd-release-infrastructure/.github/workflows/prune-rust-caches.yml@5cb2363ab95a512e8d43cc5cb7925a58451cd63a # v1.2.0
