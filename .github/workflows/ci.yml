@@ -205,7 +205,7 @@ jobs:
 
       - name: Restore full macOS Rust cache
         id: rust-cache
-        uses: JacksonFergusonDev/ci-cd-release-infrastructure/.github/actions/macos-rust-cache@bc4cf5030fcf4f848c703a097990b2173642dd97 # v1.1.0
+        uses: JacksonFergusonDev/ci-cd-release-infrastructure/.github/actions/macos-rust-cache@9b0a348bf70b72a7445b3489f3bcda21029ac2d3 # ci/shared-rust-cache
         with:
           target: aarch64-apple-darwin
           rust-version: ${{ steps.rust.outputs.cachekey }}
@@ -224,7 +224,7 @@ jobs:
       - name: Save full macOS Rust cache from main
         # Pull request caches can't be shared and would evict main's cache,
         # so the finish action saves only on the default branch.
-        uses: JacksonFergusonDev/ci-cd-release-infrastructure/.github/actions/macos-rust-cache-finish@bc4cf5030fcf4f848c703a097990b2173642dd97 # v1.1.0
+        uses: JacksonFergusonDev/ci-cd-release-infrastructure/.github/actions/macos-rust-cache-finish@9b0a348bf70b72a7445b3489f3bcda21029ac2d3 # ci/shared-rust-cache
         with:
           key: ${{ steps.rust-cache.outputs.key }}
           cache-hit: ${{ steps.rust-cache.outputs.cache-hit }}
@@ -251,7 +251,7 @@ jobs:
           toolchain: 1.100.0-x86_64-unknown-linux-gnu
 
       - name: Restore Rust cache
-        uses: JacksonFergusonDev/ci-cd-release-infrastructure/.github/actions/rust-cache@d266501c99dcb06b2e09428ac1850eeeb0693ace # ci/shared-rust-cache
+        uses: JacksonFergusonDev/ci-cd-release-infrastructure/.github/actions/rust-cache@9b0a348bf70b72a7445b3489f3bcda21029ac2d3 # ci/shared-rust-cache
         with:
           key: x86_64-unknown-linux-gnu-e2e
 
@@ -309,7 +309,7 @@ jobs:
           toolchain: 1.100.0-x86_64-pc-windows-msvc
 
       - name: Restore Rust cache
-        uses: JacksonFergusonDev/ci-cd-release-infrastructure/.github/actions/rust-cache@d266501c99dcb06b2e09428ac1850eeeb0693ace # ci/shared-rust-cache
+        uses: JacksonFergusonDev/ci-cd-release-infrastructure/.github/actions/rust-cache@9b0a348bf70b72a7445b3489f3bcda21029ac2d3 # ci/shared-rust-cache
         with:
           key: x86_64-pc-windows-msvc-e2e
 
@@ -368,4 +368,4 @@ jobs:
     needs: [native, webview, webview-linux, webview-windows]
     permissions:
       actions: write
-    uses: JacksonFergusonDev/ci-cd-release-infrastructure/.github/workflows/prune-rust-caches.yml@d266501c99dcb06b2e09428ac1850eeeb0693ace # ci/shared-rust-cache
+    uses: JacksonFergusonDev/ci-cd-release-infrastructure/.github/workflows/prune-rust-caches.yml@9b0a348bf70b72a7445b3489f3bcda21029ac2d3 # ci/shared-rust-cache
