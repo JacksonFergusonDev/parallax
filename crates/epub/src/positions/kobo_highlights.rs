@@ -6,13 +6,60 @@ use std::{collections::HashMap, path::Path};
 
 use roxmltree::{Document, Node};
 
-use super::{element_steps, parse, spine_step};
+use super::{element_steps, parse, spine_step, split_kobo_span};
 use crate::{Result, open_zip, opf, read_entry};
 
 #[derive(Clone, Copy)]
 pub struct KoboSpanPoint<'a> {
     pub span: &'a str,
     pub offset: usize,
+}
+
+impl<'a> KoboSpanPoint<'a> {
+    /// A bookmark fragment, with an optional UTF-16 offset as used by Nickel.
+    pub fn from_fragment(fragment: &'a str) -> Option<Self> {
+        let (span, offset) = split_kobo_span(fragment)?;
+        Some(Self { span, offset })
+    }
+}
+
+/// Checks that Nickel's existing addresses still point to the same positions
+/// after re-conversion. No span means a bookmark at the start of the chapter.
+pub fn kobo_locations_match(
+    old: &Path,
+    new: &Path,
+    locations: &[(&str, Option<KoboSpanPoint<'_>>)],
+) -> Result<bool> {
+    if locations.is_empty() {
+        return Ok(true);
+    }
+    let mut old = open_zip(old)?;
+    let mut new = open_zip(new)?;
+    let mut by_chapter: HashMap<_, Vec<_>> = HashMap::new();
+    for &(chapter, point) in locations {
+        by_chapter.entry(chapter).or_default().extend(point);
+    }
+    for (chapter, points) in by_chapter {
+        let (Ok(before), Ok(after)) =
+            (read_entry(&mut old, chapter), read_entry(&mut new, chapter))
+        else {
+            return Ok(false);
+        };
+        let (before, after) = (parse(&before)?, parse(&after)?);
+        let (Some(before), Some(after)) = (Chapter::new(&before), Chapter::new(&after)) else {
+            return Ok(false);
+        };
+        if before.text != after.text
+            || points.iter().any(|&point| {
+                before
+                    .span_offset(point)
+                    .is_none_or(|offset| after.span_offset(point) != Some(offset))
+            })
+        {
+            return Ok(false);
+        }
+    }
+    Ok(true)
 }
 
 pub struct KoboHighlight<'a> {
