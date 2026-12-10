@@ -29,6 +29,7 @@ use parallax_core::rules;
 use parallax_core::send::{
     SendOutcome, kepub_options, send_books, send_library_books, update_on_device,
 };
+use parallax_core::stats::KoReaderStats;
 use parallax_device::{DeviceBook, ReadStatus};
 use parallax_device_kobo::{
     BookCheck, KoboDb, KoboDevice, ONBOARD_PREFIX, remove_orphaned_images, tidy_apple_double,
@@ -524,7 +525,7 @@ enum KoboCommand {
         out: Option<PathBuf>,
     },
     /// Reading statistics: time read, books in progress, books finished by
-    /// year. Only reads the device.
+    /// year, and KOReader time if recorded. Only reads the device.
     Stats {
         #[arg(long)]
         mount: Option<PathBuf>,
@@ -984,6 +985,31 @@ fn main() -> Result<()> {
                     ]);
                 }
                 println!("{rows}");
+            }
+            match stats.koreader {
+                Some(KoReaderStats::Available { total_secs, books }) => {
+                    println!(
+                        "KOReader: {} read across {} book{}",
+                        hours(total_secs),
+                        books.len(),
+                        if books.len() == 1 { "" } else { "s" }
+                    );
+                    if !books.is_empty() {
+                        let mut rows = table(&["KOReader book", "Authors", "Time"]);
+                        for book in books {
+                            rows.add_row([
+                                book.title,
+                                book.authors.unwrap_or_default(),
+                                hours(book.time_secs),
+                            ]);
+                        }
+                        println!("{rows}");
+                    }
+                }
+                Some(KoReaderStats::Unavailable) => {
+                    eprintln!("Couldn’t read KOReader’s statistics database.");
+                }
+                None => {}
             }
         }
         Command::Kobo(KoboCommand::Firmware { mount }) => {

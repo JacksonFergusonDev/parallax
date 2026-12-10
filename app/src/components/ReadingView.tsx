@@ -5,6 +5,7 @@ import {
   refreshReadingStats,
   savedReadingStats,
   type Book,
+  type KoReaderStats,
   type SavedStats,
   type StatBook,
 } from "../api";
@@ -274,6 +275,10 @@ export function ReadingView({ mount, library, active }: Props) {
         </section>
       )}
 
+      {stats.koreader && (
+        <KoReaderHistory stats={stats.koreader} library={library} />
+      )}
+
       {stats.finished.length > 0 && (
         <section className="reading-section">
           <h3>
@@ -304,6 +309,55 @@ export function ReadingView({ mount, library, active }: Props) {
         </section>
       )}
     </div>
+  );
+}
+
+function KoReaderHistory({
+  stats,
+  library,
+}: {
+  stats: KoReaderStats;
+  library: Book[];
+}) {
+  return (
+    <section className="reading-section">
+      <h3>KOReader</h3>
+      {stats.status === "unavailable" ? (
+        <p className="muted">Couldn’t read KOReader’s statistics database.</p>
+      ) : stats.books.length === 0 ? (
+        <p className="muted">KOReader hasn’t recorded any reading time yet.</p>
+      ) : (
+        <>
+          <p className="muted reading-note">
+            {hours(stats.total_secs)} read across {stats.books.length}{" "}
+            {stats.books.length === 1 ? "book" : "books"} in KOReader.
+            {stats.books.length > 10 &&
+              " Showing the ten you spent the most time reading."}
+          </p>
+          <ul className="stat-list">
+            {stats.books.slice(0, 10).map((entry) => {
+              const linked = library.find(
+                (book) => book.id === entry.library_book_id,
+              );
+              const title = linked?.title ?? entry.title;
+              const authors = linked?.authors.join(", ") || entry.authors;
+              return (
+                <li key={entry.id} className="stat-row compact">
+                  <span
+                    className="stat-book"
+                    title={authors ? `${title} by ${authors}` : title}
+                  >
+                    <span className="stat-title">{title}</span>
+                    {authors && <span className="muted"> · {authors}</span>}
+                  </span>
+                  <span>{hours(entry.time_secs)}</span>
+                </li>
+              );
+            })}
+          </ul>
+        </>
+      )}
+    </section>
   );
 }
 
