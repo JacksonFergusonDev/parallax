@@ -11,7 +11,7 @@ bytes = "1"
 chrono.workspace = true
 futures-lite = "2"
 image.workspace = true
-mtp-rs = "0.38"
+mtp-rs = "0.41"
 nusb = "0.2"
 parallax-device.workspace = true
 serde.workspace = true
@@ -20,7 +20,7 @@ sha1_smol = { version = "1", features = ["std"] }
 thiserror.workspace = true
 
 [dev-dependencies]
-mtp-rs = { version = "0.38", features = ["virtual-device"] }
+mtp-rs = { version = "0.41", features = ["virtual-device"] }
 futures-lite = "2"
 image.workspace = true
 tempfile.workspace = true
