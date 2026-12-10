@@ -18,6 +18,7 @@ pub mod import;
 pub mod ingest;
 pub mod kindle;
 pub mod kindle_email;
+pub mod kobo_sync_preview;
 pub mod layout;
 pub mod review;
 pub mod rules;

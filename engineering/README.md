@@ -14,6 +14,7 @@
 ## Decisions and measurements
 
 - [EPUB reader architecture](decisions/epub-reader.md)
+- [Kobo native sync preview](decisions/kobo-sync-preview.md)
 - [Comic preparation for Kobo](decisions/kobo-comics.md)
 - [Kindle support: drive and MTP storage, sending, sidecars and email](decisions/kindle.md)
 - [Retained views and prefetched data](decisions/retained-views.md)

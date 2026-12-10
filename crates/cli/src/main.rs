@@ -295,6 +295,19 @@ enum LibraryCommand {
         #[arg(long)]
         no_eject: bool,
     },
+    /// Serve a local Kobo sync protocol preview for selected EPUBs.
+    #[command(hide = true)]
+    KoboSyncPreview {
+        /// The library IDs to include in this local preview.
+        #[arg(required = true)]
+        ids: Vec<i64>,
+        /// Include the selected books in a mock Kobo collection.
+        #[arg(long)]
+        collection: Option<String>,
+        /// Stop listening after this many seconds.
+        #[arg(long, default_value_t = 300, value_parser = clap::value_parser!(u64).range(1..=600))]
+        seconds: u64,
+    },
     /// Write a book with its edits applied (what a device receives, before KEPUB conversion).
     Export { id: i64, out: PathBuf },
     /// Save books with their edits to a folder, or one ZIP archive that
@@ -1278,6 +1291,27 @@ fn library_command(lib: &mut Library, command: LibraryCommand, json: bool) -> Re
                 bail!("pass --url, --file or --reset");
             };
             println!("cover updated for #{} {}", book.id, book.title);
+        }
+        LibraryCommand::KoboSyncPreview {
+            ids,
+            collection,
+            seconds,
+        } => {
+            let preview = parallax_core::kobo_sync_preview::Preview::bind(
+                lib,
+                &Kepubify::locate()?,
+                &ids,
+                collection.as_deref(),
+            )?;
+            let url = preview.endpoint();
+            if json {
+                print_json(&serde_json::json!({ "endpoint": url }))?;
+            } else {
+                println!("Local Kobo sync preview: {url}");
+                eprintln!("For mock clients only. Listening for {seconds} seconds.");
+            }
+            std::io::Write::flush(&mut std::io::stdout())?;
+            preview.serve(std::time::Duration::from_secs(seconds))?;
         }
         LibraryCommand::Export { id, out } => {
             let book = lib.export(id, &out)?;
