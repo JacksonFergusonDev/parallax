@@ -22,7 +22,7 @@ The maintainer handoff: where things stand, what's open and what's next. Update 
 - The hardware checklist tracks open Kobo verification. Only the Libra 2 on macOS has a physical-device record so far.
 - Physical-device verification on Linux and Windows is open for both Kobo (mount discovery, eject, database writes) and Kindle (USB drive, Linux udev and `gvfs`/`kio` MTP handling, Windows WPD MTP).
 - Every Kindle hardware check is open. A friend's Kindle is available for a first run. The riskiest parts are MTP on macOS (photo import service, other apps holding the device), thumbnails and APNX on the device, KRDS fields and positions on current firmware (highlight text assumes KF8 positions are byte offsets), and fixed-layout comics, which lack the RESC record KindleGen writes.
-- Kobo place sync with the desktop reader is untested on hardware: check that Nickel opens at a `ChapterIDBookmarked` Parallax writes.
+- The Libra 2 passed reading-place sync in both directions on PR #59. Two disposable copies disappeared after eject, including an Orchard Journal reproduction whose outcome changed with the destination path. Isolate that variable and fix the stale reading address on remove and resend before signing off on kepubify 5. [Verification results and next checks](engineering/verification-2026-12-10.md)
 - Check VoiceOver and reader input, the real desktop cover-upscale review flow, and authenticated Metron lookups.
 - Real DRM-free Kindle files were checked against calibre. Combo MOBI and real KFX checks remain open. Remove the [vendored boko patch](vendor/boko/VENDORED.md) after upstream releases all four local fixes (boko#37, #39, #40 and the MOBI contents fix).
 

@@ -10,6 +10,7 @@
 - [Goodreads import](goodreads.md) covers the export format, re-import merging and how saved books link to the library.
 - [Releasing](releasing.md) covers cutting a release, signing keys and secrets, the site's deployment, and how the CLI is distributed.
 - [Hardware checks](hardware-checks.md) provide repeatable procedures for Kobos, and [Kindle hardware checks](kindle-hardware-checks.md) for Kindles. [Hardware results](hardware-results.md) record which device, firmware, and workflows were actually tested.
+- [December 10 verification](verification-2026-12-10.md) records the PR and release checks, Kobo reading-place results, and the sideloaded book that disappeared after eject.
 
 ## Decisions and measurements
 
