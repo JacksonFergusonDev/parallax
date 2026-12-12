@@ -3,7 +3,7 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { invoke } from "@tauri-apps/api/core";
-import { ImportReview } from "./ImportReview";
+import { ImportReview, type Purpose } from "./ImportReview";
 import {
   removeBooks,
   type Book,
@@ -95,11 +95,13 @@ describe("ImportReview", () => {
     kobo: { name: string; send: typeof send } | null = null,
     statuses: Record<number, SendStatus> = {},
     batchTransfer: BatchTransferProgress | null = null,
+    purpose?: Purpose,
   ) =>
     act(async () => {
       root.render(
         <ImportReview
           batch={b}
+          purpose={purpose}
           books={new Map(books.map((x) => [x.id, x]))}
           mount={null}
           canUpscale={false}
@@ -156,6 +158,67 @@ describe("ImportReview", () => {
     await click("Keep as is");
     expect(onClose).toHaveBeenCalled();
     expect(calls("enhance_apply")).toHaveLength(0);
+  });
+
+  it("shows what tuning up fixed, and looks nothing up again", async () => {
+    await show(
+      batch(["no_genre", 1], ["no_author", 2]),
+      [book(1, "One"), book(2, "Two")],
+      null,
+      {},
+      null,
+      {
+        kind: "tune-up",
+        fixed: ["Repaired links or cover pages in 3 books"],
+        proposals: [
+          {
+            book_id: 2,
+            authors: {
+              names: ["Bo Guess"],
+              sources: ["Open Library"],
+              confident: false,
+            },
+            series: null,
+            genres: [],
+            problems: [],
+          },
+        ],
+        problems: [],
+      },
+    );
+    expect(calls("enhance_propose")).toHaveLength(0);
+    expect(host.textContent).toContain(
+      "Repaired links or cover pages in 3 books",
+    );
+    await click("Review");
+    expect(host.textContent).toContain("Bo Guess");
+    // It doesn't ask for a genre for every book without one.
+    expect(host.textContent).not.toContain("One");
+    await act(async () =>
+      host.querySelector<HTMLInputElement>("input[type=checkbox]")!.click(),
+    );
+    await click("Save and continue");
+    expect(calls("enhance_apply")[0][1]).toEqual({
+      accepted: [
+        {
+          book_id: 2,
+          authors: ["Bo Guess"],
+          author_sources: ["Open Library"],
+          series: null,
+          genres: [],
+        },
+      ],
+    });
+  });
+
+  it("goes straight to the covers from Check library", async () => {
+    await show(batch(["no_cover", 1]), [book(1, "One")], null, {}, null, {
+      kind: "covers",
+    });
+    expect(host.textContent).toContain("Choose your covers");
+    expect(calls("enhance_propose")).toHaveLength(0);
+    await click("Cancel");
+    expect(onClose).toHaveBeenCalled();
   });
 
   it("saves ticked proposals on leaving the step, then says so", async () => {

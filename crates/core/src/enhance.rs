@@ -1,7 +1,7 @@
 //! "Enhance and organise": proposing metadata for library books,
 //! and applying the ones the user accepts.
 //!
-//! Proposals only fill gaps: a series when the book has none (or its number
+//! Proposals only fill gaps: authors when the book has none, a series when the book has none (or its number
 //! when only that is missing), genres the book isn't already tagged with and
 //! a description when it has none.
 //! Local clues come first: the series Nickel shows on a connected Kobo and
@@ -52,9 +52,20 @@ pub struct ProposedGenre {
     pub confident: bool,
 }
 
+/// Who wrote a book that doesn't say.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct ProposedAuthors {
+    pub names: Vec<String>,
+    /// Where they came from: "Apple Books", "Same series in your library"…
+    pub sources: Vec<String>,
+    pub confident: bool,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Proposal {
     pub book_id: i64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub authors: Option<ProposedAuthors>,
     pub series: Option<ProposedSeries>,
     pub genres: Vec<ProposedGenre>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -69,7 +80,8 @@ pub struct Proposal {
 
 impl Proposal {
     pub fn is_empty(&self) -> bool {
-        self.series.is_none()
+        self.authors.is_none()
+            && self.series.is_none()
             && self.genres.is_empty()
             && self.details.is_none()
             && self.issues.is_empty()
@@ -78,7 +90,6 @@ impl Proposal {
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Details {
-    pub authors: Vec<String>,
     pub contributors: Vec<Contributor>,
     pub description: Option<String>,
     pub publisher: Option<String>,
@@ -86,10 +97,7 @@ pub struct Details {
 
 impl Details {
     fn is_empty(&self) -> bool {
-        self.authors.is_empty()
-            && self.contributors.is_empty()
-            && self.description.is_none()
-            && self.publisher.is_none()
+        self.contributors.is_empty() && self.description.is_none() && self.publisher.is_none()
     }
 }
 
@@ -108,6 +116,10 @@ pub struct ProposedDetails {
 #[derive(Debug, Clone, Default, Deserialize)]
 pub struct Accepted {
     pub book_id: i64,
+    #[serde(default)]
+    pub authors: Vec<String>,
+    #[serde(default)]
+    pub author_sources: Vec<String>,
     pub series: Option<(String, Option<String>)>,
     pub genres: Vec<String>,
     #[serde(default)]
@@ -180,6 +192,14 @@ pub fn fetcher(library: &Library) -> Result<CachedFetcher<HttpFetcher>, String> 
 pub fn proposal(book: &Book, clues: &DeviceClues, lookup: Option<&Lookup>) -> Proposal {
     let mut out = Proposal {
         book_id: book.id,
+        authors: lookup
+            .and_then(|l| l.authors.as_ref())
+            .filter(|_| lacks_authors(book))
+            .map(|found| ProposedAuthors {
+                names: found.names.clone(),
+                sources: found.sources.iter().map(|s| s.label().to_owned()).collect(),
+                confident: found.confidence == Confidence::High,
+            }),
         series: None,
         genres: Vec::new(),
         details: None,
@@ -270,7 +290,97 @@ fn lacks_description(book: &Book) -> bool {
 }
 
 fn lacks_authors(book: &Book) -> bool {
-    book.authors.is_empty() && !book.metadata_locked(MetadataField::Authors)
+    known_authors(book).is_empty() && !book.metadata_locked(MetadataField::Authors)
+}
+
+/// A book's authors, unless all it has is calibre's "Unknown".
+pub(crate) fn known_authors(book: &Book) -> &[String] {
+    let unknown = |a: &String| a.trim().is_empty() || a.trim().eq_ignore_ascii_case("unknown");
+    if book.authors.iter().all(unknown) {
+        &[]
+    } else {
+        &book.authors
+    }
+}
+
+/// Who wrote the library's other books in each series, by lower-case series
+/// name. A series whose books share nobody is left out.
+fn authors_by_series(library: &Library) -> HashMap<String, Vec<String>> {
+    let mut series: HashMap<String, Vec<String>> = HashMap::new();
+    for book in library.books().unwrap_or_default() {
+        let Some(name) = &book.series else { continue };
+        let authors = known_authors(&book);
+        if authors.is_empty() {
+            continue;
+        }
+        series
+            .entry(name.to_lowercase())
+            .and_modify(|shared| shared.retain(|a| authors.contains(a)))
+            .or_insert_with(|| authors.to_vec());
+    }
+    series.retain(|_, authors| !authors.is_empty());
+    series
+}
+
+/// The author in a file named "Title - Author" or "Author - Title".
+fn author_in_file_name(book: &Book) -> Option<String> {
+    let file = std::path::Path::new(&book.original_name)
+        .file_stem()?
+        .to_str()?;
+    let (left, right) = file.split_once(" - ")?;
+    let title = parallax_metadata::title_keys(&book.title);
+    let is_title = |part: &str| {
+        parallax_metadata::title_keys(part)
+            .iter()
+            .any(|key| title.contains(key))
+    };
+    let author = match (is_title(left), is_title(right)) {
+        (true, false) => right,
+        (false, true) => left,
+        _ => return None,
+    }
+    .trim();
+    let named = author.split_whitespace().count() > 1 && !author.contains(char::is_numeric);
+    named
+        .then(|| parallax_library::normalize_authors(&[author.to_owned()]))?
+        .into_iter()
+        .next()
+}
+
+/// Weighs what was found online against the rest of the series and the file
+/// name. Two of them agreeing is enough to be sure.
+fn choose_authors(
+    online: Option<ProposedAuthors>,
+    series: Option<&Vec<String>>,
+    file: Option<String>,
+) -> Option<ProposedAuthors> {
+    let agree = |a: &[String], b: &[String]| {
+        a.iter().any(|a| {
+            b.iter()
+                .any(|b| parallax_metadata::surname(a) == parallax_metadata::surname(b))
+        })
+    };
+    let series = series.map(|names| ProposedAuthors {
+        names: names.clone(),
+        sources: vec!["Same series in your library".to_owned()],
+        confident: true,
+    });
+    let file = file.map(|name| ProposedAuthors {
+        names: vec![name],
+        sources: vec!["File name".to_owned()],
+        confident: false,
+    });
+    let mut found: Vec<ProposedAuthors> = [online, series, file].into_iter().flatten().collect();
+    // A sure answer beats an unsure one; otherwise online comes first.
+    found.sort_by_key(|f| !f.confident);
+    let (best, others) = found.split_first_mut()?;
+    for other in others {
+        if agree(&best.names, &other.names) {
+            best.confident = true;
+            best.sources.append(&mut other.sources);
+        }
+    }
+    Some(best.clone())
 }
 
 fn lacks_contributors(book: &Book) -> bool {
@@ -283,10 +393,10 @@ fn needs_lookup(book: &Book) -> bool {
     can_fill_series(book)
         || (book.series.is_some() && can_fill_series_index(book))
         || (!book.metadata_locked(MetadataField::Tags) && !has_genre(book))
+        || lacks_authors(book)
         || (book.kind == Kind::Book && lacks_description(book))
         || (book.kind != Kind::Book
-            && (lacks_authors(book)
-                || lacks_description(book)
+            && (lacks_description(book)
                 || (book.publisher.is_none()
                     && (book.kind == Kind::Comic || book.isbn().is_some()))
                 || (book.kind == Kind::Comic && lacks_contributors(book))))
@@ -297,6 +407,7 @@ pub struct Options {
     metron_token: Option<String>,
     comic_files: HashMap<i64, PathBuf>,
     selected_issue: Option<(i64, u64)>,
+    authors_by_series: HashMap<String, Vec<String>>,
 }
 
 impl Options {
@@ -322,6 +433,11 @@ pub fn options(library: &Library, books: &[Book]) -> Options {
             .map(|book| (book.id, library.book_file(book.id)))
             .collect(),
         selected_issue: None,
+        authors_by_series: if books.iter().any(lacks_authors) {
+            authors_by_series(library)
+        } else {
+            HashMap::new()
+        },
     }
 }
 
@@ -331,6 +447,20 @@ fn propose_book(
     fetch: &dyn Fetch,
     clues: &DeviceClues,
 ) -> Proposal {
+    let mut result = look_up(book, options, fetch, clues);
+    if lacks_authors(book) {
+        result.authors = choose_authors(
+            result.authors.take(),
+            book.series
+                .as_ref()
+                .and_then(|s| options.authors_by_series.get(&s.to_lowercase())),
+            author_in_file_name(book),
+        );
+    }
+    result
+}
+
+fn look_up(book: &Book, options: &Options, fetch: &dyn Fetch, clues: &DeviceClues) -> Proposal {
     if !needs_lookup(book) {
         return proposal(book, clues, None);
     }
@@ -352,12 +482,14 @@ fn propose_book(
                     series.name.clone_from(local);
                 }
                 let mut result = proposal(book, clues, Some(&lookup));
+                if lacks_authors(book) && !found.authors.is_empty() {
+                    result.authors = Some(ProposedAuthors {
+                        names: found.authors,
+                        sources: vec![found.record.catalog.label().to_owned()],
+                        confident: found.confidence == Confidence::High,
+                    });
+                }
                 let details = Details {
-                    authors: if lacks_authors(book) {
-                        found.authors
-                    } else {
-                        Vec::new()
-                    },
                     contributors: if lacks_contributors(book) {
                         found
                             .contributors
@@ -433,7 +565,7 @@ fn propose_book(
             fetch,
             &Query {
                 title: book.title.clone(),
-                authors: book.authors.clone(),
+                authors: known_authors(book).to_vec(),
                 isbn: isbn.map(str::to_owned),
                 description: book.kind == Kind::Book && lacks_description(book),
             },
@@ -505,14 +637,27 @@ pub fn apply(library: &mut Library, accepted: &[Accepted]) -> parallax_library::
     if !accepted.is_empty() {
         library.snapshot("enhance", Some(&format!("{} books", accepted.len())))?;
     }
+    save(library, accepted)
+}
+
+/// [`apply`] as part of a larger change that has saved its own snapshot.
+pub(crate) fn save(
+    library: &mut Library,
+    accepted: &[Accepted],
+) -> parallax_library::Result<Vec<Book>> {
     let mut updated = Vec::new();
     for a in accepted {
-        if a.series.is_none() && a.genres.is_empty() && a.details.is_none() {
+        if a.authors.is_empty() && a.series.is_none() && a.genres.is_empty() && a.details.is_none()
+        {
             continue;
         }
         let book = library.book(a.book_id)?;
         let mut edit = book.edit();
         let mut sources = MetadataSources::new();
+        if lacks_authors(&book) && !a.authors.is_empty() {
+            edit.authors.clone_from(&a.authors);
+            sources.insert(MetadataField::Authors, a.author_sources.clone());
+        }
         if let Some((name, index)) = &a.series {
             if can_fill_series(&book) {
                 edit.series = Some(name.clone());
@@ -557,9 +702,6 @@ pub fn apply(library: &mut Library, accepted: &[Accepted]) -> parallax_library::
         let mut identifiers = Vec::new();
         if book.kind != Kind::Book {
             if let Some(details) = details {
-                if lacks_authors(&book) {
-                    edit.authors.clone_from(&details.authors);
-                }
                 if lacks_contributors(&book) && !details.contributors.is_empty() {
                     edit.contributors = Some(details.contributors.clone());
                 }
@@ -586,7 +728,6 @@ pub fn apply(library: &mut Library, accepted: &[Accepted]) -> parallax_library::
         }
         if let Some(source) = &a.details_source {
             sources.extend([
-                (MetadataField::Authors, vec![source.clone()]),
                 (MetadataField::Contributors, vec![source.clone()]),
                 (MetadataField::Description, vec![source.clone()]),
                 (MetadataField::Publisher, vec![source.clone()]),
@@ -641,6 +782,7 @@ mod tests {
             has_cover: false,
             custom_cover: false,
             cover_upscaled: false,
+            repaired: false,
             added_at: String::new(),
             modified_at: String::new(),
         }
@@ -673,6 +815,7 @@ mod tests {
                 source: Source::Wikidata,
                 confidence: Confidence::High,
             }),
+            authors: None,
             genres: genres
                 .iter()
                 .map(|(name, confidence)| GenreFound {

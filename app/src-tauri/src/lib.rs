@@ -1149,6 +1149,53 @@ fn enhance_apply(state: State<AppState>, accepted: Vec<Accepted>) -> CmdResult<V
     Ok(books.into_iter().map(|b| with_cover(&lib, b)).collect())
 }
 
+/// Puts broken links and cover pages right in these books; returns them.
+#[tauri::command]
+async fn library_repair(state: State<'_, AppState>, ids: Vec<i64>) -> CmdResult<Vec<LibraryBook>> {
+    let library = state.library.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let mut lib = library
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let books = parallax_core::tune_up::repair(&mut lib, &ids).map_err(err)?;
+        Ok(books.into_iter().map(|b| with_cover(&lib, b)).collect())
+    })
+    .await
+    .map_err(err)?
+}
+
+/// Starts tuning up the library: saves a snapshot, then makes the fixes that
+/// need no lookup. Reads the books without holding the library.
+#[tauri::command]
+async fn tune_up_start(state: State<'_, AppState>) -> CmdResult<parallax_core::tune_up::Started> {
+    let library = state.library.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let (books, files) = {
+            let lib = library
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            let books = lib.books().map_err(err)?;
+            let files: Vec<_> = books.iter().map(|b| lib.book_files(b.id)).collect();
+            (books, files)
+        };
+        let repairable = parallax_core::tune_up::repairable(&books, &files);
+        let mut lib = library
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        parallax_core::tune_up::start(&mut lib, &repairable)
+    })
+    .await
+    .map_err(err)?
+}
+
+/// Saves metadata found while tuning up, under the snapshot it started with.
+#[tauri::command]
+fn tune_up_save(state: State<AppState>, accepted: Vec<Accepted>) -> CmdResult<Vec<LibraryBook>> {
+    let mut lib = state.library();
+    let books = parallax_core::tune_up::save_found(&mut lib, &accepted).map_err(err)?;
+    Ok(books.into_iter().map(|b| with_cover(&lib, b)).collect())
+}
+
 #[tauri::command]
 fn open_metadata_source(app: AppHandle, url: String) -> CmdResult<()> {
     use parallax_metadata::comics::Catalog;
@@ -1954,6 +2001,9 @@ pub fn run() {
             open_metadata_source,
             kobo_health,
             library_check,
+            library_repair,
+            tune_up_start,
+            tune_up_save,
             annotations_list,
             annotations_export,
             device_report,

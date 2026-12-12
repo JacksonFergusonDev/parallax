@@ -96,6 +96,8 @@ export interface Book {
   custom_cover: boolean;
   /** The custom cover came from the upscaler. */
   cover_upscaled: boolean;
+  /** Broken links and cover pages are put right in copies of the book. */
+  repaired?: boolean;
   added_at: string;
   modified_at: string;
   /** Absolute path of the cover thumbnail. */
@@ -403,14 +405,21 @@ export interface CatalogRecord {
 }
 
 export interface ComicDetails {
-  authors: string[];
   contributors: Contributor[];
   description: string | null;
   publisher: string | null;
 }
 
+/** Who wrote a book that doesn't say. */
+export interface ProposedAuthors {
+  names: string[];
+  sources: string[];
+  confident: boolean;
+}
+
 export interface Proposal {
   book_id: number;
+  authors?: ProposedAuthors;
   series: ProposedSeries | null;
   genres: ProposedGenre[];
   /** A comic's details, or only a description for a book. */
@@ -423,6 +432,8 @@ export interface Proposal {
 
 export interface Accepted {
   book_id: number;
+  authors?: string[];
+  author_sources?: string[];
   series: [string, string | null] | null;
   genres: string[];
   details?: ComicDetails;
@@ -1216,10 +1227,24 @@ export type CheckKind =
   | "embedded_fonts"
   | "damaged_pages";
 
+/** How many of a book's broken links can be put right, and how. */
+export interface RepairCounts {
+  /** Cover pages that will show the cover again. */
+  covers: number;
+  /** Links and pictures pointed at the right file. */
+  paths: number;
+  /** Links to missing pages, kept as plain text. */
+  unlinked: number;
+  /** Pictures that aren't in the book. */
+  remaining: number;
+}
+
 export interface Finding {
   check: CheckKind;
   book_ids: number[];
   detail: string;
+  /** For broken links. */
+  repairs?: RepairCounts;
 }
 
 export type Issue =
@@ -1250,6 +1275,18 @@ export const reviewBooks = (ids: number[]) =>
 
 export const libraryCheck = () =>
   read<Finding[]>("library_check", {}, ["library"]);
+export const repairBooks = (ids: number[]) =>
+  write<Book[]>("library_repair", { ids }, ["library", "plans"]);
+/** Saves a snapshot, then makes the fixes that need no lookup. Gives the
+ * number of books repaired, and whose genres were tidied. */
+export const tuneUpStart = () =>
+  write<{ repaired: number; retagged: number }>("tune_up_start", {}, [
+    "library",
+    "plans",
+  ]);
+/** Saves metadata under the snapshot `tuneUpStart` made. */
+export const tuneUpSave = (accepted: Accepted[]) =>
+  write<Book[]>("tune_up_save", { accepted }, ["library", "plans"]);
 export const onCheckProgress = (
   handler: (p: ImportProgress) => void,
 ): Promise<UnlistenFn> =>

@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   BookOpen,
   SlidersHorizontal,
+  WandSparkles,
   Eject,
   LibraryBig,
   Mail,
@@ -114,19 +115,23 @@ import { NameDialog } from "./components/NameDialog";
 import { DeviceBadge } from "./components/DeviceBadge";
 import { DeviceView } from "./components/DeviceView";
 import { EnhanceReview } from "./components/EnhanceReview";
-import { ImportReview, REVIEW_SETTING } from "./components/ImportReview";
+import {
+  ImportReview,
+  REVIEW_SETTING,
+  type Purpose,
+} from "./components/ImportReview";
 import { LibraryCheck } from "./components/LibraryCheck";
+import { LibraryTools, type ToolGroup } from "./components/LibraryTools";
+import { TuneUp } from "./components/TuneUp";
 import { RevertChanges, type RevertScope } from "./components/RevertChanges";
 import {
   DuplicateReview,
   type ReviewGroup,
 } from "./components/DuplicateReview";
-import { ActionMenu } from "./components/ActionMenu";
 import { EditPanel } from "./components/EditPanel";
 import { LibraryFilters } from "./components/LibraryFilters";
 import { SavedSearches } from "./components/SavedSearches";
 import { usePanelBook } from "./panelBook";
-import { UpscaleReview } from "./components/UpscaleReview";
 import {
   colorColumn,
   generatedColor,
@@ -296,8 +301,15 @@ export default function App() {
   /** Books being looked up for series, genres and descriptions. */
   const [enhancing, setEnhancing] = useState<number[] | null>(null);
   const [checking, setChecking] = useState(false);
+  const [choosingTool, setChoosingTool] = useState(false);
+  const [tuningUp, setTuningUp] = useState(false);
+  /** Choosing covers found wanting by Check library, or what's left to decide
+   *  after tuning up. */
+  const [fixing, setFixing] = useState<{
+    batch: ReviewBatch;
+    purpose: Purpose;
+  } | null>(null);
   const [reverting, setReverting] = useState<RevertScope | null>(null);
-  const [upscaling, setUpscaling] = useState<number[] | null>(null);
   const [canUpscale, setCanUpscale] = useState(false);
   useEffect(() => {
     upscaleAvailable()
@@ -1362,6 +1374,101 @@ The pages and cover on your Kobo stay as they are, so comic page settings and co
   const enhance = () =>
     setEnhancing(selected.size ? [...selected] : visible.map((b) => b.id));
 
+  const toolsButton = useRef<HTMLButtonElement>(null);
+  /** Books were fixed: reload them, and any open edit form. */
+  const libraryChanged = () => {
+    void refresh();
+    setEnhanced((n) => n + 1);
+    void refreshOnDevice(device);
+  };
+  const closeTools = useCallback(() => {
+    setChoosingTool(false);
+    toolsButton.current?.focus();
+  }, []);
+  const actsOn = (all: number) =>
+    selected.size
+      ? `${selected.size} selected ${selected.size === 1 ? "book" : "books"}`
+      : all === books.length
+        ? `All ${all === 1 ? "1 book" : `${all} books`}`
+        : `The ${all === 1 ? "1 book" : `${all} books`} shown`;
+  const toolGroups: ToolGroup[] = [
+    {
+      name: "Improve your books",
+      tools: [
+        {
+          name: "Find metadata",
+          about: "Fill in missing descriptions, series, genres and authors.",
+          art: "metadata",
+          scope: actsOn(visible.length),
+          disabled: selected.size === 0 && visible.length === 0,
+          onPick: enhance,
+        },
+        {
+          name: "Find duplicates",
+          about: "Compare copies of the same book and choose which to keep.",
+          art: "duplicates",
+          onPick: findDuplicates,
+        },
+        {
+          name: "Tidy genres",
+          about: "Give each genre one name, so “sci-fi” and “SciFi” match.",
+          art: "genres",
+          onPick: () => setTidying(true),
+        },
+      ],
+    },
+    {
+      name: "Protect your library",
+      tools: [
+        {
+          name: "Check library",
+          about: "Find and fix broken links, poor covers and missing authors.",
+          art: "check",
+          onPick: () => setChecking(true),
+        },
+        {
+          name: "Export library",
+          about: "Save your books, edits and covers to share or back up.",
+          art: "export",
+          scope: actsOn(visible.length),
+          disabled:
+            busy !== null || (selected.size === 0 && visible.length === 0),
+          onPick: exportLibrary,
+        },
+        {
+          name: "Revert changes",
+          about: "Go back to how your library was before a change.",
+          art: "revert",
+          onPick: () => setReverting("library"),
+        },
+      ],
+    },
+    {
+      name: "Bring books and history in",
+      tools: [
+        {
+          name: "Import from calibre",
+          about: "Copy your books over. calibre's library stays as it is.",
+          art: "calibre",
+          onPick: () => setFromCalibre(true),
+        },
+        {
+          name: "Import from Goodreads",
+          about: "Add your shelves, ratings and reading history.",
+          art: "goodreads",
+          onPick: () => setFromGoodreads(true),
+        },
+        {
+          name: "Add comic folder",
+          about: "Turn a folder of page images into one comic.",
+          art: "comic",
+          disabled: busy !== null,
+          onPick: () => void chooseComicFolder(),
+        },
+      ],
+    },
+  ];
+
   const canSend =
     !!device && device.read_only === null && toSend.length > 0 && busy === null;
   const inLibrary = activeView === "library";
@@ -1413,6 +1520,10 @@ The pages and cover on your Kobo stay as they are, so comic page settings and co
       "view.list": { run: () => setMode("list"), checked: mode === "list" },
       ...sortCommands(sort, setSort, LIBRARY_KEYS),
     }),
+    "library.tune_up": {
+      run: fromLibrary(() => setTuningUp(true)),
+      enabled: books.length > 0 && busy === null,
+    },
     "library.enhance": {
       run: fromLibrary(enhance),
       enabled: books.length > 0,
@@ -1654,54 +1765,25 @@ The pages and cover on your Kobo stay as they are, so comic page settings and co
                         ? `${books.length} ${books.length === 1 ? "book" : "books"}`
                         : `${visible.length} of ${books.length}`}
                     </span>
-                    <ActionMenu
-                      label="Library tools"
-                      icon={<SlidersHorizontal />}
-                      items={[
-                        {
-                          label: "Add comic folder…",
-                          onPick: () => void chooseComicFolder(),
-                          disabled: busy !== null,
-                        },
-                        {
-                          label: "Find duplicates…",
-                          onPick: findDuplicates,
-                        },
-                        {
-                          label: "Check library…",
-                          onPick: () => setChecking(true),
-                        },
-                        {
-                          label: "Revert changes…",
-                          onPick: () => setReverting("library"),
-                        },
-                        {
-                          label: "Import from calibre…",
-                          onPick: () => setFromCalibre(true),
-                        },
-                        {
-                          label: "Import from Goodreads…",
-                          onPick: () => setFromGoodreads(true),
-                        },
-                        {
-                          label: "Tidy genres…",
-                          onPick: () => setTidying(true),
-                        },
-                        {
-                          label: selected.size
-                            ? `Export ${selected.size}…`
-                            : "Export library…",
-                          onPick: exportLibrary,
-                          disabled: busy !== null || books.length === 0,
-                        },
-                        {
-                          label: selected.size
-                            ? `Find metadata for ${selected.size}…`
-                            : "Find metadata…",
-                          onPick: enhance,
-                        },
-                      ]}
-                    />
+                    <button
+                      className="secondary"
+                      ref={toolsButton}
+                      aria-haspopup="dialog"
+                      aria-expanded={choosingTool}
+                      onClick={() => setChoosingTool(true)}
+                    >
+                      <SlidersHorizontal />
+                      Library tools
+                    </button>
+                    <button
+                      className="secondary"
+                      disabled={busy !== null}
+                      title="Fix everything that can be fixed across your library"
+                      onClick={() => setTuningUp(true)}
+                    >
+                      <WandSparkles />
+                      Tune up library
+                    </button>
                     <span className="spacer" />
                     {selected.size > 0 && (
                       <span className="muted">{selected.size} selected</span>
@@ -2160,23 +2242,89 @@ The pages and cover on your Kobo stay as they are, so comic page settings and co
             setView("library");
             setSelected(new Set([id]));
           }}
-          onUpscale={(ids) => {
+          mount={device?.mount ?? null}
+          onCovers={(findings) => {
             setChecking(false);
-            setUpscaling(ids);
+            const ids = findings.flatMap((f) => f.book_ids);
+            setFixing({
+              purpose: { kind: "covers" },
+              batch: {
+                ids,
+                failed: [],
+                review: {
+                  findings: findings.flatMap((f) =>
+                    f.check === "no_cover" || f.check === "small_cover"
+                      ? [
+                          {
+                            issue: f.check,
+                            book_id: f.book_ids[0],
+                            detail: f.detail,
+                          },
+                        ]
+                      : [],
+                  ),
+                  duplicates: [],
+                  bulk: true,
+                },
+              },
+            });
           }}
+          onChanged={libraryChanged}
           onClose={() => setChecking(false)}
         />
       )}
-      {upscaling && (
-        <UpscaleReview
-          books={books.filter((b) => upscaling.includes(b.id))}
-          onChanged={(updated) => {
-            setBooks((bs) =>
-              bs.map((b) => (b.id === updated.id ? updated : b)),
-            );
-            refreshOnDevice(device);
+      {choosingTool && (
+        <LibraryTools
+          tuneUp={{
+            name: "Tune up library",
+            about:
+              "Do it all in one go: repair books, fill in details, tidy genres and improve covers. It asks before anything it isn't sure of.",
+            art: "tune-up",
+            scope: `All ${books.length === 1 ? "1 book" : `${books.length} books`}`,
+            disabled: busy !== null,
+            onPick: () => setTuningUp(true),
           }}
-          onClose={() => setUpscaling(null)}
+          groups={toolGroups}
+          onClose={closeTools}
+        />
+      )}
+      {tuningUp && (
+        <TuneUp
+          ids={books.map((b) => b.id)}
+          mount={device?.mount ?? null}
+          onChanged={async () => {
+            await refresh();
+            setEnhanced((n) => n + 1);
+            void refreshOnDevice(device);
+          }}
+          onDone={({ review, ...left }) => {
+            setTuningUp(false);
+            setFixing({
+              purpose: { kind: "tune-up", ...left },
+              batch: {
+                ids: books.map((b) => b.id),
+                failed: [],
+                review: { ...review, bulk: true },
+              },
+            });
+          }}
+          onClose={() => setTuningUp(false)}
+        />
+      )}
+      {fixing && (
+        <ImportReview
+          batch={fixing.batch}
+          purpose={fixing.purpose}
+          books={new Map(books.map((b) => [b.id, b]))}
+          mount={device?.mount ?? null}
+          canUpscale={canUpscale}
+          onKobo={(id) => onDevice.has(id)}
+          kobo={null}
+          statuses={statuses}
+          batchTransfer={null}
+          prepareRemove={prepareLibraryRemoval}
+          onChanged={libraryChanged}
+          onClose={() => setFixing(null)}
         />
       )}
       {enhancing && (
@@ -2218,11 +2366,7 @@ The pages and cover on your Kobo stay as they are, so comic page settings and co
           statuses={statuses}
           batchTransfer={batchTransfer}
           prepareRemove={prepareLibraryRemoval}
-          onChanged={() => {
-            void refresh();
-            setEnhanced((n) => n + 1);
-            refreshOnDevice(device);
-          }}
+          onChanged={libraryChanged}
           onClose={() => setReviews((queue) => queue.slice(1))}
         />
       )}

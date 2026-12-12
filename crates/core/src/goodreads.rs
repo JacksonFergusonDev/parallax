@@ -1114,6 +1114,7 @@ mod tests {
             has_cover: false,
             custom_cover: false,
             cover_upscaled: false,
+            repaired: false,
             added_at: String::new(),
             modified_at: String::new(),
         }

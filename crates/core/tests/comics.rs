@@ -146,13 +146,12 @@ fn comic_enrichment_uses_the_embedded_issue_and_preserves_local_details() {
     let proposed = &proposed[0];
     let details = proposed.details.as_ref().unwrap();
     assert!(!details.confident);
-    assert!(details.values.authors.is_empty());
     assert!(details.values.publisher.is_none());
 
     let accepted = [Accepted {
         book_id: books[0].id,
+        authors: vec!["Must not replace a saved author".into()],
         details: Some(Details {
-            authors: vec!["Must not replace a saved author".into()],
             publisher: Some("Must not replace a saved publisher".into()),
             ..details.values.clone()
         }),
