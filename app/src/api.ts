@@ -1398,6 +1398,8 @@ export interface CoverInfo {
 
 export interface UpscaleProgress {
   id: number;
+  /** Whether the slower, detailed model is the one running. */
+  detailed: boolean;
   done: number;
   total: number;
 }
@@ -1414,13 +1416,17 @@ export const upscaleAvailable = () =>
 /** Tiles the upscaler will run for these books, for estimating time left. */
 export const upscaleTiles = (ids: number[]) =>
   invoke<number>("cover_upscale_tiles", { ids });
-/** Upscales without touching the book; null if already full size. */
-export const previewUpscale = (id: number) =>
-  invoke<UpscalePreview | null>("cover_upscale_preview", { id });
+/** Upscales without touching the book; null if already full size. `detailed`
+ * picks the slower model. */
+export const previewUpscale = (id: number, detailed = false) =>
+  invoke<UpscalePreview | null>("cover_upscale_preview", { id, detailed });
 export const applyUpscale = (id: number, run: number) =>
   write<Book>("cover_upscale_apply", { id, run }, ["library"]);
 /** Stops the running job and discards undecided previews. */
 export const cancelUpscale = () => invoke<void>("cover_upscale_cancel");
+/** Stops the detailed model only, keeping the queue and its previews. */
+export const cancelDetailedUpscale = () =>
+  invoke<void>("cover_upscale_cancel_detailed");
 export const onUpscaleProgress = (
   handler: (p: UpscaleProgress) => void,
 ): Promise<UnlistenFn> =>

@@ -1,7 +1,9 @@
 {
   "bundle": {
     "resources": {
-      "models/cover-upscaler.mlmodelc/": "models/cover-upscaler.mlmodelc/"
+      "models/cover-upscaler.mlmodelc/": "models/cover-upscaler.mlmodelc/",
+      "models/cover-upscaler-detailed.mlmodelc/": "models/cover-upscaler-detailed.mlmodelc/",
+      "licenses/Real-ESRGAN.txt": "licenses/Real-ESRGAN.txt"
     }
   }
 }

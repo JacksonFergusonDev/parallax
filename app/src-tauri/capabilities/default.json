@@ -102,6 +102,7 @@
     "allow-cover-upscale-preview",
     "allow-cover-upscale-apply",
     "allow-cover-upscale-cancel",
+    "allow-cover-upscale-cancel-detailed",
     "allow-cover-colors",
     "allow-reader-open"
   ]

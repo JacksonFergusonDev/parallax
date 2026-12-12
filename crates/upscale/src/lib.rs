@@ -1,6 +1,6 @@
 //! Cover upscaling and compression clean-up with a neural network.
 //!
-//! The model takes fixed-size tiles, so a cover is cut into overlapping tiles,
+//! There are two models, see [`Model`]. Each takes fixed-size tiles, so a cover is cut into overlapping tiles,
 //! each is run through an [`Engine`], and the middles are stitched back
 //! together. The overlap gives the network context at tile edges, which keeps
 //! seams out of the result. Only [`coreml`] talks to the model.
@@ -16,7 +16,28 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use image::imageops::FilterType;
 use image::{DynamicImage, ImageFormat, Rgb, RgbImage};
 
-/// Tile side the model was converted with (scripts/convert_upscale_model.py).
+/// Which of the two models to run (scripts/build_upscale_model.py builds them).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Model {
+    /// realesr-general-x4v3, a small network that runs on the Neural Engine
+    /// and takes under a second for a cover.
+    Fast,
+    /// 4xBHI_dat2_real, a transformer that keeps a little more detail on the
+    /// GPU and is about a hundred times slower.
+    Detailed,
+}
+
+impl Model {
+    /// The compiled model's folder name.
+    pub const fn file_name(self) -> &'static str {
+        match self {
+            Self::Fast => "cover-upscaler.mlmodelc",
+            Self::Detailed => "cover-upscaler-detailed.mlmodelc",
+        }
+    }
+}
+
+/// Tile side both models were converted with (scripts/convert_upscale_model.py).
 pub const TILE: u32 = 288;
 /// Context kept around each tile's middle and thrown away afterwards.
 const OVERLAP: u32 = 16;
@@ -198,7 +219,7 @@ pub struct CoreMl;
 
 #[cfg(not(target_os = "macos"))]
 impl CoreMl {
-    pub fn load(_path: &std::path::Path) -> Result<Self> {
+    pub fn load(_path: &std::path::Path, _model: Model) -> Result<Self> {
         Err(Error::Unavailable("it needs macOS".into()))
     }
 }

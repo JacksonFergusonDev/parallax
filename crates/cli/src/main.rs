@@ -269,9 +269,12 @@ enum LibraryCommand {
     Upscale {
         id: i64,
         out: PathBuf,
-        /// The compiled Core ML model.
-        #[arg(long, default_value = "app/src-tauri/models/cover-upscaler.mlmodelc")]
-        model: PathBuf,
+        /// Use the slower, more detailed model.
+        #[arg(long)]
+        detailed: bool,
+        /// The folder holding the compiled Core ML models.
+        #[arg(long, default_value = "app/src-tauri/models")]
+        models: PathBuf,
     },
     /// Replace a book's cover from a URL or image file, or reset it.
     Cover {
@@ -1237,12 +1240,22 @@ fn library_command(lib: &mut Library, command: LibraryCommand, json: bool) -> Re
                 println!("{rows}");
             }
         }
-        LibraryCommand::Upscale { id, out, model } => {
+        LibraryCommand::Upscale {
+            id,
+            out,
+            detailed,
+            models,
+        } => {
             let source = lib
                 .cover_source(id)?
                 .context("this book has no cover to upscale")?;
             let started = std::time::Instant::now();
-            let engine = parallax_upscale::CoreMl::load(&model)?;
+            let model = if detailed {
+                parallax_upscale::Model::Detailed
+            } else {
+                parallax_upscale::Model::Fast
+            };
+            let engine = parallax_upscale::CoreMl::load(&models.join(model.file_name()), model)?;
             let up = parallax_upscale::upscale_cover(
                 &engine,
                 &source,

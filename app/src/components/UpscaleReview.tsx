@@ -8,6 +8,7 @@ import {
 import { convertFileSrc } from "@tauri-apps/api/core";
 import {
   applyUpscale,
+  cancelDetailedUpscale,
   cancelUpscale,
   onUpscaleProgress,
   previewUpscale,
@@ -30,10 +31,25 @@ interface Props {
   step?: ReactNode;
 }
 
+/** The detailed model's go at one cover, running or finished. */
+interface Retry {
+  id: number;
+  preview: UpscalePreview | null;
+  /** Whether its result, rather than the fast one, is on screen. */
+  showing: boolean;
+}
+
+const CREDITS = {
+  fast: "Model: realesr-general-x4v3 by Xintao Wang and others, BSD-3-Clause, converted to Core ML.",
+  detailed:
+    "Model: 4xBHI_dat2_real by Philip Hofmann, CC BY 4.0, converted to Core ML.",
+};
+
 /**
  * Upscales covers one at a time and asks about each. The next cover is
  * prepared while the current one is being judged; nothing changes in the
- * library unless "Use upscaled" is pressed.
+ * library unless "Use upscaled" is pressed. Covers go through the fast model,
+ * and any one can be tried again with the detailed one.
  */
 export function UpscaleReview({ books, onChanged, onClose, step }: Props) {
   const [ready, setReady] = useState<UpscalePreview[]>([]);
@@ -45,13 +61,27 @@ export function UpscaleReview({ books, onChanged, onClose, step }: Props) {
   const [status, setStatus] = useState<UpscaleStatus | null>(null);
   const [workingOn, setWorkingOn] = useState<number | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [retry, setRetry] = useState<Retry | null>(null);
+  const [retryStatus, setRetryStatus] = useState<UpscaleStatus | null>(null);
+  const [retryError, setRetryError] = useState<string | null>(null);
   const ids = useRef(books.map((b) => b.id));
+  /** The retry being waited for. A dropped one no longer matches. */
+  const retrying = useRef<{ id: number; estimate: UpscaleEstimate } | null>(
+    null,
+  );
 
   useEffect(() => {
     let alive = true;
     let estimate: UpscaleEstimate | null = null;
     const unlisten = onUpscaleProgress((p) => {
-      if (!alive || !estimate) return;
+      if (!alive) return;
+      if (p.detailed) {
+        const job = retrying.current;
+        if (job?.id === p.id)
+          setRetryStatus(job.estimate.record(p, performance.now()));
+        return;
+      }
+      if (!estimate) return;
       setStatus(estimate.record(p, performance.now()));
       setWorkingOn(p.id);
     });
@@ -98,20 +128,56 @@ export function UpscaleReview({ books, onChanged, onClose, step }: Props) {
     if (done && books.length === 1) onClose();
   }, [done, books.length, onClose]);
 
-  const keep = useCallback(async () => {
+  const retried = retry && retry.id === current?.id ? retry : null;
+  const shown = (retried?.showing && retried.preview) || current;
+
+  const dropRetry = useCallback(() => {
+    if (retrying.current) void cancelDetailedUpscale();
+    retrying.current = null;
+    setRetry(null);
+    setRetryError(null);
+  }, []);
+
+  const tryDetailed = useCallback(async () => {
     if (!current) return;
+    const { id } = current;
+    const job = { id, estimate: new UpscaleEstimate(0) };
+    retrying.current = job;
+    setRetry({ id, preview: null, showing: false });
+    setRetryStatus(null);
+    setRetryError(null);
+    try {
+      const preview = await previewUpscale(id, true);
+      if (retrying.current !== job) return;
+      retrying.current = null;
+      setRetry(preview && { id, preview, showing: true });
+    } catch (e) {
+      if (retrying.current !== job) return;
+      retrying.current = null;
+      setRetry(null);
+      setRetryError(String(e));
+    }
+  }, [current]);
+
+  const next = useCallback(() => {
+    dropRetry();
+    setPosition((p) => p + 1);
+  }, [dropRetry]);
+
+  const keep = useCallback(async () => {
+    if (!shown) return;
     setSaving(true);
     setError(null);
     try {
-      onChanged(await applyUpscale(current.id, current.run));
+      onChanged(await applyUpscale(shown.id, shown.run));
       setKept((n) => n + 1);
-      setPosition((p) => p + 1);
+      next();
     } catch (e) {
       setError(String(e));
     } finally {
       setSaving(false);
     }
-  }, [current, onChanged]);
+  }, [shown, onChanged, next]);
 
   const running = !finished && !error;
   const title = books.find((b) => b.id === workingOn)?.title;
@@ -146,8 +212,11 @@ export function UpscaleReview({ books, onChanged, onClose, step }: Props) {
           </button>
         </div>
         {error && <p className="notice notice-error">{error}</p>}
-        {current ? (
-          <Compare key={`${current.id}-${current.run}`} preview={current} />
+        {retryError && <p className="notice notice-error">{retryError}</p>}
+        {current && shown ? (
+          // Keyed by the cover, not the result, so switching models keeps
+          // the divider and zoom where they are.
+          <Compare key={`${current.id}-${current.run}`} preview={shown} />
         ) : done ? (
           <p className="muted modal-empty">
             {kept === 1 ? "1 cover" : `${kept} covers`} upscaled.
@@ -160,6 +229,15 @@ export function UpscaleReview({ books, onChanged, onClose, step }: Props) {
             </div>
           )
         )}
+        {current && (
+          <ModelChoice
+            retry={retried}
+            status={retryStatus}
+            onTry={tryDetailed}
+            onStop={dropRetry}
+            onShow={(showing) => setRetry((r) => r && { ...r, showing })}
+          />
+        )}
         <div className="form-actions">
           <span className="muted upscale-credit">
             {current && running ? (
@@ -168,18 +246,12 @@ export function UpscaleReview({ books, onChanged, onClose, step }: Props) {
                 {[working, left].filter(Boolean).join(" · ")}
               </>
             ) : (
-              <>
-                Model: 4xBHI_dat2_real by Philip Hofmann, CC BY 4.0, converted
-                to Core ML.
-              </>
+              CREDITS[retried?.showing ? "detailed" : "fast"]
             )}
           </span>
           {current ? (
             <>
-              <button
-                disabled={saving}
-                onClick={() => setPosition((p) => p + 1)}
-              >
+              <button disabled={saving} onClick={next}>
                 Keep original
               </button>
               <button className="primary" disabled={saving} onClick={keep}>
@@ -193,6 +265,59 @@ export function UpscaleReview({ books, onChanged, onClose, step }: Props) {
           )}
         </div>
       </div>
+    </div>
+  );
+}
+
+/** Offers the detailed model for the cover on screen, and switches between
+ * the two results once it has run. */
+function ModelChoice({
+  retry,
+  status,
+  onTry,
+  onStop,
+  onShow,
+}: {
+  retry: Retry | null;
+  status: UpscaleStatus | null;
+  onTry: () => void;
+  onStop: () => void;
+  onShow: (detailed: boolean) => void;
+}) {
+  if (!retry)
+    return (
+      <div className="upscale-model">
+        <button onClick={onTry}>Try detailed model</button>
+        <span className="muted">
+          Slower, and can keep more fine detail in this cover.
+        </span>
+      </div>
+    );
+  if (!retry.preview)
+    return (
+      <div className="upscale-model">
+        <button onClick={onStop}>Stop</button>
+        <UpscaleBar status={status} />
+        <span className="muted">
+          Running the detailed model · {timeLeft(status?.secondsLeft ?? null)}
+        </span>
+      </div>
+    );
+  return (
+    <div className="upscale-model">
+      <div className="segmented" role="group" aria-label="Model">
+        {[false, true].map((detailed) => (
+          <button
+            key={String(detailed)}
+            className={retry.showing === detailed ? "active" : ""}
+            aria-pressed={retry.showing === detailed}
+            onClick={() => onShow(detailed)}
+          >
+            {detailed ? "Detailed" : "Fast"}
+          </button>
+        ))}
+      </div>
+      <span className="muted">Use upscaled keeps the one you see.</span>
     </div>
   );
 }

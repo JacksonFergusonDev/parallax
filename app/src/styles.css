@@ -3390,6 +3390,17 @@ form.enhance-key input {
   accent-color: var(--accent);
 }
 
+.upscale-model {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  font-size: var(--text-small);
+}
+
+.upscale-model .upscale-bar {
+  flex: 1;
+}
+
 .upscale-credit {
   flex: 1;
   min-width: 0;

@@ -144,4 +144,62 @@ describe("UpscaleReview", () => {
     expect(host.textContent).toContain("the model failed");
     expect(button("Cancel")).toBeDefined();
   });
+
+  describe("the detailed model", () => {
+    let finish: (value: unknown) => void;
+    beforeEach(() => {
+      vi.mocked(invoke).mockImplementation((command, args) => {
+        const { id, detailed } = (args ?? {}) as {
+          id?: number;
+          detailed?: boolean;
+        };
+        if (command === "cover_upscale_preview")
+          return detailed
+            ? new Promise((resolve) => (finish = resolve))
+            : Promise.resolve(preview(id!));
+        if (command === "cover_upscale_apply")
+          return Promise.resolve(book(id!, "Updated"));
+        return Promise.resolve(null);
+      });
+    });
+    const detailedResult = () =>
+      act(async () => finish({ ...preview(1), run: 99 }));
+
+    it("keeps whichever result is on screen", async () => {
+      await show([book(1, "Dune"), book(2, "Emma")]);
+      await click("Try detailed model");
+      await detailedResult();
+      expect(host.textContent).toContain("4xBHI_dat2_real");
+
+      await click("Fast");
+      expect(host.textContent).toContain("realesr-general-x4v3");
+      await click("Detailed");
+      await click("Use upscaled");
+      expect(calls("cover_upscale_apply")).toEqual([
+        ["cover_upscale_apply", { id: 1, run: 99 }],
+      ]);
+      // The next cover starts on the fast result again.
+      expect(button("Try detailed model")).toBeDefined();
+    });
+
+    it("stops on request and ignores a late result", async () => {
+      await show([book(1, "Dune")]);
+      await click("Try detailed model");
+      await click("Stop");
+      expect(calls("cover_upscale_cancel_detailed")).toHaveLength(1);
+      await detailedResult();
+      expect(button("Detailed")).toBeUndefined();
+      expect(button("Try detailed model")).toBeDefined();
+    });
+
+    it("is stopped by moving to the next cover", async () => {
+      await show([book(1, "Dune"), book(2, "Emma")]);
+      await click("Try detailed model");
+      await click("Keep original");
+      expect(calls("cover_upscale_cancel_detailed")).toHaveLength(1);
+      await detailedResult();
+      expect(host.textContent).toContain("Emma · 2 of 2");
+      expect(button("Detailed")).toBeUndefined();
+    });
+  });
 });
