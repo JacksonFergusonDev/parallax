@@ -79,6 +79,8 @@ const LIBRARY_OPS: Record<string, string> = {
   remove: "Removed",
   tidy: "Tidied genres",
   enhance: "Added details to",
+  repair: "Repaired",
+  tune_up: "Tuned up the library",
   calibre: "Imported from calibre:",
   "kobo-import": "Added from Kobo:",
 };

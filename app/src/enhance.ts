@@ -3,6 +3,7 @@ import { enhancePropose, type Accepted, type Proposal } from "./api";
 
 /** What's ticked for one book. */
 export interface Choice {
+  authors?: boolean;
   series: boolean;
   genres: Set<string>;
   details?: boolean;
@@ -14,7 +15,11 @@ export type Selection = Map<number, Choice>;
 export const withChanges = (proposals: Proposal[]) =>
   proposals.filter(
     (p) =>
-      p.series !== null || p.genres.length > 0 || p.details || p.issues?.length,
+      p.authors ||
+      p.series !== null ||
+      p.genres.length > 0 ||
+      p.details ||
+      p.issues?.length,
   );
 
 export async function resolveIssue(
@@ -39,6 +44,7 @@ export function initialSelection(proposals: Proposal[]): Selection {
     proposals.map((p) => [
       p.book_id,
       {
+        authors: p.authors?.confident ?? false,
         series: p.series?.confident ?? false,
         genres: new Set(p.genres.filter((g) => g.confident).map((g) => g.name)),
         details: p.details?.confident ?? false,
@@ -68,6 +74,11 @@ export function toggleGenre(
   return next;
 }
 
+export function toggleAuthors(sel: Selection, id: number): Selection {
+  const choice: Choice = sel.get(id) ?? { series: false, genres: new Set() };
+  return new Map(sel).set(id, { ...choice, authors: !choice.authors });
+}
+
 export function toggleDetails(sel: Selection, id: number): Selection {
   const next = new Map(sel);
   const choice: Choice = next.get(id) ?? {
@@ -84,6 +95,7 @@ export function selectAll(proposals: Proposal[], on: boolean): Selection {
     proposals.map((p) => [
       p.book_id,
       {
+        authors: on && p.authors !== undefined,
         series: on && p.series !== null,
         genres: new Set(on ? p.genres.map((g) => g.name) : []),
         details: on && p.details !== undefined,
@@ -95,7 +107,11 @@ export function selectAll(proposals: Proposal[], on: boolean): Selection {
 export function countChanges(sel: Selection): number {
   let n = 0;
   for (const c of sel.values())
-    n += Number(c.series) + c.genres.size + Number(c.details ?? false);
+    n +=
+      Number(c.authors ?? false) +
+      Number(c.series) +
+      c.genres.size +
+      Number(c.details ?? false);
   return n;
 }
 
@@ -110,11 +126,13 @@ export function toAccepted(proposals: Proposal[], sel: Selection): Accepted[] {
     const selectedGenres = p.genres.filter((g) => c.genres.has(g.name));
     const genres = selectedGenres.map((g) => g.name);
     const details = c.details ? p.details : undefined;
-    if (!series && !genres.length && !details) return [];
+    const authors = c.authors ? p.authors : undefined;
+    if (!authors && !series && !genres.length && !details) return [];
     const label = p.record?.catalog === "mangainfo" ? "Mangainfo" : "Metron";
     const record =
       p.record &&
       (details ||
+        authors?.sources.includes(label) ||
         (series && p.series?.source === label) ||
         p.genres.some((g) => c.genres.has(g.name) && g.sources.includes(label)))
         ? p.record
@@ -122,6 +140,10 @@ export function toAccepted(proposals: Proposal[], sel: Selection): Accepted[] {
     return [
       {
         book_id: p.book_id,
+        ...(authors && {
+          authors: authors.names,
+          author_sources: authors.sources,
+        }),
         series,
         genres,
         ...(details && { details }),

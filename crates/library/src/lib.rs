@@ -143,6 +143,9 @@ pub struct Book {
     pub custom_cover: bool,
     /// The custom cover came from the upscaler.
     pub cover_upscaled: bool,
+    /// Broken links and cover pages are put right in the copies that are read,
+    /// sent and exported. The stored original stays as it was.
+    pub repaired: bool,
     pub added_at: String,
     pub modified_at: String,
 }
@@ -678,7 +681,10 @@ impl Library {
             self.export_comic(&book, out)?;
             return Ok(book);
         }
-        let epub = Epub::open(self.book_file(id))?;
+        let mut epub = Epub::open(self.book_file(id))?;
+        if book.repaired {
+            epub = epub.repaired()?;
+        }
         let custom = if book.custom_cover {
             let jpeg = fs::read(self.custom_cover_file(id))
                 .map_err(|e| io_err(&self.custom_cover_file(id), e))?;
@@ -709,6 +715,17 @@ impl Library {
         };
         epub.write(&book.edit(), cover.as_ref(), out)?;
         Ok(book)
+    }
+
+    /// Puts the book's broken links and cover page right from now on, or goes
+    /// back to the book as it was imported. Copies on devices count as out of
+    /// date either way.
+    pub fn set_repaired(&mut self, id: i64, repaired: bool) -> Result<Book> {
+        self.conn.execute(
+            "UPDATE books SET repaired = ?1, modified_at = ?2 WHERE id = ?3 AND repaired != ?1",
+            params![repaired, now(), id],
+        )?;
+        self.book(id)
     }
 
     /// Uses `image` (any common format) as the book's cover from now on.
@@ -955,6 +972,7 @@ fn book_from_row(row: &Row) -> rusqlite::Result<Book> {
         has_cover: row.get("has_cover")?,
         custom_cover: row.get("custom_cover")?,
         cover_upscaled: row.get("cover_upscaled")?,
+        repaired: row.get("repaired")?,
         added_at: row.get("added_at")?,
         modified_at: row.get("modified_at")?,
     })
@@ -1087,6 +1105,7 @@ mod tests {
             has_cover: false,
             custom_cover: false,
             cover_upscaled: false,
+            repaired: false,
             added_at: String::new(),
             modified_at: String::new(),
         }
