@@ -65,6 +65,15 @@ const Star = ({ x }: { x: number }) => (
   />
 );
 
+/** An e-reader with a page on its screen. */
+const Reader = ({ x }: { x: number }) => (
+  <>
+    <Block x={x} y={8} w={28} h={40} tone="navy" />
+    <Block x={x + 4} y={12} w={20} h={28} tone="paper" />
+    <Line d={`M${x + 8} 19h12M${x + 8} 25h9M${x + 8} 31h11`} quiet />
+  </>
+);
+
 const DRAWINGS = {
   /** A book with its details filled in. */
   metadata: (
@@ -200,6 +209,56 @@ const DRAWINGS = {
       <path className="art-mark dashed" d="M29 39h17" />
       <circle className="art-wine" cx="77" cy="20" r="7" />
       <path className="art-wine" d="M63 46c0-9 6-15 14-15s14 6 14 15z" />
+    </>
+  ),
+  /** Books copied from a Kobo onto the shelf. */
+  "to-library": (
+    <>
+      <Reader x={14} />
+      <Arrow x={51} />
+      <Shelf x={75} />
+    </>
+  ),
+  /** Rules sorting books into collections. */
+  rules: (
+    <>
+      <circle className="art-rust" cx="16" cy="15" r="3.5" />
+      <Line d="M25 15h18" />
+      <circle className="art-gold" cx="16" cy="28" r="3.5" />
+      <Line d="M25 28h14" />
+      <circle className="art-green" cx="16" cy="41" r="3.5" />
+      <Line d="M25 41h18" />
+      <Arrow x={51} />
+      <Block x={74} y={10} w={30} h={9} tone="rust" />
+      <Block x={74} y={24} w={30} h={9} tone="gold" />
+      <Block x={74} y={38} w={30} h={9} tone="green" />
+    </>
+  ),
+  /** Folders turned into collections. */
+  folders: (
+    <>
+      <Block x={12} y={12} w={14} h={7} tone="gold" />
+      <Block x={12} y={16} w={32} h={27} tone="gold" />
+      <Arrow x={52} />
+      <Shelf x={75} />
+    </>
+  ),
+  /** Hidden macOS files cleared away. */
+  clutter: (
+    <>
+      <Block x={22} y={11} w={22} h={28} tone="paper" faded />
+      <Block x={32} y={17} w={22} h={28} tone="paper" faded />
+      <path className="art-line warn" d="M37 25l12 12M49 25L37 37" />
+      <Arrow x={61} />
+      <Tick x={92} y={28} />
+    </>
+  ),
+  /** Details about a connected e-reader. */
+  "about-device": (
+    <>
+      <Reader x={22} />
+      <circle className="art-gold" cx="68" cy="17" r="4" />
+      <Line d="M77 17h21M64 29h30M64 40h22" />
     </>
   ),
 } as const;

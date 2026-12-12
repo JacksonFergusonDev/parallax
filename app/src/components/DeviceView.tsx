@@ -1,18 +1,12 @@
 import { createPortal } from "react-dom";
 import {
   BookmarkCheck,
-  Copy,
   Eject,
-  Eraser,
   FolderMinus,
-  FolderTree,
   Info,
   LibraryBig,
-  ListChecks,
-  ShieldCheck,
+  SlidersHorizontal,
   Trash2,
-  WandSparkles,
-  History,
   Type,
 } from "lucide-react";
 import {
@@ -68,6 +62,7 @@ import { AboutKobo } from "./AboutKobo";
 import { AboutKindle } from "./AboutKindle";
 import { ActionMenu } from "./ActionMenu";
 import { KoboCheck } from "./KoboCheck";
+import { LibraryTools, type ToolGroup } from "./LibraryTools";
 import { DuplicateReview, type ReviewGroup } from "./DuplicateReview";
 import { EnhanceReview } from "./EnhanceReview";
 import { CollectionMenu } from "./CollectionMenu";
@@ -195,6 +190,12 @@ export function DeviceView({
   const [busy, setBusy] = useState<"working" | "ejecting" | null>(null);
   const [bookOperation, runBookOperation] = useBookProgress();
   const [dialog, setDialog] = useState<Dialog>(null);
+  const [choosingTool, setChoosingTool] = useState(false);
+  const toolsButton = useRef<HTMLButtonElement>(null);
+  const closeTools = useCallback(() => {
+    setChoosingTool(false);
+    toolsButton.current?.focus();
+  }, []);
   const [notice, setNotice] = useState<{
     kind: "error" | "info";
     text: string;
@@ -535,6 +536,79 @@ export function DeviceView({
     }),
   });
 
+  const koboToolGroups: ToolGroup[] = [
+    {
+      name: "Books & collections",
+      tools: [
+        {
+          name: "Add all to library",
+          about:
+            "Copy every book you added yourself into your library as plain EPUBs. Store books are skipped.",
+          art: "to-library",
+          disabled: busy !== null,
+          onPick: () => addToLibrary(null),
+        },
+        {
+          name: "Automatic collections",
+          about:
+            "Sort books into collections on your Kobo using rules for series, genres and tags.",
+          art: "rules",
+          disabled: readOnly !== null,
+          onPick: () => setDialog({ kind: "rules" }),
+        },
+        {
+          name: "Folders → collections",
+          about:
+            "Turn the folders your books sit in on your Kobo into collections.",
+          art: "folders",
+          disabled: locked,
+          onPick: () => setDialog({ kind: "folders" }),
+        },
+        {
+          name: "Find duplicates",
+          about:
+            "Compare copies of the same book on your Kobo and choose which to keep.",
+          art: "duplicates",
+          disabled: busy !== null,
+          onPick: findDuplicates,
+        },
+      ],
+    },
+    {
+      name: "Device care",
+      tools: [
+        {
+          name: "Revert changes",
+          about: "Restore your Kobo's database to how it was before a change.",
+          art: "revert",
+          disabled: busy !== null,
+          onPick: onRevert,
+        },
+        {
+          name: "Remove macOS clutter",
+          about: "Delete hidden ._ files macOS leaves on your Kobo.",
+          art: "clutter",
+          disabled: busy !== null,
+          onPick: tidy,
+        },
+        {
+          name: "Check this Kobo",
+          about: "Check your Kobo's database and files for problems.",
+          art: "check",
+          disabled: busy !== null,
+          onPick: () => setDialog({ kind: "check" }),
+        },
+        {
+          name: "About this Kobo",
+          about:
+            "See your Kobo's model, firmware, storage and a device report.",
+          art: "about-device",
+          onPick: () => onAboutChange(true),
+        },
+      ],
+    },
+  ];
+
   return (
     <>
       <div className="body">
@@ -582,102 +656,35 @@ export function DeviceView({
               </button>
             ))}
           </div>
-          <div className="sidebar-foot" aria-label={`${name} tools`}>
-            <section
-              className="sidebar-tool-group"
-              aria-labelledby="kobo-book-tools"
-            >
-              <h3 id="kobo-book-tools">
-                {kindle ? "Books" : "Books & collections"}
-              </h3>
-              <button
-                className="link"
-                onClick={() => addToLibrary(null)}
-                disabled={busy !== null}
-                title="Copy every book you added yourself into your library, as plain EPUBs. Store books are skipped."
+          {kindle && (
+            <div className="sidebar-foot" aria-label={`${name} tools`}>
+              <section
+                className="sidebar-tool-group"
+                aria-labelledby="kobo-book-tools"
               >
-                <LibraryBig />
-                Add all to library
-              </button>
-
-              {!kindle && (
-                <>
-                  <button
-                    className="link"
-                    onClick={organise}
-                    disabled={locked}
-                    title="Add this Kobo's books to your library, fill in series and genres, then make collections from them"
-                  >
-                    <WandSparkles />
-                    Enhance and organise…
-                  </button>
-                  <button
-                    className="link"
-                    onClick={() => setDialog({ kind: "rules" })}
-                    disabled={readOnly !== null}
-                  >
-                    <ListChecks />
-                    Automatic collections…
-                  </button>
-                  <button
-                    className="link"
-                    onClick={() => setDialog({ kind: "folders" })}
-                    disabled={locked}
-                  >
-                    <FolderTree />
-                    Folders → collections…
-                  </button>
-                  <button
-                    className="link"
-                    onClick={findDuplicates}
-                    disabled={busy !== null}
-                  >
-                    <Copy />
-                    Find duplicates…
-                  </button>
-                </>
-              )}
-            </section>
-            <section
-              className="sidebar-tool-group"
-              aria-labelledby="kobo-device-tools"
-            >
-              <h3 id="kobo-device-tools">Device care</h3>
-              {!kindle && (
-                <>
-                  <button
-                    className="link"
-                    onClick={onRevert}
-                    disabled={busy !== null}
-                  >
-                    <History />
-                    Revert changes…
-                  </button>
-                  <button
-                    className="link"
-                    onClick={tidy}
-                    disabled={busy !== null}
-                    title="Delete hidden ._ files macOS leaves on the Kobo"
-                  >
-                    <Eraser />
-                    Remove macOS clutter
-                  </button>
-                  <button
-                    className="link"
-                    onClick={() => setDialog({ kind: "check" })}
-                    disabled={busy !== null}
-                  >
-                    <ShieldCheck />
-                    Check this Kobo…
-                  </button>
-                </>
-              )}
-              <button className="link" onClick={() => onAboutChange(true)}>
-                <Info />
-                About this {name}…
-              </button>
-            </section>
-          </div>
+                <h3 id="kobo-book-tools">Books</h3>
+                <button
+                  className="link"
+                  onClick={() => addToLibrary(null)}
+                  disabled={busy !== null}
+                  title="Copy every book you added yourself into your library, as plain EPUBs. Store books are skipped."
+                >
+                  <LibraryBig />
+                  Add all to library
+                </button>
+              </section>
+              <section
+                className="sidebar-tool-group"
+                aria-labelledby="kobo-device-tools"
+              >
+                <h3 id="kobo-device-tools">Device care</h3>
+                <button className="link" onClick={() => onAboutChange(true)}>
+                  <Info />
+                  About this {name}…
+                </button>
+              </section>
+            </div>
+          )}
         </nav>
 
         <main className="content">
@@ -715,6 +722,18 @@ export function DeviceView({
               <span className="muted">
                 {books ? summarize(books) : `Reading your ${name}…`}
               </span>
+            )}
+            {!kindle && (
+              <button
+                className="secondary"
+                ref={toolsButton}
+                aria-haspopup="dialog"
+                aria-expanded={choosingTool}
+                onClick={() => setChoosingTool(true)}
+              >
+                <SlidersHorizontal />
+                Kobo tools
+              </button>
             )}
             <span className="spacer" />
             {chosen.length > 0 && (
@@ -1065,6 +1084,21 @@ export function DeviceView({
           ),
           document.body,
         )}
+      {choosingTool && !kindle && (
+        <LibraryTools
+          title="Kobo tools"
+          featured={{
+            name: "Enhance and organise",
+            about:
+              "Add your Kobo's books to your library, fill in series and genres, and make collections from them.",
+            art: "tune-up",
+            disabled: locked,
+            onPick: organise,
+          }}
+          groups={koboToolGroups}
+          onClose={closeTools}
+        />
+      )}
       {dialog?.kind === "folders" && (
         <FolderImport
           mount={device.mount}

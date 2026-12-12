@@ -2415,6 +2415,9 @@ form.enhance-key input {
   grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: var(--space-3);
 }
+.tool-grid.two {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
 button.tool-card {
   display: flex;
   flex-direction: column;
@@ -3975,6 +3978,7 @@ button.icon {
   flex-wrap: wrap;
 }
 .view-toolbar button,
+.device-toolbar button,
 .segmented button,
 .sidebar-foot button.link,
 .menu button {

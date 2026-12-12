@@ -662,6 +662,43 @@ describe("library toolbar", () => {
       container.querySelector('[aria-label="Tune up library"]'),
     ).not.toBeNull();
   });
+
+  it("explains the Kobo tools in a dialog and opens the one you pick", async () => {
+    connected = [device];
+    await render();
+    await click(button("On Kobo"));
+    expect(panel("On Kobo").querySelector(".sidebar-foot")).toBeNull();
+    const tools = button("Kobo tools");
+    await click(tools);
+    expect(tools.getAttribute("aria-expanded")).toBe("true");
+    expect(container.querySelector('[aria-label="Kobo tools"]')).not.toBeNull();
+    expect(
+      [...container.querySelectorAll(".tool-card-name")].map(
+        (el) => el.textContent,
+      ),
+    ).toEqual([
+      "Enhance and organise",
+      "Add all to library",
+      "Automatic collections",
+      "Folders → collections",
+      "Find duplicates",
+      "Revert changes",
+      "Remove macOS clutter",
+      "Check this Kobo",
+      "About this Kobo",
+    ]);
+    await act(async () => {
+      document.body.dispatchEvent(
+        new KeyboardEvent("keydown", { key: "Escape", bubbles: true }),
+      );
+    });
+    expect(tools.getAttribute("aria-expanded")).toBe("false");
+    expect(document.activeElement).toBe(tools);
+    await click(tools);
+    await click(card("About this Kobo"));
+    expect(container.querySelector('[aria-label="Kobo tools"]')).toBeNull();
+    expect(document.body.textContent).toContain("About this Kobo");
+  });
 });
 
 describe("exporting the library", () => {
