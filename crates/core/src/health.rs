@@ -77,11 +77,16 @@ pub fn check_files(
                 let broken = inspection
                     .as_ref()
                     .is_ok_and(|found| !found.broken_links.is_empty());
+                let (repairs, remaining_links) = broken
+                    .then(|| repairs(&file.book).ok())
+                    .flatten()
+                    .map_or_else(
+                        || (RepairCounts::default(), Vec::new()),
+                        |r| (r.counts, r.remaining),
+                    );
                 FileRead {
-                    repairs: broken
-                        .then(|| repairs(&file.book).ok())
-                        .flatten()
-                        .map_or_default(|r| r.counts),
+                    repairs,
+                    remaining_links,
                     inspection,
                     cover_size: file.cover_size(),
                     damaged_pages: Vec::new(),
@@ -112,6 +117,8 @@ struct FileRead {
     damaged_pages: Vec<String>,
     /// What can be done about broken links, if there are any.
     repairs: RepairCounts,
+    /// Distinct broken targets that can't be repaired.
+    remaining_links: Vec<String>,
 }
 
 fn is_comic(path: &Path) -> bool {
@@ -126,6 +133,7 @@ fn comic_read(path: &Path, cover_size: Option<(u32, u32)>) -> FileRead {
         cover_size,
         damaged_pages: Vec::new(),
         repairs: RepairCounts::default(),
+        remaining_links: Vec::new(),
     };
     let mut comic = match Cbz::open(path) {
         Ok(c) => c,
@@ -185,15 +193,20 @@ fn book_findings(book: &Book, read: FileRead, out: &mut Vec<Finding>) {
                 read.repairs
             };
             if !found.broken_links.is_empty() && (!book.repaired || repairs.remaining > 0) {
-                let mut links: Vec<String> = Vec::new();
-                for (_, target) in &found.broken_links {
-                    if !links.contains(target) {
-                        links.push(target.clone());
+                let detail = if book.repaired {
+                    list(&read.remaining_links)
+                } else {
+                    let mut links: Vec<String> = Vec::new();
+                    for (_, target) in &found.broken_links {
+                        if !links.contains(target) {
+                            links.push(target.clone());
+                        }
                     }
-                }
+                    list(&links)
+                };
                 out.push(Finding {
-                    repairs: Some(repairs),
-                    ..one(Check::BrokenLinks, list(&links))
+                    repairs: (repairs.fixable() + repairs.remaining > 0).then_some(repairs),
+                    ..one(Check::BrokenLinks, detail)
                 });
             }
             if !found.unmanifested.is_empty() {

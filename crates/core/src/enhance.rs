@@ -521,6 +521,9 @@ fn look_up(book: &Book, options: &Options, fetch: &dyn Fetch, clues: &DeviceClue
                     });
                 }
                 if result.details.is_some()
+                    || result.authors.as_ref().is_some_and(|a| {
+                        a.sources.iter().any(|s| s == found.record.catalog.label())
+                    })
                     || result
                         .series
                         .as_ref()

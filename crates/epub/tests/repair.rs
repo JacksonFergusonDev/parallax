@@ -212,3 +212,21 @@ fn repairs_reach_copies_and_the_reader_but_not_the_original() {
     assert_eq!(listed.size, text.len() as u64);
     assert_eq!(fs::read(&path).unwrap(), before);
 }
+
+#[test]
+fn multibyte_filenames_and_non_image_media_on_cover_pages_are_safe() {
+    // 10-byte stem ending in a 2-byte UTF-8 character must not panic in names_cover.
+    let (text, counts) = repaired(
+        "OEBPS/xhtml/c2.xhtml",
+        r#"<img src="../images/chapter1é.jpg"/>"#,
+    );
+    assert_eq!(text, r#"<img src="../images/chapter1é.jpg"/>"#);
+    assert_eq!(counts.remaining, 1);
+
+    // Broken audio on a cover page must not be rewritten to the cover image.
+    let body = r#"<section epub:type="cover"><img src="../images/Map.PNG"/><audio src="gone.mp3"/></section>"#;
+    let (text, counts) = repaired("OEBPS/xhtml/c2.xhtml", body);
+    assert_eq!(text, body);
+    assert_eq!(counts.covers, 0);
+    assert_eq!(counts.remaining, 1);
+}

@@ -65,6 +65,7 @@ export function LibraryCheck({
       .finally(() => unlisten.then((stop) => stop()));
     return () => {
       alive = false;
+      unlisten.then((stop) => stop());
     };
   }, [round]);
 
@@ -191,23 +192,28 @@ export function LibraryCheck({
               ) : (
                 <>
                   <ul className="check-books">
-                    {listed.map((f) => (
-                      <li key={`${f.check}:${f.book_ids[0]}`}>
-                        <button
-                          className="link"
-                          onClick={() => onShow(f.book_ids[0])}
-                        >
-                          {title(f.book_ids[0])}
-                        </button>
-                        <span className="muted">
-                          {f.repairs
-                            ? `${describeRepairs(f.repairs)}.`
-                            : f.check === "no_cover"
-                              ? "No cover"
-                              : f.detail}
-                        </span>
-                      </li>
-                    ))}
+                    {listed.map((f) => {
+                      const repaired = f.repairs
+                        ? describeRepairs(f.repairs)
+                        : "";
+                      return (
+                        <li key={`${f.check}:${f.book_ids[0]}`}>
+                          <button
+                            className="link"
+                            onClick={() => onShow(f.book_ids[0])}
+                          >
+                            {title(f.book_ids[0])}
+                          </button>
+                          <span className="muted">
+                            {repaired
+                              ? `${repaired}.`
+                              : f.check === "no_cover"
+                                ? "No cover"
+                                : f.detail}
+                          </span>
+                        </li>
+                      );
+                    })}
                   </ul>
                   <div className="check-fix">
                     {fix.key === "covers" ? (

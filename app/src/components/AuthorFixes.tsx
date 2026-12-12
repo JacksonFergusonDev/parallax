@@ -4,6 +4,7 @@ import {
   enhancePropose,
   onEnhanceProgress,
   updateBook,
+  type Accepted,
   type Book,
   type ImportProgress,
   type ProposedAuthors,
@@ -80,29 +81,38 @@ export function AuthorFixes({ books, mount, onShow, onSaved }: Props) {
     setBusy("saving");
     setError(null);
     const saved: number[] = [];
-    try {
-      for (const group of ready) {
-        const ids = group.books.map((b) => b.id);
-        const names = value(group.key, ids);
-        const from = suggestion(ids);
-        if (from && sameNames(names, from.names)) {
-          await enhanceApply(
-            ids.map((book_id) => ({
-              book_id,
-              authors: from.names,
-              author_sources: from.sources,
-              series: null,
-              genres: [],
-            })),
-          );
+    const accepted: Accepted[] = [];
+    const manual: { book: Book; names: string }[] = [];
+    for (const group of ready) {
+      const ids = group.books.map((b) => b.id);
+      const names = value(group.key, ids);
+      const from = suggestion(ids);
+      const useProposal = from && sameNames(names, from.names);
+      for (const book of group.books) {
+        if (useProposal && book.metadata_origins?.authors?.kind !== "manual") {
+          accepted.push({
+            book_id: book.id,
+            authors: from.names,
+            author_sources: from.sources,
+            series: null,
+            genres: [],
+          });
         } else {
-          for (const book of group.books)
-            await updateBook(
-              book.id,
-              fromForm({ ...toForm(book), authors: names }),
-            );
+          manual.push({ book, names });
         }
-        saved.push(...ids);
+      }
+    }
+    try {
+      if (accepted.length) {
+        await enhanceApply(accepted);
+        saved.push(...accepted.map((a) => a.book_id));
+      }
+      for (const { book, names } of manual) {
+        await updateBook(
+          book.id,
+          fromForm({ ...toForm(book), authors: names }),
+        );
+        saved.push(book.id);
       }
     } catch (e) {
       setError(String(e));

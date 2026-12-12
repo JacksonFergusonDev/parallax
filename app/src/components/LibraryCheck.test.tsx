@@ -164,4 +164,67 @@ describe("LibraryCheck", () => {
       },
     ]);
   });
+
+  it("batches found authors into one apply call and falls back to detail for zero repair counts", async () => {
+    findings = [
+      {
+        check: "broken_links",
+        book_ids: [1],
+        detail: "missing.xhtml",
+        repairs: { covers: 0, paths: 0, unlinked: 0, remaining: 0 },
+      },
+      { check: "no_author", book_ids: [1], detail: "" },
+      { check: "no_author", book_ids: [2], detail: "" },
+    ];
+    proposals = [
+      {
+        book_id: 1,
+        series: null,
+        genres: [],
+        problems: [],
+        authors: {
+          names: ["Ann Author"],
+          sources: ["Open Library"],
+          confident: true,
+        },
+      },
+      {
+        book_id: 2,
+        series: null,
+        genres: [],
+        problems: [],
+        authors: {
+          names: ["Bo Writer"],
+          sources: ["Open Library"],
+          confident: true,
+        },
+      },
+    ];
+    await show(book(1, "One"), book(2, "Two"));
+    await click("Broken links");
+    expect(host.textContent).toContain("missing.xhtml");
+    expect(host.textContent).not.toContain("One.");
+    await click("No author");
+    await click("Find authors");
+    await click("Save authors of 2 books");
+    expect(calls("enhance_apply")).toHaveLength(1);
+    expect(calls("enhance_apply")[0]).toEqual({
+      accepted: [
+        {
+          book_id: 1,
+          authors: ["Ann Author"],
+          author_sources: ["Open Library"],
+          series: null,
+          genres: [],
+        },
+        {
+          book_id: 2,
+          authors: ["Bo Writer"],
+          author_sources: ["Open Library"],
+          series: null,
+          genres: [],
+        },
+      ],
+    });
+  });
 });

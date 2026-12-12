@@ -1188,11 +1188,17 @@ async fn tune_up_start(state: State<'_, AppState>) -> CmdResult<parallax_core::t
     .map_err(err)?
 }
 
-/// Saves metadata found while tuning up, under the snapshot it started with.
+/// Saves metadata found while tuning up, under the snapshot it started with
+/// (or creates that snapshot when `snapshot` is true).
 #[tauri::command]
-fn tune_up_save(state: State<AppState>, accepted: Vec<Accepted>) -> CmdResult<Vec<LibraryBook>> {
+fn tune_up_save(
+    state: State<AppState>,
+    accepted: Vec<Accepted>,
+    snapshot: Option<bool>,
+) -> CmdResult<Vec<LibraryBook>> {
     let mut lib = state.library();
-    let books = parallax_core::tune_up::save_found(&mut lib, &accepted).map_err(err)?;
+    let books = parallax_core::tune_up::save_found(&mut lib, &accepted, snapshot.unwrap_or(false))
+        .map_err(err)?;
     Ok(books.into_iter().map(|b| with_cover(&lib, b)).collect())
 }
 

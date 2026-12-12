@@ -96,6 +96,7 @@ fn tuning_up_is_undone_by_one_snapshot() {
             author_sources: vec!["Open Library".into()],
             ..Accepted::default()
         }],
+        false,
     )
     .unwrap();
     let saved = library.book(fine.id).unwrap();
@@ -232,4 +233,36 @@ fn the_rest_of_the_series_says_who_wrote_a_book() {
         .find(|b| b.title == "Saga 2")
         .unwrap();
     assert!(authors(&library, &other, true).is_none());
+}
+
+#[test]
+fn clean_tune_up_takes_no_snapshot_and_repaired_detail_lists_only_remaining() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut library = Library::open(dir.path().join("library")).unwrap();
+    let clean = add(&mut library, dir.path(), "clean.epub", "Clean", "<p>Ok</p>");
+    let started = tune_up::start(&mut library, &[]).unwrap();
+    assert_eq!((started.repaired, started.retagged), (0, 0));
+    assert!(library.snapshots().is_empty());
+
+    // A book with both a fixable link and an unfixable missing picture.
+    let mixed = add(
+        &mut library,
+        dir.path(),
+        "mixed.epub",
+        "Mixed",
+        r#"<p><a href="wrong/c1.xhtml">Note</a></p><img src="plate.jpg"/><img src="other.jpg"/>"#,
+    );
+    let _ = clean;
+    tune_up::repair(&mut library, &[mixed.id]).unwrap();
+    let finding = check_library(&library, |_, _| {})
+        .unwrap()
+        .into_iter()
+        .find(|f| f.check == Check::BrokenLinks && f.book_ids == [mixed.id])
+        .unwrap();
+    assert!(
+        !finding.detail.contains("wrong/c1.xhtml"),
+        "{}",
+        finding.detail
+    );
+    assert!(finding.detail.contains("plate.jpg"), "{}", finding.detail);
 }

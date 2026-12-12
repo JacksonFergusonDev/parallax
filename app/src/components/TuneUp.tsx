@@ -74,7 +74,8 @@ export function TuneUp({ ids, mount, onChanged, onDone, onClose }: Props) {
     try {
       const started = await tuneUpStart();
       const fixed: Fixed = { ...started, detailed: 0 };
-      if (started.repaired + started.retagged > 0) await onChanged();
+      let snapshotted = started.repaired + started.retagged > 0;
+      if (snapshotted) await onChanged();
 
       const unsure: Proposal[] = [];
       const problems = new Set<string>();
@@ -96,7 +97,10 @@ export function TuneUp({ ids, mount, onChanged, onDone, onClose }: Props) {
         const split = splitSure(found);
         unsure.push(...split.unsure);
         if (split.accepted.length) {
-          fixed.detailed += (await tuneUpSave(split.accepted)).length;
+          fixed.detailed += (
+            await tuneUpSave(split.accepted, !snapshotted)
+          ).length;
+          snapshotted = true;
           await onChanged();
         }
         offset += batch.length;

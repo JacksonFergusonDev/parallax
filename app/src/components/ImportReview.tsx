@@ -268,6 +268,9 @@ export function ImportReview({
   const replacing = wanted.filter(
     (id) => covers.get(id)?.choice === "use",
   ).length;
+  const upscaling = wanted.filter(
+    (id) => covers.get(id)?.choice === "upscale",
+  ).length;
   const betterCovers = searched
     ? wanted.filter((id) => covers.get(id)?.best).length
     : null;
@@ -334,14 +337,16 @@ export function ImportReview({
       ? reviewProposals(lookup.proposals, review, removed)
       : [];
   const manual = manualIds(review, lookup, removed, asks);
-  // Tuning up says once how many matches are unsure, series included.
+  // Tuning up says once how many matches are unsure, series and genres included.
   const lines = summaryLines(
     batch,
     lookup,
     removed,
     betterCovers,
     title,
-  ).filter((line) => !tuneUp || line.key !== "series");
+  ).filter(
+    (line) => !tuneUp || (line.key !== "series" && line.key !== "genres"),
+  );
   const tracker =
     steps.includes(screen as Step) && purpose.kind !== "covers" ? (
       <StepTracker steps={steps} current={screen as Step} />
@@ -390,7 +395,9 @@ export function ImportReview({
         const next = {
           ...form,
           title: edit.title?.trim() || form.title,
-          authors: edit.author?.trim() || form.authors,
+          authors:
+            (!selection.get(id)?.authors && edit.author?.trim()) ||
+            form.authors,
           genres: typed ? [...form.genres, typed] : form.genres,
         };
         const same =
@@ -602,6 +609,11 @@ export function ImportReview({
                 </li>
               ))}
             </ul>
+            {tuneUp && lookup.kind === "done" && lookup.problems.length > 0 && (
+              <p className="muted enhance-problems">
+                Some sources didn't answer: {lookup.problems.join("; ")}
+              </p>
+            )}
             <div className="form-actions review-actions">
               {!tuneUp && <ReviewOnAdd />}
               <span className="spacer" />
@@ -905,9 +917,13 @@ export function ImportReview({
               >
                 {saving
                   ? "Saving…"
-                  : replacing > 0
-                    ? `Replace ${plural(replacing, "cover")}`
-                    : "Continue"}
+                  : replacing > 0 && upscaling > 0
+                    ? "Save and continue"
+                    : replacing > 0
+                      ? `Replace ${plural(replacing, "cover")}`
+                      : upscaling > 0
+                        ? `Upscale ${plural(upscaling, "cover")}`
+                        : "Continue"}
               </button>
             </div>
           </>

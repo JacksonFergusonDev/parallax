@@ -54,6 +54,8 @@ impl RepairCounts {
 pub struct Repairs {
     pub documents: HashMap<String, String>,
     pub counts: RepairCounts,
+    /// Distinct targets that can't be repaired (missing pictures or media).
+    pub remaining: Vec<String>,
 }
 
 /// The link or picture an element points at, if it's one a reader would
@@ -116,7 +118,8 @@ pub fn repairs(path: &Path) -> Result<Repairs> {
         let Ok(text) = String::from_utf8(bytes) else {
             continue;
         };
-        if let Some(fixed) = book.repair_document(name, &text, &mut out.counts) {
+        if let Some(fixed) = book.repair_document(name, &text, &mut out.counts, &mut out.remaining)
+        {
             out.documents.insert(name.clone(), fixed);
         }
     }
@@ -249,7 +252,13 @@ impl<'a> BookMap<'a> {
         matching.next().is_none().then_some(found)
     }
 
-    fn repair_document(&self, name: &str, text: &str, counts: &mut RepairCounts) -> Option<String> {
+    fn repair_document(
+        &self,
+        name: &str,
+        text: &str,
+        counts: &mut RepairCounts,
+        remaining: &mut Vec<String>,
+    ) -> Option<String> {
         let source = text.trim_start_matches('\u{feff}');
         let doc = parse(source)?;
         let mut edits = Vec::new();
@@ -267,6 +276,7 @@ impl<'a> BookMap<'a> {
                 continue;
             }
             let link = matches!(node.tag_name().name(), "a" | "area");
+            let picture = matches!(node.tag_name().name(), "img" | "image");
             let point_at = |entry: &str| {
                 let fragment = value.find('#').map_or("", |i| &value[i..]);
                 Edit::Replace(
@@ -280,7 +290,7 @@ impl<'a> BookMap<'a> {
             } else if let Some(cover) = self
                 .cover
                 .as_deref()
-                .filter(|_| !link && self.is_cover_page(name, &doc, node, &resolved))
+                .filter(|_| picture && self.is_cover_page(name, &doc, node, &resolved))
             {
                 edits.push(point_at(cover));
                 counts.covers += 1;
@@ -298,6 +308,9 @@ impl<'a> BookMap<'a> {
                 counts.unlinked += 1;
             } else {
                 counts.remaining += 1;
+                if !remaining.iter().any(|r| r == value) {
+                    remaining.push(value.to_owned());
+                }
             }
         }
         if edits.is_empty() {
@@ -392,8 +405,10 @@ fn stem(file: &str) -> &str {
 /// "Brow_9780345539823_epub_cvi_r1" (cover image) and the bare ISBN.
 fn names_cover(file: &str) -> bool {
     let name = stem(file).to_lowercase();
-    let isbn =
-        matches!(name.len(), 10 | 13) && name[..name.len() - 1].bytes().all(|b| b.is_ascii_digit());
+    let bytes = name.as_bytes();
+    let isbn = matches!(bytes.len(), 10 | 13)
+        && bytes[..bytes.len() - 1].iter().all(u8::is_ascii_digit)
+        && (bytes[bytes.len() - 1].is_ascii_digit() || (bytes.len() == 10 && bytes[9] == b'x'));
     isbn || name.contains("cover")
         || name
             .split(|c: char| !c.is_alphanumeric())

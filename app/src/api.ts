@@ -1284,9 +1284,10 @@ export const tuneUpStart = () =>
     "library",
     "plans",
   ]);
-/** Saves metadata under the snapshot `tuneUpStart` made. */
-export const tuneUpSave = (accepted: Accepted[]) =>
-  write<Book[]>("tune_up_save", { accepted }, ["library", "plans"]);
+/** Saves metadata under the snapshot `tuneUpStart` made (or creates it if
+ * `snapshot` is true). */
+export const tuneUpSave = (accepted: Accepted[], snapshot = false) =>
+  write<Book[]>("tune_up_save", { accepted, snapshot }, ["library", "plans"]);
 export const onCheckProgress = (
   handler: (p: ImportProgress) => void,
 ): Promise<UnlistenFn> =>

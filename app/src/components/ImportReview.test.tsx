@@ -221,6 +221,52 @@ describe("ImportReview", () => {
     expect(onClose).toHaveBeenCalled();
   });
 
+  it("hides missing-genre summary advice and surfaces lookup problems after tuning up", async () => {
+    await show(batch(["no_genre", 1]), [book(1, "One")], null, {}, null, {
+      kind: "tune-up",
+      fixed: [],
+      proposals: [],
+      problems: ["Open Library: offline"],
+    });
+    expect(host.textContent).not.toContain("missing a genre");
+    expect(host.textContent).toContain("Open Library: offline");
+  });
+
+  it("does not overwrite a ticked author proposal with a hidden manual author edit", async () => {
+    proposals = [
+      {
+        book_id: 1,
+        authors: {
+          names: ["Albert Camus"],
+          sources: ["Open Library"],
+          confident: false,
+        },
+        series: null,
+        genres: [],
+        problems: [],
+      },
+    ];
+    await show(batch(["no_author", 1]), [book(1, "The Fall")]);
+    await click("Review");
+    const input = host.querySelector<HTMLInputElement>(
+      'input[placeholder="Author\'s name"]',
+    )!;
+    const setter = Object.getOwnPropertyDescriptor(
+      HTMLInputElement.prototype,
+      "value",
+    )!.set!;
+    await act(async () => {
+      setter.call(input, "Wrong Draft");
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await act(async () =>
+      host.querySelector<HTMLInputElement>("input[type=checkbox]")!.click(),
+    );
+    await click("Save and continue");
+    expect(calls("enhance_apply")).toHaveLength(1);
+    expect(calls("library_update")).toHaveLength(0);
+  });
+
   it("saves ticked proposals on leaving the step, then says so", async () => {
     proposals = [fantasy(1)];
     await show(batch(["no_genre", 1]), [book(1, "One")]);

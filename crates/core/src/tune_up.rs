@@ -73,6 +73,9 @@ pub fn start(library: &mut Library, repairable: &[BookRepairs]) -> Result<Starte
         .map(|t| (t.from.as_str(), t.to.as_str()))
         .collect();
     let run = |library: &mut Library| {
+        if repairable.is_empty() && renames.is_empty() {
+            return Ok(Started::default());
+        }
         library.snapshot("tune_up", None)?;
         for book in repairable {
             library.set_repaired(book.book_id, true)?;
@@ -85,10 +88,15 @@ pub fn start(library: &mut Library, repairable: &[BookRepairs]) -> Result<Starte
     run(library).map_err(|e: parallax_library::Error| e.to_string())
 }
 
-/// Saves metadata found while tuning up, under the snapshot [`start`] made.
+/// Saves metadata found while tuning up. Pass `snapshot = true` when
+/// [`start`] changed nothing and this is the first batch that writes.
 pub fn save_found(
     library: &mut Library,
     accepted: &[Accepted],
+    snapshot: bool,
 ) -> parallax_library::Result<Vec<Book>> {
+    if snapshot && !accepted.is_empty() {
+        library.snapshot("tune_up", None)?;
+    }
     save(library, accepted)
 }

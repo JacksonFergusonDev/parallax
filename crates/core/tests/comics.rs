@@ -169,3 +169,57 @@ fn comic_enrichment_uses_the_embedded_issue_and_preserves_local_details() {
             .any(|i| i.scheme.as_deref() == Some("metron") && i.value == "41")
     );
 }
+
+#[test]
+fn comic_enrichment_keeps_catalog_record_when_only_authors_are_proposed() {
+    use parallax_core::enhance::{self, DeviceClues, METRON_TOKEN};
+    use parallax_metadata::{Fetch, FetchError};
+
+    struct Metron;
+    impl Fetch for Metron {
+        fn get(&self, url: &str, _: &[(&str, &str)]) -> Result<String, FetchError> {
+            panic!("unexpected anonymous request {url}")
+        }
+
+        fn get_authenticated(
+            &self,
+            url: &str,
+            _: &[(&str, &str)],
+            _: &str,
+        ) -> Result<String, FetchError> {
+            Ok(match url {
+                "https://metron.cloud/api/issue/" => {
+                    r#"{"next":null,"results":[{"id":41,"issue":"Example (2018) #12","series":{"name":"Example"}}]}"#
+                }
+                "https://metron.cloud/api/issue/41/" => r#"{"id":41,"series":{"name":"Example","genres":[{"name":"Fantasy"}]},"number":"12","publisher":{"name":"Online Press"},"desc":"Online summary","desc_is_solicitation":false,"credits":[{"creator":"Online Writer","role":[{"name":"Writer"}]}],"resource_url":"https://metron.cloud/issue/example-2/12/"}"#,
+                _ => panic!("unexpected request {url}"),
+            }.into())
+        }
+    }
+
+    let dir = tempfile::tempdir().unwrap();
+    let mut library = Library::open(dir.path().join("lib")).unwrap();
+    library.set_setting(METRON_TOKEN, Some("test")).unwrap();
+    let path = dir.path().join("Example v2 #12.cbz");
+    write_zip(&path, &[
+        ("1.png", &png(10, 20)),
+        ("ComicInfo.xml", b"<ComicInfo><Series>Example</Series><Volume>2</Volume><Number>12</Number><Manga>No</Manga><Genre>Fantasy</Genre><Publisher>Local Press</Publisher><Summary>Local summary</Summary><Colorist>Local Colorist</Colorist></ComicInfo>"),
+    ]);
+    let ImportOutcome::Added { book, .. } = library.import(&path).unwrap() else {
+        panic!("expected a comic");
+    };
+    assert!(book.authors.is_empty(), "authors: {:?}", book.authors);
+    let books = [book];
+    let options = enhance::options(&library, &books);
+    let proposed = enhance::propose(
+        &books,
+        &options,
+        &Metron,
+        &DeviceClues::default(),
+        |_, _, _| {},
+    );
+    let proposed = &proposed[0];
+    assert!(proposed.authors.is_some());
+    assert!(proposed.details.is_none());
+    assert!(proposed.record.is_some());
+}
