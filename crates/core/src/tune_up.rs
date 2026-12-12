@@ -45,7 +45,9 @@ pub fn repairable(books: &[Book], files: &[BookFiles]) -> Vec<BookRepairs> {
 /// Repairs books found by [`repairable`]; returns them updated.
 pub fn repair(library: &mut Library, ids: &[i64]) -> parallax_library::Result<Vec<Book>> {
     if !ids.is_empty() {
-        library.snapshot("repair", Some(&format!("{} books", ids.len())))?;
+        let count = ids.len();
+        let books = if count == 1 { "book" } else { "books" };
+        library.snapshot("repair", Some(&format!("{count} {books}")))?;
     }
     ids.iter()
         .map(|&id| library.set_repaired(id, true))

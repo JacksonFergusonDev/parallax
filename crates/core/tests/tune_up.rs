@@ -132,6 +132,7 @@ fn repairing_again_changes_nothing() {
     let repaired = tune_up::repair(&mut library, &[book.id]).unwrap();
     assert!(repaired[0].repaired);
     assert_eq!(library.snapshots()[0].op, "repair");
+    assert_eq!(library.snapshots()[0].detail.as_deref(), Some("1 book"));
     assert_eq!(tune_up::repair(&mut library, &[book.id]).unwrap(), repaired);
 }
 
