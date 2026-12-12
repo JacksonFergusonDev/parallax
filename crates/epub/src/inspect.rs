@@ -8,7 +8,7 @@ use std::path::Path;
 
 use serde::Serialize;
 
-use crate::{Result, has_drm, open_zip, opf, read_entry, resolve_href};
+use crate::{Result, has_drm, open_zip, opf, read_entry, repair, resolve_href};
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize)]
 pub struct Inspection {
@@ -105,32 +105,15 @@ pub fn inspect(path: &Path) -> Result<Inspection> {
         let Ok(text) = read_entry(&mut zip, name) else {
             continue;
         };
-        let Ok(html) = roxmltree::Document::parse_with_options(
-            &text,
-            roxmltree::ParsingOptions {
-                allow_dtd: true,
-                ..Default::default()
-            },
-        ) else {
-            // Not well-formed; the link check is skipped rather than guessed.
+        // Not well-formed; the link check is skipped rather than guessed.
+        let Some(html) = repair::parse(&text) else {
             continue;
         };
         for node in html.descendants().filter(roxmltree::Node::is_element) {
-            let target = match node.tag_name().name() {
-                // Only what a reader would notice: links, images and media.
-                // Missing stylesheets and page templates (common leftovers of
-                // old conversions) can't be fixed here and readers ignore them.
-                "a" | "area" => node.attribute("href"),
-                "img" | "source" | "audio" | "video" => node.attribute("src"),
-                "image" => node
-                    .attribute(("http://www.w3.org/1999/xlink", "href"))
-                    .or_else(|| node.attribute("href")),
-                _ => None,
-            };
-            let Some(target) = target.map(str::trim) else {
+            let Some(target) = repair::target(node).map(|a| a.value().trim()) else {
                 continue;
             };
-            if target.is_empty() || target.starts_with('#') || target.contains(':') {
+            if !repair::is_internal(target) {
                 continue;
             }
             let resolved = resolve_href(name, target);
