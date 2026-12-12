@@ -11,6 +11,7 @@ mod kepub;
 mod opf;
 pub mod positions;
 mod reading;
+mod repair;
 
 use std::fs::File;
 use std::io::{BufReader, BufWriter, Read, Write};
@@ -25,6 +26,7 @@ pub use inspect::{Inspection, inspect, is_clutter};
 pub use kepub::{StripReport, has_drm, strip_kobo_markup};
 pub use opf::{Contributor, Identifier};
 pub use reading::{BookFile, Entry};
+pub use repair::{RepairCounts, Repairs, repairs};
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
@@ -84,6 +86,8 @@ pub struct Epub {
     path: PathBuf,
     opf_path: String,
     opf: String,
+    /// Applied to copies written; see [`Epub::repaired`].
+    repairs: Repairs,
 }
 
 impl Epub {
@@ -99,7 +103,15 @@ impl Epub {
             path,
             opf_path,
             opf,
+            repairs: Repairs::default(),
         })
+    }
+
+    /// Puts broken links and cover pages right in the copies written from now
+    /// on. The file itself isn't changed.
+    pub fn repaired(mut self) -> Result<Self> {
+        self.repairs = repairs(&self.path)?;
+        Ok(self)
     }
 
     pub fn metadata(&self) -> Metadata {
@@ -195,6 +207,10 @@ impl Epub {
                 dst.start_file(name, deflated)?;
                 dst.write_all(new_opf.as_bytes())
                     .map_err(|e| io_err(out, e))?;
+            } else if let Some(text) = self.repairs.documents.get(&name) {
+                drop(entry);
+                dst.start_file(name, deflated)?;
+                dst.write_all(text.as_bytes()).map_err(|e| io_err(out, e))?;
             } else {
                 dst.raw_copy_file(entry)?;
             }

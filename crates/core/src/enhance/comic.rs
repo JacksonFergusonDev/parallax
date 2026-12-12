@@ -17,7 +17,7 @@ pub(super) fn lookup(
     let name = parse_file_name(&book.original_name);
     let mut query = Query {
         series: book.series.as_deref().unwrap_or(&name.series),
-        authors: &book.authors,
+        authors: super::known_authors(book),
         isbn: book.isbn(),
         publisher: book.publisher.as_deref(),
         ..Query::default()

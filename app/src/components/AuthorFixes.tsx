@@ -1,0 +1,203 @@
+import { useMemo, useState } from "react";
+import {
+  enhanceApply,
+  enhancePropose,
+  onEnhanceProgress,
+  updateBook,
+  type Book,
+  type ImportProgress,
+  type ProposedAuthors,
+} from "../api";
+import { authorGroups, sameNames } from "../checks";
+import { fromForm, toForm } from "../library";
+import { plural } from "../importReview";
+
+interface Props {
+  books: Book[];
+  /** A connected Kobo whose folders are used as clues. */
+  mount: string | null;
+  /** Opens a book's details. */
+  onShow: (id: number) => void;
+  /** Saved: these books have authors now. */
+  onSaved: (ids: number[]) => void;
+}
+
+/**
+ * Looks up who wrote books that don't say, and saves what you confirm. Books
+ * in one series share an answer, so a long series needs one name typed once.
+ */
+export function AuthorFixes({ books, mount, onShow, onSaved }: Props) {
+  const groups = useMemo(() => authorGroups(books), [books]);
+  const [found, setFound] = useState<Map<number, ProposedAuthors> | null>(null);
+  const [typed, setTyped] = useState<Map<string, string>>(new Map());
+  const [progress, setProgress] = useState<ImportProgress | null>(null);
+  const [busy, setBusy] = useState<"looking" | "saving" | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  /** What was found for a group, the surest first. */
+  const suggestion = (ids: number[]) =>
+    ids
+      .flatMap((id) => found?.get(id) ?? [])
+      .sort((a, b) => Number(b.confident) - Number(a.confident))[0];
+  const value = (key: string, ids: number[]) =>
+    typed.get(key) ??
+    (suggestion(ids)?.confident ? suggestion(ids)!.names.join(", ") : "");
+
+  const look = async () => {
+    setBusy("looking");
+    setError(null);
+    const unlisten = onEnhanceProgress(setProgress);
+    try {
+      const proposals = await enhancePropose(
+        books.map((b) => b.id),
+        mount,
+      );
+      setFound(
+        new Map(
+          proposals.flatMap((p) =>
+            p.authors ? [[p.book_id, p.authors] as const] : [],
+          ),
+        ),
+      );
+    } catch (e) {
+      setError(String(e));
+    } finally {
+      unlisten.then((stop) => stop());
+      setProgress(null);
+      setBusy(null);
+    }
+  };
+
+  const ready = groups.filter((g) =>
+    value(
+      g.key,
+      g.books.map((b) => b.id),
+    ).trim(),
+  );
+  const count = ready.reduce((n, g) => n + g.books.length, 0);
+
+  const save = async () => {
+    setBusy("saving");
+    setError(null);
+    const saved: number[] = [];
+    try {
+      for (const group of ready) {
+        const ids = group.books.map((b) => b.id);
+        const names = value(group.key, ids);
+        const from = suggestion(ids);
+        if (from && sameNames(names, from.names)) {
+          await enhanceApply(
+            ids.map((book_id) => ({
+              book_id,
+              authors: from.names,
+              author_sources: from.sources,
+              series: null,
+              genres: [],
+            })),
+          );
+        } else {
+          for (const book of group.books)
+            await updateBook(
+              book.id,
+              fromForm({ ...toForm(book), authors: names }),
+            );
+        }
+        saved.push(...ids);
+      }
+    } catch (e) {
+      setError(String(e));
+    } finally {
+      setBusy(null);
+      if (saved.length) onSaved(saved);
+    }
+  };
+
+  return (
+    <>
+      {error && <p className="notice notice-error wrap">{error}</p>}
+      <ul className="author-fixes">
+        {groups.map((group) => {
+          const ids = group.books.map((b) => b.id);
+          const from = suggestion(ids);
+          const current = value(group.key, ids);
+          return (
+            <li key={group.key}>
+              <div className="author-fix-book">
+                {group.books.length === 1 ? (
+                  <button className="link" onClick={() => onShow(ids[0])}>
+                    {group.name}
+                  </button>
+                ) : (
+                  <strong>{group.name}</strong>
+                )}
+                {group.books.length > 1 && (
+                  <span className="muted">
+                    {group.books.map((b) => b.title).join(", ")}
+                  </span>
+                )}
+              </div>
+              <div className="author-fix-name">
+                <input
+                  aria-label={`Author of ${group.name}`}
+                  placeholder="Author's name"
+                  value={current}
+                  disabled={busy !== null}
+                  onChange={(e) =>
+                    setTyped((t) => new Map(t).set(group.key, e.target.value))
+                  }
+                />
+                {from && sameNames(current, from.names) ? (
+                  <span className="muted">
+                    Source: {from.sources.join(", ")}
+                  </span>
+                ) : from && !from.confident ? (
+                  <button
+                    className="link"
+                    disabled={busy !== null}
+                    onClick={() =>
+                      setTyped((t) =>
+                        new Map(t).set(group.key, from.names.join(", ")),
+                      )
+                    }
+                  >
+                    Maybe {from.names.join(", ")}? Use this
+                  </button>
+                ) : (
+                  found &&
+                  !from &&
+                  !current && (
+                    <span className="muted">
+                      Nothing found. Type the name if you know it.
+                    </span>
+                  )
+                )}
+              </div>
+            </li>
+          );
+        })}
+      </ul>
+      <div className="check-fix">
+        <button
+          className={count ? "secondary" : "primary"}
+          disabled={busy !== null}
+          onClick={look}
+        >
+          {busy === "looking"
+            ? progress
+              ? `Looking up ${progress.index} of ${progress.total}…`
+              : "Looking…"
+            : found
+              ? "Look again"
+              : `Find ${books.length === 1 ? "the author" : "authors"}`}
+        </button>
+        {count > 0 && (
+          <button className="primary" disabled={busy !== null} onClick={save}>
+            {busy === "saving"
+              ? "Saving…"
+              : `Save ${count === 1 ? "author" : `authors of ${plural(count, "book")}`}`}
+          </button>
+        )}
+      </div>
+    </>
+  );
+}

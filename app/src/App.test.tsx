@@ -605,61 +605,73 @@ describe("read-only Kobos", () => {
 });
 
 describe("library toolbar", () => {
-  it("groups library tools and opens an action from the menu", async () => {
+  const card = (name: string) =>
+    [...container.querySelectorAll<HTMLButtonElement>(".tool-card")].find(
+      (el) => el.querySelector(".tool-card-name")?.textContent === name,
+    )!;
+
+  it("explains the library tools and opens the one you pick", async () => {
     await render();
     expect(
       panel("Library").querySelector('[aria-label="Library controls"]'),
     ).not.toBeNull();
-    expect(panel("Library").querySelector('[role="menu"]')).toBeNull();
-    const tools = button("Library tools ▾");
+    const tools = button("Library tools");
     await click(tools);
     expect(tools.getAttribute("aria-expanded")).toBe("true");
     expect(
-      [...panel("Library").querySelectorAll('[role="menuitem"]')].map(
+      [...container.querySelectorAll(".tool-card-name")].map(
         (el) => el.textContent,
       ),
     ).toEqual([
-      "Add comic folder…",
-      "Find duplicates…",
-      "Check library…",
-      "Revert changes…",
-      "Import from calibre…",
-      "Import from Goodreads…",
-      "Tidy genres…",
-      "Export library…",
-      "Find metadata…",
+      "Tune up library",
+      "Find metadata",
+      "Find duplicates",
+      "Tidy genres",
+      "Check library",
+      "Export library",
+      "Revert changes",
+      "Import from calibre",
+      "Import from Goodreads",
+      "Add comic folder",
     ]);
     await act(async () => {
-      tools.dispatchEvent(
+      document.body.dispatchEvent(
         new KeyboardEvent("keydown", { key: "Escape", bubbles: true }),
       );
     });
     expect(tools.getAttribute("aria-expanded")).toBe("false");
     expect(document.activeElement).toBe(tools);
     await click(tools);
-    await click(
-      [
-        ...panel("Library").querySelectorAll<HTMLButtonElement>(
-          '[role="menuitem"]',
-        ),
-      ].find((el) => el.textContent === "Revert changes…")!,
-    );
-    expect(panel("Library").querySelector('[role="menu"]')).toBeNull();
+    await click(card("Revert changes"));
+    expect(container.querySelector(".library-tools")).toBeNull();
     // StrictMode runs the dialog's mount effect twice.
     expect(calls("library_snapshots")).toHaveLength(2);
+  });
+
+  it("asks before tuning up the library, from the toolbar or the tools", async () => {
+    await render();
+    await click(button("Tune up library"));
+    expect(
+      container.querySelector('[aria-label="Tune up library"]'),
+    ).not.toBeNull();
+    expect(calls("tune_up_start")).toHaveLength(0);
+    await click(button("Cancel"));
+    await click(button("Library tools"));
+    await click(card("Tune up library"));
+    expect(
+      container.querySelector('[aria-label="Tune up library"]'),
+    ).not.toBeNull();
   });
 });
 
 describe("exporting the library", () => {
   async function openExport() {
     await render();
-    await click(button("Library tools ▾"));
+    await click(button("Library tools"));
     await click(
-      [
-        ...panel("Library").querySelectorAll<HTMLButtonElement>(
-          '[role="menuitem"]',
-        ),
-      ].find((el) => el.textContent === "Export library…")!,
+      [...container.querySelectorAll<HTMLButtonElement>(".tool-card")].find(
+        (el) => el.textContent?.includes("Export library"),
+      )!,
     );
   }
 

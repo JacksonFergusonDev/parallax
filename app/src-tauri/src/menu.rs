@@ -125,6 +125,7 @@ const TEXT_SIZE: &[Command] = &[
 ];
 
 const LIBRARY_TOOLS: &[Command] = &[
+    command("library.tune_up", "Tune Up Library…", Main),
     command("library.enhance", "Find Metadata…", Main),
     command("library.duplicates", "Find Duplicates…", Main),
     command("library.check", "Check Library…", Main),

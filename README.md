@@ -61,7 +61,7 @@ Shortcuts below use `⌘` on macOS and `Ctrl` on Windows and Linux (for example,
 5. The **On Kobo** tab (`⌘2` / `Ctrl+2`) shows what's on the device, with reading progress, and lets you manage collections, remove books, and turn folders into collections.
 6. With a Kindle, connect it by USB and unlock it, then **Send to Kindle**. Or set up Send to Kindle by email in **Settings › Kindle** and choose **Email to Kindle**, which needs no cable. See [Kindle](docs/device-support.md#kindle) for what works.
 
-Choose **Library tools › Add comic folder…** to bundle pages or chapter archives as a volume. The comic reader supports spreads, vertical scroll, zoom and bookmarks. Parallax prepares comic pages for the Kobo screen when sending. See [device support](docs/device-support.md) for hardware verification and compatibility.
+Choose **Library tools › Add comic folder** to bundle pages or chapter archives as a volume. The comic reader supports spreads, vertical scroll, zoom and bookmarks. Parallax prepares comic pages for the Kobo screen when sending. See [device support](docs/device-support.md) for hardware verification and compatibility.
 
 Every change to the Kobo's database is backed up first, compressed, in your app data folder:
 

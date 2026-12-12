@@ -31,6 +31,7 @@ import {
   initialSelection,
   resolveIssue,
   toAccepted,
+  toggleAuthors,
   toggleGenre,
   toggleDetails,
   toggleSeries,
@@ -60,12 +61,24 @@ import { CoverPicker } from "./CoverPicker";
 import { DuplicateReview, type ReviewGroup } from "./DuplicateReview";
 import { ProposalChanges } from "./EnhanceReview";
 import { GeneratedCover } from "./GeneratedCover";
+import type { TunedUp } from "./TuneUp";
 import { UpscaleReview } from "./UpscaleReview";
 
 export const REVIEW_SETTING = "review_on_add";
 
+/** Why the books are being reviewed. */
+export type Purpose =
+  | { kind: "added" }
+  /** What tuning up the library couldn't settle by itself. */
+  | ({ kind: "tune-up" } & Pick<TunedUp, "fixed" | "proposals" | "problems">)
+  /** Choosing better covers, from Check library. */
+  | { kind: "covers" };
+
+const ADDED: Purpose = { kind: "added" };
+
 interface Props {
   batch: ReviewBatch;
+  purpose?: Purpose;
   books: Map<number, Book>;
   /** A connected Kobo whose series and folders are used as clues. */
   mount: string | null;
@@ -138,12 +151,14 @@ function StepTracker({ steps, current }: { steps: Step[]; current: Step }) {
 }
 
 /**
- * Says what was found in books just added, then walks through one kind of
+ * Says what was found in books just added, or left over from tuning up the
+ * library, then walks through one kind of
  * decision at a time. The books are already in the library, and each step
  * saves as it's left, so closing at any point loses nothing.
  */
 export function ImportReview({
   batch,
+  purpose = ADDED,
   books,
   mount,
   canUpscale,
@@ -156,11 +171,18 @@ export function ImportReview({
   onClose,
 }: Props) {
   const { ids, review } = batch;
-  const sendOnly = onlySending(batch);
-  const [screen, setScreen] = useState<Screen>(sendOnly ? "send" : "summary");
+  const sendOnly = purpose.kind === "added" && onlySending(batch);
+  const tuneUp = purpose.kind === "tune-up" ? purpose : null;
+  const [screen, setScreen] = useState<Screen>(
+    sendOnly ? "send" : purpose.kind === "covers" ? "covers" : "summary",
+  );
   const [lookup, setLookup] = useState<Lookup>(
-    sendOnly
-      ? { kind: "done", proposals: [], problems: [] }
+    sendOnly || purpose.kind !== "added"
+      ? {
+          kind: "done",
+          proposals: tuneUp ? reviewProposals(tuneUp.proposals, review) : [],
+          problems: tuneUp?.problems ?? [],
+        }
       : { kind: "running", done: 0, total: 0, title: "" },
   );
   const [selection, setSelection] = useState<Selection>(new Map());
@@ -186,18 +208,13 @@ export function ImportReview({
     ReviewGroup[]
   > | null>(null);
 
-  const searchCover = useCallback(
-    async (id: number) => {
-      const search = await findBetterCover(id);
-      const choice: CoverChoice = search.best
-        ? "use"
-        : canUpscale && search.current !== null
-          ? "upscale"
-          : "keep";
-      setCovers((c) => new Map(c).set(id, { ...search, choice, picked: null }));
-    },
-    [canUpscale],
-  );
+  const searchCover = useCallback(async (id: number) => {
+    const search = await findBetterCover(id);
+    // A cover is only ever replaced by choosing another one for that book.
+    setCovers((c) =>
+      new Map(c).set(id, { ...search, choice: "keep", picked: null }),
+    );
+  }, []);
 
   // Looks everything up as soon as the window opens, so the answers are
   // there by the time they're needed. Nothing is saved without the user.
@@ -214,19 +231,20 @@ export function ImportReview({
         });
     });
     (async () => {
-      try {
-        const all = await enhancePropose(ids, mount);
-        if (!alive) return;
-        const proposals = reviewProposals(all, review);
-        setSelection(initialSelection(proposals));
-        setLookup({
-          kind: "done",
-          proposals,
-          problems: [...new Set(all.flatMap((p: Proposal) => p.problems))],
-        });
-      } catch (e) {
-        if (alive) setLookup({ kind: "failed", message: String(e) });
-      }
+      if (purpose.kind === "added")
+        try {
+          const all = await enhancePropose(ids, mount);
+          if (!alive) return;
+          const proposals = reviewProposals(all, review);
+          setSelection(initialSelection(proposals));
+          setLookup({
+            kind: "done",
+            proposals,
+            problems: [...new Set(all.flatMap((p: Proposal) => p.problems))],
+          });
+        } catch (e) {
+          if (alive) setLookup({ kind: "failed", message: String(e) });
+        }
       unlisten.then((f) => f());
       // Covers after lookups: both spend the same services' allowances.
       for (const id of coverIds(review)) {
@@ -238,7 +256,7 @@ export function ImportReview({
       alive = false;
       unlisten.then((f) => f());
     };
-  }, [ids, review, mount, searchCover, sendOnly]);
+  }, [ids, review, mount, purpose.kind, searchCover, sendOnly]);
 
   const wanted = useMemo(() => coverIds(review, removed), [review, removed]);
   const searched = wanted.every((id) => covers.has(id));
@@ -246,9 +264,16 @@ export function ImportReview({
     const row = covers.get(id);
     return row && (row.best || (canUpscale && row.current !== null));
   });
+  /** Books another cover was clicked for. */
+  const replacing = wanted.filter(
+    (id) => covers.get(id)?.choice === "use",
+  ).length;
   const betterCovers = searched
     ? wanted.filter((id) => covers.get(id)?.best).length
     : null;
+  // Typing in a genre for every book that has none is a lot to ask of a whole
+  // library.
+  const asks = tuneUp ? "names" : "all";
   const sendable = sendableIds(batch, removed, onKobo);
   // Books stay listed once sent, when they've become "on the Kobo".
   const [sendList] = useState(() => sendable);
@@ -258,6 +283,7 @@ export function ImportReview({
     removed,
     offerable ? true : searched ? false : null,
     kobo !== null && sendable.length > 0,
+    asks,
   );
   const fixes = steps.filter((s) => s !== "send");
 
@@ -307,10 +333,19 @@ export function ImportReview({
     lookup.kind === "done"
       ? reviewProposals(lookup.proposals, review, removed)
       : [];
-  const manual = manualIds(review, lookup, removed);
-  const tracker = steps.includes(screen as Step) ? (
-    <StepTracker steps={steps} current={screen as Step} />
-  ) : null;
+  const manual = manualIds(review, lookup, removed, asks);
+  // Tuning up says once how many matches are unsure, series included.
+  const lines = summaryLines(
+    batch,
+    lookup,
+    removed,
+    betterCovers,
+    title,
+  ).filter((line) => !tuneUp || line.key !== "series");
+  const tracker =
+    steps.includes(screen as Step) && purpose.kind !== "covers" ? (
+      <StepTracker steps={steps} current={screen as Step} />
+    ) : null;
 
   const sendBooks = async () => {
     if (!kobo) return;
@@ -449,7 +484,11 @@ export function ImportReview({
           onChanged();
         }}
         onClose={() => advance("covers")}
-        step={<StepTracker steps={steps} current="covers" />}
+        step={
+          purpose.kind === "covers" ? undefined : (
+            <StepTracker steps={steps} current="covers" />
+          )
+        }
       />
     );
 
@@ -459,16 +498,24 @@ export function ImportReview({
       <div
         className="modal enhance import-review review-large"
         role="dialog"
-        aria-label="Review new books"
+        aria-label={
+          tuneUp
+            ? "Tune up library"
+            : purpose.kind === "covers"
+              ? "Better covers"
+              : "Review new books"
+        }
       >
         {tracker}
         <div className="modal-head">
           <div>
             <h2>
               {screen === "summary"
-                ? added > 0
-                  ? `${plural(added, "book")} added`
-                  : "Nothing was added"
+                ? tuneUp
+                  ? "Your library is tuned up"
+                  : added > 0
+                    ? `${plural(added, "book")} added`
+                    : "Nothing was added"
                 : screen === "metadata"
                   ? "Check the book details"
                   : screen === "covers"
@@ -479,13 +526,19 @@ export function ImportReview({
             </h2>
             <p className="muted">
               {screen === "summary"
-                ? added > 0
-                  ? "They're in your library. Here's what could be better."
-                  : "Here's what went wrong."
+                ? tuneUp
+                  ? steps.length > 0
+                    ? "Here's what was fixed, and what needs you to decide."
+                    : "Here's what was fixed. There's nothing to decide."
+                  : added > 0
+                    ? "They're in your library. Here's what could be better."
+                    : "Here's what went wrong."
                 : screen === "metadata"
-                  ? "Ticked items are sure matches. Nothing is saved until you continue."
+                  ? tuneUp
+                    ? "Tick what's right. Nothing is saved until you continue."
+                    : "Ticked items are sure matches. Nothing is saved until you continue."
                   : screen === "covers"
-                    ? "Click the cover you want for each book. The best one we found is already selected."
+                    ? "A book keeps its cover unless you click another one for it."
                     : screen === "send"
                       ? kobo
                         ? `Your ${kobo.name} is connected. Untick anything you don't want on it.`
@@ -511,28 +564,46 @@ export function ImportReview({
         {screen === "summary" && (
           <>
             <ul className="review-summary">
-              {summaryLines(batch, lookup, removed, betterCovers, title).map(
-                (line) => (
-                  <li key={line.key} className={line.warning ? "warning" : ""}>
-                    <div>
-                      <div className="review-line">{line.text}</div>
-                      <div className="muted">{line.advice}</div>
-                    </div>
-                    {line.removable && (
-                      <button
-                        className="link"
-                        disabled={removeOperation !== null}
-                        onClick={() => removeWarned(line.removable ?? [])}
-                      >
-                        Remove
-                      </button>
-                    )}
-                  </li>
-                ),
+              {tuneUp?.fixed.map((line) => (
+                <li key={line}>
+                  <div className="review-line">✓ {line}</div>
+                </li>
+              ))}
+              {tuneUp && !tuneUp.fixed.length && !steps.length && (
+                <li>Everything was already in order.</li>
               )}
+              {tuneUp && proposals.length > 0 && (
+                <li>
+                  <div>
+                    <div className="review-line">
+                      {plural(proposals.length, "book")} might have more details
+                    </div>
+                    <div className="muted">
+                      These matches aren't certain, so check them first.
+                    </div>
+                  </div>
+                </li>
+              )}
+              {lines.map((line) => (
+                <li key={line.key} className={line.warning ? "warning" : ""}>
+                  <div>
+                    <div className="review-line">{line.text}</div>
+                    <div className="muted">{line.advice}</div>
+                  </div>
+                  {line.removable && (
+                    <button
+                      className="link"
+                      disabled={removeOperation !== null}
+                      onClick={() => removeWarned(line.removable ?? [])}
+                    >
+                      Remove
+                    </button>
+                  )}
+                </li>
+              ))}
             </ul>
             <div className="form-actions review-actions">
-              <ReviewOnAdd />
+              {!tuneUp && <ReviewOnAdd />}
               <span className="spacer" />
               {fixes.length > 0 ? (
                 <>
@@ -543,7 +614,7 @@ export function ImportReview({
                       steps.includes("send") ? setScreen("send") : onClose()
                     }
                   >
-                    Keep as is
+                    {tuneUp ? "Not now" : "Keep as is"}
                   </button>
                   <button
                     className="primary"
@@ -625,6 +696,9 @@ export function ImportReview({
                           proposal={proposal}
                           book={book}
                           choice={selection.get(id)}
+                          onToggleAuthors={() =>
+                            setSelection((s) => toggleAuthors(s, id))
+                          }
                           onToggleSeries={() =>
                             setSelection((s) => toggleSeries(s, id))
                           }
@@ -672,7 +746,7 @@ export function ImportReview({
                           />
                         </label>
                       )}
-                      {has("no_author") && (
+                      {has("no_author") && !selection.get(id)?.authors && (
                         <label className="review-field">
                           <span className="enhance-field">Author</span>
                           <input
@@ -682,7 +756,8 @@ export function ImportReview({
                           />
                         </label>
                       )}
-                      {lookup.kind !== "running" &&
+                      {!tuneUp &&
+                        lookup.kind !== "running" &&
                         lacksGenre(review, removed).includes(id) &&
                         !proposal?.genres.length && (
                           <label className="review-field">
@@ -820,7 +895,7 @@ export function ImportReview({
                 disabled={saving}
                 onClick={() => advance("covers")}
               >
-                Skip this step
+                {purpose.kind === "covers" ? "Cancel" : "Skip this step"}
               </button>
               <button
                 className="primary"
@@ -828,7 +903,11 @@ export function ImportReview({
                 disabled={saving}
                 onClick={saveCovers}
               >
-                {saving ? "Saving…" : "Save and continue"}
+                {saving
+                  ? "Saving…"
+                  : replacing > 0
+                    ? `Replace ${plural(replacing, "cover")}`
+                    : "Continue"}
               </button>
             </div>
           </>

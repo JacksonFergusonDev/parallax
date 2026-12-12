@@ -3,7 +3,7 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { invoke } from "@tauri-apps/api/core";
-import { ImportReview } from "./ImportReview";
+import { ImportReview, type Purpose } from "./ImportReview";
 import {
   removeBooks,
   type Book,
@@ -95,11 +95,13 @@ describe("ImportReview", () => {
     kobo: { name: string; send: typeof send } | null = null,
     statuses: Record<number, SendStatus> = {},
     batchTransfer: BatchTransferProgress | null = null,
+    purpose?: Purpose,
   ) =>
     act(async () => {
       root.render(
         <ImportReview
           batch={b}
+          purpose={purpose}
           books={new Map(books.map((x) => [x.id, x]))}
           mount={null}
           canUpscale={false}
@@ -156,6 +158,67 @@ describe("ImportReview", () => {
     await click("Keep as is");
     expect(onClose).toHaveBeenCalled();
     expect(calls("enhance_apply")).toHaveLength(0);
+  });
+
+  it("shows what tuning up fixed, and looks nothing up again", async () => {
+    await show(
+      batch(["no_genre", 1], ["no_author", 2]),
+      [book(1, "One"), book(2, "Two")],
+      null,
+      {},
+      null,
+      {
+        kind: "tune-up",
+        fixed: ["Repaired links or cover pages in 3 books"],
+        proposals: [
+          {
+            book_id: 2,
+            authors: {
+              names: ["Bo Guess"],
+              sources: ["Open Library"],
+              confident: false,
+            },
+            series: null,
+            genres: [],
+            problems: [],
+          },
+        ],
+        problems: [],
+      },
+    );
+    expect(calls("enhance_propose")).toHaveLength(0);
+    expect(host.textContent).toContain(
+      "Repaired links or cover pages in 3 books",
+    );
+    await click("Review");
+    expect(host.textContent).toContain("Bo Guess");
+    // It doesn't ask for a genre for every book without one.
+    expect(host.textContent).not.toContain("One");
+    await act(async () =>
+      host.querySelector<HTMLInputElement>("input[type=checkbox]")!.click(),
+    );
+    await click("Save and continue");
+    expect(calls("enhance_apply")[0][1]).toEqual({
+      accepted: [
+        {
+          book_id: 2,
+          authors: ["Bo Guess"],
+          author_sources: ["Open Library"],
+          series: null,
+          genres: [],
+        },
+      ],
+    });
+  });
+
+  it("goes straight to the covers from Check library", async () => {
+    await show(batch(["no_cover", 1]), [book(1, "One")], null, {}, null, {
+      kind: "covers",
+    });
+    expect(host.textContent).toContain("Choose your covers");
+    expect(calls("enhance_propose")).toHaveLength(0);
+    await click("Cancel");
+    expect(onClose).toHaveBeenCalled();
   });
 
   it("saves ticked proposals on leaving the step, then says so", async () => {
@@ -252,13 +315,66 @@ describe("ImportReview", () => {
       );
     expect(options()[0]).toMatch(/^Current cover.*300×450/);
     expect(options()[1]).toMatch(/^New cover.*Apple Books · 1000×1500/);
-    expect(options()[1]).toContain("Selected");
-    await act(async () =>
-      (host.querySelector(".review-cover-option") as HTMLElement).click(),
-    );
     expect(options()[0]).toContain("Selected");
-    await click("Save and continue");
+    expect(options()[1]).not.toContain("Selected");
+    const choose = (n: number) =>
+      act(async () =>
+        host.querySelectorAll<HTMLElement>(".review-cover-option")[n].click(),
+      );
+    await choose(1);
+    expect(options()[1]).toContain("Selected");
+    expect(button("Replace 1 cover")).toBeDefined();
+    await choose(0);
+    expect(options()[0]).toContain("Selected");
+    await click("Continue");
     expect(calls("cover_set_url")).toHaveLength(0);
+    measured.mockRestore();
+  });
+
+  it("replaces only the covers clicked, however it was opened", async () => {
+    vi.mocked(invoke).mockImplementation(async (command) => {
+      if (command === "enhance_propose") return [];
+      if (command === "cover_info")
+        return { width: 300, height: 450, quality: "low" };
+      if (command === "cover_search")
+        return [{ source: "Apple Books", url: "u", preview_url: "p" }];
+      return null;
+    });
+    const measured = vi
+      .spyOn(readCache, "get")
+      .mockImplementation(((key: unknown[], load: () => Promise<unknown>) =>
+        key[0] === "image-size"
+          ? Promise.resolve([1000, 1500])
+          : load()) as never);
+    const purposes: Purpose[] = [
+      { kind: "added" },
+      { kind: "tune-up", fixed: [], proposals: [], problems: [] },
+      { kind: "covers" },
+    ];
+    for (const purpose of purposes) {
+      vi.mocked(invoke).mockClear();
+      await show(
+        batch(["small_cover", 1], ["small_cover", 2]),
+        [book(1, "One"), book(2, "Two")],
+        null,
+        {},
+        null,
+        purpose,
+      );
+      if (purpose.kind !== "covers") await click("Review");
+      // The second book's new cover; the first is left alone.
+      await act(async () =>
+        host
+          .querySelectorAll<HTMLElement>(".review-covers > li")[1]
+          .querySelectorAll<HTMLElement>(".review-cover-option")[1]
+          .click(),
+      );
+      await click("Replace 1 cover");
+      expect(calls("cover_set_url").map(([, args]) => args)).toEqual([
+        { id: 2, url: "u" },
+      ]);
+      act(() => root.render(null));
+    }
     measured.mockRestore();
   });
 

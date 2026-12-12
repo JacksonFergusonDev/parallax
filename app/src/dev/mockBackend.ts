@@ -14,6 +14,7 @@ import type {
   GoodreadsMatch,
   MetadataEdit,
   Proposal,
+  RepairCounts,
   ReaderSettings,
   Rule,
 } from "../api";
@@ -160,6 +161,34 @@ for (const [series, volume, kind] of [
     contributors: [{ name: "Casey Lin", role: "art" }],
   });
 }
+
+// Books that don't say who wrote them, for Check library.
+for (const [title, series, volume] of [
+  ["The Glass Harbor Vol. 3", "The Glass Harbor", "3"],
+  ["The Glass Harbor Vol. 4", "The Glass Harbor", "4"],
+  ["Letters from the North", null, null],
+] as const) {
+  const id = books.length + 1;
+  books.push({
+    ...books.find((b) => b.series === "The Glass Harbor")!,
+    id,
+    title,
+    series,
+    series_index: volume,
+    ...(!series && { kind: "book", format: "epub", direction: "ltr" }),
+    original_name: `${title}.${series ? "cbz" : "epub"}`,
+    cover: coverSvg(title, "", id),
+    authors: [],
+    contributors: [],
+  });
+}
+
+/** Books with broken links, by id. */
+const BROKEN: Record<number, RepairCounts> = {
+  3: { covers: 1, paths: 0, unlinked: 0, remaining: 0 },
+  5: { covers: 0, paths: 214, unlinked: 3, remaining: 0 },
+  8: { covers: 0, paths: 0, unlinked: 0, remaining: 2 },
+};
 
 const params = new URLSearchParams(location.search);
 // `?setup` starts as a first launch: an empty library and setup not seen.
@@ -1305,6 +1334,23 @@ export function installMockBackend(label = "main") {
           }
           return outcomes;
         }
+        case "library_repair":
+          await sleep(500);
+          books = books.map((b) =>
+            (a.ids as number[]).includes(b.id) ? { ...b, repaired: true } : b,
+          );
+          return books.filter((b) => (a.ids as number[]).includes(b.id));
+        case "tune_up_start": {
+          await sleep(800);
+          const broken = books.filter((b) => b.id in BROKEN && !b.repaired);
+          const spelled = books.filter((b) => b.tags.includes("Sci-Fi"));
+          books = books.map((b) => ({
+            ...b,
+            repaired: b.repaired || b.id in BROKEN,
+            tags: b.tags.map((t) => (t === "Sci-Fi" ? "Science Fiction" : t)),
+          }));
+          return { repaired: broken.length, retagged: spelled.length };
+        }
         case "library_check": {
           for (const [i] of books.entries()) {
             await emit("check-progress", {
@@ -1317,12 +1363,34 @@ export function installMockBackend(label = "main") {
           return [
             { check: "small_cover", book_ids: [2], detail: "521×850" },
             { check: "small_cover", book_ids: [4], detail: "655×1000" },
-            { check: "no_cover", book_ids: [books.at(-2)!.id], detail: "" },
-            {
-              check: "broken_links",
-              book_ids: [3],
-              detail: "xhtml/titlepage.xhtml, xhtml/contents.xhtml",
-            },
+            ...books
+              .filter((b) => !b.has_cover)
+              .map((b) => ({
+                check: "no_cover",
+                book_ids: [b.id],
+                detail: "",
+              })),
+            ...books
+              .filter((b) => !b.authors.length)
+              .map((b) => ({
+                check: "no_author",
+                book_ids: [b.id],
+                detail: "",
+              })),
+            ...books
+              .filter((b) => b.id in BROKEN)
+              .map((b) => ({ book: b, repairs: BROKEN[b.id] }))
+              .filter(
+                ({ book, repairs }) => !book.repaired || repairs.remaining,
+              )
+              .map(({ book, repairs }) => ({
+                check: "broken_links",
+                book_ids: [book.id],
+                detail: "images/cover.jpg",
+                repairs: book.repaired
+                  ? { ...repairs, covers: 0, paths: 0, unlinked: 0 }
+                  : repairs,
+              })),
             {
               check: "series_gap",
               book_ids: [6, 7],
@@ -1476,7 +1544,6 @@ export function installMockBackend(label = "main") {
                 ...(issue
                   ? {
                       details: {
-                        authors: [],
                         contributors: [],
                         publisher: b.publisher ?? "Sample Press",
                         description:
@@ -1498,9 +1565,29 @@ export function installMockBackend(label = "main") {
               });
               continue;
             }
+            // A volume whose series is here is sure; a lone title is a guess.
+            const sibling = books.find(
+              (x) => x.series && x.series === b.series && x.authors.length,
+            );
+            const authors = b.authors.length
+              ? {}
+              : {
+                  authors: sibling
+                    ? {
+                        names: sibling.authors,
+                        sources: ["Same series in your library"],
+                        confident: true,
+                      }
+                    : {
+                        names: ["Robin Vale"],
+                        sources: ["Open Library"],
+                        confident: false,
+                      },
+                };
             if (b.kind === "manga") {
               out.push({
                 book_id: id,
+                ...authors,
                 series: null,
                 genres: b.tags.length
                   ? []
@@ -1512,7 +1599,6 @@ export function installMockBackend(label = "main") {
                       },
                     ],
                 details: {
-                  authors: b.authors.length ? [] : ["Sample creator"],
                   contributors: [],
                   description: b.description
                     ? null
@@ -1550,6 +1636,7 @@ export function installMockBackend(label = "main") {
                 ];
             out.push({
               book_id: id,
+              ...authors,
               series: b.series
                 ? null
                 : id % 3 === 0
@@ -1568,7 +1655,6 @@ export function installMockBackend(label = "main") {
               genres,
               ...(!b.description && {
                 details: {
-                  authors: [],
                   contributors: [],
                   publisher: null,
                   description: `<p>The story of <i>${b.title}</i>, told from the first page to the last.</p>`,
@@ -1581,6 +1667,7 @@ export function installMockBackend(label = "main") {
           }
           return out;
         }
+        case "tune_up_save":
         case "enhance_apply": {
           const accepted = a.accepted as Accepted[];
           const now = new Date().toISOString();
@@ -1594,7 +1681,7 @@ export function installMockBackend(label = "main") {
               tags: [...b.tags, ...acc.genres],
               authors: b.authors.length
                 ? b.authors
-                : (acc.details?.authors ?? b.authors),
+                : (acc.authors ?? b.authors),
               contributors: b.contributors?.length
                 ? b.contributors
                 : (acc.details?.contributors ?? b.contributors),
