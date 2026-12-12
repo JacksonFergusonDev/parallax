@@ -208,18 +208,13 @@ export function ImportReview({
     ReviewGroup[]
   > | null>(null);
 
-  const searchCover = useCallback(
-    async (id: number) => {
-      const search = await findBetterCover(id);
-      const choice: CoverChoice = search.best
-        ? "use"
-        : canUpscale && search.current !== null
-          ? "upscale"
-          : "keep";
-      setCovers((c) => new Map(c).set(id, { ...search, choice, picked: null }));
-    },
-    [canUpscale],
-  );
+  const searchCover = useCallback(async (id: number) => {
+    const search = await findBetterCover(id);
+    // A cover is only ever replaced by choosing another one for that book.
+    setCovers((c) =>
+      new Map(c).set(id, { ...search, choice: "keep", picked: null }),
+    );
+  }, []);
 
   // Looks everything up as soon as the window opens, so the answers are
   // there by the time they're needed. Nothing is saved without the user.
@@ -269,6 +264,10 @@ export function ImportReview({
     const row = covers.get(id);
     return row && (row.best || (canUpscale && row.current !== null));
   });
+  /** Books another cover was clicked for. */
+  const replacing = wanted.filter(
+    (id) => covers.get(id)?.choice === "use",
+  ).length;
   const betterCovers = searched
     ? wanted.filter((id) => covers.get(id)?.best).length
     : null;
@@ -539,7 +538,7 @@ export function ImportReview({
                     ? "Tick what's right. Nothing is saved until you continue."
                     : "Ticked items are sure matches. Nothing is saved until you continue."
                   : screen === "covers"
-                    ? "Click the cover you want for each book. The best one we found is already selected."
+                    ? "A book keeps its cover unless you click another one for it."
                     : screen === "send"
                       ? kobo
                         ? `Your ${kobo.name} is connected. Untick anything you don't want on it.`
@@ -906,9 +905,9 @@ export function ImportReview({
               >
                 {saving
                   ? "Saving…"
-                  : purpose.kind === "covers"
-                    ? "Save"
-                    : "Save and continue"}
+                  : replacing > 0
+                    ? `Replace ${plural(replacing, "cover")}`
+                    : "Continue"}
               </button>
             </div>
           </>

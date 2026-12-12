@@ -315,13 +315,66 @@ describe("ImportReview", () => {
       );
     expect(options()[0]).toMatch(/^Current cover.*300×450/);
     expect(options()[1]).toMatch(/^New cover.*Apple Books · 1000×1500/);
-    expect(options()[1]).toContain("Selected");
-    await act(async () =>
-      (host.querySelector(".review-cover-option") as HTMLElement).click(),
-    );
     expect(options()[0]).toContain("Selected");
-    await click("Save and continue");
+    expect(options()[1]).not.toContain("Selected");
+    const choose = (n: number) =>
+      act(async () =>
+        host.querySelectorAll<HTMLElement>(".review-cover-option")[n].click(),
+      );
+    await choose(1);
+    expect(options()[1]).toContain("Selected");
+    expect(button("Replace 1 cover")).toBeDefined();
+    await choose(0);
+    expect(options()[0]).toContain("Selected");
+    await click("Continue");
     expect(calls("cover_set_url")).toHaveLength(0);
+    measured.mockRestore();
+  });
+
+  it("replaces only the covers clicked, however it was opened", async () => {
+    vi.mocked(invoke).mockImplementation(async (command) => {
+      if (command === "enhance_propose") return [];
+      if (command === "cover_info")
+        return { width: 300, height: 450, quality: "low" };
+      if (command === "cover_search")
+        return [{ source: "Apple Books", url: "u", preview_url: "p" }];
+      return null;
+    });
+    const measured = vi
+      .spyOn(readCache, "get")
+      .mockImplementation(((key: unknown[], load: () => Promise<unknown>) =>
+        key[0] === "image-size"
+          ? Promise.resolve([1000, 1500])
+          : load()) as never);
+    const purposes: Purpose[] = [
+      { kind: "added" },
+      { kind: "tune-up", fixed: [], proposals: [], problems: [] },
+      { kind: "covers" },
+    ];
+    for (const purpose of purposes) {
+      vi.mocked(invoke).mockClear();
+      await show(
+        batch(["small_cover", 1], ["small_cover", 2]),
+        [book(1, "One"), book(2, "Two")],
+        null,
+        {},
+        null,
+        purpose,
+      );
+      if (purpose.kind !== "covers") await click("Review");
+      // The second book's new cover; the first is left alone.
+      await act(async () =>
+        host
+          .querySelectorAll<HTMLElement>(".review-covers > li")[1]
+          .querySelectorAll<HTMLElement>(".review-cover-option")[1]
+          .click(),
+      );
+      await click("Replace 1 cover");
+      expect(calls("cover_set_url").map(([, args]) => args)).toEqual([
+        { id: 2, url: "u" },
+      ]);
+      act(() => root.render(null));
+    }
     measured.mockRestore();
   });
 
