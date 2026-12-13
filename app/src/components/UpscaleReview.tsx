@@ -407,6 +407,10 @@ function Compare({ preview }: { preview: UpscalePreview }) {
           {actualSize ? "Fit" : "Actual size"}
         </button>
       </div>
+      <p className="muted compare-hint">
+        Little difference is normal at this size. Unless lettering or faces look
+        worse at <strong>Actual size</strong>, use the upscaled cover.
+      </p>
     </div>
   );
 }

@@ -3636,6 +3636,11 @@ button.tool-card.wide {
   font-size: var(--text-small);
 }
 
+.compare-hint {
+  margin: 0;
+  font-size: var(--text-small);
+}
+
 .compare-controls input[type="range"] {
   flex: 1;
   accent-color: var(--accent);
