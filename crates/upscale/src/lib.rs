@@ -136,6 +136,9 @@ pub fn upscale(
                 return Err(Error::Cancelled);
             }
             let tile = engine.run(&cut_tile(image, left, top))?;
+            if cancelled.load(Ordering::Relaxed) {
+                return Err(Error::Cancelled);
+            }
             let wanted = (TILE * SCALE) as usize;
             if tile.len() != 3 * wanted * wanted {
                 return Err(Error::Model(format!(
@@ -325,6 +328,28 @@ mod tests {
         );
         assert!(matches!(result, Err(Error::Cancelled)));
         assert_eq!(tiles, 1);
+    }
+
+    #[test]
+    fn cancelling_mid_tile_skips_progress_even_on_the_last_tile() {
+        struct CancelMidRun<'a>(&'a AtomicBool);
+        impl Engine for CancelMidRun<'_> {
+            fn run(&self, tile: &[f32]) -> Result<Vec<f32>> {
+                self.0.store(true, Ordering::Relaxed);
+                Nearest.run(tile)
+            }
+        }
+        let image = gradient(8, 8);
+        let cancelled = AtomicBool::new(false);
+        let mut reported = 0;
+        let result = upscale(
+            &CancelMidRun(&cancelled),
+            &image,
+            |_, _| reported += 1,
+            &cancelled,
+        );
+        assert!(matches!(result, Err(Error::Cancelled)));
+        assert_eq!(reported, 0);
     }
 
     #[test]

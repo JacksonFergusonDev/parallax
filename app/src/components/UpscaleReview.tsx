@@ -129,7 +129,11 @@ export function UpscaleReview({ books, onChanged, onClose, step }: Props) {
   }, [done, books.length, onClose]);
 
   const retried = retry && retry.id === current?.id ? retry : null;
-  const shown = (retried?.showing && retried.preview) || current;
+  // Keep the fast preview's `before` URL so toggling models only swaps `after`.
+  const shown =
+    retried?.showing && retried.preview && current
+      ? { ...retried.preview, before: current.before }
+      : current;
 
   const dropRetry = useCallback(() => {
     if (retrying.current) void cancelDetailedUpscale();
@@ -166,6 +170,7 @@ export function UpscaleReview({ books, onChanged, onClose, step }: Props) {
 
   const keep = useCallback(async () => {
     if (!shown) return;
+    if (retrying.current) dropRetry();
     setSaving(true);
     setError(null);
     try {
@@ -177,7 +182,7 @@ export function UpscaleReview({ books, onChanged, onClose, step }: Props) {
     } finally {
       setSaving(false);
     }
-  }, [shown, onChanged, next]);
+  }, [shown, onChanged, next, dropRetry]);
 
   const running = !finished && !error;
   const title = books.find((b) => b.id === workingOn)?.title;
@@ -233,6 +238,7 @@ export function UpscaleReview({ books, onChanged, onClose, step }: Props) {
           <ModelChoice
             retry={retried}
             status={retryStatus}
+            disabled={saving}
             onTry={tryDetailed}
             onStop={dropRetry}
             onShow={(showing) => setRetry((r) => r && { ...r, showing })}
@@ -274,12 +280,14 @@ export function UpscaleReview({ books, onChanged, onClose, step }: Props) {
 function ModelChoice({
   retry,
   status,
+  disabled,
   onTry,
   onStop,
   onShow,
 }: {
   retry: Retry | null;
   status: UpscaleStatus | null;
+  disabled: boolean;
   onTry: () => void;
   onStop: () => void;
   onShow: (detailed: boolean) => void;
@@ -287,7 +295,9 @@ function ModelChoice({
   if (!retry)
     return (
       <div className="upscale-model">
-        <button onClick={onTry}>Try detailed model</button>
+        <button disabled={disabled} onClick={onTry}>
+          Try detailed model
+        </button>
         <span className="muted">
           Slower, and can keep more fine detail in this cover.
         </span>
@@ -296,7 +306,9 @@ function ModelChoice({
   if (!retry.preview)
     return (
       <div className="upscale-model">
-        <button onClick={onStop}>Stop</button>
+        <button disabled={disabled} onClick={onStop}>
+          Stop
+        </button>
         <UpscaleBar status={status} />
         <span className="muted">
           Running the detailed model · {timeLeft(status?.secondsLeft ?? null)}
@@ -311,6 +323,7 @@ function ModelChoice({
             key={String(detailed)}
             className={retry.showing === detailed ? "active" : ""}
             aria-pressed={retry.showing === detailed}
+            disabled={disabled}
             onClick={() => onShow(detailed)}
           >
             {detailed ? "Detailed" : "Fast"}

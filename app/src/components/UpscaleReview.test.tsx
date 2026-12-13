@@ -147,7 +147,10 @@ describe("UpscaleReview", () => {
 
   describe("the detailed model", () => {
     let finish: (value: unknown) => void;
+    let fail: (reason: unknown) => void;
+    let finishApply: ((value: unknown) => void) | null = null;
     beforeEach(() => {
+      finishApply = null;
       vi.mocked(invoke).mockImplementation((command, args) => {
         const { id, detailed } = (args ?? {}) as {
           id?: number;
@@ -155,24 +158,46 @@ describe("UpscaleReview", () => {
         };
         if (command === "cover_upscale_preview")
           return detailed
-            ? new Promise((resolve) => (finish = resolve))
+            ? new Promise((resolve, reject) => {
+                finish = resolve;
+                fail = reject;
+              })
             : Promise.resolve(preview(id!));
         if (command === "cover_upscale_apply")
-          return Promise.resolve(book(id!, "Updated"));
+          return finishApply
+            ? new Promise((resolve) => (finishApply = resolve))
+            : Promise.resolve(book(id!, "Updated"));
         return Promise.resolve(null);
       });
     });
     const detailedResult = () =>
-      act(async () => finish({ ...preview(1), run: 99 }));
+      act(async () =>
+        finish({
+          ...preview(1),
+          run: 99,
+          before: "/p/1-99-before.png",
+          after: "/p/1-99-after.png",
+        }),
+      );
 
     it("keeps whichever result is on screen", async () => {
       await show([book(1, "Dune"), book(2, "Emma")]);
+      const beforeSrc = () =>
+        host.querySelector<HTMLImageElement>('img[alt="Before"]')?.src;
+      const afterSrc = () =>
+        host.querySelector<HTMLImageElement>('img[alt="After"]')?.src;
+      const fastBefore = beforeSrc();
+
       await click("Try detailed model");
       await detailedResult();
       expect(host.textContent).toContain("4xBHI_dat2_real");
+      expect(beforeSrc()).toBe(fastBefore);
+      expect(afterSrc()).toBe("asset:/p/1-99-after.png");
 
       await click("Fast");
       expect(host.textContent).toContain("realesr-general-x4v3");
+      expect(beforeSrc()).toBe(fastBefore);
+      expect(afterSrc()).toBe("asset:/p/1-after.png");
       await click("Detailed");
       await click("Use upscaled");
       expect(calls("cover_upscale_apply")).toEqual([
@@ -200,6 +225,31 @@ describe("UpscaleReview", () => {
       await detailedResult();
       expect(host.textContent).toContain("Emma · 2 of 2");
       expect(button("Detailed")).toBeUndefined();
+    });
+
+    it("cancels an in-flight retry and disables model controls while saving", async () => {
+      finishApply = () => {};
+      await show([book(1, "Dune"), book(2, "Emma")]);
+      await click("Try detailed model");
+      await click("Use upscaled");
+      expect(calls("cover_upscale_cancel_detailed")).toHaveLength(1);
+      expect(button("Try detailed model")?.disabled).toBe(true);
+      await detailedResult();
+      expect(button("Detailed")).toBeUndefined();
+      await act(async () => finishApply?.(book(1, "Updated")));
+      expect(host.textContent).toContain("Emma · 2 of 2");
+    });
+
+    it("shows a detailed model error and clears it on next cover", async () => {
+      await show([book(1, "Dune"), book(2, "Emma")]);
+      await click("Try detailed model");
+      await act(async () => fail("detailed model failed"));
+      expect(host.textContent).toContain("detailed model failed");
+      expect(button("Try detailed model")).toBeDefined();
+
+      await click("Keep original");
+      expect(host.textContent).not.toContain("detailed model failed");
+      expect(host.textContent).toContain("Emma · 2 of 2");
     });
   });
 });
