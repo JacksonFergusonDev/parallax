@@ -110,7 +110,7 @@ jobs:
         run: uv run --directory scripts --no-project python fetch_kepubify.py --target universal-apple-darwin
 
       # Built fresh rather than restored from a cache a pull request could write.
-      - name: Build the cover upscaler
+      - name: Build the cover upscalers
         run: uv run --directory scripts --no-project python build_upscale_model.py
 
       - name: Install pnpm
