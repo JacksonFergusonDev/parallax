@@ -191,6 +191,11 @@ export function DeviceView({
   const [bookOperation, runBookOperation] = useBookProgress();
   const [dialog, setDialog] = useState<Dialog>(null);
   const [choosingTool, setChoosingTool] = useState(false);
+  const [prevActive, setPrevActive] = useState(active);
+  if (prevActive !== active) {
+    setPrevActive(active);
+    if (!active && choosingTool) setChoosingTool(false);
+  }
   const toolsButton = useRef<HTMLButtonElement>(null);
   const closeTools = useCallback(() => {
     setChoosingTool(false);
@@ -553,11 +558,11 @@ export function DeviceView({
           about:
             "Sort books into collections on your Kobo using rules for series, genres and tags.",
           art: "rules",
-          disabled: readOnly !== null,
+          disabled: locked,
           onPick: () => setDialog({ kind: "rules" }),
         },
         {
-          name: "Folders → collections",
+          name: "Folders to collections",
           about:
             "Turn the folders your books sit in on your Kobo into collections.",
           art: "folders",
@@ -660,9 +665,9 @@ export function DeviceView({
             <div className="sidebar-foot" aria-label={`${name} tools`}>
               <section
                 className="sidebar-tool-group"
-                aria-labelledby="kobo-book-tools"
+                aria-labelledby="device-book-tools"
               >
-                <h3 id="kobo-book-tools">Books</h3>
+                <h3 id="device-book-tools">Books</h3>
                 <button
                   className="link"
                   onClick={() => addToLibrary(null)}
@@ -675,9 +680,9 @@ export function DeviceView({
               </section>
               <section
                 className="sidebar-tool-group"
-                aria-labelledby="kobo-device-tools"
+                aria-labelledby="device-care-tools"
               >
-                <h3 id="kobo-device-tools">Device care</h3>
+                <h3 id="device-care-tools">Device care</h3>
                 <button className="link" onClick={() => onAboutChange(true)}>
                   <Info />
                   About this {name}…
@@ -692,7 +697,7 @@ export function DeviceView({
             <p className="notice notice-info read-only-banner">
               Parallax only reads this {name}: {readOnly}. You can browse it and
               add its books to your library. To help add support, save a device
-              report from About this {name}.
+              report from {kindle ? "" : "Kobo tools › "}About this {name}.
             </p>
           )}
           <div className="device-toolbar">
@@ -1084,7 +1089,7 @@ export function DeviceView({
           ),
           document.body,
         )}
-      {choosingTool && !kindle && (
+      {active && choosingTool && !kindle && (
         <LibraryTools
           title="Kobo tools"
           featured={{
