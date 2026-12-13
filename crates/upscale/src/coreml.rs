@@ -16,7 +16,7 @@ use objc2_core_ml::{
 };
 use objc2_foundation::{NSArray, NSDictionary, NSError, NSInteger, NSNumber, NSString, NSURL};
 
-use crate::{Engine, Error, Result, SCALE, TILE};
+use crate::{Engine, Error, Model, Result, SCALE, TILE};
 
 /// A loaded model. Slow to load, so keep it around between covers.
 pub struct CoreMl {
@@ -35,8 +35,9 @@ fn model_error(error: Retained<NSError>) -> Error {
 }
 
 impl CoreMl {
-    /// Loads a compiled `.mlmodelc` folder.
-    pub fn load(path: &Path) -> Result<Self> {
+    /// Loads a compiled `.mlmodelc` folder. `kind` says which model it holds,
+    /// which decides the processors it may use.
+    pub fn load(path: &Path, kind: Model) -> Result<Self> {
         if !path.is_dir() {
             return Err(Error::Unavailable(format!(
                 "no model at {}",
@@ -47,8 +48,12 @@ impl CoreMl {
         // SAFETY: plain Objective-C calls with valid, retained arguments.
         let model = unsafe {
             let configuration = MLModelConfiguration::new();
-            // The Neural Engine never finishes loading this model.
-            configuration.setComputeUnits(MLComputeUnits::CPUAndGPU);
+            configuration.setComputeUnits(match kind {
+                // Picks the Neural Engine, or the GPU on a Mac without one.
+                Model::Fast => MLComputeUnits::All,
+                // The Neural Engine never finishes loading this model.
+                Model::Detailed => MLComputeUnits::CPUAndGPU,
+            });
             MLModel::modelWithContentsOfURL_configuration_error(&url, &configuration)
         }
         .map_err(model_error)?;

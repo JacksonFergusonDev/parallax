@@ -456,7 +456,8 @@ let storeBooks: DeviceBook[] = [
   collections: [],
 }));
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
-let upscaleCancelled = false;
+let upscaleCancels = 0;
+let detailedCancels = 0;
 
 let backupPolicy = { keep: "history", max_bytes: 500_000_000 as number | null };
 let backupBytes = 23_400_000;
@@ -1878,15 +1879,23 @@ export function installMockBackend(label = "main") {
         }
         case "cover_upscale_preview": {
           const book = books.find((b) => b.id === a.id);
-          upscaleCancelled = false;
+          const detailed = a.detailed === true;
+          const cancels = () =>
+            upscaleCancels + (detailed ? detailedCancels : 0);
+          const before = cancels();
           for (let done = 1; done <= 12; done++) {
-            await sleep(600);
-            if (upscaleCancelled) throw "cancelled";
-            await emit("upscale-progress", { id: a.id, done, total: 12 });
+            await sleep(detailed ? 600 : 40);
+            if (cancels() !== before) throw "cancelled";
+            await emit("upscale-progress", {
+              id: a.id,
+              detailed,
+              done,
+              total: 12,
+            });
           }
           return {
             id: a.id,
-            run: 1,
+            run: detailed ? 2 : 1,
             before: book?.cover,
             after: book?.cover,
             before_size: [420, 630],
@@ -1906,7 +1915,10 @@ export function installMockBackend(label = "main") {
           );
           return books.find((b) => b.id === a.id);
         case "cover_upscale_cancel":
-          upscaleCancelled = true;
+          upscaleCancels++;
+          return null;
+        case "cover_upscale_cancel_detailed":
+          detailedCancels++;
           return null;
         case "cover_reset":
           books = books.map((b) =>

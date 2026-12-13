@@ -4,6 +4,7 @@ What changed in each release of Parallax, for people using it. The release workf
 
 ## Unreleased
 
+- **Cover upscaling is about a hundred times faster.** A new model upscales a cover in under a second on an M3 Mac. When a cover needs more detail, choose **Try detailed model** in the review to run the previous, slower model on it.
 - **Library tools** opens a window with a card for each tool, saying what it does, in place of the menu.
 - **Tune up library**, next to Library tools and in the Library menu, goes through your whole library in one go. It repairs broken links and cover pages, tidies genre spellings and fills in the authors, series, genres and descriptions it's sure of. Then it shows you the duplicates, uncertain matches and covers that need a decision. Undo what it fixed with **Revert changes**.
 - **Check library** groups what it can fix into three cards: broken links and images, covers to improve, and books with no author. Choose one to see its books and fix them together.

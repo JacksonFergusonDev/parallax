@@ -28,7 +28,7 @@ use parallax_library::{
     Book, CUSTOM_COVER_MAX_HEIGHT, CoverQuality, ImportOutcome, Library, Reading, Rule, Snapshot,
     SnapshotRestore,
 };
-use parallax_upscale::CoreMl;
+use parallax_upscale::{CoreMl, Model};
 use serde::{Deserialize, Serialize};
 use tauri::ipc::{Channel, JavaScriptChannelId};
 use tauri::{AppHandle, Emitter, Manager, State, Webview};
@@ -53,7 +53,7 @@ const CHECK_PROGRESS: &str = "check-progress";
 /// Event carrying [`UpscaleProgress`] while a cover is upscaled.
 const UPSCALE_PROGRESS: &str = "upscale-progress";
 /// The compiled model, relative to the app's resources.
-const UPSCALE_MODEL: &str = "models/cover-upscaler.mlmodelc";
+const UPSCALE_MODELS: &str = "models";
 
 #[derive(Clone, Serialize)]
 struct ImportProgress {
@@ -95,29 +95,63 @@ struct AppState {
     kindles: kindle::Shared,
 }
 
-/// Cover upscaling. One cover at a time: the model fills the GPU.
+/// Cover upscaling. Each model does one cover at a time, and the two run
+/// independently, so asking for a detailed result doesn't hold up the queue.
 struct Upscaler {
-    /// Where the model is, if this build has it.
-    model: Option<PathBuf>,
-    /// Loaded on first use, as it takes seconds and a lot of memory.
-    engine: Mutex<Option<CoreMl>>,
-    cancelled: AtomicBool,
+    /// The folder holding the models, if this build has them.
+    models: Option<PathBuf>,
+    fast: UpscaleSlot,
+    detailed: UpscaleSlot,
     /// Results waiting for the user's decision.
     previews: PathBuf,
     /// Numbers each result, so the webview never shows a cached earlier one.
     runs: AtomicU64,
 }
 
+#[derive(Default)]
+struct UpscaleSlot {
+    /// Loaded on first use, as it takes a while and a lot of memory.
+    engine: Mutex<Option<CoreMl>>,
+    /// Shared by the jobs asked for since the last cancel.
+    cancelled: Mutex<Arc<AtomicBool>>,
+}
+
+impl UpscaleSlot {
+    /// The flag a new job watches. Taken when the job is asked for, so a
+    /// cancel reaches it even while it waits for the engine.
+    fn token(&self) -> Arc<AtomicBool> {
+        self.cancelled
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone()
+    }
+
+    fn cancel(&self) {
+        let mut current = self
+            .cancelled
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        std::mem::take(&mut *current).store(true, Ordering::Relaxed);
+    }
+}
+
 impl Upscaler {
-    fn new(model: Option<PathBuf>, previews: PathBuf) -> Self {
+    fn new(models: Option<PathBuf>, previews: PathBuf) -> Self {
         // Anything here was left undecided when the app last closed.
         let _ = std::fs::remove_dir_all(&previews);
         Self {
-            model,
-            engine: Mutex::new(None),
-            cancelled: AtomicBool::new(false),
+            models,
+            fast: UpscaleSlot::default(),
+            detailed: UpscaleSlot::default(),
             previews,
             runs: AtomicU64::new(0),
+        }
+    }
+
+    fn slot(&self, model: Model) -> &UpscaleSlot {
+        match model {
+            Model::Fast => &self.fast,
+            Model::Detailed => &self.detailed,
         }
     }
 
@@ -126,15 +160,16 @@ impl Upscaler {
     }
 }
 
-/// The bundled model, or the one `just upscale-model` built for development.
-fn find_upscale_model(app: &AppHandle) -> Option<PathBuf> {
-    let bundled = app.path().resource_dir().ok()?.join(UPSCALE_MODEL);
+/// The bundled models, or the ones `just upscale-model` built for development.
+fn find_upscale_models(app: &AppHandle) -> Option<PathBuf> {
+    let bundled = app.path().resource_dir().ok()?.join(UPSCALE_MODELS);
     let built =
-        cfg!(debug_assertions).then(|| Path::new(env!("CARGO_MANIFEST_DIR")).join(UPSCALE_MODEL));
-    [Some(bundled), built]
-        .into_iter()
-        .flatten()
-        .find(|path| path.is_dir())
+        cfg!(debug_assertions).then(|| Path::new(env!("CARGO_MANIFEST_DIR")).join(UPSCALE_MODELS));
+    [Some(bundled), built].into_iter().flatten().find(|folder| {
+        [Model::Fast, Model::Detailed]
+            .iter()
+            .all(|model| folder.join(model.file_name()).is_dir())
+    })
 }
 
 #[derive(Serialize)]
@@ -147,6 +182,7 @@ struct CoverInfo {
 #[derive(Clone, Serialize)]
 struct UpscaleProgress {
     id: i64,
+    detailed: bool,
     done: usize,
     total: usize,
 }
@@ -1698,7 +1734,7 @@ fn cover_reset(state: State<AppState>, id: i64) -> CmdResult<LibraryBook> {
 /// Whether this build can upscale covers.
 #[tauri::command]
 fn cover_upscale_available(state: State<AppState>) -> bool {
-    cfg!(target_os = "macos") && state.upscaler.model.is_some()
+    cfg!(target_os = "macos") && state.upscaler.models.is_some()
 }
 
 /// The size and rating of the cover sent to devices. Read on demand rather
@@ -1740,18 +1776,26 @@ async fn cover_upscale_tiles(state: State<'_, AppState>, ids: Vec<i64>) -> CmdRe
 }
 
 /// Upscales a book's cover without changing the book. `None` means the cover
-/// is already full size. A long job: the UI cancels with `cover_upscale_cancel`.
+/// is already full size. `detailed` picks the slower model, a long job that
+/// the UI can cancel with `cover_upscale_cancel_detailed`.
 #[tauri::command]
 async fn cover_upscale_preview(
     app: AppHandle,
     state: State<'_, AppState>,
     id: i64,
+    detailed: bool,
 ) -> CmdResult<Option<UpscalePreview>> {
     let library = state.library.clone();
     let upscaler = state.upscaler.clone();
+    let model = if detailed {
+        Model::Detailed
+    } else {
+        Model::Fast
+    };
+    let cancelled = upscaler.slot(model).token();
     tauri::async_runtime::spawn_blocking(move || {
-        let model = upscaler
-            .model
+        let folder = upscaler
+            .models
             .as_ref()
             .ok_or("cover upscaling isn't available")?;
         let cover = library
@@ -1761,14 +1805,15 @@ async fn cover_upscale_preview(
             .map_err(err)?
             .ok_or("this book has no cover")?;
         let mut engine = upscaler
+            .slot(model)
             .engine
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        // Reset only now: a job cancelled just before this one has finished,
-        // since it held the lock.
-        upscaler.cancelled.store(false, Ordering::Relaxed);
+        if cancelled.load(Ordering::Relaxed) {
+            return Err(parallax_upscale::Error::Cancelled.to_string());
+        }
         if engine.is_none() {
-            *engine = Some(CoreMl::load(model).map_err(err)?);
+            *engine = Some(CoreMl::load(&folder.join(model.file_name()), model).map_err(err)?);
         }
         let Some(engine) = engine.as_ref() else {
             return Err("cover upscaling isn't available".to_owned());
@@ -1778,9 +1823,15 @@ async fn cover_upscale_preview(
             &cover,
             CUSTOM_COVER_MAX_HEIGHT,
             |done, total| {
-                let _ = app.emit(UPSCALE_PROGRESS, UpscaleProgress { id, done, total });
+                let progress = UpscaleProgress {
+                    id,
+                    detailed,
+                    done,
+                    total,
+                };
+                let _ = app.emit(UPSCALE_PROGRESS, progress);
             },
-            &upscaler.cancelled,
+            &cancelled,
         );
         let up = match up {
             Err(parallax_upscale::Error::AlreadyFullSize) => return Ok(None),
@@ -1817,8 +1868,15 @@ fn cover_upscale_apply(state: State<AppState>, id: i64, run: u64) -> CmdResult<L
 /// Stops the running job and discards every undecided preview.
 #[tauri::command]
 fn cover_upscale_cancel(state: State<AppState>) {
-    state.upscaler.cancelled.store(true, Ordering::Relaxed);
+    state.upscaler.fast.cancel();
+    state.upscaler.detailed.cancel();
     let _ = std::fs::remove_dir_all(&state.upscaler.previews);
+}
+
+/// Stops the detailed job only, leaving the review's queue running.
+#[tauri::command]
+fn cover_upscale_cancel_detailed(state: State<AppState>) {
+    state.upscaler.detailed.cancel();
 }
 
 /// The dominant colour of each cover, for sorting by colour; `None` for a
@@ -1943,11 +2001,11 @@ pub fn run() {
             app.asset_protocol_scope()
                 .allow_directory(data.join("library").join("books"), true)?;
             let previews = app.path().app_cache_dir()?.join("upscale-previews");
-            let model = find_upscale_model(app.handle());
+            let models = find_upscale_models(app.handle());
             app.manage(AppState {
                 library: Arc::new(Mutex::new(library)),
                 backup_root: data.join("device-backups"),
-                upscaler: Arc::new(Upscaler::new(model, previews)),
+                upscaler: Arc::new(Upscaler::new(models, previews)),
                 kindles: kindle::Shared::default(),
             });
             app.manage(reader::OpenBooks::default());
@@ -2060,6 +2118,7 @@ pub fn run() {
             cover_upscale_preview,
             cover_upscale_apply,
             cover_upscale_cancel,
+            cover_upscale_cancel_detailed,
             cover_colors,
             reader::reader_open,
             reader::reader_book,

@@ -100,6 +100,7 @@ const COMMANDS: &[&str] = &[
     "cover_upscale_preview",
     "cover_upscale_apply",
     "cover_upscale_cancel",
+    "cover_upscale_cancel_detailed",
     "cover_colors",
     "reader_open",
     "reader_book",

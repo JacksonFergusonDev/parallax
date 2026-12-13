@@ -103,7 +103,7 @@ alias setup := sync
 alias fmt := format
 alias check := ci
 
-# Build the Core ML cover upscaler on Apple Silicon (slow, once)
+# Build the Core ML cover upscalers on Apple Silicon (slow, once)
 upscale-model:
     {{ script_python }} build_upscale_model.py
 
