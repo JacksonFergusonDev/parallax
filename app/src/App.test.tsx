@@ -601,6 +601,16 @@ describe("read-only Kobos", () => {
     );
     expect(menus.map((b) => b.disabled)).toEqual([true, true]);
     expect(button("Add 1 to library").disabled).toBe(false);
+    await click(button("Kobo tools"));
+    const card = (name: string) =>
+      [...container.querySelectorAll<HTMLButtonElement>(".tool-card")].find(
+        (el) => el.querySelector(".tool-card-name")?.textContent === name,
+      )!;
+    expect(card("Enhance and organise").disabled).toBe(true);
+    expect(card("Automatic collections").disabled).toBe(true);
+    expect(card("Folders to collections").disabled).toBe(true);
+    expect(card("Add all to library").disabled).toBe(false);
+    expect(card("About this Kobo").disabled).toBe(false);
   });
 });
 
@@ -661,6 +671,63 @@ describe("library toolbar", () => {
     expect(
       container.querySelector('[aria-label="Tune up library"]'),
     ).not.toBeNull();
+  });
+
+  it("explains the Kobo tools in a dialog and opens the one you pick", async () => {
+    connected = [device];
+    await render();
+    await click(button("On Kobo"));
+    expect(panel("On Kobo").querySelector(".sidebar-foot")).toBeNull();
+    const tools = button("Kobo tools");
+    await click(tools);
+    expect(tools.getAttribute("aria-expanded")).toBe("true");
+    expect(container.querySelector('[aria-label="Kobo tools"]')).not.toBeNull();
+    expect(
+      [...container.querySelectorAll(".tool-card-name")].map(
+        (el) => el.textContent,
+      ),
+    ).toEqual([
+      "Enhance and organise",
+      "Add all to library",
+      "Automatic collections",
+      "Folders to collections",
+      "Find duplicates",
+      "Revert changes",
+      "Remove macOS clutter",
+      "Check this Kobo",
+      "About this Kobo",
+    ]);
+    await act(async () => {
+      document.body.dispatchEvent(
+        new KeyboardEvent("keydown", { key: "Escape", bubbles: true }),
+      );
+    });
+    expect(tools.getAttribute("aria-expanded")).toBe("false");
+    expect(document.activeElement).toBe(tools);
+    await click(tools);
+    await click(button("Library"));
+    expect(container.querySelector('[aria-label="Kobo tools"]')).toBeNull();
+    await click(button("On Kobo"));
+    expect(container.querySelector('[aria-label="Kobo tools"]')).toBeNull();
+    await click(tools);
+    await click(card("About this Kobo"));
+    expect(container.querySelector('[aria-label="Kobo tools"]')).toBeNull();
+    expect(document.body.textContent).toContain("About this Kobo");
+  });
+
+  it("keeps Kindle tools inline in the sidebar instead of a Kobo tools dialog", async () => {
+    connected = [{ ...device, kind: "kindle", model: "Kindle Paperwhite" }];
+    await render();
+    await click(button("On Kindle"));
+    expect(
+      [...panel("On Kindle").querySelectorAll("button")].find((b) =>
+        b.textContent?.includes("Kobo tools"),
+      ),
+    ).toBeUndefined();
+    const foot = panel("On Kindle").querySelector(".sidebar-foot");
+    expect(foot).not.toBeNull();
+    expect(foot?.textContent).toContain("Add all to library");
+    expect(foot?.textContent).toContain("About this Kindle");
   });
 });
 

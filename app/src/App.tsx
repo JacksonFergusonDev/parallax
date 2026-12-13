@@ -2275,7 +2275,7 @@ The pages and cover on your Kobo stay as they are, so comic page settings and co
       )}
       {choosingTool && (
         <LibraryTools
-          tuneUp={{
+          featured={{
             name: "Tune up library",
             about:
               "Do it all in one go: repair books, fill in details, tidy genres and improve covers. It asks before anything it isn't sure of.",

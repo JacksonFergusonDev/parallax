@@ -17,13 +17,19 @@ export interface ToolGroup {
 }
 
 interface Props {
-  tuneUp: LibraryTool;
+  title?: string;
+  featured: LibraryTool;
   groups: ToolGroup[];
   onClose: () => void;
 }
 
-/** Every library tool, with what it does. Picking one opens its own window. */
-export function LibraryTools({ tuneUp, groups, onClose }: Props) {
+/** Every tool in a section, with what it does. Picking one opens its window. */
+export function LibraryTools({
+  title = "Library tools",
+  featured,
+  groups,
+  onClose,
+}: Props) {
   const dialog = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -58,22 +64,26 @@ export function LibraryTools({ tuneUp, groups, onClose }: Props) {
         className="modal library-tools"
         role="dialog"
         aria-modal="true"
-        aria-label="Library tools"
+        aria-label={title}
         tabIndex={-1}
         ref={dialog}
         onClick={(e) => e.stopPropagation()}
       >
         <div className="modal-head">
-          <h2>Library tools</h2>
+          <h2>{title}</h2>
           <button className="icon" aria-label="Close" onClick={onClose}>
             ×
           </button>
         </div>
-        {card(tuneUp, true)}
+        {card(featured, true)}
         {groups.map((group) => (
           <section key={group.name} aria-label={group.name}>
             <h3>{group.name}</h3>
-            <div className="tool-grid">
+            <div
+              className={
+                group.tools.length === 4 ? "tool-grid two" : "tool-grid"
+              }
+            >
               {group.tools.map((tool) => card(tool))}
             </div>
           </section>
