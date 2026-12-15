@@ -66,7 +66,7 @@ Signing needs an Apple Developer Program membership. Create a **Developer ID App
 
 ## Linux release compatibility
 
-The Linux release jobs build on Ubuntu 24.04. Use that as the minimum Ubuntu release for the AppImage, Debian package, and CLI archive. Before advertising an older distribution, build on a compatible baseline and verify the released artifacts there. The CLI archive links against the system libarchive, so install the distribution's libarchive runtime package if it is missing.
+The Linux release jobs build on Ubuntu 24.04. Use that as the minimum Ubuntu release for the AppImage, Debian package, and CLI archive. Before advertising an older distribution, build on a compatible baseline and verify the released artifacts there.
 
 ## Installing the CLI
 

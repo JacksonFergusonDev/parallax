@@ -760,7 +760,7 @@ The pages and cover on your Kobo stay as they are, so comic page settings and co
       if (files.length === 0) {
         setNotice({
           kind: "error",
-          text: "Choose an EPUB, Kindle book, comic, or ZIP, RAR or 7z archive.",
+          text: "Choose an EPUB, Kindle book, comic, or ZIP or 7z archive.",
         });
         return;
       }

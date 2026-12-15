@@ -166,8 +166,11 @@ export const fromForm = (f: EditForm): MetadataEdit => ({
       : null,
 });
 
-const ARCHIVE_EXTENSIONS = ["zip", "rar", "7z"];
-const BOOK_ARCHIVE = new RegExp(`\\.(${ARCHIVE_EXTENSIONS.join("|")})$`, "i");
+const ARCHIVE_EXTENSIONS = ["zip", "7z"];
+const BOOK_ARCHIVE = new RegExp(
+  `\\.(${[...ARCHIVE_EXTENSIONS, "rar", "cbr"].join("|")})$`,
+  "i",
+);
 
 /** Files accepted by Add Books, including archives containing books. */
 export const BOOK_EXTENSIONS = [
@@ -179,13 +182,17 @@ export const BOOK_EXTENSIONS = [
   "prc",
   "kfx",
   "cbz",
-  "cbr",
   "cb7",
   "pdf",
   ...ARCHIVE_EXTENSIONS,
 ];
 
-const BOOK_FILE = new RegExp(`\\.(${BOOK_EXTENSIONS.join("|")})$`, "i");
+// Dropped .rar and .cbr files still reach the backend so it can import
+// renamed-ZIP .cbr files and show a clear error for real RAR archives.
+const BOOK_FILE = new RegExp(
+  `\\.(${[...BOOK_EXTENSIONS, "cbr", "rar"].join("|")})$`,
+  "i",
+);
 
 export const isBookFile = (path: string) => BOOK_FILE.test(path);
 

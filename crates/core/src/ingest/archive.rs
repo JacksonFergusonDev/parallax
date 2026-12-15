@@ -1,15 +1,17 @@
-//! Stream book bundles through the ZIP and native libarchive readers used for comics.
+//! Stream book bundles through the pure-Rust ZIP and 7z readers.
 
 use std::fs::{self, File};
-use std::io::{self, BufRead, BufReader, Read, Seek, SeekFrom, Write};
+use std::io::{self, BufRead, BufReader, Read};
 use std::path::Path;
 
-use compress_tools::{ArchiveContents, ArchiveIterator, ArchiveIteratorBuilder};
 use parallax_comic::Format;
+use sevenz_rust2::{ArchiveEntry, ArchiveReader, EntryDecision, Password};
 
 const MAX_ENTRIES: usize = 10_000;
 const MAX_BOOK_BYTES: u64 = 1024 * 1024 * 1024;
 const MAX_BUNDLE_BYTES: u64 = 8 * MAX_BOOK_BYTES;
+/// Cap each 7z header and decoder dictionary at 256 MiB.
+const MAX_DECODER_MEMORY_KB: usize = 256 * 1024;
 
 pub fn is_book_archive(path: &Path) -> bool {
     matches!(extension(path).as_str(), "zip" | "rar" | "7z")
@@ -47,13 +49,11 @@ pub(super) fn visit(
     import: impl FnMut(&str, &Path),
 ) -> io::Result<()> {
     if !fs::metadata(path)?.is_file() {
-        return Err(io::Error::other("Choose a ZIP, RAR or 7z file."));
+        return Err(io::Error::other("Choose a ZIP or 7z file."));
     }
     let mut source = BufReader::new(File::open(path)?);
     let Some(format) = Format::from_header(source.fill_buf()?) else {
-        return Err(io::Error::other(
-            "This file isn't a ZIP, RAR or 7z archive.",
-        ));
+        return Err(io::Error::other("This file isn't a ZIP or 7z archive."));
     };
     let mut staging = Staging {
         on_book,
@@ -63,9 +63,10 @@ pub(super) fn visit(
     };
     match format {
         Format::Zip => visit_zip(source, &mut staging),
-        Format::Rar | Format::SevenZip => {
-            visit_native(NativeSource { source, format }, &mut staging)
-        }
+        Format::SevenZip => visit_7z(source, &mut staging),
+        Format::Rar => Err(io::Error::other(
+            "RAR archives aren't supported. Extract the archive and import the folder or files instead.",
+        )),
     }?;
     if staging.books == 0 {
         return Err(io::Error::other(
@@ -106,82 +107,74 @@ fn visit_zip(
     Ok(())
 }
 
-fn visit_native(
-    source: NativeSource,
+fn visit_7z(
+    source: BufReader<File>,
     staging: &mut Staging<impl FnMut(&str), impl FnMut(&str, &Path)>,
 ) -> io::Result<()> {
-    let mut entries = ArchiveIteratorBuilder::new(source)
-        .mtree_format(false)
-        .build()
-        .map_err(io::Error::other)?;
-    let mut count = 0;
-    while let Some(header) = entries.next_header() {
-        count += 1;
-        check_entry_count(count)?;
-        let (name, stat) = match header {
-            ArchiveContents::StartOfEntry(name, stat) => (name, stat),
-            ArchiveContents::Err(error) => return Err(io::Error::other(error)),
-            _ => unreachable!("next_header only yields headers and errors"),
-        };
-        // Advance by header to skip unrelated entries without reading their
-        // data into Rust, including nested bundles.
-        if u64::from(stat.st_mode) & 0o170_000 != 0o100_000 {
-            continue;
+    let mut reader =
+        ArchiveReader::new_with_memory_limit(source, Password::empty(), MAX_DECODER_MEMORY_KB)
+            .map_err(sevenz_io_error)?;
+    reader.set_thread_count(1);
+    check_entry_count(reader.archive().files.len())?;
+
+    let mut failure: Option<io::Error> = None;
+    let read_result = reader.for_each_entries_with_decision(|entry, data| {
+        if !is_regular_file(entry) {
+            return Ok(EntryDecision::Continue);
         }
-        if let Some(base) = book_name(&name) {
-            staging.book(
-                &name,
-                base,
-                u64::try_from(stat.st_size).unwrap_or_default(),
-                |out, limit| copy_native_entry(&mut entries, out, limit),
-            )?;
+        let name = entry.name();
+        if let Some(base) = book_name(name)
+            && let Err(err) = staging.book(name, base, entry.size(), |out, limit| {
+                let bytes = io::copy(&mut (&mut *data).take(limit), out)?;
+                let extra = if bytes == limit {
+                    data.read(&mut [0])? as u64
+                } else {
+                    0
+                };
+                Ok(bytes + extra)
+            })
+        {
+            failure = Some(err);
+            return Ok(EntryDecision::Stop);
         }
+        Ok(EntryDecision::Continue)
+    });
+
+    if let Some(err) = failure {
+        return Err(err);
     }
-    entries.close().map_err(io::Error::other)
+    read_result.map_err(sevenz_io_error)
 }
 
-fn copy_native_entry(
-    entries: &mut ArchiveIterator<NativeSource>,
-    out: &mut File,
-    limit: u64,
-) -> io::Result<u64> {
-    let mut bytes = 0;
-    for item in entries {
-        match item {
-            ArchiveContents::DataChunk(chunk) => {
-                bytes += chunk.len() as u64;
-                if bytes > limit {
-                    return Ok(bytes);
-                }
-                out.write_all(&chunk)?;
+fn is_regular_file(entry: &ArchiveEntry) -> bool {
+    if entry.is_directory() || entry.is_anti_item() {
+        return false;
+    }
+    if entry.has_windows_attributes {
+        // Windows reparse point (symlink or junction).
+        if entry.windows_attributes & 0x0400 != 0 {
+            return false;
+        }
+        // POSIX file type stored in the upper 16 bits when bit 15 is set.
+        if entry.windows_attributes & 0x8000 != 0 {
+            let file_type = (entry.windows_attributes >> 16) & 0o170_000;
+            if !matches!(file_type, 0 | 0o100_000) {
+                return false;
             }
-            ArchiveContents::EndOfEntry => return Ok(bytes),
-            ArchiveContents::Err(error) => return Err(io::Error::other(error)),
-            ArchiveContents::StartOfEntry(..) => break,
         }
     }
-    Err(io::Error::other("Incomplete archive entry."))
+    true
 }
 
-struct NativeSource {
-    source: BufReader<File>,
-    format: Format,
-}
-
-impl Read for NativeSource {
-    fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
-        self.source.read(buffer)
-    }
-}
-
-impl Seek for NativeSource {
-    fn seek(&mut self, position: SeekFrom) -> io::Result<u64> {
-        // RAR streams forward. A tail probe would let libarchive mistake an
-        // uncompressed EPUB or CBZ near the end for the outer archive.
-        if self.format == Format::Rar && matches!(position, SeekFrom::End(_)) {
-            return Err(io::ErrorKind::Unsupported.into());
+fn sevenz_io_error(error: sevenz_rust2::Error) -> io::Error {
+    match error {
+        sevenz_rust2::Error::PasswordRequired | sevenz_rust2::Error::MaybeBadPassword(_) => {
+            io::Error::other("This archive is password-protected.")
         }
-        self.source.seek(position)
+        sevenz_rust2::Error::MaxMemLimited { max_kb, actaul_kb } => io::Error::other(format!(
+            "This archive needs {actaul_kb} KiB of decoder memory (limit is {max_kb} KiB)."
+        )),
+        other => io::Error::other(other),
     }
 }
 

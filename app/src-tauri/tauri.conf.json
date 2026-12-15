@@ -50,9 +50,6 @@
     ],
     "linux": {
       "deb": {
-        "depends": [
-          "libarchive13t64 | libarchive13"
-        ],
         "files": {
           "/lib/udev/rules.d/69-parallax-kindle.rules": "linux/69-parallax-kindle.rules"
         }

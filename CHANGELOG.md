@@ -4,6 +4,8 @@ What changed in each release of Parallax, for people using it. The release workf
 
 ## Unreleased
 
+- **RAR and CBR archives are no longer read directly.** If you have a RAR bundle or CBR comic, extract it and add the folder, or convert CBR comics to CBZ. ZIP, 7z, CBZ and CB7 files now use pure-Rust archive readers, removing the system `libarchive` dependency on Linux, macOS and Windows.
+
 ## 0.2.0 (2026-12-14)
 
 - **Kobo tools** opens a window with a card and illustration for each Kobo tool, matching **Library tools** and giving your collections more room in the sidebar.

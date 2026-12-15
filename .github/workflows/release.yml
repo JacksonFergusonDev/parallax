@@ -244,7 +244,7 @@ jobs:
           echo 'Acquire::http::Timeout "20"; Acquire::Retries "5";' | sudo tee /etc/apt/apt.conf.d/80-ci-retries > /dev/null
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
-            libarchive-dev libwebkit2gtk-4.1-dev libxdo-dev libayatana-appindicator3-dev librsvg2-dev patchelf
+            libwebkit2gtk-4.1-dev libxdo-dev libayatana-appindicator3-dev librsvg2-dev patchelf
 
       - name: Install native Rust toolchain
         uses: JacksonFergusonDev/ci-cd-release-infrastructure/.github/actions/rust-toolchain@89b1e7cd4ed1c21cab5ac4a7055456c0b1723b0a # v1.4.0
@@ -334,11 +334,9 @@ jobs:
         include:
           - os: windows-2025
             target: x86_64-pc-windows-msvc
-            vcpkg-triplet: x64-windows-static-md
             nsis_arch: x64
           - os: windows-11-arm
             target: aarch64-pc-windows-msvc
-            vcpkg-triplet: arm64-windows-static-md
             nsis_arch: arm64
     env:
       VERSION: ${{ needs.verify.outputs.version }}
@@ -353,17 +351,6 @@ jobs:
         uses: JacksonFergusonDev/ci-cd-release-infrastructure/.github/actions/rust-toolchain@89b1e7cd4ed1c21cab5ac4a7055456c0b1723b0a # v1.4.0
         with:
           toolchain: 1.100.1-${{ matrix.target }}
-
-      - name: Install Windows libarchive
-        shell: pwsh
-        env:
-          VCPKGRS_TRIPLET: ${{ matrix.vcpkg-triplet }}
-        run: |
-          $root = $env:VCPKG_INSTALLATION_ROOT
-          & "$root/vcpkg.exe" install "libarchive[core,bzip2,lz4,lzma,zstd]:${env:VCPKGRS_TRIPLET}" --classic
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          "VCPKG_ROOT=$root" >> $env:GITHUB_ENV
-          "VCPKGRS_TRIPLET=$env:VCPKGRS_TRIPLET" >> $env:GITHUB_ENV
 
       - name: Install uv
         uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
@@ -445,28 +432,6 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-
-      - name: Install Linux system libraries
-        if: runner.os == 'Linux'
-        # A stalled mirror can hang one download for minutes; fail fast instead.
-        timeout-minutes: 5
-        run: |
-          # Drop a mirror connection that stalls for 20 s and retry the download.
-          echo 'Acquire::http::Timeout "20"; Acquire::Retries "5";' | sudo tee /etc/apt/apt.conf.d/80-ci-retries > /dev/null
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends libarchive-dev
-
-      - name: Install Windows libarchive
-        if: runner.os == 'Windows'
-        shell: pwsh
-        env:
-          VCPKGRS_TRIPLET: ${{ matrix.arch }}-windows-static-md
-        run: |
-          $root = $env:VCPKG_INSTALLATION_ROOT
-          & "$root/vcpkg.exe" install "libarchive[core,bzip2,lz4,lzma,zstd]:${env:VCPKGRS_TRIPLET}" --classic
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          "VCPKG_ROOT=$root" >> $env:GITHUB_ENV
-          "VCPKGRS_TRIPLET=$env:VCPKGRS_TRIPLET" >> $env:GITHUB_ENV
 
       - name: Install uv
         uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2

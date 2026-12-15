@@ -1,21 +1,23 @@
-//! CBR and CB7 (or any archive libarchive reads) to CBZ. libarchive is the
-//! copy built into macOS, so RAR is read without unrar, whose licence
-//! conflicts with the GPL.
+//! CB7 (7z) to CBZ using a pure-Rust 7z reader.
 
 use std::collections::HashSet;
 use std::fs::File;
-use std::io::{BufReader, BufWriter, Write};
+use std::io::{BufReader, BufWriter, Read, Write};
 use std::path::Path;
 
-use compress_tools::{ArchiveContents, ArchiveIterator};
+use sevenz_rust2::{ArchiveEntry, ArchiveReader, EntryDecision, Password};
 use zip::write::SimpleFileOptions;
 use zip::{CompressionMethod, ZipWriter};
 
+use crate::cbz::{Format, sniff};
 use crate::entries::{
     Kind, MAX_COMIC_INFO_BYTES, MAX_ENTRIES, MAX_PAGE_BYTES, SkipReason, Skipped, classify,
     normalise,
 };
 use crate::error::{Error, Result, damaged, io};
+
+/// Cap each 7z header and decoder dictionary at 256 MiB.
+const MAX_DECODER_MEMORY_KB: usize = 256 * 1024;
 
 /// What a conversion kept and left out.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -25,24 +27,32 @@ pub struct Converted {
     pub skipped: Vec<Skipped>,
 }
 
-/// Regular files only; directories and links are ignored.
-const S_IFMT: u64 = 0o170_000;
-const S_IFREG: u64 = 0o100_000;
-
-enum Current {
-    None,
-    Page(String, Vec<u8>),
-    Info(Vec<u8>),
-}
-
-/// Writes every page of `src` into a new CBZ at `dest`, stored rather than
-/// compressed (images don't shrink), under the same names. ComicInfo.xml
-/// comes along; other files are left out and listed. `dest` appears only
-/// once it is complete.
+/// Writes every page of a CB7 archive at `src` into a new CBZ at `dest`,
+/// stored rather than compressed (images don't shrink), under the same names.
+/// ComicInfo.xml comes along; other files are left out and listed. `dest`
+/// appears only once it is complete.
 pub fn convert_to_cbz(src: &Path, dest: &Path) -> Result<Converted> {
+    match sniff(src)? {
+        Format::SevenZip => {}
+        Format::Rar => return Err(Error::UnsupportedRar(src.to_path_buf())),
+        Format::Zip => return Err(Error::NotAnArchive(src.to_path_buf())),
+    }
+
     let file = File::open(src).map_err(io(src))?;
-    let mut entries =
-        ArchiveIterator::from_read(BufReader::new(file)).map_err(|e| libarchive(src, &e))?;
+    let mut reader = ArchiveReader::new_with_memory_limit(
+        BufReader::new(file),
+        Password::empty(),
+        MAX_DECODER_MEMORY_KB,
+    )
+    .map_err(|e| sevenz_error(src, &e))?;
+    reader.set_thread_count(1);
+
+    if reader.archive().files.len() > MAX_ENTRIES {
+        return Err(Error::TooManyEntries {
+            path: src.to_path_buf(),
+            limit: MAX_ENTRIES,
+        });
+    }
 
     let dir = dest.parent().unwrap_or(Path::new("."));
     let tmp = tempfile::NamedTempFile::new_in(dir).map_err(io(dir))?;
@@ -57,78 +67,75 @@ pub fn convert_to_cbz(src: &Path, dest: &Path) -> Result<Converted> {
         skipped: Vec::new(),
     };
     let mut seen = HashSet::new();
-    let mut count = 0usize;
-    let mut current = Current::None;
-    for item in &mut entries {
-        match item {
-            ArchiveContents::StartOfEntry(name, stat) => {
-                count += 1;
-                if count > MAX_ENTRIES {
-                    return Err(Error::TooManyEntries {
-                        path: src.to_path_buf(),
-                        limit: MAX_ENTRIES,
-                    });
-                }
-                let name = normalise(&name);
-                let regular = u64::from(stat.st_mode) & S_IFMT == S_IFREG;
-                current = match classify(&name) {
-                    _ if !regular => Current::None,
-                    Kind::Page if seen.insert(name.to_lowercase()) => {
-                        Current::Page(name, Vec::new())
-                    }
-                    Kind::Page => {
-                        result.skipped.push(Skipped {
-                            name,
-                            reason: SkipReason::Duplicate,
-                        });
-                        Current::None
-                    }
-                    Kind::ComicInfo if !result.comic_info && name.matches('/').count() <= 1 => {
-                        Current::Info(Vec::new())
-                    }
-                    Kind::ComicInfo => Current::None,
-                    Kind::Skip(reason) => {
-                        result.skipped.push(Skipped { name, reason });
-                        Current::None
-                    }
-                };
-            }
-            ArchiveContents::DataChunk(chunk) => match &mut current {
-                Current::Page(name, bytes) => {
-                    bytes.extend_from_slice(&chunk);
-                    if bytes.len() as u64 > MAX_PAGE_BYTES {
-                        return Err(Error::EntryTooLarge {
-                            path: src.to_path_buf(),
-                            name: name.clone(),
-                            limit: MAX_PAGE_BYTES,
-                        });
-                    }
-                }
-                Current::Info(bytes) => {
-                    if (bytes.len() + chunk.len()) as u64 <= MAX_COMIC_INFO_BYTES {
-                        bytes.extend_from_slice(&chunk);
-                    }
-                }
-                Current::None => {}
-            },
-            ArchiveContents::EndOfEntry => match std::mem::replace(&mut current, Current::None) {
-                Current::Page(name, bytes) => {
-                    zip.start_file(&name, stored).map_err(damaged(dest))?;
-                    zip.write_all(&bytes).map_err(io(dest))?;
-                    result.pages += 1;
-                }
-                Current::Info(bytes) => {
-                    zip.start_file("ComicInfo.xml", SimpleFileOptions::default())
-                        .map_err(damaged(dest))?;
-                    zip.write_all(&bytes).map_err(io(dest))?;
-                    result.comic_info = true;
-                }
-                Current::None => {}
-            },
-            ArchiveContents::Err(e) => return Err(libarchive(src, &e)),
+    let mut failure: Option<Error> = None;
+
+    let read_result = reader.for_each_entries_with_decision(|entry, data| {
+        if !is_regular_file(entry) {
+            return Ok(EntryDecision::Continue);
         }
+        let name = normalise(entry.name());
+        match classify(&name) {
+            Kind::Page if seen.insert(name.to_lowercase()) => {
+                if entry.size() > MAX_PAGE_BYTES {
+                    failure = Some(Error::EntryTooLarge {
+                        path: src.to_path_buf(),
+                        name,
+                        limit: MAX_PAGE_BYTES,
+                    });
+                    return Ok(EntryDecision::Stop);
+                }
+                let mut bytes = Vec::new();
+                data.take(MAX_PAGE_BYTES + 1).read_to_end(&mut bytes)?;
+                if bytes.len() as u64 > MAX_PAGE_BYTES {
+                    failure = Some(Error::EntryTooLarge {
+                        path: src.to_path_buf(),
+                        name,
+                        limit: MAX_PAGE_BYTES,
+                    });
+                    return Ok(EntryDecision::Stop);
+                }
+                if let Err(e) = zip
+                    .start_file(&name, stored)
+                    .map_err(damaged(dest))
+                    .and_then(|()| zip.write_all(&bytes).map_err(io(dest)))
+                {
+                    failure = Some(e);
+                    return Ok(EntryDecision::Stop);
+                }
+                result.pages += 1;
+            }
+            Kind::Page => {
+                result.skipped.push(Skipped {
+                    name,
+                    reason: SkipReason::Duplicate,
+                });
+            }
+            Kind::ComicInfo if !result.comic_info && name.matches('/').count() <= 1 => {
+                let mut bytes = Vec::new();
+                data.take(MAX_COMIC_INFO_BYTES).read_to_end(&mut bytes)?;
+                if let Err(e) = zip
+                    .start_file("ComicInfo.xml", SimpleFileOptions::default())
+                    .map_err(damaged(dest))
+                    .and_then(|()| zip.write_all(&bytes).map_err(io(dest)))
+                {
+                    failure = Some(e);
+                    return Ok(EntryDecision::Stop);
+                }
+                result.comic_info = true;
+            }
+            Kind::ComicInfo => {}
+            Kind::Skip(reason) => {
+                result.skipped.push(Skipped { name, reason });
+            }
+        }
+        Ok(EntryDecision::Continue)
+    });
+
+    if let Some(err) = failure {
+        return Err(err);
     }
-    entries.close().map_err(|e| libarchive(src, &e))?;
+    read_result.map_err(|e| sevenz_error(src, &e))?;
+
     if result.pages == 0 {
         return Err(Error::NoPages(src.to_path_buf()));
     }
@@ -144,17 +151,41 @@ pub fn convert_to_cbz(src: &Path, dest: &Path) -> Result<Converted> {
     Ok(result)
 }
 
-fn libarchive(path: &Path, e: &compress_tools::Error) -> Error {
-    let message = e.to_string();
-    let lower = message.to_lowercase();
-    if lower.contains("passphrase") || lower.contains("encrypt") || lower.contains("password") {
-        return Error::Encrypted(path.to_path_buf());
+fn is_regular_file(entry: &ArchiveEntry) -> bool {
+    if entry.is_directory() || entry.is_anti_item() {
+        return false;
     }
-    if lower.contains("unrecognized archive format") {
-        return Error::NotAnArchive(path.to_path_buf());
+    if entry.has_windows_attributes {
+        // Windows reparse point (symlink or junction).
+        if entry.windows_attributes & 0x0400 != 0 {
+            return false;
+        }
+        // POSIX file type stored in the upper 16 bits when bit 15 is set.
+        if entry.windows_attributes & 0x8000 != 0 {
+            let file_type = (entry.windows_attributes >> 16) & 0o170_000;
+            if !matches!(file_type, 0 | 0o100_000) {
+                return false;
+            }
+        }
     }
-    Error::Damaged {
-        path: path.to_path_buf(),
-        message,
+    true
+}
+
+fn sevenz_error(path: &Path, e: &sevenz_rust2::Error) -> Error {
+    match e {
+        sevenz_rust2::Error::PasswordRequired | sevenz_rust2::Error::MaybeBadPassword(_) => {
+            Error::Encrypted(path.to_path_buf())
+        }
+        sevenz_rust2::Error::BadSignature(_) => Error::NotAnArchive(path.to_path_buf()),
+        sevenz_rust2::Error::MaxMemLimited { max_kb, actaul_kb } => Error::Damaged {
+            path: path.to_path_buf(),
+            message: format!(
+                "archive needs {actaul_kb} KiB of decoder memory (limit is {max_kb} KiB)"
+            ),
+        },
+        other => Error::Damaged {
+            path: path.to_path_buf(),
+            message: other.to_string(),
+        },
     }
 }
