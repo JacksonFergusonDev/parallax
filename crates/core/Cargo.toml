@@ -8,7 +8,7 @@ license.workspace = true
 
 [dependencies]
 chrono.workspace = true
-compress-tools.workspace = true
+sevenz-rust2.workspace = true
 csv.workspace = true
 dirs = "7"
 parallax-comic.workspace = true

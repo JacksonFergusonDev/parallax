@@ -192,7 +192,8 @@ pub(crate) fn comic_format(path: &Path) -> Option<parallax_comic::Format> {
 
 impl Library {
     /// Imports a comic in any format the comic crate reads: CBZ as it is,
-    /// CBR and CB7 converted to CBZ and identified by the original.
+    /// CB7 converted to CBZ and identified by the original (RAR returns a
+    /// clear unsupported-format error).
     pub(crate) fn import_any_comic(
         &mut self,
         path: &Path,
@@ -224,8 +225,8 @@ impl Library {
         self.import_comic(&cbz, path)
     }
 
-    /// Imports the CBZ at `cbz`, identified by `original` (a CBR or CB7 it
-    /// was converted from, or itself), whose name is shown and parsed for
+    /// Imports the CBZ at `cbz`, identified by `original` (a CB7 it was
+    /// converted from, or itself), whose name is shown and parsed for
     /// metadata.
     pub fn import_comic(&mut self, cbz: &Path, original: &Path) -> Result<ImportOutcome> {
         let (hash, _) = hash_file(original)?;

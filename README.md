@@ -54,7 +54,7 @@ cargo install --locked --git https://github.com/JacksonFergusonDev/parallax para
 
 Shortcuts below use `⌘` on macOS and `Ctrl` on Windows and Linux (for example, `⌘O` / `Ctrl+O`).
 
-1. Drop EPUBs, DRM-free Kindle books (AZW3, MOBI, AZW, PRC, KFX), comic archives (CBZ, CBR, CB7), PDF comics, or ZIP, RAR and 7z bundles of books onto the window (or **Add Books…**, `⌘O` / `Ctrl+O`). Bundles can contain folders of books. Edit title, authors, series, tags and cover in the side panel. Parallax leaves the original files untouched.
+1. Drop EPUBs, DRM-free Kindle books (AZW3, MOBI, AZW, PRC, KFX), comic archives (CBZ, CB7), PDF comics, or ZIP and 7z bundles of books onto the window (or **Add Books…**, `⌘O` / `Ctrl+O`). Bundles can contain folders of books. Edit title, authors, series, tags and cover in the side panel. Parallax leaves the original files untouched.
 2. Connect your Kobo by USB and tap **Connect** on its screen.
 3. Select books and **Send to Kobo**, optionally straight into a collection. Then **Eject Kobo** and unplug it so it imports them.
 4. **Read** in the side panel opens a book in its own window and remembers where you stopped. **Search** (`⌘F` / `Ctrl+F`) finds a word or line in it. Select text to highlight it or add a note, listed under the pen button with **Copy all**; footnotes open over the page; **Back** (`⌘[` / `Ctrl+[`) returns after a jump; the speaker button reads aloud; **Aa** sets theme, size, pages or scrolling, line length, margins and spacing. Books are shown with their scripts blocked and no internet access.
@@ -79,8 +79,7 @@ Requires Rust (stable), Node and pnpm, [just](https://github.com/casey/just), an
 
 Platform-specific prerequisites:
 
-- **Linux:** install the Tauri and libarchive development libraries (`sudo apt-get install libarchive-dev libwebkit2gtk-4.1-dev libxdo-dev libayatana-appindicator3-dev librsvg2-dev`).
-- **Windows:** install static `libarchive` with `vcpkg` (`vcpkg install "libarchive[core,bzip2,lz4,lzma,zstd]:x64-windows-static-md" --classic`, or `arm64-windows-static-md` on arm64) and set `VCPKG_ROOT` and `VCPKGRS_TRIPLET`.
+- **Linux:** install the Tauri development libraries (`sudo apt-get install libwebkit2gtk-4.1-dev libxdo-dev libayatana-appindicator3-dev librsvg2-dev`).
 
 Run `just sync` to set up the checkout and `prek install` to enable the Git hooks. Commits run formatting and quick checks on changed files. Pushes run the slower builds, linters, type checks and tests. Run `just sync` after changing dependencies so the push hooks can verify the pnpm lockfiles offline.
 

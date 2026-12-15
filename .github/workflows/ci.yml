@@ -161,8 +161,8 @@ jobs:
         [
           {"platform": "Linux x64", "os": "ubuntu-24.04", "target": "x86_64-unknown-linux-gnu"},
           {"platform": "Linux arm64", "os": "ubuntu-24.04-arm", "target": "aarch64-unknown-linux-gnu"},
-          {"platform": "Windows x64", "os": "windows-2025", "target": "x86_64-pc-windows-msvc", "vcpkg-triplet": "x64-windows-static-md"},
-          {"platform": "Windows arm64", "os": "windows-11-arm", "target": "aarch64-pc-windows-msvc", "vcpkg-triplet": "arm64-windows-static-md"}
+          {"platform": "Windows x64", "os": "windows-2025", "target": "x86_64-pc-windows-msvc"},
+          {"platform": "Windows arm64", "os": "windows-11-arm", "target": "aarch64-pc-windows-msvc"}
         ]
 
   webview:
@@ -260,7 +260,7 @@ jobs:
           echo 'Acquire::http::Timeout "20"; Acquire::Retries "5";' | sudo tee /etc/apt/apt.conf.d/80-ci-retries > /dev/null
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
-            libarchive-dev libwebkit2gtk-4.1-dev libxdo-dev libayatana-appindicator3-dev librsvg2-dev \
+            libwebkit2gtk-4.1-dev libxdo-dev libayatana-appindicator3-dev librsvg2-dev \
             xvfb dbus-x11
 
       - name: Install native Rust toolchain
@@ -333,17 +333,6 @@ jobs:
         uses: JacksonFergusonDev/ci-cd-release-infrastructure/.github/actions/rust-cache@5cb2363ab95a512e8d43cc5cb7925a58451cd63a # v1.2.0
         with:
           key: x86_64-pc-windows-msvc-e2e
-
-      - name: Install Windows libarchive
-        shell: pwsh
-        env:
-          VCPKGRS_TRIPLET: x64-windows-static-md
-        run: |
-          $root = $env:VCPKG_INSTALLATION_ROOT
-          & "$root/vcpkg.exe" install "libarchive[core,bzip2,lz4,lzma,zstd]:${env:VCPKGRS_TRIPLET}" --classic
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          "VCPKG_ROOT=$root" >> $env:GITHUB_ENV
-          "VCPKGRS_TRIPLET=$env:VCPKGRS_TRIPLET" >> $env:GITHUB_ENV
 
       - name: Install uv
         uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2

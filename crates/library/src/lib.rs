@@ -304,7 +304,7 @@ impl Library {
         &self.root
     }
 
-    /// Imports an EPUB, or a comic (CBZ, or CBR, CB7 or PDF, which are kept
+    /// Imports an EPUB, or a comic (CBZ, or CB7 or PDF, which are kept
     /// as CBZ).
     pub fn import(&mut self, path: &Path) -> Result<ImportOutcome> {
         if parallax_comic::is_pdf(path) {

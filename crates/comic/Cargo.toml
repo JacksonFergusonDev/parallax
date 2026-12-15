@@ -7,7 +7,7 @@ publish.workspace = true
 license.workspace = true
 
 [dependencies]
-compress-tools.workspace = true
+sevenz-rust2.workspace = true
 parallax-convert.workspace = true
 parallax-device.workspace = true
 fast_image_resize = "6.1"
