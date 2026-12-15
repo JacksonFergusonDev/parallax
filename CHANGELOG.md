@@ -4,6 +4,8 @@ What changed in each release of Parallax, for people using it. The release workf
 
 ## Unreleased
 
+## 0.2.0 (2026-12-14)
+
 - **Kobo tools** opens a window with a card and illustration for each Kobo tool, matching **Library tools** and giving your collections more room in the sidebar.
 - **Cover upscaling is about a hundred times faster.** A new model upscales a cover in under a second on an M3 Mac. When a cover needs more detail, choose **Try detailed model** in the review to run the previous, slower model on it. The review also says what to check before keeping an upscaled cover.
 - **Library tools** opens a window with a card for each tool, saying what it does, in place of the menu.
