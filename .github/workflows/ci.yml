@@ -216,7 +216,7 @@ jobs:
 
       - name: Restore full macOS Rust cache
         id: rust-cache
-        uses: JacksonFergusonDev/ci-cd-release-infrastructure/.github/actions/macos-rust-cache@5cb2363ab95a512e8d43cc5cb7925a58451cd63a # v1.2.0
+        uses: JacksonFergusonDev/ci-cd-release-infrastructure/.github/actions/macos-rust-cache@86d0d83771e3fc895359f013879a7f62b3244dc7 # v1.5.0
         with:
           target: aarch64-apple-darwin
           rust-version: ${{ steps.rust.outputs.cachekey }}
@@ -235,10 +235,14 @@ jobs:
       - name: Save full macOS Rust cache from main
         # Pull request caches can't be shared and would evict main's cache,
         # so the finish action saves only on the default branch.
-        uses: JacksonFergusonDev/ci-cd-release-infrastructure/.github/actions/macos-rust-cache-finish@5cb2363ab95a512e8d43cc5cb7925a58451cd63a # v1.2.0
+        uses: JacksonFergusonDev/ci-cd-release-infrastructure/.github/actions/macos-rust-cache-finish@86d0d83771e3fc895359f013879a7f62b3244dc7 # v1.5.0
         with:
           key: ${{ steps.rust-cache.outputs.key }}
           cache-hit: ${{ steps.rust-cache.outputs.cache-hit }}
+          # The Cargo commands above. Output that none of them uses is deleted
+          # before saving, so the cache doesn't grow with every save.
+          prune-commands: |
+            cargo build --locked -p parallax-app -p parallax-cli --features parallax-app/e2e
 
   webview-linux:
     name: WebKitGTK integration
