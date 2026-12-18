@@ -101,7 +101,7 @@ Run `uv run --directory scripts --locked python make_reader_fixtures.py` to rege
 
 CI builds and tests the frontend, scripts, and site on Ubuntu. Native Rust checks, tests, and desktop/CLI builds run across all six targets: macOS arm64 and x64, Linux x64 and arm64, and Windows x64 and arm64. Desktop WebView E2E tests exercise the production reader, Settings, menus, and comics on macOS WKWebView (split across two parallel Apple silicon jobs), Linux WebKitGTK, and Windows WebView2. Locally, `just test-reader` runs all 11 cases. The manual **Portability** workflow in the Actions tab runs the Linux and Windows native matrix on its own when needed. The Kobo tests use fixtures and temporary directories.
 
-`just dev` prompts before stopping processes that occupy Vite’s port (1420). Accepting retries app startup without repeating setup; declining or closing input leaves those processes running.
+`just dev` checks the dev ports (1420 and 1421) and Vite's project lock before starting. If another server is running, choose a free alternate port (1422, 1424, 1426 or 1428) to leave it running, stop the conflicting processes after confirming their identities, or quit. Without a terminal, the launcher uses the first free alternate port. If a port is taken during startup, the launcher still asks before stopping its listener.
 
 `parallax-cli` is a command-line companion for scripting: `cargo run -p parallax-cli -- --help`. It shares the desktop app’s library and core operations.
 

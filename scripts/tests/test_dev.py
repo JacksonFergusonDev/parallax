@@ -1,7 +1,9 @@
 """Exercise the launcher with fake Tauri and lsof commands and unit tests."""
 
+import json
 import os
 import signal
+import socket
 import subprocess
 import sys
 from pathlib import Path
@@ -30,16 +32,38 @@ case "$MODE" in
 esac
 """
 
+# The children really own TCP listeners, but each gets a private ephemeral
+# port so tests never depend on port 1420 or the host process table.
 LSOF = """#!/bin/bash
 [[ "$*" == '-nP -t -iTCP:1420 -sTCP:LISTEN' ]] || exit 99
 if [[ "$RELEASED" == 1 && -e "$CALLS.lsof" ]]; then exit 1; fi
 touch "$CALLS.lsof"
-found=1
-for pid in $LISTENER_PIDS; do
-    state=$(ps -p "$pid" -o stat=)
-    if [[ -n "$state" && "$state" != Z* ]]; then echo "$pid"; found=0; fi
-done
-exit "$found"
+exec "$TEST_PYTHON" -c '
+import os, socket, sys
+found = False
+for pair in os.environ["LISTENER_PIDS"].split():
+    pid, port = pair.split(":")
+    with socket.socket() as sock:
+        if sock.connect_ex(("127.0.0.1", int(port))) == 0:
+            print(pid)
+            found = True
+sys.exit(0 if found else 1)
+'
+"""
+CHILD = """
+import socket, time
+with socket.socket() as sock:
+    sock.bind(("127.0.0.1", 0))
+    sock.listen()
+    sock.settimeout(0.1)
+    print(sock.getsockname()[1], flush=True)
+    deadline = time.monotonic() + 60
+    while time.monotonic() < deadline:
+        try:
+            conn, _ = sock.accept()
+            conn.close()
+        except TimeoutError:
+            pass
 """
 
 
@@ -58,18 +82,29 @@ def run_dev(
 
     children: list[subprocess.Popen[bytes]] = []
     try:
+        endpoints = []
         for _ in range(count):
-            children.append(
-                subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"])
+            child = subprocess.Popen(
+                [sys.executable, "-c", CHILD], stdout=subprocess.PIPE
             )
+            children.append(child)
+            assert child.stdout is not None
+            port = int(child.stdout.readline())
+            endpoints.append(f"{child.pid}:{port}")
         result = subprocess.run(
-            [sys.executable, str(SCRIPT)],
+            [
+                sys.executable,
+                "-c",
+                "import dev; raise SystemExit(dev.run_with_retry(dev.PORT))",
+            ],
+            cwd=SCRIPT.parent,
             env={
                 **os.environ,
                 "PATH": f"{directory}{os.pathsep}{os.environ['PATH']}",
                 "CALLS": str(directory / "calls"),
                 "MODE": mode,
-                "LISTENER_PIDS": " ".join(str(child.pid) for child in children),
+                "LISTENER_PIDS": " ".join(endpoints),
+                "TEST_PYTHON": sys.executable,
                 "RELEASED": "1" if released else "0",
             },
             input=answer,
@@ -79,6 +114,9 @@ def run_dev(
             check=False,
             timeout=10,
         )
+        if result.returncode == 0 and not released and mode == "conflict":
+            for child in children:
+                child.wait(timeout=2)
         return result, [child.poll() for child in children]
     finally:
         for child in children:
@@ -179,3 +217,51 @@ def test_conflict_without_listener_exits_without_prompting(tmp_path: Path) -> No
     assert result.returncode == 23
     assert "No listener found" in result.stdout
     assert "[y/N]" not in result.stdout
+
+
+def test_port_probe_detects_listener() -> None:
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1", 0))
+        sock.listen()
+        assert not dev.port_available(sock.getsockname()[1])
+
+
+def test_existing_vite_on_other_port_uses_fallback(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.setattr(dev, "APP", tmp_path)
+    lock = dev.vite_cache(dev.PORT) / "lock" / "server.json"
+    lock.parent.mkdir(parents=True)
+    lock.write_text(
+        json.dumps(
+            {"command": "dev", "pid": 42, "urls": {"local": ["http://localhost:1441/"]}}
+        )
+    )
+    monkeypatch.setattr(
+        dev, "listeners", lambda tool=None, port=dev.PORT: [42] if port == 1441 else []
+    )
+    monkeypatch.setattr(dev, "port_available", lambda port: True)
+    monkeypatch.setattr(sys.stdin, "isatty", lambda: False)
+    assert dev.choose_port() == 1422
+    # Ignore a lock whose listener is gone or belongs to a different PID.
+    monkeypatch.setattr(dev, "listeners", lambda tool=None, port=dev.PORT: [99])
+    assert dev.choose_port() == dev.PORT
+
+
+def test_fallback_checks_both_ports_and_can_be_declined(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(dev, "locked_ports", lambda port: set())
+    monkeypatch.setattr(dev, "port_available", lambda port: port not in {1420, 1423})
+    monkeypatch.setattr(sys.stdin, "isatty", lambda: False)
+    assert dev.choose_port() == 1424
+    monkeypatch.setattr(sys.stdin, "isatty", lambda: True)
+    monkeypatch.setattr("builtins.input", lambda prompt: "q")
+    assert dev.choose_port() is None
+
+
+def test_no_free_port(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(dev, "locked_ports", lambda port: set())
+    monkeypatch.setattr(dev, "port_available", lambda port: False)
+    monkeypatch.setattr(sys.stdin, "isatty", lambda: False)
+    assert dev.choose_port() is None
