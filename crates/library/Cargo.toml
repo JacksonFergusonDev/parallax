@@ -24,6 +24,7 @@ zip.workspace = true
 parallax-comic.workspace = true
 parallax-epub.workspace = true
 image.workspace = true
+rusqlite = { workspace = true, features = ["trace"] }
 tempfile.workspace = true
 zip.workspace = true
 

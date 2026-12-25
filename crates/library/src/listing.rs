@@ -52,3 +52,76 @@ impl Library {
             .collect())
     }
 }
+
+/// Counts statements rather than timing them: a query per book is what made
+/// large libraries slow.
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    use parallax_epub::Metadata;
+    use rusqlite::trace::{TraceEvent, TraceEventCodes};
+
+    use crate::Library;
+
+    fn statements(lib: &mut Library, work: impl FnOnce(&Library)) -> usize {
+        let count = Arc::new(AtomicUsize::new(0));
+        let seen = Arc::clone(&count);
+        lib.conn
+            .trace_v2(
+                TraceEventCodes::SQLITE_TRACE_STMT,
+                Some(move |_: TraceEvent<'_>| {
+                    seen.fetch_add(1, Ordering::Relaxed);
+                }),
+            )
+            .unwrap();
+        work(lib);
+        lib.conn
+            .trace_v2(TraceEventCodes::empty(), None::<fn(TraceEvent<'_>)>)
+            .unwrap();
+        count.load(Ordering::Relaxed)
+    }
+
+    fn with_books(count: usize) -> (tempfile::TempDir, Library) {
+        let dir = tempfile::TempDir::new().unwrap();
+        let lib = Library::open(dir.path()).unwrap();
+        for i in 0..count {
+            lib.conn
+                .execute(
+                    "INSERT INTO books (title, authors, file_hash, file_size, original_name,
+                                        added_at, modified_at)
+                     VALUES (?1, '[]', ?1, 1, ?1, '', '')",
+                    [format!("book-{i}")],
+                )
+                .unwrap();
+        }
+        (dir, lib)
+    }
+
+    #[test]
+    fn listing_and_looking_up_take_the_same_queries_however_many_books() {
+        let run = |books: usize| {
+            let (_dir, mut lib) = with_books(books);
+            let all = lib.books().unwrap();
+            let listing = statements(&mut lib, |lib| {
+                assert_eq!(lib.listed(all).unwrap().len(), books);
+            });
+            let meta = Metadata {
+                title: Some("Not there".to_owned()),
+                ..Metadata::default()
+            };
+            // The first lookup builds the index.
+            lib.find_similar_to(&meta).unwrap();
+            let lookups = statements(&mut lib, |lib| {
+                for _ in 0..10 {
+                    assert_eq!(lib.find_similar_to(&meta).unwrap(), None);
+                }
+            });
+            (listing, lookups)
+        };
+        let few = run(1);
+        assert_eq!(few.0, 2);
+        assert_eq!(run(50), few);
+    }
+}
