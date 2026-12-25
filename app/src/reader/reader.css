@@ -526,7 +526,11 @@ foliate-view {
   content: "";
 }
 
-.swatches button[aria-checked="true"]::before {
+.swatches button[aria-pressed="true"] {
+  background: none;
+}
+
+.swatches button[aria-pressed="true"]::before {
   outline: 2px solid var(--ink);
   outline-offset: 2px;
 }

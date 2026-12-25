@@ -39,6 +39,8 @@ import {
   type Settings,
 } from "./backend";
 import { contentsList, markCurrent } from "./contents";
+import { keptByControl, setUpPanels, type Panels } from "./panels";
+import { radioGroup } from "../a11y/roving";
 import {
   COLOR_VALUES,
   MAX_TEXT,
@@ -201,43 +203,6 @@ function setUpAppearance(view: View, opened: OpenedBook) {
   };
 }
 
-const PANELS = {
-  contents: ["contents", "toc"],
-  notes: ["notes-button", "notes"],
-  search: ["find", "search"],
-  appearance: ["appearance", "settings"],
-} as const;
-type PanelName = keyof typeof PANELS;
-
-function setUpPanels(onOpen: (name: PanelName) => void) {
-  const panels = Object.fromEntries(
-    Object.entries(PANELS).map(([name, [button, panel]]) => [
-      name,
-      { button: element(button), panel: element(panel) },
-    ]),
-  ) as Record<PanelName, { button: HTMLElement; panel: HTMLElement }>;
-  const close = () => {
-    for (const { button, panel } of Object.values(panels)) {
-      panel.hidden = true;
-      button.setAttribute("aria-expanded", "false");
-    }
-  };
-  const open = (name: PanelName) => {
-    close();
-    panels[name].panel.hidden = false;
-    panels[name].button.setAttribute("aria-expanded", "true");
-    onOpen(name);
-  };
-  for (const [name, { button, panel }] of Object.entries(panels)) {
-    button.addEventListener("click", () => {
-      if (panel.hidden) open(name as PanelName);
-      else close();
-    });
-  }
-  return { close, open };
-}
-type Panels = ReturnType<typeof setUpPanels>;
-
 /** The search panel, and stepping through its matches with ⌘G. */
 function setUpSearch(view: View, panels: Panels, go: (target: string) => void) {
   const query = element<HTMLInputElement>("query");
@@ -252,15 +217,26 @@ function setUpSearch(view: View, panels: Panels, go: (target: string) => void) {
   const show = (index: number) => {
     if (index < 0) return;
     buttons[current]?.classList.remove("current");
+    buttons[current]?.removeAttribute("aria-current");
     current = index;
     const button = buttons[index];
     button.classList.add("current");
+    button.setAttribute("aria-current", "true");
     button.scrollIntoView({ block: "nearest" });
     go(button.dataset.cfi!);
   };
   const search = searcher(view, {
-    progress: (fraction) =>
-      (status.textContent = `Searching… ${percent(fraction)}`),
+    // Screen readers hear "Searching…" once, not every percentage.
+    progress: (fraction) => {
+      let share = status.querySelector("span");
+      if (!share) {
+        status.textContent = "Searching… ";
+        share = document.createElement("span");
+        share.setAttribute("aria-hidden", "true");
+        status.append(share);
+      }
+      share.textContent = percent(fraction);
+    },
     group: (group) => {
       const item = groupItem(group, (_, button) => {
         show(buttons.indexOf(button));
@@ -381,6 +357,7 @@ function setUpFooter(
   slider.addEventListener("input", () => {
     sliding = true;
     progress.textContent = percent(Number(slider.value) / SLIDER_STEPS);
+    slider.setAttribute("aria-valuetext", progress.textContent);
   });
   slider.addEventListener("change", () => {
     sliding = false;
@@ -399,6 +376,7 @@ function setUpFooter(
         .filter(Boolean)
         .join(" · ");
       progress.title = bookLeft ?? "";
+      slider.setAttribute("aria-valuetext", progress.textContent);
       if (!sliding)
         slider.value = String(
           Math.round(
@@ -423,9 +401,11 @@ function setUpFootnotes(
   const body = element("footnote-body");
   let shown: View | null = null;
   let href = "";
+  let from: HTMLElement | null = null;
 
   const close = () => {
     if (box.hidden) return;
+    if (box.contains(document.activeElement)) from?.focus();
     box.hidden = true;
     shown?.close();
     shown = null;
@@ -438,7 +418,9 @@ function setUpFootnotes(
     shown = note;
     element("footnote-title").textContent = "Note";
     body.replaceChildren(note);
+    if (box.hidden) from = document.activeElement as HTMLElement | null;
     box.hidden = false;
+    element("footnote-close").focus();
     // Just the note: no neighbouring sections above or below it.
     note.renderer.setAttribute("flow", "scrolled");
     note.renderer.setAttribute("no-continuous-scroll", "");
@@ -569,7 +551,7 @@ async function setUpHighlights(
     const color = next.kind === "existing" ? next.highlight.color : null;
     for (const swatch of marker.querySelectorAll<HTMLElement>("[data-color]"))
       swatch.setAttribute(
-        "aria-checked",
+        "aria-pressed",
         String(swatch.dataset.color === color),
       );
     removeButton.hidden = next.kind !== "existing";
@@ -936,7 +918,7 @@ async function read(opened: OpenedBook) {
       altKey: event.altKey,
       typing,
     });
-    if (!action) return;
+    if (!action || keptByControl(action, event.key, target)) return;
     event.preventDefault();
     actions[action]();
   };
@@ -1074,6 +1056,10 @@ async function read(opened: OpenedBook) {
 async function start() {
   element("find").title = `Search (${shortcut("F")})`;
   element("back").title = `Back to where you were (${shortcut("[")})`;
+  for (const group of document.querySelectorAll<HTMLElement>(
+    '[role="radiogroup"]',
+  ))
+    radioGroup(group);
   if (import.meta.env.DEV && !isTauri()) {
     const { installMockReader } = await import("./mockReader");
     installMockReader();

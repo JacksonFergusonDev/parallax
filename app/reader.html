@@ -300,11 +300,27 @@
     </section>
     <div id="marker" role="dialog" aria-label="Highlight" hidden>
       <div class="row">
-        <div class="swatches" role="radiogroup" aria-label="Highlight colour">
-          <button data-color="yellow" role="radio" aria-label="Yellow"></button>
-          <button data-color="green" role="radio" aria-label="Green"></button>
-          <button data-color="blue" role="radio" aria-label="Blue"></button>
-          <button data-color="pink" role="radio" aria-label="Pink"></button>
+        <div class="swatches" role="group" aria-label="Highlight colour">
+          <button
+            data-color="yellow"
+            aria-pressed="false"
+            aria-label="Yellow"
+          ></button>
+          <button
+            data-color="green"
+            aria-pressed="false"
+            aria-label="Green"
+          ></button>
+          <button
+            data-color="blue"
+            aria-pressed="false"
+            aria-label="Blue"
+          ></button>
+          <button
+            data-color="pink"
+            aria-pressed="false"
+            aria-label="Pink"
+          ></button>
         </div>
         <button id="marker-note">Note</button>
         <button id="marker-speak" title="Read aloud from here">Read</button>
@@ -333,7 +349,7 @@
       </div>
       <div id="footnote-body"></div>
     </section>
-    <div id="speech" role="toolbar" aria-label="Reading aloud" hidden>
+    <div id="speech" role="group" aria-label="Reading aloud" hidden>
       <button id="speech-toggle">Pause</button>
       <button id="speech-rate" title="Speed">1×</button>
       <button id="speech-stop">Stop</button>
