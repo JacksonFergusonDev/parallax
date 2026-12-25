@@ -8,8 +8,10 @@
 // mock flags, and the per-book lookups the app used to list the library with.
 // `run` discards a warm-up round, then alternates before and after, and writes
 // target/bench/results.md with the median and spread of each figure and the
-// machine's load as it went. Set BENCH_BROWSER_PATH as for bench-ui.
+// machine's load as it went. `run` refuses builds that no longer match the
+// tree: `prepare` notes the commit and any uncommitted changes. Set BENCH_BROWSER_PATH as for bench-ui.
 import { execFileSync, spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import {
   copyFile,
   mkdir,
@@ -92,7 +94,7 @@ function buildUi(side, tree) {
 }
 
 /** How the app listed the library before `Library::listed`. */
-const OLD_LISTING = `    let listed = time("library_list (books, covers, reading, notes)", || {
+const OLD_LISTING = `    let rows = time("library_list (books, covers, reading, notes)", || {
         library
             .books()
             .unwrap()
@@ -101,13 +103,63 @@ const OLD_LISTING = `    let listed = time("library_list (books, covers, reading
                 let cover = library.cover_file(b.id);
                 let reading = library.reading(b.id).unwrap();
                 let annotations = library.annotation_count(b.id).unwrap();
-                serde_json::json!({ "book": b, "cover": cover, "reading": reading, "annotations": annotations })
+                (b, cover, reading, annotations)
             })
             .collect::<Vec<_>>()
     });
 `;
 
+const git = (...args) =>
+  execFileSync("git", args, {
+    cwd: root,
+    encoding: "utf8",
+    maxBuffer: 1 << 26,
+  });
+
+/** What a build would be made from now. */
+async function sourceState() {
+  const changes = createHash("sha256").update(git("diff", "HEAD", "--binary"));
+  const untracked = git("ls-files", "--others", "--exclude-standard", "-z")
+    .split("\0")
+    .filter(Boolean);
+  for (const file of untracked)
+    changes.update(file).update(await readFile(join(root, file)));
+  const dirty = git("status", "--porcelain").trim() !== "";
+  return {
+    commit: git("rev-parse", "HEAD").trim(),
+    base: git("rev-parse", values.base).trim(),
+    changes: dirty ? changes.digest("hex").slice(0, 12) : null,
+  };
+}
+
+const describe = (s) =>
+  `${s.commit.slice(0, 7)}${s.changes ? ` with uncommitted changes (${s.changes})` : ""}`;
+
+/** The state `prepare` built, if the tree is still in it. */
+async function preparedState() {
+  let built;
+  try {
+    built = JSON.parse(await readFile(join(bench, "prepared.json"), "utf8"));
+  } catch {
+    throw new Error(
+      "Nothing is built: run `just bench-compare prepare` first.",
+    );
+  }
+  const now = await sourceState();
+  if (
+    built.commit !== now.commit ||
+    built.changes !== now.changes ||
+    built.base !== now.base
+  ) {
+    throw new Error(
+      `The builds are of ${describe(built)} against ${built.base.slice(0, 7)}, and the tree is now ${describe(now)} against ${now.base.slice(0, 7)}. Run \`just bench-compare prepare\` again.`,
+    );
+  }
+  return built;
+}
+
 async function prepare() {
+  const state = await sourceState();
   await rm(bench, { recursive: true, force: true });
   await mkdir(join(bench, "bin"), { recursive: true });
   await mkdir(base, { recursive: true });
@@ -118,8 +170,8 @@ async function prepare() {
 
   const example = "crates/core/examples/large_library.rs";
   const source = await readFile(join(root, example), "utf8");
-  const from = source.indexOf('    let listed = time("library_list');
-  const to = source.indexOf('    let json = time("serialise');
+  const from = source.indexOf('    let rows = time("library_list');
+  const to = source.indexOf("    // The JSON values");
   if (from < 0 || to < from)
     throw new Error(`${example} no longer has the listing block`);
   await mkdir(join(base, "crates/core/examples"), { recursive: true });
@@ -203,7 +255,13 @@ function table(before, after) {
   return lines.join("\n");
 }
 
+/** The sides in turn, the other one first each time, so that neither always
+ * runs on a machine the other has just warmed or tired. */
+const pair = (sample) =>
+  sample % 2 ? ["before", "after"] : ["after", "before"];
+
 async function measure() {
+  const built = await preparedState();
   const samples = Number(values.samples);
   const results = {
     rust: { before: new Map(), after: new Map() },
@@ -259,15 +317,15 @@ async function measure() {
     ],
   ]) {
     for (let i = 1; i <= samples; i++) {
-      for (const side of ["before", "after"]) await once(side);
-      loads.push(`${kind} sample ${i}: ${load()}`);
+      for (const side of pair(i)) await once(side);
+      loads.push(`${kind} sample ${i} (${pair(i)[0]} first): ${load()}`);
       console.log(loads.at(-1));
     }
   }
   loads.push(`end: ${load()}`);
 
   const report = [
-    `${new Date().toISOString()}, base ${values.base}, after ${execFileSync("git", ["rev-parse", "--short", "HEAD"], { cwd: root }).toString().trim()}.`,
+    `${new Date().toISOString()}, base ${built.base.slice(0, 7)}, after ${describe(built)}.`,
     `${cpus()[0].model}, ${cpus().length} cores, ${process.platform} ${release()}. ${samples} samples each; median (fastest–slowest).`,
     "",
     "### Library and commands (ms unless stated)",

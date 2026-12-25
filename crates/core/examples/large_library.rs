@@ -306,13 +306,19 @@ fn bench(root: &Path, count: usize) {
     let mut library = time("Library::open", || Library::open(root).unwrap());
     let books = time("books()", || library.books().unwrap());
     assert_eq!(books.len(), count);
-    let listed = time("library_list (books, covers, reading, notes)", || {
+    let rows = time("library_list (books, covers, reading, notes)", || {
         library
             .listed(library.books().unwrap())
             .unwrap()
             .into_iter()
-            .map(|b| {
-                serde_json::json!({ "book": b.book, "cover": b.cover, "reading": b.reading, "annotations": b.annotations })
+            .map(|b| (b.book, b.cover, b.reading, b.annotations))
+            .collect::<Vec<_>>()
+    });
+    // The JSON values the payload is made from, timed apart from the listing.
+    let listed = time("library_list rows as JSON values", || {
+        rows.into_iter()
+            .map(|(book, cover, reading, annotations)| {
+                serde_json::json!({ "book": book, "cover": cover, "reading": reading, "annotations": annotations })
             })
             .collect::<Vec<_>>()
     });
