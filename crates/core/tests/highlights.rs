@@ -66,7 +66,7 @@ fn highlight(book_id: i64, key: &str, text: &str) -> Highlight {
 fn ids(books: &[Book]) -> HashMap<i64, String> {
     books
         .iter()
-        .map(|b| (b.id, format!("{:064x}", b.id)))
+        .map(|b| (b.id, format!("{:016x}{}", b.id, "0".repeat(48))))
         .collect()
 }
 
@@ -272,4 +272,40 @@ fn json_and_csv_hold_every_field() {
     assert_eq!(&row[5], "'-2, and a \"quote\"\nover two lines");
     assert_eq!(&row[6], "blue");
     assert_eq!(&row[10], "yes");
+}
+
+#[test]
+fn books_with_the_same_title_are_each_updated_in_place() {
+    let dir = tempfile::tempdir().unwrap();
+    let books = [book(1, "Dune", "A"), book(2, "Dune", "A")];
+    let first = [highlight(1, "a", "One."), highlight(2, "b", "Two.")];
+    let created = run(dir.path(), &books, &first).created;
+    assert_eq!(created, ["Dune - A.md", "Dune - A (2).md"]);
+    let next = [
+        highlight(1, "a", "One again."),
+        highlight(2, "b", "Two again."),
+    ];
+    let report = run(dir.path(), &books, &next);
+    assert_eq!(report.updated, created);
+    let read = |name: &str| fs::read_to_string(dir.path().join(name)).unwrap();
+    assert!(read(&created[0]).contains("One again."));
+    assert!(read(&created[1]).contains("Two again."));
+}
+
+#[test]
+fn a_lone_carriage_return_starts_a_line() {
+    assert_eq!(escape("a\r# b\r\n- c"), "a\n\\# b\n\\- c");
+}
+
+#[test]
+fn web_addresses_keep_their_underscores() {
+    assert_eq!(
+        escape("_see_ https://a.example/Foo_bar_(x) www.b_c.example/_d_"),
+        "\\_see\\_ https://a.example/Foo_bar_(x) www.b_c.example/_d_"
+    );
+    // Everything else stays neutralised, in an address too.
+    assert_eq!(
+        escape("http://x_y/[[z]]<img> `_`"),
+        "http://x_y/\\[\\[z\\]\\]\\<img\\> \\`\\_\\`"
+    );
 }

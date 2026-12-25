@@ -9,6 +9,8 @@ import {
 interface Props {
   /** The highlights on show, when filters hide some; otherwise null. */
   shown: string[] | null;
+  /** How many books those highlights are in. */
+  shownBooks: number;
   total: number;
   onClose: () => void;
 }
@@ -31,6 +33,12 @@ const count = (n: number) => `${n} ${n === 1 ? "highlight" : "highlights"}`;
 /** What happened, in a sentence or two, and the files left alone. */
 function Done({ done, path }: { done: HighlightsExported; path: string }) {
   const folder = done.folder;
+  if (done.highlights === 0)
+    return (
+      <p className="notice notice-info wrap highlight-done" role="status">
+        No highlights found, so nothing was written.
+      </p>
+    );
   return (
     <div className="notice notice-info wrap highlight-done" role="status">
       <p>
@@ -62,7 +70,7 @@ function Done({ done, path }: { done: HighlightsExported; path: string }) {
 }
 
 /** Chooses what to export and how, then where. */
-export function HighlightsExport({ shown, total, onClose }: Props) {
+export function HighlightsExport({ shown, shownBooks, total, onClose }: Props) {
   const [format, setFormat] = useState<HighlightFormat>("folder");
   const [everything, setEverything] = useState(shown === null);
   const [busy, setBusy] = useState(false);
@@ -130,7 +138,9 @@ export function HighlightsExport({ shown, total, onClose }: Props) {
                 checked={!everything}
                 onChange={() => setEverything(false)}
               />
-              What you're showing ({count(shown.length)})
+              {format === "folder"
+                ? `The ${shownBooks === 1 ? "book" : `${shownBooks} books`} you're showing, with all ${shownBooks === 1 ? "its" : "their"} highlights`
+                : `What you're showing (${count(shown.length)})`}
             </label>
             <label className="export-check">
               <input
@@ -163,9 +173,8 @@ export function HighlightsExport({ shown, total, onClose }: Props) {
         {format === "folder" && (
           <p className="hint">
             Export to the same folder again to bring it up to date. Files you've
-            changed are never overwritten: the new export goes beside them.
-            {!everything &&
-              " Files you haven't changed will hold only what you're showing."}
+            changed are never overwritten: the new export goes beside them. Each
+            file holds all of its book's highlights.
           </p>
         )}
         {done && <Done done={done.result} path={done.path} />}

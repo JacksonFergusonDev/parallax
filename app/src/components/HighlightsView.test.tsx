@@ -125,6 +125,9 @@ describe("HighlightsView", () => {
     await show();
     await type("funny");
     await click(button("Export…"));
+    expect(host.textContent).toContain(
+      "The book you're showing, with all its highlights",
+    );
     await click(button("Choose folder…"));
     expect(calls("highlights_export")[0][1]).toEqual({
       format: "folder",

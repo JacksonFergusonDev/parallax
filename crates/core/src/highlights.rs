@@ -2,6 +2,9 @@
 //! CSV), or a folder with a Markdown file for each book, for Obsidian and
 //! similar apps.
 //!
+//! Files are written beside their final name and moved into place, so an
+//! export that fails or is cut off never leaves part of a file under that name.
+//!
 //! The folder export never overwrites what you've added. Each file carries a
 //! checksum of everything else in it. A file is only replaced if the checksum
 //! still matches, so it's exactly as Parallax wrote it. A file that was edited,
@@ -16,6 +19,7 @@ use std::path::{Path, PathBuf};
 use parallax_library::{Book, Highlight, Source, is_page};
 use serde::Serialize;
 use sha2::{Digest, Sha256};
+use tempfile::NamedTempFile;
 
 /// A book and its highlights to export, in the order to write them
 /// ([`Highlight::position`]).
@@ -44,9 +48,18 @@ pub fn group<'a>(books: &'a [Book], items: &'a [Highlight]) -> Vec<BookHighlight
     out
 }
 
+/// Whether a word is a web address that apps turn into a link as it stands.
+fn is_address(word: &str) -> bool {
+    ["http://", "https://", "www."]
+        .iter()
+        .any(|start| word.starts_with(start))
+}
+
 /// Text as it is, not as Markdown or HTML: escapes what Markdown, Obsidian
 /// included, would read as formatting, a link, a tag or a heading.
 pub fn escape(text: &str) -> String {
+    // A carriage return on its own ends a line in Markdown too.
+    let text = text.replace("\r\n", "\n").replace('\r', "\n");
     let mut out = String::with_capacity(text.len());
     for (i, line) in text.lines().enumerate() {
         if i > 0 {
@@ -55,12 +68,14 @@ pub fn escape(text: &str) -> String {
         // Four leading spaces would make a code block.
         let line = line.trim_start();
         let digits = line.len() - line.trim_start_matches(|c: char| c.is_ascii_digit()).len();
-        for (at, c) in line.char_indices() {
-            let block = at == 0 && matches!(c, '-' | '+');
-            let numbered = digits > 0 && at == digits && matches!(c, '.' | ')');
-            if block
-                || numbered
-                || matches!(
+        let mut at = 0;
+        for word in line.split_inclusive(char::is_whitespace) {
+            // A backslash before an underscore would become part of a link.
+            let address = is_address(word);
+            for c in word.chars() {
+                let block = at == 0 && matches!(c, '-' | '+');
+                let numbered = digits > 0 && at == digits && matches!(c, '.' | ')');
+                let mark = matches!(
                     c,
                     '\\' | '`'
                         | '*'
@@ -77,11 +92,13 @@ pub fn escape(text: &str) -> String {
                         | '%'
                         | '&'
                         | '^'
-                )
-            {
-                out.push('\\');
+                ) && !(address && c == '_');
+                if block || numbered || mark {
+                    out.push('\\');
+                }
+                out.push(c);
+                at += c.len_utf8();
             }
-            out.push(c);
         }
     }
     out
@@ -378,6 +395,38 @@ pub fn book_file(group: &BookHighlights, id: &str) -> String {
     format!("---\n{front}{CHECKSUM_KEY}{}\n---\n{body}", yaml(&sum))
 }
 
+/// `content` in a new file in `dir`, under a temporary name.
+fn staged(dir: &Path, content: &str) -> io::Result<NamedTempFile> {
+    let mut builder = tempfile::Builder::new();
+    builder.prefix(".parallax-").suffix(".tmp");
+    // As any new file, rather than readable by you alone.
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        builder.permissions(fs::Permissions::from_mode(0o666));
+    }
+    let mut file = builder.tempfile_in(dir)?;
+    file.write_all(content.as_bytes())?;
+    file.as_file().sync_all()?;
+    Ok(file)
+}
+
+/// Writes `content` to `path` in one step, replacing what's there.
+fn write_whole(path: &Path, content: &str) -> io::Result<()> {
+    // Through a link, so that the link stays.
+    let path = fs::canonicalize(path).unwrap_or_else(|_| path.to_owned());
+    let dir = path
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or(Path::new("."));
+    let file = staged(dir, content)?;
+    if let Ok(meta) = fs::metadata(&path) {
+        file.as_file().set_permissions(meta.permissions())?;
+    }
+    file.persist(&path).map_err(|e| e.error)?;
+    Ok(())
+}
+
 /// What a Markdown file in the folder says about itself.
 struct Existing {
     name: String,
@@ -477,6 +526,7 @@ impl Folder {
     /// Writes a new file named after `stem`, never over another; returns its
     /// name.
     fn create(&mut self, stem: &str, suffix: &str, content: &str) -> io::Result<String> {
+        let mut file = staged(&self.dir, content)?;
         let mut n = 1u32;
         loop {
             let name = match (n, suffix) {
@@ -489,27 +539,41 @@ impl Folder {
             if !self.taken.insert(name.to_lowercase()) {
                 continue;
             }
-            match fs::File::create_new(self.dir.join(&name)) {
-                Ok(mut file) => {
-                    file.write_all(content.as_bytes())?;
-                    self.ours.insert(name.to_lowercase());
-                    return Ok(name);
+            let path = self.dir.join(&name);
+            match file.persist_noclobber(&path) {
+                Ok(_) => {}
+                Err(e) if e.error.kind() == io::ErrorKind::AlreadyExists => {
+                    file = e.file;
+                    continue;
                 }
-                Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {}
-                Err(e) => return Err(e),
+                // Some drives, such as exFAT ones, can't refuse to replace.
+                // Nothing has the name, so a plain rename does.
+                Err(e)
+                    if fs::symlink_metadata(&path)
+                        .is_err_and(|m| m.kind() == io::ErrorKind::NotFound) =>
+                {
+                    e.file.persist(&path).map_err(|e| e.error)?;
+                }
+                Err(e) => return Err(e.error),
             }
+            self.ours.insert(name.to_lowercase());
+            return Ok(name);
         }
     }
 
-    /// Swaps a file for a new version of it in one step.
-    fn replace(&self, name: &str, content: &str) -> io::Result<()> {
+    /// Swaps a file for a new version of it in one step, unless it's no longer
+    /// `before`: then it was edited while we worked, and stays.
+    fn replace(&self, name: &str, before: &str, content: &str) -> io::Result<bool> {
         let path = self.dir.join(name);
-        let permissions = fs::metadata(&path)?.permissions();
-        let mut file = tempfile::NamedTempFile::new_in(&self.dir)?;
-        file.write_all(content.as_bytes())?;
-        file.as_file().set_permissions(permissions)?;
+        let file = staged(&self.dir, content)?;
+        // Read last thing, to leave as little time as possible to miss an edit.
+        let meta = fs::symlink_metadata(&path)?;
+        if !meta.is_file() || fs::read(&path)? != before.as_bytes() {
+            return Ok(false);
+        }
+        file.as_file().set_permissions(meta.permissions())?;
         file.persist(&path).map_err(|e| e.error)?;
-        Ok(())
+        Ok(true)
     }
 
     fn write(
@@ -528,10 +592,11 @@ impl Folder {
             report.unchanged.push(same.name.clone());
             return Ok(());
         }
-        if let Some(clean) = ours.iter().find(|e| e.untouched) {
-            self.replace(&clean.name, content)?;
-            report.updated.push(clean.name.clone());
-            return Ok(());
+        for clean in ours.iter().filter(|e| e.untouched) {
+            if self.replace(&clean.name, &clean.content, content)? {
+                report.updated.push(clean.name.clone());
+                return Ok(());
+            }
         }
         // Edited, but made from the same highlights: there's nothing to add.
         if let Some(edited) = ours.iter().find(|e| e.checksum.as_deref() == new_sum) {
@@ -562,6 +627,42 @@ impl Folder {
     }
 }
 
+/// A folder export that stopped partway.
+#[derive(Debug, thiserror::Error)]
+#[error("{}{source}. {}", failed_at(.file.as_ref()), so_far(.written))]
+pub struct FolderError {
+    /// The file that couldn't be written; `None` if the folder couldn't be.
+    pub file: Option<String>,
+    /// What had been written by then.
+    pub written: Box<FolderReport>,
+    pub source: io::Error,
+}
+
+fn failed_at(file: Option<&String>) -> String {
+    file.map_or_else(String::new, |f| format!("couldn't write {f}: "))
+}
+
+/// The files written before a failure, the first few by name.
+fn so_far(report: &FolderReport) -> String {
+    const NAMED: usize = 5;
+    let written: Vec<&str> = report
+        .created
+        .iter()
+        .chain(&report.updated)
+        .map(String::as_str)
+        .chain(report.kept.iter().map(|k| k.written_as.as_str()))
+        .collect();
+    match written.len() {
+        0 => "Nothing was written".to_owned(),
+        n if n <= NAMED => format!("Already written: {}", written.join(", ")),
+        n => format!(
+            "Already written: {} and {} more",
+            written[..NAMED].join(", "),
+            n - NAMED
+        ),
+    }
+}
+
 /// Writes a Markdown file for each book into `dir`, leaving alone anything
 /// that was edited or that Parallax didn't write. `ids` gives each book's
 /// lasting id ([`parallax_library::Library::file_hashes`]).
@@ -569,15 +670,26 @@ pub fn export_folder<S: std::hash::BuildHasher>(
     dir: &Path,
     groups: &[BookHighlights],
     ids: &HashMap<i64, String, S>,
-) -> io::Result<FolderReport> {
-    let mut folder = Folder::open(dir)?;
+) -> Result<FolderReport, FolderError> {
     let mut report = FolderReport::default();
+    let mut folder = Folder::open(dir).map_err(|source| FolderError {
+        file: None,
+        written: Box::default(),
+        source,
+    })?;
     for g in groups {
         let id = ids.get(&g.book.id).map_or_else(
             || format!("book-{}", g.book.id),
             |h| h.chars().take(16).collect(),
         );
-        folder.write(&file_stem(g.book), &id, &book_file(g, &id), &mut report)?;
+        let stem = file_stem(g.book);
+        if let Err(source) = folder.write(&stem, &id, &book_file(g, &id), &mut report) {
+            return Err(FolderError {
+                file: Some(format!("{stem}.md")),
+                written: Box::new(report),
+                source,
+            });
+        }
     }
     Ok(report)
 }
@@ -597,6 +709,8 @@ pub enum Format {
 pub enum Error {
     #[error("{path}: {source}")]
     Io { path: PathBuf, source: io::Error },
+    #[error("{path}: {source}")]
+    Folder { path: PathBuf, source: FolderError },
     #[error(transparent)]
     Library(#[from] parallax_library::Error),
     #[error("couldn't write CSV: {0}")]
@@ -611,36 +725,97 @@ pub struct Exported {
     pub folder: Option<FolderReport>,
 }
 
-/// Writes `items` to `path`: a folder for [`Format::Folder`], otherwise a
-/// file, replacing it.
-pub fn export(
-    library: &parallax_library::Library,
-    items: &[Highlight],
+/// An export with everything it needs from the library, so that the library
+/// isn't held while files are written.
+#[derive(Debug)]
+pub struct Job {
     format: Format,
-    path: &Path,
-) -> Result<Exported, Error> {
-    let books = library.books()?;
-    let groups = group(&books, items);
-    let io = |source| Error::Io {
-        path: path.to_owned(),
-        source,
-    };
-    let mut folder = None;
-    let text = match format {
-        Format::Folder => {
-            folder = Some(export_folder(path, &groups, &library.file_hashes()?).map_err(io)?);
-            None
-        }
-        Format::Markdown => Some(markdown(&groups)),
-        Format::Json => Some(json(&groups)),
-        Format::Csv => Some(csv(&groups)?),
-    };
-    if let Some(text) = text {
-        fs::write(path, text).map_err(io)?;
+    books: Vec<Book>,
+    items: Vec<Highlight>,
+    ids: HashMap<i64, String>,
+}
+
+/// Collects what to write. `items` are the highlights chosen: a file holds
+/// just those. A folder gets a file for each of their books, holding all of
+/// that book's highlights, so that a narrower choice never cuts a file down.
+pub fn prepare(
+    library: &parallax_library::Library,
+    mut items: Vec<Highlight>,
+    format: Format,
+) -> Result<Job, Error> {
+    let mut ids = HashMap::new();
+    if format == Format::Folder {
+        let chosen: HashSet<i64> = items.iter().map(|h| h.book_id).collect();
+        items = library.highlights()?;
+        items.retain(|h| chosen.contains(&h.book_id));
+        ids = library.file_hashes()?;
     }
-    Ok(Exported {
-        highlights: groups.iter().map(|g| g.highlights.len()).sum(),
-        books: groups.len(),
-        folder,
+    Ok(Job {
+        format,
+        books: library.books()?,
+        items,
+        ids,
     })
+}
+
+impl Job {
+    /// Writes to `path`: a folder for [`Format::Folder`], otherwise a file,
+    /// replacing it. With no highlights, nothing is written or replaced.
+    pub fn write(self, path: &Path) -> Result<Exported, Error> {
+        let groups = group(&self.books, &self.items);
+        let done = |folder| Exported {
+            highlights: groups.iter().map(|g| g.highlights.len()).sum(),
+            books: groups.len(),
+            folder,
+        };
+        if groups.is_empty() {
+            return Ok(done(None));
+        }
+        let text = match self.format {
+            Format::Folder => {
+                let report =
+                    export_folder(path, &groups, &self.ids).map_err(|source| Error::Folder {
+                        path: path.to_owned(),
+                        source,
+                    })?;
+                return Ok(done(Some(report)));
+            }
+            Format::Markdown => markdown(&groups),
+            Format::Json => json(&groups),
+            Format::Csv => csv(&groups)?,
+        };
+        write_whole(path, &text).map_err(|source| Error::Io {
+            path: path.to_owned(),
+            source,
+        })?;
+        Ok(done(None))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_edit_made_during_the_export_is_kept() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = |text: &str| {
+            let front = "parallax_book: \"b\"\n";
+            let body = format!("\n{text}\n");
+            let sum = checksum(&format!("---\n{front}---\n{body}"));
+            format!("---\n{front}{CHECKSUM_KEY}\"{sum}\"\n---\n{body}")
+        };
+        let path = dir.path().join("Book.md");
+        fs::write(&path, file("first")).unwrap();
+        let mut folder = Folder::open(dir.path()).unwrap();
+        let mine = file("first") + "typed just now\n";
+        fs::write(&path, &mine).unwrap();
+
+        let mut report = FolderReport::default();
+        folder
+            .write("Book", "b", &file("second"), &mut report)
+            .unwrap();
+        assert_eq!(fs::read_to_string(&path).unwrap(), mine);
+        assert_eq!(report.kept[0].written_as, "Book (new export).md");
+    }
 }

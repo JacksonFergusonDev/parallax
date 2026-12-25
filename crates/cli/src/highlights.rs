@@ -4,8 +4,8 @@
 use std::collections::HashMap;
 use std::path::PathBuf;
 
-use anyhow::{Context, Result};
-use parallax_core::highlights::{Exported, Format, export, sources_label};
+use anyhow::{Context, Result, bail};
+use parallax_core::highlights::{Exported, Format, prepare, sources_label};
 use parallax_library::{
     Book, Highlight, HighlightFilter, HighlightSort, Library, Source, select_highlights,
 };
@@ -26,18 +26,41 @@ pub struct Args {
     /// Only highlights with a note.
     #[arg(long)]
     notes: bool,
-    /// Only Parallax highlights of this colour: yellow, green, blue or pink.
-    #[arg(long)]
-    color: Option<String>,
+    /// Only Parallax highlights of this colour.
+    #[arg(long, value_enum)]
+    color: Option<ColorArg>,
     #[arg(long, value_enum, default_value_t = SortArg::Newest)]
     sort: SortArg,
-    /// Save what matches to --out, instead of listing it. `folder` writes a
-    /// Markdown file for each book and never overwrites a file you've changed.
+    /// Save to --out instead of listing. A file holds just what matches.
+    /// `folder` writes a Markdown file for each book with a match, with all of
+    /// that book's highlights, and never overwrites a file you've changed.
     #[arg(long, value_enum, requires = "out")]
     export: Option<FormatArg>,
     /// The folder or file to export to.
     #[arg(long, requires = "export")]
     out: Option<PathBuf>,
+    /// Replace the file at --out if there is one.
+    #[arg(long, requires = "export")]
+    force: bool,
+}
+
+#[derive(Clone, Copy, clap::ValueEnum)]
+enum ColorArg {
+    Yellow,
+    Green,
+    Blue,
+    Pink,
+}
+
+impl ColorArg {
+    fn name(self) -> &'static str {
+        match self {
+            Self::Yellow => "yellow",
+            Self::Green => "green",
+            Self::Blue => "blue",
+            Self::Pink => "pink",
+        }
+    }
 }
 
 #[derive(Clone, Copy, clap::ValueEnum)]
@@ -83,7 +106,7 @@ pub fn run(library: &Library, args: Args, json: bool) -> Result<()> {
             SourceArg::Parallax => Source::Parallax,
         }),
         has_note: args.notes,
-        color: args.color,
+        color: args.color.map(|c| c.name().to_owned()),
     };
     let sort = match args.sort {
         SortArg::Newest => HighlightSort::Newest,
@@ -98,7 +121,14 @@ pub fn run(library: &Library, args: Args, json: bool) -> Result<()> {
             FormatArg::Json => Format::Json,
             FormatArg::Csv => Format::Csv,
         };
-        let done = export(library, &items, format, &out)
+        if !items.is_empty() && format != Format::Folder && !args.force && out.exists() {
+            bail!(
+                "{} already exists; use --force to replace it",
+                out.display()
+            );
+        }
+        let done = prepare(library, items, format)
+            .and_then(|job| job.write(&out))
             .with_context(|| format!("couldn't export to {}", out.display()))?;
         if json {
             return crate::print_json(&done);
@@ -137,24 +167,24 @@ pub fn run(library: &Library, args: Args, json: bool) -> Result<()> {
         }
         println!();
     }
-    println!(
-        "{} {}",
-        listed.len(),
-        if listed.len() == 1 {
-            "highlight"
-        } else {
-            "highlights"
-        }
-    );
+    println!("{}", count(listed.len(), "highlight"));
     Ok(())
 }
 
+fn count(n: usize, one: &str) -> String {
+    format!("{n} {one}{}", if n == 1 { "" } else { "s" })
+}
+
 fn print_exported(done: &Exported, out: &std::path::Path) {
+    if done.highlights == 0 {
+        println!("No highlights found, so nothing was written");
+        return;
+    }
     println!(
-        "{} {} highlights from {} books to {}",
+        "{} {} from {} to {}",
         success("saved"),
-        done.highlights,
-        done.books,
+        count(done.highlights, "highlight"),
+        count(done.books, "book"),
         out.display()
     );
     let Some(folder) = &done.folder else { return };

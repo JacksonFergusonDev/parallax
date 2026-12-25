@@ -405,6 +405,7 @@ export function HighlightsView({ active, library }: Props) {
       {exporting && (
         <HighlightsExport
           shown={filtered ? found.map((r) => r.highlight.key) : null}
+          shownBooks={shownBooks}
           total={rows.length}
           onClose={() => setExporting(false)}
         />

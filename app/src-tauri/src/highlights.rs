@@ -54,15 +54,19 @@ pub async fn highlights_export(
 ) -> CmdResult<Exported> {
     let library = state.library.clone();
     tauri::async_runtime::spawn_blocking(move || {
-        let lib = library
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        let mut items = lib.highlights().map_err(err)?;
-        if let Some(keys) = keys {
-            let keys: HashSet<String> = keys.into_iter().collect();
-            items.retain(|h| keys.contains(&h.key));
-        }
-        parallax_core::highlights::export(&lib, &items, format, &path).map_err(err)
+        // Held only while collecting: the folder may be on a slow drive.
+        let job = {
+            let lib = library
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            let mut items = lib.highlights().map_err(err)?;
+            if let Some(keys) = keys {
+                let keys: HashSet<String> = keys.into_iter().collect();
+                items.retain(|h| keys.contains(&h.key));
+            }
+            parallax_core::highlights::prepare(&lib, items, format).map_err(err)?
+        };
+        job.write(&path).map_err(err)
     })
     .await
     .map_err(err)?
