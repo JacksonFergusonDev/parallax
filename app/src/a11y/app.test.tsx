@@ -1,0 +1,170 @@
+// @vitest-environment jsdom
+// The main window against the browser mock: every view and dialog passes axe,
+// and every dialog can be left with the keyboard. To cover a new one, add a
+// line to VIEWS or DIALOGS.
+import { StrictMode, act } from "react";
+import { createRoot } from "react-dom/client";
+import { beforeAll, describe, expect, it } from "vitest";
+import App from "../App";
+import { installMockBackend } from "../dev/mockBackend";
+import { violations } from "./axe";
+import {
+  activate,
+  control,
+  nameOf,
+  openDialog,
+  press,
+  sleep,
+  waitFor,
+} from "./testing";
+
+const tab = (name: RegExp) => async () =>
+  activate(await control(name, '[role="tab"]'));
+const button = async (name: string | RegExp) => activate(await control(name));
+
+async function library() {
+  await tab(/^Library$/)();
+  await activate(await control(/^Covers/));
+}
+
+/** Each view, and how to get there from the library. */
+const VIEWS: [string, () => Promise<void>][] = [
+  ["the library grid", async () => {}],
+  ["the library list", () => button(/^List$/)],
+  ["the book details", () => button(/^Dune by/)],
+  ["the Kobo", tab(/^On Kobo/)],
+  [
+    "the Kobo list",
+    async () => {
+      await tab(/^On Kobo/)();
+      await button(/^List$/);
+    },
+  ],
+  ["Reading, from the Kobo", tab(/^Reading/)],
+  [
+    "Reading, from Goodreads",
+    async () => {
+      await tab(/^Reading/)();
+      await button(/^Goodreads$/);
+      await sleep(400);
+    },
+  ],
+];
+
+const libraryTool = (name: RegExp) => async () => {
+  await button("Library tools");
+  await button(name);
+};
+const koboTool = (name: RegExp) => async () => {
+  await tab(/^On Kobo/)();
+  await button("Kobo tools");
+  await button(name);
+};
+const fromDetails = (name: RegExp) => async () => {
+  await button(/^Dune by/);
+  await button(name);
+};
+
+/** Each dialog, how to open it from the library, and the control that should
+ * have the keyboard again once it closes. */
+const DIALOGS: [string, () => Promise<void>, RegExp][] = [
+  ["Library tools", () => button("Library tools"), /^Library tools$/],
+  ["Tune up library", () => button("Tune up library"), /^Tune up library$/],
+  ["Find metadata", libraryTool(/^Find metadata/), /^Library tools$/],
+  ["Find duplicates", libraryTool(/^Find duplicates/), /^Library tools$/],
+  ["Tidy genres", libraryTool(/^Tidy genres/), /^Library tools$/],
+  ["Check library", libraryTool(/^Check library/), /^Library tools$/],
+  ["Export library", libraryTool(/^Export library/), /^Library tools$/],
+  ["Revert changes", libraryTool(/^Revert changes/), /^Library tools$/],
+  [
+    "Import from calibre",
+    libraryTool(/^Import from calibre/),
+    /^Library tools$/,
+  ],
+  [
+    "Import from Goodreads",
+    libraryTool(/^Import from Goodreads/),
+    /^Library tools$/,
+  ],
+  [
+    "Choose a cover",
+    async () => {
+      await fromDetails(/^Change cover/)();
+      await activate(await control(/^Find cover online/, '[role="menuitem"]'));
+    },
+    /^Change cover/,
+  ],
+  [
+    "Kobo tools",
+    async () => {
+      await tab(/^On Kobo/)();
+      await button("Kobo tools");
+    },
+    /^Kobo tools$/,
+  ],
+  ["Automatic collections", koboTool(/^Automatic collections/), /^Kobo tools$/],
+  [
+    "Folders to collections",
+    koboTool(/^Folders to collections/),
+    /^Kobo tools$/,
+  ],
+  ["Check this Kobo", koboTool(/^Check this Kobo/), /^Kobo tools$/],
+  ["About this Kobo", koboTool(/^About this Kobo/), /^Kobo tools$/],
+  [
+    "New collection",
+    async () => {
+      await tab(/^On Kobo/)();
+      await button("New collection");
+    },
+    /^New collection$/,
+  ],
+];
+
+beforeAll(async () => {
+  installMockBackend();
+  const host = document.body.appendChild(document.createElement("div"));
+  await act(async () =>
+    createRoot(host).render(
+      <StrictMode>
+        <App />
+      </StrictMode>,
+    ),
+  );
+  await control(/^Dune by/);
+});
+
+const close = async () => {
+  for (let i = 0; i < 3 && document.querySelector('[role="dialog"]'); i++)
+    await press("Escape");
+};
+
+// The mock answers slowly, and CI machines more slowly still.
+describe("views", { timeout: 30_000 }, () => {
+  it.each(VIEWS)("%s has no axe violations", async (_, go) => {
+    await library();
+    await go();
+    await sleep(400);
+    expect(await violations()).toEqual([]);
+  });
+});
+
+describe("dialogs", { timeout: 30_000 }, () => {
+  it.each(DIALOGS)(
+    "%s is named, passes axe and closes with Escape",
+    async (_, open, opener) => {
+      await close();
+      await library();
+      await open();
+      const dialog = await openDialog();
+      await sleep(400);
+      expect(dialog.getAttribute("aria-modal")).toBe("true");
+      expect(dialog.getAttribute("aria-label")).toBeTruthy();
+      expect(dialog.contains(document.activeElement)).toBe(true);
+      expect(await violations()).toEqual([]);
+      await press("Escape");
+      await waitFor(() => !document.querySelector('[role="dialog"]'));
+      await sleep(50);
+      expect(nameOf(document.activeElement!)).toMatch(opener);
+    },
+  );
+});
