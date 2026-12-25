@@ -1,0 +1,238 @@
+// @vitest-environment jsdom
+// A large library: only what's near the screen is rendered, and selecting,
+// searching and grouping still cover every book. jsdom has no layout, so the
+// sizes the grid and list would measure are given here.
+import { act } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { invoke } from "@tauri-apps/api/core";
+import App from "./App";
+import { setPlatformForTest } from "./platform";
+import { readCache } from "./readCache";
+import type { Book } from "./api";
+
+vi.mock("@tauri-apps/api/core", () => ({
+  Channel: class {},
+  invoke: vi.fn(),
+  isTauri: vi.fn(() => false),
+  convertFileSrc: (path: string) => `asset:${path}`,
+}));
+vi.mock("@tauri-apps/api/event", () => ({
+  listen: vi.fn(async () => () => {}),
+}));
+vi.mock("@tauri-apps/api/webview", () => ({
+  getCurrentWebview: () => ({ onDragDropEvent: async () => () => {} }),
+}));
+vi.mock("@tauri-apps/plugin-dialog", () => ({
+  ask: vi.fn(),
+  message: vi.fn(),
+  open: vi.fn(),
+  save: vi.fn(),
+}));
+
+const COUNT = 5000;
+const books: Book[] = Array.from({ length: COUNT }, (_, i) => ({
+  id: i + 1,
+  title: `Book ${String(i + 1).padStart(5, "0")}`,
+  authors: ["Author"],
+  series: i % 2 ? `Series ${String(i % 400).padStart(3, "0")}` : null,
+  series_index: null,
+  tags: [],
+  language: null,
+  publisher: null,
+  published: null,
+  description: null,
+  identifiers: [],
+  words: null,
+  pages: null,
+  pages_estimated: true,
+  original_name: "b.epub",
+  file_size: 1,
+  format: "epub",
+  kind: "book",
+  direction: "ltr",
+  has_cover: false,
+  custom_cover: false,
+  cover_upscaled: false,
+  added_at: "2026-01-01T00:00:00Z",
+  modified_at: "2026-01-01T00:00:00Z",
+  cover: null,
+}));
+
+let view: HTMLDivElement;
+let root: Root;
+
+beforeEach(async () => {
+  (
+    globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }
+  ).IS_REACT_ACT_ENVIRONMENT = true;
+  setPlatformForTest("macos");
+  localStorage.clear();
+  readCache.clear();
+  vi.mocked(invoke).mockImplementation(async (command: string) => {
+    if (command === "library_list") return books;
+    if (command === "list_devices") return [];
+    if (command === "goodreads_matches") return {};
+    if (command === "setting_get") return null;
+    return new Promise(() => {});
+  });
+  const realStyle = window.getComputedStyle.bind(window);
+  vi.spyOn(window, "getComputedStyle").mockImplementation((element) => {
+    const grid = element.classList.contains("grid");
+    if (!grid) return realStyle(element);
+    return {
+      display: "grid",
+      gridTemplateColumns: "148px 148px 148px 148px",
+      rowGap: "22px",
+      paddingTop: "8px",
+      marginTop: "0px",
+      marginBottom: "0px",
+    } as CSSStyleDeclaration;
+  });
+  vi.spyOn(Element.prototype, "clientHeight", "get").mockImplementation(
+    function (this: Element) {
+      return this.matches(".scroll") && !this.closest("[hidden]") ? 700 : 0;
+    },
+  );
+  vi.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(
+    function (this: Element) {
+      const scroller = this.closest(".scroll");
+      const top = !scroller || scroller === this ? 0 : -scroller.scrollTop;
+      const height = this.matches(".card")
+        ? 278
+        : this.matches(".list-row")
+          ? 64
+          : 0;
+      return { top, height } as DOMRect;
+    },
+  );
+  view = document.body.appendChild(document.createElement("div"));
+  root = createRoot(view);
+  await act(async () => root.render(<App />));
+});
+
+afterEach(async () => {
+  await act(async () => root.unmount());
+  view.remove();
+  vi.restoreAllMocks();
+});
+
+const library = () =>
+  view.querySelector<HTMLElement>('[role="tabpanel"][aria-label="Library"]')!;
+const cards = () => [...library().querySelectorAll<HTMLElement>(".card")];
+const titles = () => cards().map((c) => c.getAttribute("aria-label"));
+const scroller = () => library().querySelector<HTMLElement>(".scroll")!;
+const click = (element: Element, init: MouseEventInit = {}) =>
+  act(async () => {
+    element.dispatchEvent(new MouseEvent("click", { bubbles: true, ...init }));
+  });
+const scrollTo = (top: number) =>
+  act(async () => {
+    scroller().scrollTop = top;
+    scroller().dispatchEvent(new Event("scroll"));
+  });
+const button = (text: string) =>
+  [...view.querySelectorAll("button")].find((b) =>
+    b.textContent?.trim().startsWith(text),
+  )!;
+const selectedCount = () =>
+  view.textContent?.match(/(\d+) selected/)?.[1] ?? "0";
+const search = (text: string) =>
+  act(async () => {
+    const input = view.querySelector<HTMLInputElement>(".search")!;
+    Object.getOwnPropertyDescriptor(
+      HTMLInputElement.prototype,
+      "value",
+    )!.set!.call(input, text);
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+
+describe("a large library", () => {
+  it("renders a few rows of covers, following the scroll position", async () => {
+    expect(cards().length).toBeGreaterThan(0);
+    expect(cards().length).toBeLessThan(60);
+    expect(titles()[0]).toContain("Book 00001");
+    // Row 500 of 4 columns at 300px a row starts with book 2001.
+    await scrollTo(500 * 300);
+    expect(cards().length).toBeLessThan(60);
+    expect(titles().some((t) => t?.includes("Book 02001"))).toBe(true);
+    expect(titles().some((t) => t?.includes("Book 00001"))).toBe(false);
+    await scrollTo(1250 * 300);
+    expect(titles().at(-1)).toContain("Book 05000");
+  });
+
+  it("shift-clicks a range across rows that were never rendered together", async () => {
+    await click(cards()[0]);
+    await scrollTo(500 * 300);
+    const end = cards().find((c) =>
+      c.getAttribute("aria-label")?.includes("Book 02001"),
+    )!;
+    await click(end, { shiftKey: true });
+    expect(selectedCount()).toBe("2001");
+    await click(end, { metaKey: true });
+    expect(selectedCount()).toBe("2000");
+  });
+
+  it("selects every book, rendered or not", async () => {
+    await act(async () => {
+      document.body.dispatchEvent(
+        new KeyboardEvent("keydown", {
+          key: "a",
+          metaKey: true,
+          bubbles: true,
+        }),
+      );
+    });
+    expect(selectedCount()).toBe(String(COUNT));
+    await scrollTo(900 * 300);
+    expect(
+      cards().every((c) => c.getAttribute("aria-pressed") === "true"),
+    ).toBe(true);
+  });
+
+  it("keeps the focused book rendered when it scrolls far away", async () => {
+    const card = cards()[1];
+    await act(async () => card.focus());
+    await scrollTo(800 * 300);
+    expect(card.isConnected).toBe(true);
+    expect(document.activeElement).toBe(card);
+  });
+
+  it("searches every book, and shows a small result whole", async () => {
+    await search("book 04999");
+    expect(titles()).toEqual(["Book 04999 by Author"]);
+    await search("");
+    expect(cards().length).toBeLessThan(60);
+  });
+
+  it("keeps its place and covers while another tab shows", async () => {
+    await scrollTo(500 * 300);
+    const before = cards();
+    await click(button("Reading"));
+    await click(button("Library"));
+    expect(scroller().scrollTop).toBe(500 * 300);
+    expect(cards()).toEqual(before);
+  });
+
+  it("windows series shelves", async () => {
+    await click(button("Group by series"));
+    const shelves = () => library().querySelectorAll(".series-shelf");
+    expect(shelves().length).toBeGreaterThan(0);
+    expect(shelves().length).toBeLessThan(5);
+    expect(cards().length).toBeLessThan(80);
+    await scrollTo(100_000);
+    expect(shelves().length).toBeLessThan(8);
+    expect(cards().length).toBeGreaterThan(0);
+  });
+
+  it("windows list rows and says how many there are", async () => {
+    await click(button("List"));
+    const rows = () => library().querySelectorAll(".list-row:not(.header)");
+    expect(rows().length).toBeLessThan(60);
+    expect(
+      library().querySelector('[role="table"]')!.getAttribute("aria-rowcount"),
+    ).toBe(String(COUNT + 1));
+    await scrollTo((COUNT - 10) * 64);
+    expect([...rows()].at(-1)?.textContent).toContain("Book 05000");
+  });
+});

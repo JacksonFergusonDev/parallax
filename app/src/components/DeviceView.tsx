@@ -67,6 +67,8 @@ import { DuplicateReview, type ReviewGroup } from "./DuplicateReview";
 import { EnhanceReview } from "./EnhanceReview";
 import { CollectionMenu } from "./CollectionMenu";
 import { DeviceCard } from "./DeviceCard";
+import { BookGrid, BookRows } from "./BookWindow";
+import { WINDOW_AFTER } from "../useWindowing";
 import { FolderImport } from "./FolderImport";
 import { BookProgressBar } from "./BookProgressBar";
 import { useBookProgress, type PrepareRemoval } from "../bookProgress";
@@ -164,6 +166,8 @@ function useHasLayout() {
   }, []);
   return parts.size > 0;
 }
+
+const deviceBookId = (b: DeviceBook) => b.id;
 
 export function DeviceView({
   device,
@@ -766,8 +770,10 @@ export function DeviceView({
                 </p>
               </div>
             ) : mode === "grid" ? (
-              <div className="grid">
-                {visible.map((b) => {
+              <BookGrid
+                items={visible}
+                keyOf={deviceBookId}
+                render={(b) => {
                   const lib = libraryByContentId.get(b.id);
                   return (
                     <DeviceCard
@@ -779,12 +785,15 @@ export function DeviceView({
                       onSelect={toggle}
                     />
                   );
-                })}
-              </div>
+                }}
+              />
             ) : (
               <div
                 className="book-list device-list"
                 role="table"
+                aria-rowcount={
+                  visible.length > WINDOW_AFTER ? visible.length + 1 : undefined
+                }
                 style={
                   {
                     "--tracks": listTracks(deviceColumns),
@@ -796,64 +805,68 @@ export function DeviceView({
                   sort={sort}
                   onSort={setSort}
                 />
-                {visible.map((b) => {
-                  const lib = libraryByContentId.get(b.id);
-                  const src = deviceCoverSrc(b, lib);
-                  const pending = pendingState(b);
-                  return (
-                    <button
-                      key={b.id}
-                      className={`list-row ${selected.has(b.id) ? "selected" : ""}`}
-                      aria-pressed={selected.has(b.id)}
-                      onClick={(e) => toggle(b.id, e)}
-                    >
-                      <span className="thumb">
-                        {src ? (
-                          <img
-                            src={src}
-                            alt=""
-                            loading="eager"
-                            decoding="sync"
-                          />
-                        ) : (
-                          <GeneratedCover title={b.title} size="mini" />
-                        )}
-                      </span>
-                      <span className="row-main">
-                        <span className="row-title">{b.title}</span>
-                        {pending && (
-                          <span
-                            className={`row-sub kobo-status kobo-${pending}`}
-                          >
-                            {deviceStateLabel[pending]}
-                          </span>
-                        )}
-                        {b.collections.length > 0 && (
-                          <span className="row-sub">
-                            {b.collections.join(", ")}
-                          </span>
-                        )}
-                      </span>
-                      <span className="cell muted">
-                        {b.author ?? "Unknown author"}
-                      </span>
-                      <span className="cell muted">
-                        {b.series
-                          ? `${b.series}${b.series_number ? ` #${b.series_number}` : ""}`
-                          : ""}
-                      </span>
-                      <span className={`cell end status-${b.read_status}`}>
-                        {!b.pending_import && statusLabel(b)}
-                      </span>
-                      <span className="cell end" data-column="last_read">
-                        {shortDate(b.last_read)}
-                      </span>
-                      <span className="cell end muted" data-column="added">
-                        {shortDate(b.added)}
-                      </span>
-                    </button>
-                  );
-                })}
+                <BookRows
+                  groups={[{ name: null, members: visible }]}
+                  keyOf={deviceBookId}
+                  render={(b) => {
+                    const lib = libraryByContentId.get(b.id);
+                    const src = deviceCoverSrc(b, lib);
+                    const pending = pendingState(b);
+                    return (
+                      <button
+                        key={b.id}
+                        className={`list-row ${selected.has(b.id) ? "selected" : ""}`}
+                        aria-pressed={selected.has(b.id)}
+                        onClick={(e) => toggle(b.id, e)}
+                      >
+                        <span className="thumb">
+                          {src ? (
+                            <img
+                              src={src}
+                              alt=""
+                              loading="eager"
+                              decoding="sync"
+                            />
+                          ) : (
+                            <GeneratedCover title={b.title} size="mini" />
+                          )}
+                        </span>
+                        <span className="row-main">
+                          <span className="row-title">{b.title}</span>
+                          {pending && (
+                            <span
+                              className={`row-sub kobo-status kobo-${pending}`}
+                            >
+                              {deviceStateLabel[pending]}
+                            </span>
+                          )}
+                          {b.collections.length > 0 && (
+                            <span className="row-sub">
+                              {b.collections.join(", ")}
+                            </span>
+                          )}
+                        </span>
+                        <span className="cell muted">
+                          {b.author ?? "Unknown author"}
+                        </span>
+                        <span className="cell muted">
+                          {b.series
+                            ? `${b.series}${b.series_number ? ` #${b.series_number}` : ""}`
+                            : ""}
+                        </span>
+                        <span className={`cell end status-${b.read_status}`}>
+                          {!b.pending_import && statusLabel(b)}
+                        </span>
+                        <span className="cell end" data-column="last_read">
+                          {shortDate(b.last_read)}
+                        </span>
+                        <span className="cell end muted" data-column="added">
+                          {shortDate(b.added)}
+                        </span>
+                      </button>
+                    );
+                  }}
+                />
               </div>
             )}
           </div>

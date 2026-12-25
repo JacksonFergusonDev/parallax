@@ -10,6 +10,7 @@ What changed in each release of Parallax, for people using it. The release workf
 - **Damaged books are handled more safely.** Some damaged or unusual Kindle, EPUB, comic and PDF files, and some Kindle sidecar and clippings files, could close Parallax, freeze it or use up your memory. You now get an error, or see less of the file. A calibre database can no longer point an import at files outside its library. Links you have made inside the library folder are still followed.
 - **A hostile PDF can no longer close Parallax or take over your computer's memory.** PDF comics are now read separately from the app, and reading stops with an error if it crashes, stops making progress or needs too much memory. A page that would need an absurd amount of memory to draw is left out.
 - **Large libraries open and import much faster.** With 25,000 books, reading the library takes well under a second where it took several, and importing no longer slows down as your library grows.
+- **The library stays quick to scroll, search and sort with thousands of books.** Covers and list rows are drawn as you reach them, on the library and on your Kobo or Kindle.
 
 ## 0.2.0 (2026-12-14)
 

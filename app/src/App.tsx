@@ -98,6 +98,8 @@ import {
 } from "./transferEstimate";
 import { BatchTransferBar } from "./components/BatchTransferBar";
 import { BookCard } from "./components/BookCard";
+import { BookGrid, BookRows, BookShelves } from "./components/BookWindow";
+import { WINDOW_AFTER } from "./useWindowing";
 import { CalibreImport } from "./components/CalibreImport";
 import { ExportLibrary } from "./components/ExportLibrary";
 import { GoodreadsImport } from "./components/GoodreadsImport";
@@ -182,6 +184,7 @@ const LIBRARY_KEYS = [
   "color" as const,
 ];
 const NEW_COLLECTION = "\u0000new";
+const bookId = (b: Book) => b.id;
 
 type Notice = { kind: "error" | "info"; text: string };
 type KoboChange = "updated" | "removed";
@@ -1882,21 +1885,26 @@ The pages and cover on your Kobo stay as they are, so comic page settings and co
                     )}
                   </div>
                 ) : bySeries && mode === "grid" ? (
-                  groups.map(({ name, members }) => (
-                    <section className="series-shelf" key={name ?? ""}>
-                      <h2>
-                        {name ?? "Without a series"}{" "}
-                        <span className="muted">· {members.length}</span>
-                      </h2>
-                      <div className="grid">{members.map(renderCard)}</div>
-                    </section>
-                  ))
+                  <BookShelves
+                    groups={groups}
+                    keyOf={bookId}
+                    render={renderCard}
+                  />
                 ) : mode === "grid" ? (
-                  <div className="grid">{visible.map(renderCard)}</div>
+                  <BookGrid
+                    items={visible}
+                    keyOf={bookId}
+                    render={renderCard}
+                  />
                 ) : (
                   <div
                     className="book-list library-list"
                     role="table"
+                    aria-rowcount={
+                      visible.length > WINDOW_AFTER
+                        ? visible.length + (bySeries ? groups.length : 0) + 1
+                        : undefined
+                    }
                     style={
                       { "--tracks": listTracks(columns) } as React.CSSProperties
                     }
@@ -1906,31 +1914,35 @@ The pages and cover on your Kobo stay as they are, so comic page settings and co
                       sort={sort}
                       onSort={setSort}
                     />
-                    {(bySeries
-                      ? groups
-                      : [{ name: null, members: visible }]
-                    ).map(({ name, members }) => (
-                      <div role="rowgroup" key={name ?? ""}>
-                        {bySeries && (
-                          <div role="row" className="series-row">
-                            <span role="cell" aria-colspan={columns.length}>
-                              {name ?? "Without a series"} · {members.length}
-                            </span>
-                          </div>
-                        )}
-                        {members.map((b) => (
-                          <LibraryRow
-                            key={b.id}
-                            book={b}
-                            selected={selected.has(b.id)}
-                            deviceState={deviceState(b)}
-                            deviceName={deviceName}
-                            status={transferStatus(b.id)}
-                            onSelect={onSelect}
-                          />
-                        ))}
-                      </div>
-                    ))}
+                    <BookRows
+                      groups={
+                        bySeries ? groups : [{ name: null, members: visible }]
+                      }
+                      keyOf={bookId}
+                      heading={
+                        bySeries
+                          ? ({ name, members }) => (
+                              <div role="row" className="series-row">
+                                <span role="cell" aria-colspan={columns.length}>
+                                  {name ?? "Without a series"} ·{" "}
+                                  {members.length}
+                                </span>
+                              </div>
+                            )
+                          : undefined
+                      }
+                      render={(b) => (
+                        <LibraryRow
+                          key={b.id}
+                          book={b}
+                          selected={selected.has(b.id)}
+                          deviceState={deviceState(b)}
+                          deviceName={deviceName}
+                          status={transferStatus(b.id)}
+                          onSelect={onSelect}
+                        />
+                      )}
+                    />
                   </div>
                 )}
               </div>
