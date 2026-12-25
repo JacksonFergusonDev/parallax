@@ -1977,6 +1977,8 @@ export function installMockBackend(label = "main") {
         }
         case "search_books":
         case "search_activity":
+        case "search_info":
+        case "search_set_enabled":
         case "search_pause":
           return inside(cmd, a);
         default:

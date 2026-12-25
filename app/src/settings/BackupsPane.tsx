@@ -8,19 +8,13 @@ import {
   type BackupPolicy,
   type BackupSettings,
 } from "../api";
+import { formatBytes } from "../formatBytes";
 import { showInFileManagerLabel } from "../platform";
 import { Choices, Row } from "./panes";
 
 const MB = 1_000_000;
 /** Decimal, as Finder shows sizes. */
 export const LIMITS = [100, 250, 500, 1000, 2000, 5000].map((n) => n * MB);
-
-export function formatBytes(bytes: number): string {
-  if (bytes >= 1000 * MB) return `${+(bytes / (1000 * MB)).toFixed(1)} GB`;
-  if (bytes >= MB) return `${+(bytes / MB).toFixed(1)} MB`;
-  if (bytes >= 1000) return `${Math.round(bytes / 1000)} KB`;
-  return bytes === 0 ? "Nothing" : `${bytes} bytes`;
-}
 
 /** Why `next` would delete backups now, if it would. */
 export function deletesNow(

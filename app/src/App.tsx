@@ -1664,6 +1664,8 @@ The pages and cover on your Kobo stay as they are, so comic page settings and co
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             onKeyDown={(e) => {
+              // While composing, Enter picks a candidate.
+              if (e.nativeEvent.isComposing || e.keyCode === 229) return;
               if (e.key === "Enter" && query.trim()) setInside(query);
             }}
           />

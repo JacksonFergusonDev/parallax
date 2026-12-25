@@ -32,7 +32,12 @@ export interface SearchResults {
   total_matches: number;
   /** Nothing had every word, so these have some of them. */
   relaxed: boolean;
-  status: { books: number; indexed: number; failed: number };
+  status: {
+    books: number;
+    indexed: number;
+    failed: number;
+    unavailable: number;
+  };
 }
 
 export interface SearchOptions {
@@ -48,7 +53,19 @@ export interface IndexActivity {
   done: number;
   total: number;
   paused: boolean;
+  /** Another process, such as the command line, is indexing. */
+  busy: boolean;
+  low_space: { free: number; needed: number } | null;
   error: string | null;
+  /** Counts the passes that changed what a search would find. */
+  changes: number;
+}
+
+export interface SearchInfo {
+  enabled: boolean;
+  books: number;
+  estimate_bytes: number;
+  index_bytes: number;
 }
 
 export const searchBooks = (query: string, options: SearchOptions = {}) =>
@@ -60,3 +77,7 @@ export const onSearchIndex = (
   handler: (activity: IndexActivity) => void,
 ): Promise<UnlistenFn> =>
   listen<IndexActivity>("search-index", (e) => handler(e.payload));
+export const searchInfo = () => invoke<SearchInfo>("search_info");
+/** Turning it off deletes the index. */
+export const setSearchInside = (enabled: boolean) =>
+  invoke<SearchInfo>("search_set_enabled", { enabled });

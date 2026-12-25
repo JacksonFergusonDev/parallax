@@ -5,11 +5,15 @@ import {
   pauseIndexing,
   searchActivity,
   searchBooks,
+  searchInfo,
+  setSearchInside,
   type BookHit,
   type IndexActivity,
   type Passage,
+  type SearchInfo,
   type SearchResults,
 } from "../bookSearch";
+import { formatBytes } from "../formatBytes";
 import { GeneratedCover } from "./GeneratedCover";
 import "./searchInside.css";
 
@@ -17,6 +21,8 @@ import "./searchInside.css";
 const SETTLE_MS = 200;
 const BOOKS = 20;
 const MORE_PASSAGES = 10;
+/** The most books one request can ask for. */
+const MOST_BOOKS = 50;
 
 interface Props {
   initial: string;
@@ -30,6 +36,28 @@ interface Answer {
   results: SearchResults;
 }
 
+/** "1 book", "1,200 books". */
+const count = (n: number, noun: string) =>
+  `${n.toLocaleString("en-US")} ${noun}${n === 1 ? "" : "s"}`;
+
+/** The same search again, keeping what was opened further. */
+function refreshed(old: SearchResults, next: SearchResults): SearchResults {
+  const was = new Map(old.books.map((b) => [b.book_id, b]));
+  const now = new Set(next.books.map((b) => b.book_id));
+  const kept = next.books.map((b) => {
+    const before = was.get(b.book_id);
+    return before &&
+      before.matches === b.matches &&
+      before.passages.length > b.passages.length
+      ? { ...b, passages: before.passages }
+      : b;
+  });
+  const beyond = old.books
+    .slice(next.books.length)
+    .filter((b) => !now.has(b.book_id));
+  return { ...next, books: [...kept, ...beyond].slice(0, next.total_books) };
+}
+
 /** Passages that match, across every book in the library. */
 export function SearchInside({ initial, books, onClose }: Props) {
   const [query, setQuery] = useState(initial);
@@ -38,6 +66,10 @@ export function SearchInside({ initial, books, onClose }: Props) {
   const [openError, setOpenError] = useState<string | null>(null);
   const [activity, setActivity] = useState<IndexActivity | null>(null);
   const [attempt, setAttempt] = useState(0);
+  const [info, setInfo] = useState<SearchInfo | null>(null);
+  const [turning, setTurning] = useState(false);
+  /** Passes that changed what a search would find. */
+  const changes = activity?.changes ?? 0;
   const [loadingMore, setLoadingMore] = useState(false);
   const input = useRef<HTMLInputElement>(null);
   const list = useRef<HTMLDivElement>(null);
@@ -45,10 +77,15 @@ export function SearchInside({ initial, books, onClose }: Props) {
   const run = useRef(0);
   const byId = useMemo(() => new Map(books.map((b) => [b.id, b])), [books]);
 
+  // Only on opening: later it would wipe what's typed at the next key.
   useEffect(() => {
     input.current?.select();
+  }, []);
+
+  useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.key !== "Escape") return;
+      // An input method uses Escape to drop what it's composing.
+      if (e.key !== "Escape" || e.isComposing || e.keyCode === 229) return;
       // A search field would otherwise only clear itself.
       e.preventDefault();
       onClose();
@@ -58,34 +95,56 @@ export function SearchInside({ initial, books, onClose }: Props) {
   }, [onClose]);
 
   useEffect(() => {
+    let alive = true;
+    searchInfo().then(
+      (next) => alive && setInfo(next),
+      (e) => alive && setError(String(e)),
+    );
+    return () => {
+      alive = false;
+    };
+  }, [attempt]);
+
+  const enabled = info?.enabled ?? false;
+  /** As it was last shown, for a search that runs again. */
+  const shown = useRef<Answer | null>(null);
+  useEffect(() => {
+    shown.current = answer;
+  }, [answer]);
+
+  useEffect(() => {
+    if (!enabled) return;
     const mine = ++run.current;
+    const again = shown.current?.query === query ? shown.current : null;
     const timer = setTimeout(
       () => {
-        searchBooks(query, { limit: BOOKS }).then(
+        const limit = Math.min(
+          Math.max(BOOKS, again?.results.books.length ?? 0),
+          MOST_BOOKS,
+        );
+        searchBooks(query, { limit }).then(
           (results) => {
             if (mine !== run.current) return;
-            setAnswer({ query, results });
+            const old =
+              shown.current?.query === query ? shown.current.results : null;
+            setAnswer({
+              query,
+              results: old ? refreshed(old, results) : results,
+            });
             setError(null);
           },
           (e) => mine === run.current && setError(String(e)),
         );
       },
-      answer ? SETTLE_MS : 0,
+      shown.current && !again ? SETTLE_MS : 0,
     );
     return () => clearTimeout(timer);
-    // `answer` only picks the delay; it mustn't start another search.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [query, attempt]);
+  }, [query, attempt, changes, enabled]);
 
   useEffect(() => {
     let alive = true;
-    let indexing = false;
     const follow = (next: IndexActivity) => {
-      if (!alive) return;
-      // A finished pass may have added matches.
-      if (indexing && !next.indexing) setAttempt((n) => n + 1);
-      indexing = next.indexing;
-      setActivity(next);
+      if (alive) setActivity(next);
     };
     const stop = onSearchIndex(follow);
     searchActivity().then(follow, () => {});
@@ -94,6 +153,13 @@ export function SearchInside({ initial, books, onClose }: Props) {
       void stop.then((f) => f());
     };
   }, []);
+
+  const turnOn = () => {
+    setTurning(true);
+    setSearchInside(true)
+      .then(setInfo, (e) => setOpenError(String(e)))
+      .finally(() => setTurning(false));
+  };
 
   const open = (book: number, passage: Passage) => {
     setOpenError(null);
@@ -179,7 +245,10 @@ export function SearchInside({ initial, books, onClose }: Props) {
   const pending = results
     ? Math.max(
         0,
-        results.status.books - results.status.indexed - results.status.failed,
+        results.status.books -
+          results.status.indexed -
+          results.status.failed -
+          results.status.unavailable,
       )
     : 0;
   const togglePause = () => {
@@ -214,29 +283,48 @@ export function SearchInside({ initial, books, onClose }: Props) {
           autoFocus
         />
         <div className="inside-status" role="status">
-          {(pending > 0 || activity?.indexing) && (
-            <>
-              <span>
-                {activity?.paused
-                  ? `Indexing is paused with ${pending} ${pending === 1 ? "book" : "books"} left.`
-                  : activity?.indexing
-                    ? `Reading your books: ${activity.done} of ${activity.total}. Results may be incomplete.`
-                    : `${pending} ${pending === 1 ? "book is" : "books are"} still to be read.`}
+          {enabled &&
+            (activity?.low_space ? (
+              <span className="inside-warning">
+                Indexing is waiting for disk space: {""}
+                {formatBytes(activity.low_space.free)} free, and it needs{" "}
+                {formatBytes(activity.low_space.needed)}.
               </span>
-              <button className="link" onClick={togglePause}>
-                {activity?.paused ? "Resume" : "Pause"}
-              </button>
-            </>
-          )}
+            ) : (
+              (pending > 0 || activity?.indexing) && (
+                <>
+                  <span>
+                    {activity?.paused
+                      ? `Indexing is paused with ${count(pending, "book")} left.`
+                      : activity?.busy
+                        ? "Another copy of Parallax is reading your books."
+                        : activity?.indexing
+                          ? `Reading your books: ${activity.done} of ${activity.total}. Results may be incomplete.`
+                          : `${count(pending, "book")} ${pending === 1 ? "is" : "are"} still to be read.`}
+                  </span>
+                  <button className="link" onClick={togglePause}>
+                    {activity?.paused ? "Resume" : "Pause"}
+                  </button>
+                </>
+              )
+            ))}
           {activity?.error && (
             <span className="inside-warning">
               Indexing stopped: {activity.error}
             </span>
           )}
-          {!!results?.status.failed && (
+          {enabled && !!results?.status.failed && (
             <span>
-              {results.status.failed}{" "}
-              {results.status.failed === 1 ? "book" : "books"} couldn’t be read.
+              {count(results.status.failed, "book")} couldn’t be read.
+            </span>
+          )}
+          {enabled && !!results?.status.unavailable && (
+            <span>
+              {count(results.status.unavailable, "book")}’
+              {results.status.unavailable === 1
+                ? "s file isn’t"
+                : " files aren’t"}{" "}
+              available.
             </span>
           )}
         </div>
@@ -254,6 +342,22 @@ export function SearchInside({ initial, books, onClose }: Props) {
                 }}
               >
                 Try again
+              </button>
+            </div>
+          ) : info && !info.enabled ? (
+            <div className="modal-empty">
+              <p>
+                Parallax can read your {count(info.books, "book")} in the
+                background and keep an index of their words, so you can find a
+                line you remember in any of them.
+              </p>
+              <p className="muted">
+                The index would take about {formatBytes(info.estimate_bytes)} on
+                this computer. You can turn this off, and delete the index, in
+                Settings › Library.
+              </p>
+              <button className="primary" disabled={turning} onClick={turnOn}>
+                Turn on
               </button>
             </div>
           ) : !results ? (

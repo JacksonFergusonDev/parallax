@@ -1,10 +1,12 @@
 // Browser-only stand-in for the search index. Never part of the app bundle.
-// ?indexing shows a library part way through being read, and ?searcherror a
-// search that fails.
+// ?indexing shows a library part way through being read, ?searcherror a search
+// that fails, ?searchoff searching turned off, ?lowspace a full disk and
+// ?unavailable books whose files are missing.
 import type { Book } from "../api";
 import type {
   BookHit,
   IndexActivity,
+  SearchInfo,
   SearchOptions,
   SearchResults,
   SnippetPart,
@@ -33,14 +35,29 @@ function snippet(line: string, words: string[]): SnippetPart[] {
 
 export function mockSearch(library: () => Book[], params: URLSearchParams) {
   let paused = false;
+  let enabled = !params.has("searchoff");
   const indexing = params.has("indexing");
   const activity = (): IndexActivity => ({
     indexing: indexing && !paused,
     done: indexing ? 7 : 0,
     total: indexing ? library().length : 0,
     paused,
+    busy: false,
+    low_space: params.has("lowspace")
+      ? { free: 640_000_000, needed: 1_006_000_000 }
+      : null,
     error: null,
+    changes: 0,
   });
+  const info = (): SearchInfo => {
+    const books = library().filter((b) => b.format !== "cbz").length;
+    return {
+      enabled,
+      books,
+      estimate_bytes: books * 400_000,
+      index_bytes: enabled ? books * 390_000 : 0,
+    };
+  };
   const search = (query: string, options: SearchOptions): SearchResults => {
     if (params.has("searcherror"))
       throw "search index error: disk I/O error (mock)";
@@ -83,8 +100,12 @@ export function mockSearch(library: () => Book[], params: URLSearchParams) {
       relaxed: false,
       status: {
         books: readable.length,
-        indexed: indexing ? Math.min(7, readable.length) : readable.length,
+        indexed:
+          indexing || params.has("lowspace")
+            ? Math.min(7, readable.length)
+            : readable.length - (params.has("unavailable") ? 2 : 0),
         failed: 0,
+        unavailable: params.has("unavailable") ? 2 : 0,
       },
     };
   };
@@ -92,6 +113,11 @@ export function mockSearch(library: () => Book[], params: URLSearchParams) {
     switch (command) {
       case "search_books":
         return search(args.query as string, args.options as SearchOptions);
+      case "search_info":
+        return info();
+      case "search_set_enabled":
+        enabled = args.enabled as boolean;
+        return info();
       case "search_activity":
         return activity();
       case "search_pause":

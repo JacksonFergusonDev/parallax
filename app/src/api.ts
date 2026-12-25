@@ -1076,6 +1076,7 @@ export type SettingKey =
   | "kepub_fullscreen_fixes"
   | "kepub_css"
   | "library_saved_searches"
+  | "search_inside"
   | "saved_searches"
   | "export_options"
   | "watch_folder"
