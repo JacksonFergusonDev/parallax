@@ -42,9 +42,11 @@ const openers = new WeakMap<Element, HTMLElement[]>();
 /** The last control that had the keyboard: a button that disables itself while
  * its work runs drops it before the dialog it leads to appears. */
 let lastFocused: HTMLElement | null = null;
-document.addEventListener("focusin", (event) => {
-  lastFocused = event.target as HTMLElement;
-});
+// Guarded: tests of a dialog's plain functions import this without a DOM.
+if (typeof document !== "undefined")
+  document.addEventListener("focusin", (event) => {
+    lastFocused = event.target as HTMLElement;
+  });
 
 export function Dialog({
   label,
