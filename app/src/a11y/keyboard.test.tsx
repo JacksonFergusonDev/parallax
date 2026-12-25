@@ -100,6 +100,9 @@ describe("Dialog", () => {
       const [used, setUsed] = useState(false);
       return (
         <>
+          <button role="tab" aria-selected="false">
+            Elsewhere
+          </button>
           <button role="tab" aria-selected="true">
             Library
           </button>

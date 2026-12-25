@@ -57,8 +57,10 @@ if (typeof document !== "undefined") {
 /** Puts the keyboard on the first of `openers` that will take it, or else
  * somewhere sensible in the window. */
 function giveBack(openers: HTMLElement[]) {
-  const fallbacks = document.querySelectorAll<HTMLElement>(
-    '[role="tab"][aria-selected="true"], button',
+  // The current tab before any other button: a list of selectors would give
+  // them in page order.
+  const fallbacks = ['[role="tab"][aria-selected="true"]', "button"].flatMap(
+    (selector) => [...document.querySelectorAll<HTMLElement>(selector)],
   );
   for (const item of [...openers, ...fallbacks]) {
     if (!item.isConnected || item.closest("[hidden], [inert]")) continue;
