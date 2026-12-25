@@ -5,6 +5,8 @@
 //! pages, which is used when present; otherwise the count is estimated from
 //! the words in the book.
 
+use std::collections::{HashMap, HashSet};
+
 use roxmltree::Document;
 
 use crate::{Epub, Error, Result, has_drm, open_zip, read_entry, resolve_href};
@@ -17,6 +19,9 @@ const MIN_PAGE_LIST: u64 = 10;
 /// A document with an image and fewer words than this is a page of pictures,
 /// as in comics, which word counts would otherwise miss.
 const MAX_IMAGE_PAGE_WORDS: u64 = 50;
+/// The most text counted in one book. An archive can claim the same few
+/// bytes as thousands of huge chapters.
+const MAX_TEXT: usize = 256 << 20;
 
 /// A book's length.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -36,7 +41,15 @@ impl Epub {
         }
         let parts = Parts::of(&self.doc());
         let mut zip = open_zip(&self.path)?;
-        let mut read = |href: &str| read_entry(&mut zip, &resolve_href(&self.opf_path, href)).ok();
+        let mut left = MAX_TEXT;
+        let mut read = |href: &str| {
+            if left == 0 {
+                return None;
+            }
+            let text = read_entry(&mut zip, &resolve_href(&self.opf_path, href)).ok()?;
+            left = left.saturating_sub(text.len());
+            Some(text)
+        };
 
         let (mut words, mut image_pages) = (0, 0);
         for text in parts.spine.iter().filter_map(|href| read(href)) {
@@ -75,16 +88,25 @@ impl Parts {
             .descendants()
             .filter(|n| n.has_tag_name("item"))
             .collect();
+        let mut by_id = HashMap::new();
+        for item in &items {
+            if let Some(id) = item.attribute("id") {
+                by_id.entry(id).or_insert(item);
+            }
+        }
+        // A chapter is counted once, however often it's listed.
+        let mut seen = HashSet::new();
         let spine = doc
             .descendants()
             .filter(|n| n.has_tag_name("itemref"))
             .filter_map(|r| r.attribute("idref"))
-            .filter_map(|id| items.iter().find(|i| i.attribute("id") == Some(id)))
+            .filter_map(|id| by_id.get(id))
             .filter(|i| {
                 i.attribute("media-type")
                     .is_some_and(|t| t.contains("html"))
             })
             .filter_map(|i| i.attribute("href"))
+            .filter(|href| seen.insert(*href))
             .map(str::to_owned)
             .collect();
         let navigation = items
@@ -95,6 +117,8 @@ impl Parts {
                         .is_some_and(|p| p.split_whitespace().any(|p| p == "nav"))
             })
             .filter_map(|i| i.attribute("href"))
+            // A book has one or two; don't read one file thousands of times.
+            .take(8)
             .map(str::to_owned)
             .collect();
         Self { spine, navigation }

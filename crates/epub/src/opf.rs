@@ -31,6 +31,10 @@ pub struct Contributor {
 /// calibre records itself as the "book producer"; that's left alone.
 const PRODUCER_ROLE: &str = "bkp";
 
+/// Far more authors and contributors than a book has. Each one's role is
+/// looked up among all the metadata.
+const MAX_PEOPLE: usize = 1000;
+
 /// A creator or contributor's role, lowercased, from EPUB2 `opf:role` or an
 /// EPUB3 `refines` meta.
 fn role_of(meta: &Node, n: &Node) -> Option<String> {
@@ -49,7 +53,7 @@ fn is_contributor(meta: &Node, n: &Node) -> bool {
 }
 
 pub fn rootfile_path(container_xml: &str) -> Result<String> {
-    let doc = Document::parse(container_xml)
+    let doc = crate::xml::parse(container_xml)
         .map_err(|e| Error::Invalid(format!("container.xml: {e}")))?;
     doc.descendants()
         .find(|n| n.has_tag_name((CONTAINER_NS, "rootfile")) || n.has_tag_name("rootfile"))
@@ -84,12 +88,11 @@ fn text(n: &Node) -> Option<String> {
 
 /// EPUB3 `<meta refines="#id" property="...">` values for `id`.
 fn refinement(meta: &Node, id: Option<&str>, property: &str) -> Option<String> {
-    let id = id?;
+    let refines = format!("#{}", id?);
     meta.children()
         .filter(is_meta)
         .find(|m| {
-            m.attribute("refines") == Some(&format!("#{id}"))
-                && m.attribute("property") == Some(property)
+            m.attribute("refines") == Some(&refines) && m.attribute("property") == Some(property)
         })
         .and_then(|m| text(&m))
 }
@@ -111,6 +114,7 @@ pub fn read_metadata(doc: &Document) -> Metadata {
     let authors = children
         .iter()
         .filter(|n| is_dc(n, "creator"))
+        .take(MAX_PEOPLE)
         .filter(|n| {
             let role = n
                 .attribute((OPF_NS, "role"))
@@ -155,6 +159,8 @@ pub fn read_metadata(doc: &Document) -> Metadata {
 
     let contributors = children
         .iter()
+        .filter(|n| is_dc(n, "contributor") || is_dc(n, "creator"))
+        .take(MAX_PEOPLE)
         .filter(|n| is_contributor(&meta, n))
         .filter_map(|n| {
             Some(Contributor {
@@ -266,7 +272,7 @@ pub fn cover_item(doc: &Document) -> Option<(String, String)> {
 /// `cover-image` property, then declares it both ways.
 pub fn add_cover_item(opf: &str, href: &str, media_type: &str) -> Result<String> {
     const ID: &str = "parallax-cover";
-    let doc = Document::parse(opf).map_err(|e| Error::Invalid(format!("OPF: {e}")))?;
+    let doc = crate::xml::parse_package(opf).map_err(|e| Error::Invalid(format!("OPF: {e}")))?;
     let meta = metadata_node(&doc).ok_or_else(|| Error::Invalid("OPF has no <metadata>".into()))?;
     let manifest = doc
         .root_element()
@@ -340,6 +346,8 @@ pub fn add_cover_item(opf: &str, href: &str, media_type: &str) -> Result<String>
 fn closing_insert_point(src: &str, node: &Node) -> Result<Range<usize>> {
     let close = src[..node.range().end]
         .rfind("</")
+        // A self-closing element has no closing tag of its own.
+        .filter(|&at| at >= node.range().start)
         .ok_or_else(|| Error::Invalid(format!("unterminated <{}>", node.tag_name().name())))?;
     let at = src[..close].trim_end().len();
     Ok(at..at)
@@ -347,7 +355,7 @@ fn closing_insert_point(src: &str, node: &Node) -> Result<Range<usize>> {
 
 /// Returns `opf` with the managed metadata elements replaced by `edit`.
 pub fn apply_edit(opf: &str, edit: &MetadataEdit) -> Result<String> {
-    let doc = Document::parse(opf).map_err(|e| Error::Invalid(format!("OPF: {e}")))?;
+    let doc = crate::xml::parse_package(opf).map_err(|e| Error::Invalid(format!("OPF: {e}")))?;
     let meta = metadata_node(&doc).ok_or_else(|| Error::Invalid("OPF has no <metadata>".into()))?;
     let epub3 = doc
         .root_element()
@@ -355,6 +363,15 @@ pub fn apply_edit(opf: &str, edit: &MetadataEdit) -> Result<String> {
         .is_some_and(|v| v.starts_with('3'));
 
     // Elements to drop: managed ones, plus EPUB3 refinements pointing at them.
+    let people = meta
+        .children()
+        .filter(|n| is_dc(n, "contributor") || is_dc(n, "creator"))
+        .count();
+    if people > MAX_PEOPLE {
+        return Err(Error::Invalid(
+            "it lists too many people to edit".to_owned(),
+        ));
+    }
     let managed: Vec<Node> = meta
         .children()
         .filter(|n| {
@@ -374,10 +391,11 @@ pub fn apply_edit(opf: &str, edit: &MetadataEdit) -> Result<String> {
         .filter_map(|n| n.attribute("id"))
         .map(|id| format!("#{id}"))
         .collect();
+    let managed_ids: HashSet<_> = managed.iter().map(Node::id).collect();
     let mut remove: Vec<Range<usize>> = meta
         .children()
         .filter(|n| {
-            managed.contains(n)
+            managed_ids.contains(&n.id())
                 || is_meta(n)
                     && n.attribute("refines")
                         .is_some_and(|r| dropped_ids.contains(r))
@@ -395,6 +413,7 @@ pub fn apply_edit(opf: &str, edit: &MetadataEdit) -> Result<String> {
     let meta_range = meta.range();
     let close = opf[..meta_range.end]
         .rfind("</")
+        .filter(|&at| at >= meta_range.start)
         .ok_or_else(|| Error::Invalid("unterminated <metadata>".into()))?;
     let insert_at = opf[..close].trim_end().len();
 

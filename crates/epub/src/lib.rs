@@ -12,6 +12,7 @@ mod opf;
 pub mod positions;
 mod reading;
 mod repair;
+mod xml;
 
 use std::fs::File;
 use std::io::{BufReader, BufWriter, Read, Write};
@@ -44,6 +45,10 @@ pub enum Error {
 pub type Result<T> = std::result::Result<T, Error>;
 
 /// Metadata this app reads. Only the fields in [`MetadataEdit`] are written.
+/// The largest entry read whole. A damaged or hostile archive can expand
+/// without end.
+const MAX_ENTRY: u64 = 64 << 20;
+
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct Metadata {
     pub title: Option<String>,
@@ -98,7 +103,7 @@ impl Epub {
         let opf_path = opf::rootfile_path(&container)?;
         let opf = read_entry(&mut zip, &opf_path)?;
         // Fail early on unparsable package documents.
-        roxmltree::Document::parse(&opf).map_err(|e| Error::Invalid(format!("{opf_path}: {e}")))?;
+        xml::parse_package(&opf).map_err(|e| Error::Invalid(format!("{opf_path}: {e}")))?;
         Ok(Self {
             path,
             opf_path,
@@ -228,7 +233,7 @@ impl Epub {
     }
 
     fn doc(&self) -> roxmltree::Document<'_> {
-        roxmltree::Document::parse(&self.opf).expect("validated in open()")
+        xml::parse_package(&self.opf).expect("validated in open()")
     }
 }
 
@@ -242,10 +247,23 @@ fn read_entry_bytes(zip: &mut ZipArchive<BufReader<File>>, name: &str) -> Result
     let mut entry = zip
         .by_name(name)
         .map_err(|_| Error::Invalid(format!("missing {name}")))?;
-    let mut buf = Vec::with_capacity(usize::try_from(entry.size()).unwrap_or(0));
+    read_limited(&mut entry, name)
+}
+
+fn read_limited(
+    entry: &mut zip::read::ZipFile<'_, BufReader<File>>,
+    name: &str,
+) -> Result<Vec<u8>> {
+    // The declared size is only a hint, and may be a lie.
+    let size = entry.size().min(MAX_ENTRY);
+    let mut buf = Vec::with_capacity(usize::try_from(size.min(1 << 20)).unwrap_or(0));
     entry
+        .take(MAX_ENTRY + 1)
         .read_to_end(&mut buf)
         .map_err(|e| Error::Invalid(format!("{name}: {e}")))?;
+    if buf.len() as u64 > MAX_ENTRY {
+        return Err(Error::Invalid(format!("{name} is too large to read")));
+    }
     Ok(buf)
 }
 

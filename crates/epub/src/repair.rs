@@ -21,7 +21,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use std::ops::Range;
 use std::path::Path;
 
-use roxmltree::{Document, Node, ParsingOptions};
+use roxmltree::{Document, Node};
 use serde::Serialize;
 
 use crate::{Result, is_clutter, open_zip, opf, read_entry, read_entry_bytes, resolve_href};
@@ -29,6 +29,11 @@ use crate::{Result, is_clutter, open_zip, opf, read_entry, read_entry_bytes, res
 const XLINK: &str = "http://www.w3.org/1999/xlink";
 /// Text a cover page may have besides its picture ("Cover", a title).
 const COVER_PAGE_TEXT: usize = 60;
+/// Broken references looked into in one book. Each is compared with every
+/// file, so beyond this they are only counted.
+const MAX_BROKEN: usize = 5000;
+/// The most repaired text held in memory for one book.
+const MAX_REPAIRED: usize = 256 << 20;
 
 /// How many broken links and pictures can be put right, and how.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
@@ -86,14 +91,7 @@ pub(crate) fn is_internal(value: &str) -> bool {
 }
 
 pub(crate) fn parse(text: &str) -> Option<Document<'_>> {
-    Document::parse_with_options(
-        text,
-        ParsingOptions {
-            allow_dtd: true,
-            ..Default::default()
-        },
-    )
-    .ok()
+    crate::xml::parse_with_dtd(text).ok()
 }
 
 /// Works out the repairs for the book at `path`, without changing it.
@@ -110,7 +108,11 @@ pub fn repairs(path: &Path) -> Result<Repairs> {
     let book = BookMap::read(&opf_path, &opf_text, &names)?;
 
     let mut out = Repairs::default();
+    let mut repaired = 0;
     for name in &book.documents {
+        if repaired > MAX_REPAIRED {
+            break;
+        }
         let Ok(bytes) = read_entry_bytes(&mut zip, name) else {
             continue;
         };
@@ -120,6 +122,7 @@ pub fn repairs(path: &Path) -> Result<Repairs> {
         };
         if let Some(fixed) = book.repair_document(name, &text, &mut out.counts, &mut out.remaining)
         {
+            repaired += fixed.len();
             out.documents.insert(name.clone(), fixed);
         }
     }
@@ -132,6 +135,7 @@ struct BookMap<'a> {
     /// Entries by lower-case file name.
     by_name: BTreeMap<String, Vec<&'a str>>,
     documents: Vec<String>,
+    listed: HashSet<String>,
     images: HashSet<String>,
     spine: Vec<String>,
     /// The declared cover picture, when it's in the book.
@@ -152,7 +156,7 @@ enum Edit {
 
 impl<'a> BookMap<'a> {
     fn read(opf_path: &str, opf_text: &str, names: &'a [String]) -> Result<Self> {
-        let doc = Document::parse(opf_text)
+        let doc = crate::xml::parse_package(opf_text)
             .map_err(|e| crate::Error::Invalid(format!("{opf_path}: {e}")))?;
         let present: HashSet<&str> = names.iter().map(String::as_str).collect();
         let mut by_name: BTreeMap<String, Vec<&str>> = BTreeMap::new();
@@ -166,6 +170,7 @@ impl<'a> BookMap<'a> {
         }
         let mut items: HashMap<&str, String> = HashMap::new();
         let mut documents = Vec::new();
+        let mut listed = HashSet::new();
         let mut images = HashSet::new();
         for item in doc.descendants().filter(|n| n.tag_name().name() == "item") {
             let Some(href) = item.attribute("href").filter(|h| !h.contains("://")) else {
@@ -177,7 +182,7 @@ impl<'a> BookMap<'a> {
             }
             let media = item.attribute("media-type").unwrap_or_default();
             if matches!(media, "application/xhtml+xml" | "text/html") {
-                if !documents.contains(&name) {
+                if listed.insert(name.clone()) {
                     documents.push(name);
                 }
             } else if media.starts_with("image/") {
@@ -196,6 +201,7 @@ impl<'a> BookMap<'a> {
             present,
             by_name,
             documents,
+            listed,
             images,
             spine,
             cover,
@@ -205,7 +211,7 @@ impl<'a> BookMap<'a> {
     fn kind(&self, name: &str) -> Kind {
         let lower = name.to_lowercase();
         let ends = |list: &[&str]| list.iter().any(|e| lower.ends_with(e));
-        if self.documents.iter().any(|d| d == name) || ends(&[".xhtml", ".html", ".htm"]) {
+        if self.listed.contains(name) || ends(&[".xhtml", ".html", ".htm"]) {
             Kind::Document
         } else if self.images.contains(name)
             || ends(&[".jpg", ".jpeg", ".png", ".gif", ".webp", ".svg"])
@@ -263,6 +269,7 @@ impl<'a> BookMap<'a> {
         let doc = parse(source)?;
         let mut edits = Vec::new();
         let mut dead_entries = Vec::new();
+        let one_picture = count_pictures(body_of(&doc)) == 1;
         for node in doc.descendants().filter(Node::is_element) {
             let Some(attribute) = target(node) else {
                 continue;
@@ -273,6 +280,10 @@ impl<'a> BookMap<'a> {
             }
             let resolved = resolve_href(name, value);
             if self.present.contains(resolved.as_str()) {
+                continue;
+            }
+            if counts.fixable() + counts.remaining >= MAX_BROKEN {
+                counts.remaining += 1;
                 continue;
             }
             let link = matches!(node.tag_name().name(), "a" | "area");
@@ -287,11 +298,9 @@ impl<'a> BookMap<'a> {
             if let Some(entry) = self.intended(&resolved) {
                 edits.push(point_at(entry));
                 counts.paths += 1;
-            } else if let Some(cover) = self
-                .cover
-                .as_deref()
-                .filter(|_| picture && self.is_cover_page(name, &doc, node, &resolved))
-            {
+            } else if let Some(cover) = self.cover.as_deref().filter(|_| {
+                picture && one_picture && self.is_cover_page(name, &doc, node, &resolved)
+            }) {
                 edits.push(point_at(cover));
                 counts.covers += 1;
             } else if link && value.to_ascii_lowercase().starts_with("www.") {
@@ -324,15 +333,7 @@ impl<'a> BookMap<'a> {
     /// Whether `picture` is all a page has, on a page that's there to show
     /// the cover.
     fn is_cover_page(&self, name: &str, doc: &Document, picture: Node, target: &str) -> bool {
-        let root = doc.root_element();
-        let body = root
-            .descendants()
-            .find(|n| n.tag_name().name() == "body")
-            .unwrap_or(root);
-        let pictures = body
-            .descendants()
-            .filter(|n| matches!(n.tag_name().name(), "img" | "image"))
-            .count();
+        let body = body_of(doc);
         let words: usize = body
             .descendants()
             .filter(Node::is_text)
@@ -342,7 +343,7 @@ impl<'a> BookMap<'a> {
             })
             .map(|n| n.text().unwrap_or_default().trim().chars().count())
             .sum();
-        if pictures != 1 || words > COVER_PAGE_TEXT {
+        if words > COVER_PAGE_TEXT {
             return false;
         }
         let declared = body
@@ -380,14 +381,28 @@ impl<'a> BookMap<'a> {
 
 /// Ranges of dead navigation entries, keeping those whose list would be left
 /// empty, which isn't allowed either.
+fn body_of<'a, 'input>(doc: &'a Document<'input>) -> Node<'a, 'input> {
+    let root = doc.root_element();
+    root.descendants()
+        .find(|n| n.tag_name().name() == "body")
+        .unwrap_or(root)
+}
+
+fn count_pictures(body: Node) -> usize {
+    body.descendants()
+        .filter(|n| matches!(n.tag_name().name(), "img" | "image"))
+        .count()
+}
+
 fn entries_to_drop<'a>(entries: &'a [Node<'a, 'a>]) -> impl Iterator<Item = Range<usize>> + 'a {
+    let dead: HashSet<_> = entries.iter().map(Node::id).collect();
     entries
         .iter()
-        .filter(|item| {
+        .filter(move |item| {
             item.parent().is_some_and(|list| {
                 list.children()
                     .filter(Node::is_element)
-                    .any(|other| !entries.contains(&other))
+                    .any(|other| !dead.contains(&other.id()))
             })
         })
         .map(Node::range)
