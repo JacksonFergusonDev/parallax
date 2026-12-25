@@ -6,7 +6,7 @@ Parallax opens files people download, so a damaged or hostile one must give an e
 
 `crates/testkit` takes the valid fixtures and damages them: flipped bits, truncation, splices, lengths and offsets set to zero, the maximum and one off, repeated or missing sections, deeply nested XML and archives whose declared sizes lie. It runs on stable Rust with its own seeded generator, so the same seed gives the same inputs everywhere. It is not coverage-guided.
 
-Each input runs on a thread with a 2 MB stack and counts as a failure if it panics, runs past a time limit or grows the heap past a memory limit. A stack overflow or a failed allocation ends the whole process instead; the input is then in `target/fuzz/NAME-PID.last`.
+Each input runs on a thread with a 2 MB stack and counts as a failure if anything panics on any thread (even a panic that is caught, since release builds abort), if it runs past a time limit or if it grows the heap past a memory limit. Targets in one test binary take turns, so a failure belongs to the input that was running. A stack overflow or a failed allocation ends the whole process instead; the input is then in `target/fuzz/NAME-PID.last`.
 
 Each crate's `tests/fuzz.rs` lists its targets. `cargo test` runs a short fixed-seed pass of each, and the long pass is ignored unless asked for.
 
@@ -48,6 +48,14 @@ Not covered:
 - Decoders from other projects (images, deflate, LZMA, PDF drawing) are only exercised as far as our damaged files reach into them.
 - A calibre database with hostile views or triggers in its SQL. Damaged database files are covered.
 
-## Limits on a conversion
+## Child processes
 
-Amazon conversion runs in a child process, so a crash there is reported for that book alone, and it is stopped after ten minutes. Everything else parses in the app's own process and has to be right on its own.
+Amazon conversion and PDF reading run in a child of the app or CLI, so a crash there is an error for that book alone. Everything else parses in the app's own process and has to be right on its own.
+
+The Amazon converter is stopped after ten minutes. The PDF reader (`crates/comic/src/pdf_child.rs`) is stopped when ten minutes pass without it finishing another batch of 16 pages, or when its resident memory passes 2 GiB, plus 384 MiB for each CPU thread, plus twice the file's size. `PARALLAX_PDF_MEMORY_MB` sets the limit instead. Before drawing a page, it also leaves out one whose own instructions ask for more than ten million dashes or a fax image more than 100,000 pixels wide.
+
+These limits have gaps:
+
+- The child watches its own memory every 20 ms. That is not a limit the system enforces (which would need unsafe code on each platform), so one very fast allocation can overshoot, and memory the system has compressed or swapped isn't counted.
+- The check before drawing doesn't look inside forms or patterns, or at dash patterns set through a graphics state. The memory limit is what covers those.
+- Fuzz tests and other library users call the PDF reader in their own process.
