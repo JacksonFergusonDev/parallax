@@ -10,6 +10,9 @@ interface Entry {
  * failures, and forgets invalidated requests even if they finish afterward. */
 export class ReadCache {
   private entries = new Map<string, Entry>();
+  /** How often each tag has been invalidated, and the whole cache cleared. */
+  private changes = new Map<string, number>();
+  private clears = 0;
 
   constructor(private readonly capacity = 128) {}
 
@@ -51,6 +54,26 @@ export class ReadCache {
     return entry.promise as Promise<T>;
   }
 
+  /** Like `get`, for reads whose replies can arrive out of order: if the tags
+   * were invalidated while waiting, the answer may predate a change (and a
+   * newer one may already be in use), so it's asked for again. */
+  async getCurrent<T>(
+    key: readonly unknown[],
+    load: () => Promise<T>,
+    tags: readonly string[],
+    maxAge?: number,
+  ): Promise<T> {
+    for (;;) {
+      const asked = this.version(tags);
+      const value = await this.get(key, load, tags, maxAge);
+      if (this.version(tags) === asked) return value;
+    }
+  }
+
+  private version(tags: readonly string[]): string {
+    return [this.clears, ...tags.map((t) => this.changes.get(t) ?? 0)].join();
+  }
+
   /** A finished, unexpired read's value right away, so a view can draw
    * loaded data on its first render instead of a loading state. */
   peek<T>(key: readonly unknown[]): T | undefined {
@@ -80,6 +103,8 @@ export class ReadCache {
   }
 
   invalidate(...tags: string[]) {
+    for (const tag of tags)
+      this.changes.set(tag, (this.changes.get(tag) ?? 0) + 1);
     for (const [key, entry] of this.entries) {
       if (entry.tags.some((tag) => tags.includes(tag)))
         this.entries.delete(key);
@@ -87,6 +112,7 @@ export class ReadCache {
   }
 
   clear() {
+    this.clears++;
     this.entries.clear();
   }
 }
