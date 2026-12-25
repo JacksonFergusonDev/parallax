@@ -25,6 +25,7 @@ parallax-device-kobo.workspace = true
 parallax-device-kindle.workspace = true
 parallax-epub.workspace = true
 parallax-library.workspace = true
+parallax-comic.workspace = true
 parallax-upscale.workspace = true
 indicatif.workspace = true
 serde.workspace = true

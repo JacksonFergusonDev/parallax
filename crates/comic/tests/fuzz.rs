@@ -163,9 +163,14 @@ fn pdf_seed() -> Vec<u8> {
             &image(image::ImageFormat::Jpeg),
         ),
         stream("", b"q 24 0 0 36 0 0 cm /Im0 Do Q"),
-        b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 20 30] /Contents 7 0 R >>".to_vec(),
-        stream("", b"0.2 0.4 0.8 rg 2 2 16 26 re f 4 w 3 3 m 17 27 l S"),
+        b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 20 30] /Resources << /XObject << /Fax 9 0 R >> >> /Contents 7 0 R >>".to_vec(),
+        stream("", b"0.2 0.4 0.8 rg 2 2 16 26 re f 4 w [3 2] 0 d 3 3 m 17 27 l S q 16 0 0 16 2 2 cm /Fax Do Q"),
         b"<< /Title (The Long Road) /Author <FEFF004100720074> >>".to_vec(),
+        // Sixteen white lines, fax encoded.
+        stream(
+            "/Type /XObject /Subtype /Image /Width 16 /Height 16 /ColorSpace /DeviceGray /BitsPerComponent 1 /Filter /CCITTFaxDecode /DecodeParms << /K -1 /Columns 16 /Rows 16 >>",
+            &[0xff, 0xff],
+        ),
     ];
     let mut out = b"%PDF-1.4\n".to_vec();
     let mut offsets = Vec::new();

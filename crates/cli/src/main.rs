@@ -586,6 +586,7 @@ fn find_kobo(mount: Option<&Path>) -> Result<KoboDevice> {
 
 fn main() -> Result<()> {
     parallax_convert::amazon::run_child_if_asked();
+    parallax_comic::run_child_if_asked();
     let cli = Cli::parse();
     if cli.json {
         console::set_colors_enabled(false);
