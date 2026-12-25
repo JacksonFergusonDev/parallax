@@ -88,6 +88,13 @@ pub enum HighlightSort {
     Book,
 }
 
+/// The reader takes at most this much of a passage to find it by.
+const MAX_QUOTE: usize = 1_000;
+
+fn quoted(text: Option<&str>) -> Option<String> {
+    text.map(|t| t.chars().take(MAX_QUOTE).collect())
+}
+
 /// One stored highlight, before copies of a passage are put together.
 struct Stored {
     highlight: Highlight,
@@ -273,8 +280,9 @@ impl Library {
                         book_id: r.get(1)?,
                         place: Some(HighlightPlace {
                             href,
-                            cfi: Some(cfi),
-                            quote: text.clone(),
+                            // A comic's page is all there is to its place.
+                            cfi: (!comic).then_some(cfi),
+                            quote: quoted(text.as_deref()),
                             fraction: Some(fraction),
                         }),
                         text,
@@ -322,7 +330,7 @@ impl Library {
                 Some(cfi) => Some(HighlightPlace {
                     href: r.get(11)?,
                     cfi: Some(cfi),
-                    quote: text.clone(),
+                    quote: quoted(text.as_deref()),
                     fraction: r.get(12)?,
                 }),
                 None => None,

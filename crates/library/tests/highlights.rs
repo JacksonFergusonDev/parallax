@@ -236,6 +236,8 @@ fn leaves_out_bookmarks_and_names_kindle_highlights() {
         .iter()
         .find(|h| h.note.as_deref() == Some("Great panel"))
         .unwrap();
+    let place = comic.place.as_ref().unwrap();
+    assert_eq!((place.href.as_str(), &place.cfi), ("comic-page/2", &None));
     assert_eq!(comic.text, None);
     assert_eq!(comic.chapter.as_deref(), Some("Page 3"));
 }
@@ -307,4 +309,15 @@ fn searches_filters_and_sorts() {
         texts(run(noted, HighlightSort::Book)),
         ["The spice must flow."]
     );
+}
+
+#[test]
+fn a_long_passage_is_found_by_how_it_starts() {
+    let f = fixture();
+    f.library
+        .save_reader_highlight(f.book, None, &draft(&"é".repeat(3_000), None))
+        .unwrap();
+    let all = f.library.highlights().unwrap();
+    let quote = all[0].place.as_ref().unwrap().quote.as_ref().unwrap();
+    assert_eq!(quote.chars().count(), 1_000);
 }
