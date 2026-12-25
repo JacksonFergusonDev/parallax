@@ -20,6 +20,7 @@ import type {
 } from "../api";
 import { DEFAULT_SETTINGS } from "../reader/backend";
 import { emptyInsights, mockInsights } from "./goodreadsMock";
+import { syntheticBooks } from "./syntheticLibrary";
 
 const PALETTE = [
   "#2f6f5e",
@@ -246,6 +247,9 @@ if (showcase) {
           },
   }));
 }
+// `?books=10000` swaps in a generated library of that many books.
+const synthetic = Number(params.get("books"));
+if (synthetic > 0) books = syntheticBooks(synthetic, bookTemplate);
 // `?kobo=later` connects the Kobo a few seconds in; `?kobo=none` never does.
 const koboFrom =
   params.get("kobo") === "none"
@@ -343,6 +347,12 @@ const onDevice = new Map<number, string>([
   [3, "2026-10-01T00:00:00Z"],
   [5, "2026-10-01T00:00:00Z"],
 ]);
+for (
+  let id = 1;
+  id <= Number(new URLSearchParams(location.search).get("onkobo"));
+  id++
+)
+  onDevice.set(id, "2026-10-01T00:00:00Z");
 // A comic that was on the Kobo as its original CBZ before it was added to
 // the library, so updating it changes only its details.
 // `?setup` empties the library, so the comic may not be there.
