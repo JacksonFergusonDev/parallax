@@ -28,14 +28,14 @@ export const ITEMS = ".card, .list-row:not(.header)";
 /** Reads the layout of what's rendered; null while there's nothing to read,
  * as in a hidden tab. */
 function measure(scroller: HTMLElement): WindowMetrics | null {
-  const section = scroller.querySelector<HTMLElement>("[data-window-section]");
-  if (!section) return null;
-  const rows = section.matches("[data-window-rows]")
-    ? section
-    : (section.querySelector<HTMLElement>("[data-window-rows]") ?? section);
+  const item = scroller.querySelector(
+    "[data-window-section] .card, [data-window-section] .list-row",
+  );
+  const section = item?.closest<HTMLElement>("[data-window-section]");
+  const rows = item?.closest<HTMLElement>("[data-window-rows]");
   // Fractional heights: rounded ones drift by pixels over hundreds of rows.
-  const height = rows.querySelector(ITEMS)?.getBoundingClientRect().height;
-  if (!height) return null;
+  const height = item?.getBoundingClientRect().height;
+  if (!section || !rows || !height) return null;
   const grid = getComputedStyle(rows);
   const columns = grid.gridTemplateColumns?.split(" ").filter(Boolean).length;
   const rowGap = parseFloat(grid.rowGap) || 0;
@@ -97,9 +97,9 @@ export function useWindowing<T>(
       ? layoutWindow(counts, measured.metrics, measured.view, pin)
       : firstItems(counts, FIRST_ITEMS);
 
-  const latest = useRef({ counts, pin, parts });
+  const latest = useRef({ counts, pin, parts, metrics: measured?.metrics });
   useLayoutEffect(() => {
-    latest.current = { counts, pin, parts };
+    latest.current = { counts, pin, parts, metrics: measured?.metrics };
   });
 
   /** Reads the scroll position and layout, rendering only on a change. */
@@ -108,7 +108,8 @@ export function useWindowing<T>(
     const scroller = marker?.closest<HTMLElement>(".scroll");
     // A hidden tab measures as nothing: keep what it showed.
     if (!marker || !scroller || scroller.clientHeight === 0) return;
-    const metrics = measure(scroller);
+    // The last measurements stand if nothing rendered is left to measure.
+    const metrics = measure(scroller) ?? latest.current.metrics;
     if (!metrics) return;
     // Where the first section's top edge is, in the scroller's content.
     const origin =

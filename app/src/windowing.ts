@@ -44,6 +44,12 @@ export function layoutWindow(
   view: WindowView,
   pin: Pin | null = null,
 ): SectionPart[] {
+  const end = contentHeight(counts, m);
+  // A list that just got shorter is still scrolled past its end until the
+  // browser catches up: show the end.
+  if (view.top >= end) {
+    view = { top: end - (view.bottom - view.top), bottom: end };
+  }
   const parts: SectionPart[] = [];
   let top = 0;
   /** Where the run of skipped sections began, if one is open. */
@@ -51,7 +57,7 @@ export function layoutWindow(
   let renderedBottom = 0;
   counts.forEach((count, section) => {
     const rows = Math.ceil(count / m.columns);
-    const height = m.header + rows * m.pitch - (rows ? m.rowGap : 0);
+    const height = sectionHeight(count, m);
     const bottom = top + height;
     const visible = bottom > view.top && top < view.bottom;
     const pinned = pin?.section === section && pin.index < count;
@@ -100,6 +106,17 @@ export function layoutWindow(
   }
   return parts;
 }
+
+function sectionHeight(count: number, m: WindowMetrics) {
+  const rows = Math.ceil(count / m.columns);
+  return m.header + rows * m.pitch - (rows ? m.rowGap : 0);
+}
+
+const contentHeight = (counts: readonly number[], m: WindowMetrics) =>
+  counts.reduce(
+    (sum, count) => sum + sectionHeight(count, m),
+    m.sectionGap * Math.max(0, counts.length - 1),
+  );
 
 const clamp = (row: number, rows: number) => Math.min(rows, Math.max(0, row));
 

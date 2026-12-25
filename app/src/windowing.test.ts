@@ -81,6 +81,11 @@ describe("layoutWindow", () => {
     }
   });
 
+  it("shows the end of a list that shrank below the scroll position", () => {
+    const parts = layoutWindow([80], grid, { top: 90_000, bottom: 91_000 });
+    expect(rendered(parts)).toEqual([[0, 36, 80]]);
+  });
+
   it("keeps a pinned item's row, far from view", () => {
     const counts = [400, 400];
     const view = { top: 0, bottom: 500 };

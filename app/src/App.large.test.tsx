@@ -230,6 +230,14 @@ describe("a large library", () => {
     expect(cards().length).toBeLessThan(60);
   });
 
+  it("shows the results when a search shortens the list from far down", async () => {
+    await scrollTo(1200 * 300);
+    // Every title containing "00": far fewer rows than before, still over 200.
+    await search("00");
+    expect(titles().at(-1)).toContain("Book 05000");
+    expect(cards().length).toBeLessThan(60);
+  });
+
   it("keeps its place and covers while another tab shows", async () => {
     await scrollTo(500 * 300);
     const before = cards();
