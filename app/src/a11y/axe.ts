@@ -2,7 +2,12 @@
 // engineering/accessibility.md.
 import axe from "axe-core";
 
-/** Rules that can't give an answer in jsdom. */
+/** Rules turned off because they can't give an answer in jsdom.
+ *
+ * Others that need layout are left on but can't fail here either, such as
+ * scrollable-region-focusable and focus or target-size checks. axe's
+ * experimental rules, label-content-name-mismatch among them, don't run at
+ * all. Check those in a browser. */
 const JSDOM_RULES = {
   // jsdom computes no styles or layout. design/design.test.ts checks the
   // contrast of every palette instead.

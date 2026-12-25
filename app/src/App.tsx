@@ -963,12 +963,6 @@ The pages and cover on your Kobo stay as they are, so comic page settings and co
   );
   // Notices, and how many books a search or filter leaves.
   useAnnounce(notice?.text, { urgent: notice?.kind === "error", key: notice });
-  useAnnounce(
-    query.trim() || isFiltered(shownFilter)
-      ? `${visible.length} of ${books.length} books shown`
-      : null,
-    { delay: 700 },
-  );
   const changeFilter = (next: LibraryFilter) => {
     setFilter(next);
     // Remove and Send act on the selection, so it mustn't hold hidden books.
@@ -1004,6 +998,12 @@ The pages and cover on your Kobo stay as they are, so comic page settings and co
   }, [books, onDevice]);
   // The Kobo tab only exists while one is connected.
   const activeView = !device && view === "device" ? "library" : view;
+  useAnnounce(
+    activeView === "library" && (query.trim() || isFiltered(shownFilter))
+      ? `${visible.length} of ${books.length} books shown`
+      : null,
+    { delay: 700 },
+  );
   // Reading mounts the first time it's opened and stays, hidden, after that
   // (engineering/decisions/retained-views.md). Its data is prefetched below.
   const [readingOpened, setReadingOpened] = useState(false);

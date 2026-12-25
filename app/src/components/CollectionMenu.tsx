@@ -24,7 +24,9 @@ export function CollectionMenu({
       trigger={
         <>
           <FolderPlus />
-          {label} <span aria-hidden="true">▾</span>
+          <span>
+            {label} <span aria-hidden="true">▾</span>
+          </span>
         </>
       }
     >

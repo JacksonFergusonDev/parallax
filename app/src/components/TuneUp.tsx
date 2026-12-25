@@ -148,7 +148,7 @@ export function TuneUp({ ids, mount, onChanged, onDone, onClose }: Props) {
         </p>
       ) : working ? (
         <>
-          <p>
+          <p className="tune-up-progress">
             {phase.kind === "repairing"
               ? "Repairing books and tidying genres…"
               : phase.kind === "looking"

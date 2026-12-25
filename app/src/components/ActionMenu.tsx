@@ -15,7 +15,9 @@ export function ActionMenu({ label, icon, disabled, items }: Props) {
       trigger={
         <>
           {icon}
-          {label} <span aria-hidden="true">▾</span>
+          <span>
+            {label} <span aria-hidden="true">▾</span>
+          </span>
         </>
       }
     >

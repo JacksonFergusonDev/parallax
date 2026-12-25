@@ -292,6 +292,12 @@ export function DeviceView({
   );
   // A dialog left open when the Kobo goes away shouldn't return with it.
   useEffect(() => () => onAboutChange(false), [onAboutChange]);
+  useAnnounce(
+    active && books && query.trim()
+      ? `${visible.length} of ${inShelf.length} books shown`
+      : null,
+    { delay: 700 },
+  );
   const chosen = visible.filter((b) => selected.has(b.id));
   const removable = chosen.filter((b) => b.sideloaded);
   const importable = chosen.filter(

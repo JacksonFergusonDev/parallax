@@ -101,12 +101,6 @@ body {
   border-bottom: 1px solid var(--border);
 }
 
-.topbar h1 {
-  font-size: var(--text-body);
-  font-weight: 600;
-  margin: 0;
-}
-
 .topbar {
   background: color-mix(in srgb, var(--surface) 55%, var(--bg));
 }
@@ -2694,7 +2688,7 @@ button.tool-card.wide {
   margin: 0;
   padding-left: var(--space-4);
 }
-.tune-up [role="status"] {
+.tune-up-progress {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -3984,6 +3978,7 @@ button.review-cover-more {
 
 /* Desktop density and responsive layout: adapt regions, never shrink text. */
 .brand {
+  margin: 0;
   display: flex;
   align-items: center;
   gap: var(--space-2);
