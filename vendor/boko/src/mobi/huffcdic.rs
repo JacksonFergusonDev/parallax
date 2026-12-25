@@ -335,6 +335,14 @@ impl HuffCdicReader {
                     let mut unpacked = Vec::new();
                     self.unpack_into(&slice_copy, &mut unpacked, depth + 1, budget)?;
                     output.extend_from_slice(&unpacked);
+                    // Kept for next time, so it counts towards the dictionary.
+                    self.dictionary_len += unpacked.len();
+                    if self.dictionary_len > MAX_DICTIONARY {
+                        return Err(io::Error::new(
+                            io::ErrorKind::InvalidData,
+                            "CDIC dictionary exceeds size limit",
+                        ));
+                    }
                     self.dictionary[r] = DictEntry::Unpacked(unpacked);
                 }
                 DictEntry::Unpacked(slice) => {

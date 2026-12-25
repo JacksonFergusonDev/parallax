@@ -6,8 +6,8 @@ mod pdb;
 use std::time::Duration;
 
 use parallax_convert::Converter;
-use parallax_convert::amazon::InProcess;
-use parallax_testkit::{Limits, fixture, run};
+use parallax_convert::amazon::{EpubToAzw3, InProcess};
+use parallax_testkit::{Limits, build_zip, fixture, read_zip, run};
 use pdb::{records, with_records};
 
 /// Converts `book`, which may succeed or give an error, and fails the test if
@@ -117,6 +117,49 @@ fn record_offsets_that_go_back_and_forth() {
     survives("mobi-record-offsets", book);
 }
 
+#[test]
+fn phrases_that_each_expand_to_far_more_than_they_hold() {
+    let nodes = 100u8;
+    // Phrase 0 is 32 KB of text; each of the others is that, 300 times over.
+    let mut offsets = Vec::new();
+    let mut phrases = Vec::new();
+    let base = 2 * (u16::from(nodes) + 1);
+    let mut add = |flags: u16, body: &[u8]| {
+        offsets.push(base + u16::try_from(phrases.len()).unwrap());
+        let length = u16::try_from(body.len()).unwrap();
+        phrases.extend_from_slice(&(flags | length).to_be_bytes());
+        phrases.extend_from_slice(body);
+    };
+    add(0x8000, &vec![b'a'; 0x7FFF]);
+    for _ in 0..nodes {
+        // The byte 255 stands for phrase 0.
+        add(0, &[0xFF; 300]);
+    }
+    let mut cdic = b"CDIC\0\0\0\x10".to_vec();
+    cdic.extend_from_slice(&(u32::from(nodes) + 1).to_be_bytes());
+    cdic.extend_from_slice(&16u32.to_be_bytes());
+    for offset in offsets {
+        cdic.extend_from_slice(&offset.to_be_bytes());
+    }
+    cdic.extend_from_slice(&phrases);
+
+    // One text record for each of the others, then the dictionary.
+    let book = fixture("amazon/old.mobi");
+    let mut header = records(&book).swap_remove(0);
+    header[..2].copy_from_slice(b"DH");
+    header[8..10].copy_from_slice(&u16::from(nodes).to_be_bytes());
+    put(&mut header, 0x70, u32::from(nodes) + 1);
+    put(&mut header, 0x74, 2);
+    header[0xF2..0xF4].fill(0);
+    let mut all = vec![header];
+    all.extend((1..=nodes).map(|node| vec![255 - node]));
+    all.push(huff_table());
+    all.push(cdic);
+    // A large last record raises the limit on the book's whole text.
+    all.push(vec![0; 16 << 20]);
+    survives("mobi-huff-nodes", with_records(&book, &all));
+}
+
 /// An INDX record of `entries`, or the header of an index with that many
 /// records after it.
 fn indx(entries: &[Vec<u8>], records_after: Option<u32>) -> Vec<u8> {
@@ -170,4 +213,25 @@ fn a_contents_list_thousands_of_levels_deep() {
     all.push(indx(&[], Some(u32::try_from(chunks.len()).unwrap())));
     all.extend(chunks.iter().map(|chunk| indx(chunk, None)));
     survives("mobi-deep-contents", with_records(&book, &all));
+}
+
+#[test]
+fn a_chapter_listed_thousands_of_times() {
+    let mut entries = read_zip(&fixture("reader/long.epub"));
+    let opf = entries
+        .iter_mut()
+        .find(|entry| entry.name == "book.opf")
+        .unwrap();
+    let repeats = r#"<itemref idref="c0"/>"#.repeat(20_000);
+    opf.data = String::from_utf8(opf.data.clone())
+        .unwrap()
+        .replace("</spine>", &format!("{repeats}</spine>"))
+        .into_bytes();
+
+    let dir = tempfile::tempdir().unwrap();
+    let (epub, azw3) = (dir.path().join("in.epub"), dir.path().join("out.azw3"));
+    std::fs::write(&epub, build_zip(&entries)).unwrap();
+    EpubToAzw3.convert(&epub, &azw3).unwrap();
+    // The book's six chapters come to under 100 KB.
+    assert!(std::fs::metadata(&azw3).unwrap().len() < 1 << 20);
 }

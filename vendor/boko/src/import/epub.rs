@@ -229,9 +229,15 @@ impl EpubImporter {
         let mut spine = Vec::new();
         let mut spine_paths = Vec::new();
 
+        // A document listed twice (which EPUB forbids) is read once. A few
+        // kilobytes of repeats would otherwise make a book of any size.
+        let mut listed = std::collections::HashSet::new();
         for spine_id in &opf.spine_ids {
             if let Some((href, _media_type)) = opf.manifest.get(spine_id) {
                 let full_path = crate::import::resolve_relative_path(&opf_path, href);
+                if !listed.insert(full_path.clone()) {
+                    continue;
+                }
                 let size_estimate = zip_index
                     .get(&full_path)
                     .map(|loc| loc.compressed_size as usize)

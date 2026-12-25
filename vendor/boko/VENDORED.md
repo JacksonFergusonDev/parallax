@@ -12,7 +12,8 @@ Damaged and hostile files, found by the tests in `crates/convert/tests/` (see [f
 - `mobi/transform.rs`: a skeleton index pointing outside the text, or out of order, panicked while resolving a `kindle:pos` link. The bounds are now clamped to the text.
 - `mobi/parser.rs`: PDB record offsets that go back and forth let one megabyte be read as gigabytes. Such a record list is now refused.
 - `mobi/parser.rs`: a table of contents whose entries each name the one before as their parent overflowed the stack. Entries nest at most 32 deep; deeper ones are listed beside their parent.
-- `mobi/huffcdic.rs`: phrase dictionary entries can all point at one long phrase, costing gigabytes. The dictionary is capped at 32 MB.
+- `mobi/huffcdic.rs`: phrase dictionary entries can all point at one long phrase, or each expand to hundreds of copies of another, costing gigabytes. The dictionary, with what has been expanded from it, is capped at 32 MB.
+- `import/epub.rs`: a spine listing one document thousands of times made an enormous book. Each document is read once.
 - `import/azw3.rs`, `import/mobi.rs`: the HUFF record count was looped over as given, up to four billion times. It is now at most the number of records.
 - `mobi/index.rs`: an IDXT entry count and its offsets were trusted, so one record could be parsed over and over; CNCX offsets could overflow.
 - `import/azw3.rs`: skeletons or divs claiming the whole text could be copied thousands of times, and two position sums could overflow. The copies are now bounded and the sums saturate.
