@@ -1172,7 +1172,7 @@ fn library_command(lib: &mut Library, command: LibraryCommand, json: bool) -> Re
                 }
             }
         }
-        LibraryCommand::Search(args) => search::run(lib.root(), &args, json)?,
+        LibraryCommand::Search(args) => search::run(lib, &args, json)?,
         LibraryCommand::Ls => {
             let books = lib.books()?;
             if json {

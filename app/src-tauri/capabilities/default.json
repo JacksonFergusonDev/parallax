@@ -110,6 +110,8 @@
     "allow-reader-open",
     "allow-search-books",
     "allow-search-activity",
-    "allow-search-pause"
+    "allow-search-pause",
+    "allow-search-info",
+    "allow-search-set-enabled"
   ]
 }

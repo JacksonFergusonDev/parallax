@@ -65,7 +65,15 @@ impl Fixture {
     fn new() -> Self {
         let dir = tempfile::tempdir().unwrap();
         let library = Library::open(dir.path().join("library")).unwrap();
-        Self { dir, library }
+        let fixture = Self { dir, library };
+        fixture.turn(true);
+        fixture
+    }
+
+    fn turn(&self, on: bool) {
+        self.library
+            .set_setting(parallax_search::SETTING, parallax_search::setting_value(on))
+            .unwrap();
     }
 
     fn add(&mut self, title: &str, chapters: &[&[&str]]) -> i64 {
@@ -295,7 +303,16 @@ fn a_broken_book_does_not_stop_the_rest() {
     let mut f = Fixture::new();
     let broken = f.add("Broken", &[&["gone"]]);
     f.add("Fine", &[&["still here"]]);
-    fs::write(f.library.book_file(broken), b"not a zip any more").unwrap();
+    let file = f.library.book_file(broken);
+    fs::write(&file, b"not a zip any more").unwrap();
+    // As if it had been imported like that.
+    let db = rusqlite::Connection::open(f.library.root().join("library.sqlite")).unwrap();
+    db.execute(
+        "UPDATE books SET file_hash = ?1 WHERE id = ?2",
+        rusqlite::params![parallax_library::file_hash(&file).unwrap(), broken],
+    )
+    .unwrap();
+    drop(db);
     let done = f.sync();
     assert_eq!((done.added, done.failed), (1, 1));
     assert_eq!(titles(&f.find("here")), ["Fine"]);
@@ -342,9 +359,9 @@ fn a_damaged_or_outdated_index_is_rebuilt() {
     rebuilt("garbage");
 
     let db = rusqlite::Connection::open(&index).unwrap();
-    db.pragma_update(None, "user_version", 999).unwrap();
+    db.pragma_update(None, "user_version", 1).unwrap();
     drop(db);
-    rebuilt("another version");
+    rebuilt("an older version");
 
     let db = rusqlite::Connection::open(&index).unwrap();
     db.execute_batch("DROP TABLE sections").unwrap();
@@ -401,7 +418,8 @@ fn indexing_and_searching_at_once() {
 #[test]
 fn a_library_that_is_not_there_has_nothing() {
     let dir = tempfile::tempdir().unwrap();
-    let search = Search::new(dir.path());
+    let cache = tempfile::tempdir().unwrap();
+    let search = Search::temporary(dir.path(), cache.path());
     assert_eq!(search.status().unwrap().books, 0);
     assert!(
         search
@@ -410,4 +428,268 @@ fn a_library_that_is_not_there_has_nothing() {
             .books
             .is_empty()
     );
+}
+
+#[test]
+fn nothing_is_indexed_while_it_is_off() {
+    let mut f = Fixture::new();
+    f.add("Quiet", &[&["a secret"]]);
+    f.turn(false);
+    let off = |e: parallax_search::Error| matches!(e, parallax_search::Error::Off);
+    assert!(off(f.search().sync(|_, _| true).unwrap_err()));
+    assert!(off(f
+        .search()
+        .search("secret", &Options::default())
+        .unwrap_err()));
+    let index = f.library.root().join("search.sqlite");
+    assert!(!index.exists());
+    let info = f.search().info().unwrap();
+    assert_eq!(
+        (
+            info.enabled,
+            info.books,
+            info.index_bytes,
+            info.estimate_bytes
+        ),
+        (false, 1, 0, parallax_search::BYTES_PER_BOOK)
+    );
+
+    f.turn(true);
+    f.sync();
+    assert!(f.search().info().unwrap().index_bytes > 0);
+
+    f.turn(false);
+    f.search().delete().unwrap();
+    for suffix in ["", "-wal", "-shm"] {
+        assert!(
+            !f.library
+                .root()
+                .join(format!("search.sqlite{suffix}"))
+                .exists()
+        );
+    }
+    assert!(f.search().status().is_err());
+    assert!(!index.exists(), "asking doesn't make it again");
+}
+
+#[test]
+fn turning_it_off_part_way_stops_and_leaves_no_index() {
+    let mut f = Fixture::new();
+    for i in 0..3 {
+        f.add(&format!("B{i}"), &[&["text"]]);
+    }
+    let search = f.search();
+    let done = search
+        .sync(|done, _| {
+            if done == 1 {
+                f.turn(false);
+                search.delete().unwrap();
+            }
+            true
+        })
+        .unwrap();
+    assert!(done.cancelled);
+    assert!(!f.library.root().join("search.sqlite").exists());
+}
+
+#[test]
+fn one_run_can_index_without_turning_it_on() {
+    let mut f = Fixture::new();
+    f.add("Quiet", &[&["a secret"]]);
+    f.turn(false);
+    let cache = tempfile::tempdir().unwrap();
+    let search = Search::temporary(f.library.root(), cache.path());
+    search.sync(|_, _| true).unwrap();
+    let found = search.search("secret", &Options::default()).unwrap();
+    assert_eq!(found.total_books, 1);
+    assert!(!f.library.root().join("search.sqlite").exists());
+}
+
+#[test]
+fn indexing_stops_while_disk_space_is_short() {
+    let mut f = Fixture::new();
+    f.add("One", &[&["alpha"]]);
+    f.add("Two", &[&["beta"]]);
+    let floor = parallax_search::SPACE_FLOOR;
+    let done = f
+        .search()
+        .with_free_space(move |_| Ok(floor + 1))
+        .sync(|_, _| true)
+        .unwrap();
+    let low = done.low_space.expect("short of the room two books need");
+    assert_eq!(low.needed, floor + 2 * parallax_search::BYTES_PER_BOOK);
+    assert_eq!((done.added, f.search().status().unwrap().pending()), (0, 2));
+    let done = f
+        .search()
+        .with_free_space(|_| Ok(u64::MAX))
+        .sync(|_, _| true)
+        .unwrap();
+    assert_eq!((done.added, done.low_space), (2, None));
+}
+
+#[test]
+fn a_missing_file_is_unavailable_rather_than_waiting_for_ever() {
+    let mut f = Fixture::new();
+    let gone = f.add("Gone", &[&["alpha"]]);
+    let file = f.library.book_file(gone);
+    let kept = fs::read(&file).unwrap();
+    fs::remove_file(&file).unwrap();
+    let status = f.search().status().unwrap();
+    assert_eq!((status.unavailable, status.pending()), (1, 0));
+    assert_eq!(f.sync().added, 0);
+    fs::write(&file, kept).unwrap();
+    assert_eq!(f.sync().added, 1);
+}
+
+#[test]
+fn a_file_that_is_not_the_one_described_is_not_indexed() {
+    let mut f = Fixture::new();
+    let id = f.add("Mine", &[&["mine"]]);
+    let other = f.dir.path().join("other.epub");
+    epub(&other, "Other", &[&["somebody elses words"]]);
+    let file = f.library.book_file(id);
+    let mine = fs::read(&file).unwrap();
+    fs::copy(&other, &file).unwrap();
+    let done = f.sync();
+    assert_eq!((done.added, done.unavailable), (0, 1));
+    assert!(f.find("somebody").books.is_empty());
+    assert_eq!(f.search().status().unwrap().pending(), 0);
+    assert_eq!(f.sync().unavailable, 0, "left a while before another try");
+
+    fs::write(&file, mine).unwrap();
+    let again = f.search().with_retry_after(std::time::Duration::ZERO);
+    assert_eq!(again.sync(|_, _| true).unwrap().added, 1);
+}
+
+#[test]
+fn a_book_that_keeps_stopping_the_program_is_left_out() {
+    let mut f = Fixture::new();
+    f.add("Poison", &[&["alpha"]]);
+    let crash = || {
+        std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            f.search().sync_guarded(
+                || panic!("as if reading it brought the app down"),
+                |_, _| true,
+            )
+        }))
+    };
+    for _ in 0..3 {
+        assert!(crash().is_err());
+    }
+    let done = f.sync();
+    assert_eq!((done.added, done.failed), (0, 1));
+    assert_eq!(f.search().status().unwrap().pending(), 0);
+}
+
+#[test]
+fn only_one_reads_books_at_a_time() {
+    let mut f = Fixture::new();
+    f.add("One", &[&["alpha"]]);
+    let search = f.search();
+    search
+        .sync(|_, _| {
+            let second = f.search().sync(|_, _| panic!("read it too")).unwrap();
+            assert!(second.busy);
+            true
+        })
+        .unwrap();
+}
+
+#[test]
+fn a_book_added_during_a_pass_is_read_by_it() {
+    let mut f = Fixture::new();
+    f.add("One", &[&["alpha"]]);
+    f.add("Two", &[&["beta"]]);
+    let search = f.search().with_relist_after(std::time::Duration::ZERO);
+    let root = f.library.root().to_path_buf();
+    let mut late = true;
+    let done = search
+        .sync(|_, _| {
+            if std::mem::take(&mut late) {
+                let path = root.with_file_name("Late.epub");
+                epub(&path, "Late", &[&["gamma"]]);
+                Library::open(&root).unwrap().import(&path).unwrap();
+            }
+            true
+        })
+        .unwrap();
+    assert_eq!(done.added, 3);
+}
+
+#[test]
+fn removing_books_gives_the_space_back() {
+    let mut f = Fixture::new();
+    let text: String = (0..20_000).map(|i| format!("word{i} ")).collect();
+    let big = f.add("Big", &[&[&text]]);
+    f.add("Small", &[&["alpha"]]);
+    f.sync();
+    let index = f.library.root().join("search.sqlite");
+    let full = fs::metadata(&index).unwrap().len();
+    f.library.remove(big).unwrap();
+    f.sync();
+    let after = fs::metadata(&index).unwrap().len();
+    assert!(after < full / 2, "{full} then {after}");
+}
+
+#[test]
+fn a_newer_versions_index_is_left_alone() {
+    let (f, ..) = library();
+    let index = f.library.root().join("search.sqlite");
+    let db = rusqlite::Connection::open(&index).unwrap();
+    db.pragma_update(None, "user_version", 999).unwrap();
+    drop(db);
+    let newer = |e: parallax_search::Error| matches!(e, parallax_search::Error::Newer);
+    assert!(newer(
+        f.search()
+            .search("lighthouse", &Options::default())
+            .unwrap_err()
+    ));
+    assert!(newer(f.search().sync(|_, _| true).unwrap_err()));
+    let db = rusqlite::Connection::open(&index).unwrap();
+    let version: i64 = db
+        .pragma_query_value(None, "user_version", |r| r.get(0))
+        .unwrap();
+    assert_eq!(version, 999);
+}
+
+#[test]
+fn a_search_no_longer_wanted_stops() {
+    let (f, ..) = library();
+    let cancel = parallax_search::Cancel::default();
+    cancel.cancel();
+    let found = f
+        .search()
+        .search_with("lighthouse", &Options::default(), &cancel, || ());
+    assert!(matches!(found, Err(parallax_search::Error::Cancelled)));
+}
+
+#[test]
+fn too_many_matches_to_rank_are_still_counted_and_shown() {
+    let mut f = Fixture::new();
+    f.add("Once", &[&["tide"]]);
+    f.add("Often", &[&["tide", "tide again", "and tide"]]);
+    f.sync();
+    let found = f
+        .search()
+        .with_rank_limit(2)
+        .search("tide", &Options::default())
+        .unwrap();
+    assert_eq!(titles(&found), ["Often", "Once"]);
+    assert_eq!(found.total_matches, 4);
+    assert_eq!(found.books[0].passages[0].quote, "tide");
+}
+
+#[test]
+fn a_book_is_only_read_for_results_while_guarded() {
+    let (f, ..) = library();
+    let held = std::cell::Cell::new(0);
+    f.search()
+        .search_with(
+            "keeper",
+            &Options::default(),
+            &parallax_search::Cancel::default(),
+            || held.set(held.get() + 1),
+        )
+        .unwrap();
+    assert_eq!(held.get(), 2);
 }

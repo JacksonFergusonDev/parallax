@@ -1509,6 +1509,9 @@ The pages and cover on your Kobo stay as they are, so comic page settings and co
         searchRef.current?.select();
       },
     },
+    "edit.findInside": {
+      run: () => setInside(query),
+    },
     "view.library": {
       run: () => setView("library"),
       checked: activeView === "library",

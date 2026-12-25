@@ -3908,6 +3908,7 @@ dependencies = [
 name = "parallax-search"
 version = "0.2.0"
 dependencies = [
+ "fs4",
  "parallax-epub",
  "parallax-library",
  "rusqlite",

@@ -113,6 +113,8 @@ const COMMANDS: &[&str] = &[
     "search_books",
     "search_activity",
     "search_pause",
+    "search_info",
+    "search_set_enabled",
 ];
 
 fn main() {

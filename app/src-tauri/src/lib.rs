@@ -2146,7 +2146,9 @@ pub fn run() {
             reader::reader_delete_highlight,
             search::search_books,
             search::search_activity,
-            search::search_pause
+            search::search_pause,
+            search::search_info,
+            search::search_set_enabled
         ])
         .on_window_event(|window, event| match event {
             tauri::WindowEvent::Focused(true) => menu::focused(window.app_handle(), window.label()),

@@ -9,7 +9,8 @@ license.workspace = true
 [dependencies]
 parallax-epub.workspace = true
 parallax-library.workspace = true
-rusqlite.workspace = true
+fs4.workspace = true
+rusqlite = { workspace = true, features = ["hooks"] }
 serde.workspace = true
 thiserror.workspace = true
 unicode-normalization.workspace = true

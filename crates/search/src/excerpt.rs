@@ -23,6 +23,8 @@ pub(crate) struct Excerpt {
     /// The snippet's own text, exactly as in the passage, so a reader can find
     /// it on the page.
     pub quote: String,
+    /// How many characters of the passage come before the quote.
+    pub before: usize,
 }
 
 /// Where each term of the query is in `text`, merged and in order.
@@ -129,7 +131,11 @@ pub(crate) fn excerpt(text: &str, query: &Query) -> Excerpt {
     if end < text.len() {
         snippet.push(ellipsis);
     }
-    Excerpt { snippet, quote }
+    Excerpt {
+        snippet,
+        quote,
+        before: text[..start].chars().count(),
+    }
 }
 
 #[cfg(test)]
