@@ -28,15 +28,89 @@ How quick Parallax is with 1,000, 10,000 and 25,000 books, what was slow before 
 
 ## Timings
 
-Pending: the figures taken so far were measured while other builds were running, so none are recorded here.
+Measured on December 25, 2026 on an Apple M3 (8 cores, 16 GB) with macOS 27.2.1 and Rust 1.100.1, comparing `ce22211` (before) with `86429f2` (after): `just bench-compare prepare`, then `just bench-compare run`. Each figure is the median of five samples, with the fastest and slowest in brackets. The 1-minute load average was between 2.5 and 4.3 across the run.
 
-### Library and commands
+The interface timings come from Playwright's WebKit with a mock backend, not from the real app, so they leave out Tauri's IPC, including the transfer and parsing of the library payload.
 
-Pending a run on an idle machine.
+At 10,000 books the grid first renders in 0.16 s instead of 4.7 s, `library_list` takes 84 ms instead of 449 ms, and 100 duplicate lookups take 12 ms instead of 6.1 s. The lookups are only the duplicate check, not a whole import.
 
-### Interface
+Some things got slower at 1,000 books:
 
-Pending a run on an idle machine.
+| Measure at 1,000 books | Before | After |
+| --- | ---: | ---: |
+| Scroll, median frame | 19 ms | 24 ms |
+| Scroll, worst frame | 21 ms | 26 ms |
+| Jump to the end | 22 ms | 34 ms |
+| Search on On Kobo | 20 ms | 24 ms |
+| Select all on On Kobo | 9 ms | 13 ms |
+
+Editing 1,000 books one command at a time also took 2 or 3 ms longer in all at every size (79 to 82 ms in a library of 1,000).
+
+These did not change:
+
+- Opening the library (`Library::open`): 9.7 ms at 25,000 books, before and after.
+- Finding duplicates across the library: 159 ms at 25,000 books.
+- Checking every file: about 1.45 s at 25,000 books.
+- The `library_list` payload: 33 MB at 25,000 books. It is a possible follow-up, under [Still open](#still-open).
+
+### Library and commands (ms unless stated)
+
+| Measure | 1,000: before | 1,000: after | 10,000: before | 10,000: after | 25,000: before | 25,000: after |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Library::open, ms | 0.5 (0.5–0.7) | 0.6 (0.5–0.7) | 4.1 (4.1–4.1) | 4.2 (4.1–4.4) | 9.7 (9.6–10) | 9.7 (9.6–11) |
+| books(), ms | 4.2 (4.1–4.3) | 4.2 (4.2–4.2) | 56 (56–56) | 56 (56–58) | 137 (137–139) | 139 (137–144) |
+| library_list (books, covers, reading, notes), ms | 19 (19–20) | 7.2 (7.1–7.2) | 449 (441–453) | 84 (84–89) | 2,107 (2,077–2,113) | 211 (210–213) |
+| library_list rows as JSON values, ms | 1.9 (1.8–1.9) | 1.9 (1.9–2) | 19 (18–19) | 19 (19–19) | 47 (46–47) | 48 (47–48) |
+| serialise the library_list payload, ms | 0.9 (0.9–0.9) | 0.9 (0.9–0.9) | 9.6 (9.3–9.6) | 9.5 (9.4–9.9) | 24 (23–24) | 24 (24–24) |
+| library_list payload size, MB | 1.3 (1.3–1.3) | 1.3 (1.3–1.3) | 13 (13–13) | 13 (13–13) | 33 (33–33) | 33 (33–33) |
+| goodreads_matches, ms | 5.6 (5.5–5.8) | 5.6 (5.5–5.7) | 69 (68–70) | 68 (68–70) | 174 (173–174) | 173 (173–193) |
+| goodreads_insights, ms | 5.5 (5.3–5.5) | 5.6 (5.5–5.6) | 69 (68–70) | 69 (68–71) | 176 (175–176) | 176 (176–177) |
+| books_on_any_device, ms | 0 (0–0) | 0 (0–0) | 0.1 (0.1–0.1) | 0.1 (0.1–0.1) | 0.2 (0.2–0.2) | 0.2 (0.2–0.2) |
+| find duplicates, ms | 5 (5–5.1) | 5 (5–5.1) | 65 (64–66) | 65 (64–67) | 159 (158–159) | 159 (158–159) |
+| check library (reads every file), ms | 57 (56–59) | 58 (56–59) | 577 (569–595) | 578 (577–590) | 1,453 (1,436–1,481) | 1,448 (1,427–1,471) |
+| series gaps (comparison part of the check), ms | 0.1 (0.1–0.1) | 0.1 (0.1–0.1) | 0.5 (0.5–0.5) | 0.5 (0.5–0.6) | 1.4 (1.3–1.5) | 1.3 (1.2–1.6) |
+| tidy genres plan, ms | 4.6 (4.5–4.6) | 4.5 (4.5–4.6) | 59 (59–60) | 59 (58–61) | 144 (143–147) | 144 (143–154) |
+| 100 duplicate lookups (one per imported file), ms | 450 (449–455) | 1.3 (1.2–1.3) | 6,057 (6,036–6,137) | 12 (11–12) | 14,912 (14,898–15,029) | 30 (30–30) |
+| retag 1,000 books (tidy genres), ms | 59 (56–61) | 62 (60–63) | 46 (45–47) | 44 (43–45) | 46 (46–48) | 44 (43–46) |
+| edit 1,000 books (one command each), ms | 79 (78–79) | 82 (81–84) | 78 (77–79) | 80 (79–81) | 78 (77–79) | 80 (79–81) |
+
+### Interface (ms unless stated)
+
+| Measure | 1,000: before | 1,000: after | 10,000: before | 10,000: after | 25,000: before | 25,000: after |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| first render of the grid | 498 (493–500) | 141 (138–144) | 4,699 (4,665–4,712) | 158 (156–159) | 20,079 (19,991–20,260) | 231 (230–233) |
+| DOM elements, grid | 5,655 | 293 | 55,318 | 295 | 138,138 | 295 |
+| cards or rows rendered, grid | 1,000 | 25 | 10,000 | 25 | 25,000 | 25 |
+| type in search: first letter | 71 (69–71) | 17 (14–27) | 644 (636–648) | 29 (20–33) | 1,790 (1,773–1,814) | 49 (48–51) |
+| type in search: third letter | 19 (19–20) | 20 (20–20) | 162 (156–165) | 21 (20–21) | 415 (410–429) | 22 (21–22) |
+| clear the search | 125 (125–130) | 19 (18–19) | 1,363 (1,360–1,372) | 13 (12–19) | 3,684 (3,653–3,687) | 20 (19–20) |
+| filter by genre | 22 (21–22) | 19 (19–20) | 199 (196–201) | 24 (23–25) | 525 (521–581) | 39 (38–39) |
+| clear the genre filter | 124 (123–125) | 19 (18–19) | 1,369 (1,361–1,383) | 19 (19–19) | 3,651 (3,631–3,936) | 20 (20–21) |
+| sort by author | 136 (134–138) | 19 (19–20) | 1,646 (1,637–1,660) | 31 (30–31) | 4,672 (4,664–4,856) | 52 (51–53) |
+| reverse the sort | 133 (131–136) | 19 (18–20) | 1,886 (1,864–1,909) | 29 (29–29) | 6,866 (6,794–6,955) | 50 (49–51) |
+| back to the default order | 129 (128–132) | 18 (18–19) | 1,496 (1,484–1,506) | 11 (10–13) | 4,074 (4,050–4,094) | 12 (9–13) |
+| select a book | 83 (72–87) | 24 (19–26) | 710 (693–714) | 25 (20–26) | 1,946 (1,941–1,970) | 20 (18–28) |
+| shift-click to extend the selection | 66 (66–76) | 15 (8–16) | 1,207 (1,202–1,221) | 16 (16–16) | 4,531 (4,513–4,556) | 15 (10–16) |
+| clear the selection | 17 (10–17) | 17 (16–17) | 49 (32–60) | 17 (16–17) | 79 (74–83) | 16 (16–17) |
+| select all | 16 (16–17) | 16 (15–17) | 53 (30–57) | 17 (16–17) | 86 (82–88) | 16 (16–17) |
+| clear after select all | 16 (16–17) | 16 (15–17) | 43 (30–58) | 17 (16–18) | 75 (73–76) | 17 (16–17) |
+| switch to Reading | 35 (33–36) | 18 (17–18) | 265 (260–269) | 20 (19–21) | 849 (843–857) | 24 (23–25) |
+| switch back to Library | 133 (132–134) | 19 (18–19) | 1,443 (1,436–1,468) | 18 (17–19) | 3,875 (3,862–3,880) | 19 (18–19) |
+| scroll 600 px: median frame | 19 (19–19) | 24 (24–25) | 75 (74–76) | 24 (23–24) | 190 (189–192) | 24 (24–24) |
+| scroll 600 px: worst frame | 21 (21–21) | 26 (25–26) | 90 (89–92) | 26 (25–26) | 231 (229–272) | 28 (28–29) |
+| jump to the end | 22 (21–23) | 34 (33–35) | 116 (114–119) | 33 (32–34) | 299 (295–311) | 31 (31–33) |
+| group by series | 154 (152–154) | 24 (23–26) | 1,535 (1,526–1,536) | 27 (26–28) | 3,998 (3,991–4,026) | 31 (30–31) |
+| ungroup | 141 (138–142) | 22 (21–22) | 1,508 (1,505–1,522) | 23 (23–23) | 4,010 (3,986–4,030) | 23 (23–24) |
+| switch to list view | 192 (190–196) | 32 (31–32) | 1,995 (1,967–3,349) | 33 (33–34) | 5,365 (5,314–5,402) | 36 (35–37) |
+| DOM elements, list | 11,562 | 681 | 111,738 | 679 | 278,704 | 679 |
+| cards or rows rendered, list | 1,000 | 21 | 10,000 | 21 | 25,000 | 21 |
+| select a row | 71 (69–72) | 13 (8–14) | 1,297 (727–1,326) | 9 (6–23) | 3,301 (3,263–3,373) | 18 (13–18) |
+| search in list view | 27 (25–28) | 19 (18–20) | 209 (205–214) | 18 (15–20) | 543 (527–559) | 19 (18–19) |
+| switch to On Kobo | 86 (83–87) | 45 (40–50) | 796 (791–836) | 49 (38–53) | 2,150 (2,145–2,171) | 56 (55–57) |
+| cards rendered on On Kobo | 504 | 30 | 5,004 | 30 | 12,504 | 30 |
+| select a book on On Kobo | 37 (36–38) | 9 (6–17) | 389 (382–389) | 14 (6–15) | 790 (784–808) | 11 (10–13) |
+| select all on On Kobo | 9 (7–9) | 13 (12–14) | 40 (39–43) | 16 (13–17) | 53 (52–56) | 14 (14–15) |
+| search on On Kobo | 20 (19–21) | 24 (23–24) | 109 (109–111) | 34 (33–36) | 277 (269–290) | 45 (43–45) |
 
 ## What changed
 
