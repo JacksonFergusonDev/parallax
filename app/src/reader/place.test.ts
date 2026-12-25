@@ -44,6 +44,35 @@ describe("findQuote", () => {
     );
   });
 
+  it("only matches whole words", () => {
+    const body = "<p>We breathe sea.</p><p>The <em>sea</em>.</p>";
+    expect(findQuote(page(body), "The sea.")?.startContainer.textContent).toBe(
+      "The ",
+    );
+    expect(found("<p>breathe sea.</p>", "The sea.")).toBeUndefined();
+    expect(found("<p>the seaside</p>", "the sea")).toBeUndefined();
+    expect(found("<p>un<em>der</em> the sea</p>", "der the")).toBeUndefined();
+  });
+
+  it("picks the occurrence nearest the known position", () => {
+    const body = `<p>the tide turned</p><p>${"x ".repeat(50)}</p><p>the tide turned</p>`;
+    const doc = page(body);
+    const paragraphs = doc.querySelectorAll("p");
+    const at = (near: number) =>
+      findQuote(doc, "the tide turned", near)?.startContainer.parentElement;
+    expect(at(0.1)).toBe(paragraphs[0]);
+    expect(at(0.9)).toBe(paragraphs[2]);
+  });
+
+  it("reads ruby and old punctuation as the search did", () => {
+    expect(
+      found("<p><ruby>漢<rt><span>かん</span></rt></ruby>字</p>", "漢字"),
+    ).toBeDefined();
+    expect(found("<p>don\u0092t go</p>", "don\u2019t go")).toBe(
+      "don\u0092t go",
+    );
+  });
+
   it("returns null for nothing to find", () => {
     expect(findQuote(page("<p>abc</p>"), "")).toBeNull();
     expect(findQuote(page("<p>abc</p>"), "zzz")).toBeNull();
@@ -76,6 +105,26 @@ describe("placeTarget", () => {
     expect(
       await placeTarget(view, { href: "c0.xhtml", cfi, quote: "first" }),
     ).toBe(cfi);
+  });
+
+  it("uses the fraction to choose between repeats in a section", async () => {
+    const twice = fakeView([
+      "<p>first</p>",
+      `<p>again</p><p>${"filler ".repeat(40)}</p><p>again</p>`,
+    ]);
+    const sections = twice.book.sections as { size?: number }[];
+    sections[0].size = 100;
+    sections[1].size = 300;
+    const found = vi.spyOn(twice, "getCFI");
+    await placeTarget(twice, {
+      href: "c1.xhtml",
+      quote: "again",
+      fraction: 0.98,
+    });
+    const range = found.mock.calls[0][1]!;
+    expect(range.startContainer.parentElement?.previousElementSibling).not.toBe(
+      null,
+    );
   });
 
   it("then the quote within href, the fraction, and the section", async () => {
