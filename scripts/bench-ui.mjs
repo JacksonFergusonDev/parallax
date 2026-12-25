@@ -6,9 +6,13 @@
 // Times are from an input event to the next frame after React has drawn, so
 // about 16 ms is the floor.
 //
-//   node scripts/bench-ui.mjs [--port N] [--browser webkit] [sizes...]
+//   node scripts/bench-ui.mjs [--samples 3] [--dist dir] [--port N] [sizes...]
+//
+// --json writes every sample too, for scripts/bench-compare.mjs.
+// --samples repeats every size and reports the median (min to max). --dist
+// times a frontend already built with VITE_MOCK=1, to compare two versions.
 import { execFileSync, spawn } from "node:child_process";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -23,33 +27,55 @@ const { values, positionals } = parseArgs({
   options: {
     port: { type: "string", default: "1521" },
     browser: { type: "string", default: "webkit" },
+    samples: { type: "string", default: "1" },
+    dist: { type: "string" },
+    json: { type: "string" },
   },
 });
-const sizes = positionals.length ? positionals.map(Number) : [1000, 10000, 25000];
+const sizes = positionals.length
+  ? positionals.map(Number)
+  : [1000, 10000, 25000];
 const vite = join(app, "node_modules/vite/bin/vite.js");
 
-const out = await mkdtemp(join(tmpdir(), "parallax-bench-ui-"));
-execFileSync(process.execPath, [vite, "build", "--outDir", out, "--emptyOutDir"], {
-  cwd: app,
-  env: { ...process.env, VITE_MOCK: "1" },
-  stdio: ["ignore", "ignore", "inherit"],
-});
+const out =
+  values.dist ?? (await mkdtemp(join(tmpdir(), "parallax-bench-ui-")));
+if (!values.dist) {
+  execFileSync(
+    process.execPath,
+    [vite, "build", "--outDir", out, "--emptyOutDir"],
+    {
+      cwd: app,
+      env: { ...process.env, VITE_MOCK: "1" },
+      stdio: ["ignore", "ignore", "inherit"],
+    },
+  );
+}
 const server = spawn(
   process.execPath,
-  [vite, "preview", "--outDir", out, "--port", values.port, "--strictPort", "--bypass-lock"],
+  [
+    vite,
+    "preview",
+    "--outDir",
+    out,
+    "--port",
+    values.port,
+    "--strictPort",
+    "--bypass-lock",
+  ],
   { cwd: app, stdio: ["ignore", "pipe", "inherit"] },
 );
 await new Promise((resolve, reject) => {
   server.stdout.on("data", (d) => String(d).includes(values.port) && resolve());
-  server.on("exit", (code) => reject(new Error(`vite preview exited with ${code}`)));
+  server.on("exit", (code) =>
+    reject(new Error(`vite preview exited with ${code}`)),
+  );
 });
 
 // Runs in the page: helpers that act as a person would and time the result.
 function helpers() {
   const frame = () =>
     new Promise((r) => requestAnimationFrame(() => setTimeout(r)));
-  const panel = () =>
-    document.querySelector('[role="tabpanel"]:not([hidden])');
+  const panel = () => document.querySelector('[role="tabpanel"]:not([hidden])');
   const set = (el, value, type) => {
     const proto = Object.getPrototypeOf(el);
     Object.getOwnPropertyDescriptor(proto, "value").set.call(el, value);
@@ -69,7 +95,11 @@ function helpers() {
     },
     search: (text) => set(document.querySelector(".search"), text, "input"),
     select: (label, value) =>
-      set(document.querySelector(`select[aria-label="${label}"]`), value, "change"),
+      set(
+        document.querySelector(`select[aria-label="${label}"]`),
+        value,
+        "change",
+      ),
     button: (text) =>
       [...document.querySelectorAll("button")].find(
         (b) => b.textContent.trim().startsWith(text) && b.offsetParent,
@@ -78,7 +108,12 @@ function helpers() {
     key: (key, mod = false) => {
       const mac = navigator.platform.startsWith("Mac");
       window.dispatchEvent(
-        new KeyboardEvent("keydown", { key, bubbles: true, metaKey: mod && mac, ctrlKey: mod && !mac }),
+        new KeyboardEvent("keydown", {
+          key,
+          bubbles: true,
+          metaKey: mod && mac,
+          ctrlKey: mod && !mac,
+        }),
       );
     },
   };
@@ -87,9 +122,21 @@ function helpers() {
 const rows = new Map();
 const record = (name, size, value) => {
   if (!rows.has(name)) rows.set(name, new Map());
-  rows.get(name).set(size, value);
+  const bySize = rows.get(name);
+  if (!bySize.has(size)) bySize.set(size, []);
+  bySize.get(size).push(value);
 };
-const ms = (v) => `${v.toFixed(0)} ms`;
+/** Times are numbers; counts are already strings, the same every run. */
+const show = (samples = []) => {
+  if (typeof samples[0] !== "number") return samples[0] ?? "-";
+  const sorted = [...samples].sort((a, b) => a - b);
+  const n = (v) => Math.round(v).toLocaleString("en-US");
+  const median = `${n(sorted[Math.floor(sorted.length / 2)])} ms`;
+  return sorted.length === 1
+    ? median
+    : `${median} (${n(sorted[0])}–${n(sorted.at(-1))})`;
+};
+const ms = (v) => v;
 
 let browser;
 try {
@@ -98,8 +145,14 @@ try {
   browser = await playwright[values.browser].launch({
     executablePath: process.env.BENCH_BROWSER_PATH || undefined,
   });
-  for (const size of sizes) {
-    const page = await browser.newPage({ viewport: { width: 1280, height: 900 } });
+  const runs = Array.from(
+    { length: Number(values.samples) },
+    () => sizes,
+  ).flat();
+  for (const size of runs) {
+    const page = await browser.newPage({
+      viewport: { width: 1280, height: 900 },
+    });
     await page.addInitScript(helpers);
     await page.addInitScript(() => {
       new MutationObserver((_, observer) => {
@@ -112,23 +165,35 @@ try {
     });
     const url = `http://localhost:${values.port}/?books=${size}`;
     await page.goto(`${url}&kobo=none`);
-    await page.waitForFunction(() => window.firstCards, null, { timeout: 180_000 });
+    await page.waitForFunction(() => window.firstCards, null, {
+      timeout: 180_000,
+    });
     const measure = async (name, act) =>
-      record(name, size, ms(await page.evaluate(`bench.time(() => { ${act} })`)));
+      record(
+        name,
+        size,
+        ms(await page.evaluate(`bench.time(() => { ${act} })`)),
+      );
     const counts = async (when) => {
       const { nodes, cards } = await page.evaluate(() => ({
         nodes: document.getElementsByTagName("*").length,
         cards: bench.items().length,
       }));
       record(`DOM elements, ${when}`, size, nodes.toLocaleString("en-US"));
-      record(`cards or rows rendered, ${when}`, size, cards.toLocaleString("en-US"));
+      record(
+        `cards or rows rendered, ${when}`,
+        size,
+        cards.toLocaleString("en-US"),
+      );
     };
     record(
       "first render of the grid",
       size,
       ms(
         await page.evaluate(
-          () => window.firstCards - performance.getEntriesByName("synthetic-library")[0].startTime,
+          () =>
+            window.firstCards -
+            performance.getEntriesByName("synthetic-library")[0].startTime,
         ),
       ),
     );
@@ -137,10 +202,19 @@ try {
     await measure("type in search: first letter", `bench.search("s")`);
     await measure("type in search: third letter", `bench.search("sil")`);
     await measure("clear the search", `bench.search("")`);
-    await measure("filter by genre", `bench.select("Filter by genre", "Fantasy")`);
-    await measure("clear the genre filter", `bench.select("Filter by genre", "")`);
+    await measure(
+      "filter by genre",
+      `bench.select("Filter by genre", "Fantasy")`,
+    );
+    await measure(
+      "clear the genre filter",
+      `bench.select("Filter by genre", "")`,
+    );
     await measure("sort by author", `bench.select("Sort by", "author")`);
-    await measure("reverse the sort", `bench.panel().querySelector(".sort-dir").click()`);
+    await measure(
+      "reverse the sort",
+      `bench.panel().querySelector(".sort-dir").click()`,
+    );
     await measure("back to the default order", `bench.select("Sort by", "")`);
     await measure("select a book", `bench.items()[2].click()`);
     await measure(
@@ -157,7 +231,9 @@ try {
       const times = [];
       const max = el.scrollHeight - el.clientHeight;
       for (let i = 1; i <= 40; i++) {
-        times.push(await bench.time(() => (el.scrollTop = (i * 600) % (max + 1))));
+        times.push(
+          await bench.time(() => (el.scrollTop = (i * 600) % (max + 1))),
+        );
       }
       const jump = await bench.time(() => (el.scrollTop = max));
       el.scrollTop = 0;
@@ -176,10 +252,14 @@ try {
     await page.close();
 
     // Half the library on a connected Kobo.
-    const kobo = await browser.newPage({ viewport: { width: 1280, height: 900 } });
+    const kobo = await browser.newPage({
+      viewport: { width: 1280, height: 900 },
+    });
     await kobo.addInitScript(helpers);
     await kobo.goto(`${url}&onkobo=${size / 2}`);
-    await kobo.getByRole("tab", { name: "On Kobo" }).waitFor({ timeout: 180_000 });
+    await kobo
+      .getByRole("tab", { name: "On Kobo" })
+      .waitFor({ timeout: 180_000 });
     await kobo.waitForFunction(
       () => document.querySelector('[aria-label="On Kobo"] .card'),
       null,
@@ -187,7 +267,11 @@ try {
     );
     await kobo.waitForTimeout(2000);
     const on = async (name, act) =>
-      record(name, size, ms(await kobo.evaluate(`bench.time(() => { ${act} })`)));
+      record(
+        name,
+        size,
+        ms(await kobo.evaluate(`bench.time(() => { ${act} })`)),
+      );
     await on("switch to On Kobo", `bench.button("On Kobo").click()`);
     record(
       "cards rendered on On Kobo",
@@ -202,10 +286,22 @@ try {
 } finally {
   await browser?.close();
   server.kill();
-  await rm(out, { recursive: true, force: true });
+  if (!values.dist) await rm(out, { recursive: true, force: true });
 }
 
-console.log(`| Measure | ${sizes.map((s) => s.toLocaleString("en-US")).join(" | ")} |`);
+if (values.json) {
+  const data = [...rows].map(([name, bySize]) => [
+    name,
+    Object.fromEntries(bySize),
+  ]);
+  await writeFile(values.json, JSON.stringify(data));
+}
+
+console.log(
+  `| Measure | ${sizes.map((s) => s.toLocaleString("en-US")).join(" | ")} |`,
+);
 console.log(`| --- |${" ---: |".repeat(sizes.length)}`);
 for (const [name, bySize] of rows)
-  console.log(`| ${name} | ${sizes.map((s) => bySize.get(s) ?? "-").join(" | ")} |`);
+  console.log(
+    `| ${name} | ${sizes.map((s) => show(bySize.get(s))).join(" | ")} |`,
+  );

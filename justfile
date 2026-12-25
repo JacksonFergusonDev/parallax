@@ -132,6 +132,10 @@ bench-library *sizes:
 bench-ui *args: sync
     node scripts/bench-ui.mjs {{ args }}
 
+# Compare library speed with another commit: `prepare`, then `run` on an idle machine
+bench-compare *args:
+    node scripts/bench-compare.mjs {{ args }}
+
 # Run tests that mount FAT32 disk images (macOS only)
 test-fat:
     cargo test --locked -p parallax-device-kobo -- --ignored

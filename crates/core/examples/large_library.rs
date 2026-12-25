@@ -282,7 +282,12 @@ fn generate(root: &Path, count: usize) {
     let file = root.join("goodreads.csv");
     fs::write(&file, csv).unwrap();
     let mut library = Library::open(root).unwrap();
-    parallax_core::goodreads::import_file(&mut library, &file, &Default::default()).unwrap();
+    parallax_core::goodreads::import_file(
+        &mut library,
+        &file,
+        &parallax_core::goodreads::Resolutions::default(),
+    )
+    .unwrap();
 }
 
 fn time<T>(name: &str, work: impl FnOnce() -> T) -> T {
@@ -385,7 +390,7 @@ fn main() {
         let dir = tempfile::tempdir().unwrap();
         println!("{count} books");
         time("(generate the synthetic library)", || {
-            generate(dir.path(), count)
+            generate(dir.path(), count);
         });
         bench(dir.path(), count);
     }
