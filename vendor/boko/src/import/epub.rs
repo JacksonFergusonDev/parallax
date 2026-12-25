@@ -210,7 +210,7 @@ impl EpubImporter {
         }
 
         // 2. Find OPF path from container.xml
-        let container_bytes = read_entry(&source, &zip_index, "META-INF/container.xml")?;
+        let container_bytes = read_document(&source, &zip_index, "META-INF/container.xml")?;
         let opf_path = parse_container_xml(&container_bytes)?;
         // Directory of the OPF (including trailing slash), or "" for root.
         let opf_base = match opf_path.rfind('/') {
@@ -219,7 +219,7 @@ impl EpubImporter {
         };
 
         // 3. Parse OPF
-        let opf_bytes = read_entry(&source, &zip_index, &opf_path)?;
+        let opf_bytes = read_document(&source, &zip_index, &opf_path)?;
         let hint_encoding = crate::util::extract_xml_encoding(&opf_bytes);
         let opf_str = crate::util::decode_text(&opf_bytes, hint_encoding);
         let opf = parse_opf(&opf_str)?;
@@ -229,14 +229,20 @@ impl EpubImporter {
         let mut spine = Vec::new();
         let mut spine_paths = Vec::new();
 
-        // A document listed twice (which EPUB forbids) is read once. A few
-        // kilobytes of repeats would otherwise make a book of any size.
+        // A document listed again (which EPUB forbids) is repeated, up to a
+        // point: a few kilobytes of repeats would make a book of any size.
         let mut listed = std::collections::HashSet::new();
+        let (mut repeats, mut repeated) = (0, 0u64);
         for spine_id in &opf.spine_ids {
             if let Some((href, _media_type)) = opf.manifest.get(spine_id) {
                 let full_path = crate::import::resolve_relative_path(&opf_path, href);
                 if !listed.insert(full_path.clone()) {
-                    continue;
+                    repeats += 1;
+                    let size = zip_index.get(&full_path).map(|loc| loc.uncompressed_size);
+                    repeated = repeated.saturating_add(size.unwrap_or(0));
+                    if repeats > MAX_REPEATS || repeated > MAX_REPEATED {
+                        continue;
+                    }
                 }
                 let size_estimate = zip_index
                     .get(&full_path)
@@ -259,7 +265,7 @@ impl EpubImporter {
         // TOC fallback (step 5) and landmarks (step 6).
         let nav_str: Option<String> = opf.nav_href.as_ref().and_then(|nav_href| {
             let nav_path = crate::import::resolve_relative_path(&opf_path, nav_href);
-            read_entry(&source, &zip_index, &nav_path)
+            read_document(&source, &zip_index, &nav_path)
                 .ok()
                 .map(|nav_bytes| {
                     let hint_encoding = crate::util::extract_xml_encoding(&nav_bytes);
@@ -273,7 +279,7 @@ impl EpubImporter {
         // usable NCX fall back to `<nav epub:type="toc">`.
         let mut toc = if let Some(ncx_href) = &opf.ncx_href {
             let ncx_path = crate::import::resolve_relative_path(&opf_path, ncx_href);
-            if let Ok(ncx_bytes) = read_entry(&source, &zip_index, &ncx_path) {
+            if let Ok(ncx_bytes) = read_document(&source, &zip_index, &ncx_path) {
                 let hint_encoding = crate::util::extract_xml_encoding(&ncx_bytes);
                 let ncx_str = crate::util::decode_text(&ncx_bytes, hint_encoding);
                 // Navigation is auxiliary: a malformed NCX degrades to an
@@ -333,7 +339,7 @@ impl EpubImporter {
         // dc:identifier is a key candidate: the obfuscation key derives from
         // the package unique-identifier, which is not always the first (or
         // only) identifier declared.
-        let obfuscated_fonts = read_entry(&source, &zip_index, "META-INF/encryption.xml")
+        let obfuscated_fonts = read_document(&source, &zip_index, "META-INF/encryption.xml")
             .map(|xml| {
                 let identifiers = collect_identifiers(&opf_str);
                 parse_encryption_xml(&xml, &identifiers, &opf_base)
@@ -362,14 +368,37 @@ impl EpubImporter {
     }
 }
 
+/// How many times over the spine may list documents again, and how much they
+/// may come to.
+const MAX_REPEATS: u32 = 1000;
+const MAX_REPEATED: u64 = 16 * 1024 * 1024;
+
 // ----------------------------------------------------------------------------
 // ZIP IO Helpers
 // ----------------------------------------------------------------------------
+
+/// [`read_entry`] for the XML that describes the book, held to a lower limit.
+fn read_document(
+    source: &Arc<dyn ByteSource>,
+    index: &HashMap<String, ZipEntryLoc>,
+    path: &str,
+) -> crate::Result<Vec<u8>> {
+    read_capped(source, index, path, crate::util::MAX_DECOMPRESSED_DOCUMENT)
+}
 
 fn read_entry(
     source: &Arc<dyn ByteSource>,
     index: &HashMap<String, ZipEntryLoc>,
     path: &str,
+) -> crate::Result<Vec<u8>> {
+    read_capped(source, index, path, crate::util::MAX_DECOMPRESSED_ENTRY)
+}
+
+fn read_capped(
+    source: &Arc<dyn ByteSource>,
+    index: &HashMap<String, ZipEntryLoc>,
+    path: &str,
+    cap: usize,
 ) -> crate::Result<Vec<u8>> {
     let loc = index.get(path).ok_or_else(|| crate::Error::NotFound {
         what: format!("{} (in EPUB archive)", path),
@@ -380,7 +409,7 @@ fn read_entry(
 
     // Decompress
     match loc.compression {
-        0 => Ok(compressed), // Stored
+        0 if compressed.len() <= cap => Ok(compressed), // Stored
         8 => {
             // Deflate. The uncompressed size is an untrusted central-directory
             // field, so cap the output to stop decompression bombs rather than
@@ -388,10 +417,14 @@ fn read_entry(
             let out = crate::util::bounded_inflate(
                 &compressed,
                 loc.uncompressed_size,
-                crate::util::MAX_DECOMPRESSED_ENTRY,
+                cap,
             )?;
             Ok(out)
         }
+        0 => Err(crate::Error::Malformed {
+            format: crate::Format::Epub,
+            context: format!("{path} is too large"),
+        }),
         method => Err(crate::Error::Malformed {
             format: crate::Format::Epub,
             context: format!("unsupported compression method: {}", method),

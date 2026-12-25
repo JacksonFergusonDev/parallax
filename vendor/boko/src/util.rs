@@ -16,6 +16,10 @@ pub const MAX_TREE_DEPTH: usize = 512;
 /// ebook resource approaches this; a bomb hits the cap and errors cleanly.
 pub const MAX_DECOMPRESSED_ENTRY: usize = 512 * 1024 * 1024;
 
+/// The same for the XML that describes a book: its container, package document
+/// and contents. These are decoded and parsed whole, at several times their size.
+pub const MAX_DECOMPRESSED_DOCUMENT: usize = 64 * 1024 * 1024;
+
 /// Inflate raw DEFLATE `compressed` bytes with a hard cap on output size.
 ///
 /// The archive's claimed uncompressed size is untrusted, so it is only used

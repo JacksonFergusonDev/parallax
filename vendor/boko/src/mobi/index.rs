@@ -270,11 +270,11 @@ impl Cncx {
                     && let Ok(pos32) = u32::try_from(pos)
                 {
                     let s = crate::util::decode_text(&raw[start..end], Some(codec)).into_owned();
-                    strings.insert(pos32.saturating_add(record_offset), s);
+                    strings.insert(pos32 + record_offset, s);
                 }
                 pos = start.saturating_add(length);
             }
-            record_offset = record_offset.saturating_add(0x10000);
+            record_offset += 0x10000;
         }
 
         Self { strings }
@@ -363,20 +363,22 @@ pub fn read_index(
         }
         positions.push(idxt_pos); // Last entry ends at IDXT
 
-        // Parse each entry
-        let mut read_to = 0;
+        // Parse each entry. Entries don't overlap, so offsets that go back and
+        // forth, to parse the same bytes thousands of times, run out of room.
+        let mut room = rec_data.len().saturating_mul(2);
         for j in 0..positions.len().saturating_sub(1) {
             let start = positions[j];
             let end = positions[j + 1];
             // `end` comes from the (untrusted) IDXT offset table and was never
             // checked against the record length, so an out-of-range value would
             // panic slicing `rec_data[start..end]`.
-            // Entries also follow one another. Offsets that go back and forth
-            // would parse the same bytes thousands of times.
-            if start < read_to || start >= end || end > rec_data.len() {
+            if start >= end || end > rec_data.len() {
                 continue;
             }
-            read_to = end;
+            let Some(left) = room.checked_sub(end - start) else {
+                break;
+            };
+            room = left;
 
             let entry_data = &rec_data[start..end];
             let (name, consumed) = decode_string(entry_data, codec);

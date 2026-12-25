@@ -202,6 +202,7 @@ impl MobiImporter {
         let header_size = 78 + num_records * 8;
         let header_bytes = source.read_at(0, header_size)?;
         let (pdb, _) = PdbInfo::parse(&header_bytes)?;
+        pdb.check_overlap(file_len)?;
 
         if pdb.num_records < 2 {
             return Err(crate::Error::Malformed {

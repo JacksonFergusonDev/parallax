@@ -64,15 +64,6 @@ impl PdbInfo {
             record_offsets.push(offset);
         }
 
-        // Records follow one another. Offsets that go back and forth would let
-        // a small file be read over and over, as if it held gigabytes.
-        if !record_offsets.is_sorted() {
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidData,
-                "PDB record offsets are out of order",
-            ));
-        }
-
         let total_consumed = records_start + records_len;
         Ok((
             Self {
@@ -82,6 +73,24 @@ impl PdbInfo {
             },
             total_consumed,
         ))
+    }
+
+    /// Refuses a record table whose records overlap so much that reading them
+    /// all would take many times the file's size. Offsets that go back and
+    /// forth can make a small file read as gigabytes; a few that are merely
+    /// wrong do no harm.
+    pub fn check_overlap(&self, file_len: u64) -> io::Result<()> {
+        let total: u64 = (0..self.record_offsets.len())
+            .filter_map(|index| self.record_range(index, file_len).ok())
+            .map(|(start, end)| end - start)
+            .sum();
+        if total > file_len.saturating_mul(4) {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "PDB records overlap far too much",
+            ));
+        }
+        Ok(())
     }
 
     /// Get the byte range for a record.
