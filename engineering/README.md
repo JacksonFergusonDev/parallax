@@ -8,6 +8,7 @@
 - [App caching](app-caching.md) covers retained views, cache invalidation, and asynchronous refresh.
 - [Kobo engineering notes](device-notes.md) cover the database, device writes, backups, and how to add a device report.
 - [Goodreads import](goodreads.md) covers the export format, re-import merging and how saved books link to the library.
+- [Fuzzing](fuzzing.md) covers how the file parsers are tested against damaged and hostile files, and how to add a format.
 - [Releasing](releasing.md) covers cutting a release, signing keys and secrets, the site's deployment, and how the CLI is distributed.
 - [Hardware checks](hardware-checks.md) provide repeatable procedures for Kobos, and [Kindle hardware checks](kindle-hardware-checks.md) for Kindles. [Hardware results](hardware-results.md) record which device, firmware, and workflows were actually tested.
 - [December 10 verification](verification-2026-12-10.md) records the PR and release checks, Kobo reading-place results, and the sideloaded book that disappeared after eject.
