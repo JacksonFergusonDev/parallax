@@ -18,6 +18,9 @@ use crate::error::{Error, Result, damaged, io};
 
 /// Cap each 7z header and decoder dictionary at 256 MiB.
 const MAX_DECODER_MEMORY_KB: usize = 256 * 1024;
+/// The most one archive may unpack to. 7z packs repeated data so tightly that
+/// a small file could otherwise fill the disk.
+const MAX_TOTAL_BYTES: u64 = 16 * 1024 * 1024 * 1024;
 
 /// What a conversion kept and left out.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -68,6 +71,7 @@ pub fn convert_to_cbz(src: &Path, dest: &Path) -> Result<Converted> {
     };
     let mut seen = HashSet::new();
     let mut failure: Option<Error> = None;
+    let mut total = 0;
 
     let read_result = reader.for_each_entries_with_decision(|entry, data| {
         if !is_regular_file(entry) {
@@ -91,6 +95,14 @@ pub fn convert_to_cbz(src: &Path, dest: &Path) -> Result<Converted> {
                         path: src.to_path_buf(),
                         name,
                         limit: MAX_PAGE_BYTES,
+                    });
+                    return Ok(EntryDecision::Stop);
+                }
+                total += bytes.len() as u64;
+                if total > MAX_TOTAL_BYTES {
+                    failure = Some(Error::Damaged {
+                        path: src.to_path_buf(),
+                        message: "its pages unpack to more than 16 GiB".to_owned(),
                     });
                     return Ok(EntryDecision::Stop);
                 }

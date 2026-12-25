@@ -228,8 +228,10 @@ fn draw(page: &Page<'_>) -> Option<Vec<u8>> {
         return None;
     }
     let long = pw.max(ph);
-    let scale =
-        (largest_image_side(page).unwrap_or(DRAWN_LONG_SIDE) / long).clamp(1.0, MAX_SIDE / long);
+    // At least the page's own size, unless that is past the largest drawn.
+    let scale = (largest_image_side(page).unwrap_or(DRAWN_LONG_SIDE) / long)
+        .max(1.0)
+        .min(MAX_SIDE / long);
     let cache = RenderCache::new();
     let pixmap = hayro::render(
         page,
