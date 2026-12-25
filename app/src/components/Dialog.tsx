@@ -40,14 +40,33 @@ function tabbable(dialog: HTMLElement) {
  * can still return focus to the window. */
 const openers = new WeakMap<Element, HTMLElement[]>();
 
-/** The last control that had the keyboard: a button that disables itself while
- * its work runs drops it before the dialog it leads to appears. */
-let lastFocused: HTMLElement | null = null;
+/** The control last focused or clicked. Where a dialog came from can't be read
+ * off the focus alone: WebKit doesn't focus a clicked button, and a button
+ * that disables itself while its work runs drops the focus. */
+let lastUsed: HTMLElement | null = null;
 // Guarded: tests of a dialog's plain functions import this without a DOM.
-if (typeof document !== "undefined")
-  document.addEventListener("focusin", (event) => {
-    lastFocused = event.target as HTMLElement;
-  });
+if (typeof document !== "undefined") {
+  const note = (event: Event) => {
+    const control = (event.target as Element).closest?.<HTMLElement>(TABBABLE);
+    if (control) lastUsed = control;
+  };
+  document.addEventListener("focusin", note, true);
+  document.addEventListener("click", note, true);
+}
+
+/** Puts the keyboard on the first of `openers` that will take it, or else
+ * somewhere sensible in the window. */
+function giveBack(openers: HTMLElement[]) {
+  const fallbacks = document.querySelectorAll<HTMLElement>(
+    '[role="tab"][aria-selected="true"], button',
+  );
+  for (const item of [...openers, ...fallbacks]) {
+    if (!item.isConnected || item.closest("[hidden], [inert]")) continue;
+    if ((item as HTMLButtonElement).disabled) continue;
+    item.focus();
+    if (document.activeElement === item) return;
+  }
+}
 
 export function Dialog({
   label,
@@ -60,9 +79,10 @@ export function Dialog({
   const box = useRef<HTMLElement>(null);
   // Read while rendering, before an autoFocus inside moves it.
   const [from] = useState(() => {
-    let active = document.activeElement as HTMLElement | null;
-    if (!active || active === document.body) active = lastFocused;
-    if (!active) return [];
+    const active = lastUsed?.isConnected
+      ? lastUsed
+      : (document.activeElement as HTMLElement | null);
+    if (!active || active === document.body) return [];
     const within = active.closest('[role="dialog"]');
     return [active, ...((within && openers.get(within)) || [])];
   });
@@ -139,7 +159,7 @@ export function Dialog({
         const active = document.activeElement;
         // Something else, such as the next dialog, already has the keyboard.
         if (active && active !== document.body && active.isConnected) return;
-        from.find((item) => item.isConnected)?.focus();
+        giveBack(from);
       });
     };
   }, [from]);

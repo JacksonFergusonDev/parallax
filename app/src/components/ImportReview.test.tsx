@@ -626,6 +626,8 @@ describe("ImportReview", () => {
     const list = host.querySelector<HTMLElement>(".review-send")!;
     expect(list.getAttribute("aria-label")).toBe("Books to send");
     expect(list.hasAttribute("tabindex")).toBe(false);
+    // Books with DRM start unticked.
+    await act(async () => list.querySelector("input")!.click());
     await click("Send 1 book");
     expect(list.tabIndex).toBe(0);
     await act(async () => release());

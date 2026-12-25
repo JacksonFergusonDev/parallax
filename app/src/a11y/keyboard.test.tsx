@@ -77,6 +77,56 @@ describe("Dialog", () => {
     expect(focused()).toBe("First");
   });
 
+  it("returns to a clicked button the browser never focused", async () => {
+    await render(
+      <>
+        <input aria-label="Search" />
+        <Nested />
+      </>,
+    );
+    const field = document.querySelector("input")!;
+    await act(async () => field.focus());
+    // WebKit: a click leaves the focus where it was.
+    const opener = await control("Open");
+    await act(async () => opener.click());
+    await press("Escape");
+    await sleep(10);
+    expect(document.activeElement).toBe(opener);
+  });
+
+  it("falls back when what opened it can't take the keyboard", async () => {
+    const Gone = () => {
+      const [open, setOpen] = useState(false);
+      const [used, setUsed] = useState(false);
+      return (
+        <>
+          <button role="tab" aria-selected="true">
+            Library
+          </button>
+          <button
+            disabled={used}
+            onClick={() => {
+              setOpen(true);
+              setUsed(true);
+            }}
+          >
+            Once
+          </button>
+          {open && (
+            <Dialog label="Outer" onClose={() => setOpen(false)}>
+              <button>Ok</button>
+            </Dialog>
+          )}
+        </>
+      );
+    };
+    await render(<Gone />);
+    await activate(await control("Once"));
+    await press("Escape");
+    await sleep(10);
+    expect(focused()).toBe("Library");
+  });
+
   it("stays open on Escape while its work can't be stopped", async () => {
     await render(
       <Dialog label="Busy" onClose={null}>
