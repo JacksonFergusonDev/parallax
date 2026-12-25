@@ -65,6 +65,8 @@ export function EnhanceReview({ ids, mount, onApplied, kobo, onClose }: Props) {
     progress: null,
   });
   const [selection, setSelection] = useState<Selection>(new Map());
+  /** The ticks as looked up, to tell them from the user's. */
+  const [suggested, setSuggested] = useState(selection);
 
   useEffect(() => {
     let alive = true;
@@ -77,7 +79,9 @@ export function EnhanceReview({ ids, mount, onApplied, kobo, onClose }: Props) {
         const proposals = withChanges(all);
         const problems = [...new Set(all.flatMap((p) => p.problems))];
         const books = new Map(library.map((b) => [b.id, b]));
-        setSelection(initialSelection(proposals));
+        const ticks = initialSelection(proposals);
+        setSelection(ticks);
+        setSuggested(ticks);
         setPhase({ kind: "review", proposals, problems, books });
       })
       .catch((e) => alive && setPhase({ kind: "error", message: String(e) }))
@@ -118,7 +122,15 @@ export function EnhanceReview({ ids, mount, onApplied, kobo, onClose }: Props) {
       className="enhance"
       onClose={phase.kind === "saving" ? null : onClose}
     >
-      <div className="modal-head">
+      <div
+        className="modal-head"
+        data-hold-escape={
+          phase.kind === "looking" ||
+          (phase.kind === "review" && selection !== suggested)
+            ? ""
+            : undefined
+        }
+      >
         <div>
           <h2>Find metadata</h2>
           <p className="muted">
@@ -420,6 +432,7 @@ function IssuePicker({
       <div className="enhance-issue">
         <select
           aria-label="Metron issue"
+          data-hold-escape={issue || busy ? "" : undefined}
           value={issue}
           onChange={(event) => setIssue(event.target.value)}
           disabled={busy}
@@ -492,6 +505,7 @@ function DoneActions({
           <button
             className="secondary"
             disabled={state === "updating"}
+            data-hold-escape={state === "updating" ? "" : undefined}
             onClick={() => {
               setState("updating");
               kobo
@@ -551,6 +565,7 @@ function GoogleKey() {
       <input
         type="password"
         aria-label="Google Books API key"
+        data-hold-escape={value ? "" : undefined}
         placeholder="Google Books API key (used from the next lookup)"
         value={value}
         onChange={(e) => setValue(e.target.value)}

@@ -539,4 +539,95 @@ describe("ImportReview", () => {
     );
     expect(onClose).not.toHaveBeenCalled();
   });
+
+  const escape = () =>
+    act(async () => {
+      document.body.dispatchEvent(
+        new KeyboardEvent("keydown", { key: "Escape", bubbles: true }),
+      );
+    });
+  const type = (input: HTMLInputElement, value: string) =>
+    act(async () => {
+      Object.getOwnPropertyDescriptor(
+        HTMLInputElement.prototype,
+        "value",
+      )!.set!.call(input, value);
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+  const authorField = () =>
+    host.querySelector<HTMLInputElement>(
+      'input[placeholder="Author\'s name"]',
+    )!;
+  /** A save that finishes when told to. */
+  const heldSave = () => {
+    let release = () => {};
+    const held = new Promise<void>((done) => (release = done));
+    const usual = vi.mocked(invoke).getMockImplementation()!;
+    vi.mocked(invoke).mockImplementation(async (command, args) => {
+      if (command === "library_update") await held;
+      return usual(command, args);
+    });
+    return () => act(async () => release());
+  };
+
+  it("closes on Escape while there's nothing to lose", async () => {
+    await show(batch(["no_author", 1]), [book(1, "One")]);
+    await escape();
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps typed details when Escape is pressed", async () => {
+    await show(batch(["no_author", 1]), [book(1, "One")]);
+    await click("Review");
+    await type(authorField(), "Typed Author");
+    await escape();
+    expect(onClose).not.toHaveBeenCalled();
+  });
+
+  it("can't be closed while saving", async () => {
+    const release = heldSave();
+    await show(batch(["no_author", 1]), [book(1, "One")]);
+    await click("Review");
+    await type(authorField(), "Typed Author");
+    await click("Save and continue");
+    await escape();
+    expect(onClose).not.toHaveBeenCalled();
+    expect(
+      host.querySelector<HTMLButtonElement>('[aria-label="Close"]')!.disabled,
+    ).toBe(true);
+    await release();
+  });
+
+  it("doesn't end the next review when a save outlives it", async () => {
+    let release = () => {};
+    const usual = vi.mocked(invoke).getMockImplementation()!;
+    vi.mocked(invoke).mockImplementation(async (command, args) => {
+      if (command !== "enhance_apply") return usual(command, args);
+      await new Promise<void>((done) => (release = done));
+      // Nothing changed, so moving on would end the review.
+      return [];
+    });
+    proposals = [fantasy(1)];
+    await show(batch(["no_genre", 1]), [book(1, "One")]);
+    await click("Review");
+    await click("Save and continue");
+    await act(async () => root.render(null));
+    await act(async () => release());
+    expect(onClose).not.toHaveBeenCalled();
+  });
+
+  it("keeps the list scrollable by keyboard while sending", async () => {
+    let release = () => {};
+    send.mockImplementationOnce(
+      () => new Promise((done) => (release = () => done([]))),
+    );
+    await show(batch(["drm", 1]), [book(1, "One")], koboFor);
+    await click("Continue");
+    const list = host.querySelector<HTMLElement>(".review-send")!;
+    expect(list.getAttribute("aria-label")).toBe("Books to send");
+    expect(list.hasAttribute("tabindex")).toBe(false);
+    await click("Send 1 book");
+    expect(list.tabIndex).toBe(0);
+    await act(async () => release());
+  });
 });

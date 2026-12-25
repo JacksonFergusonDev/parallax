@@ -14,7 +14,8 @@ interface Props {
   /** The dialog's name, usually its heading. */
   label: string;
   className?: string;
-  /** Closes on Escape and a click outside; null while it can't be closed. */
+  /** Closes on Escape and a click outside; null while it can't be closed.
+   * Escape alone also waits for any [data-hold-escape] inside to go. */
   onClose: (() => void) | null;
   /** False keeps a click outside from closing it. */
   backdropCloses?: boolean;
@@ -73,7 +74,12 @@ export function Dialog({
   useEffect(() => {
     const dialog = box.current!;
     openers.set(dialog, from);
-    const layer: Layer = { modal: true, escape: () => close.current?.() };
+    // Escape is easy to press by accident, so it leaves a dialog open while
+    // something inside says there's work or choices it would lose.
+    const escape = () => {
+      if (!dialog.querySelector("[data-hold-escape]")) close.current?.();
+    };
+    const layer: Layer = { modal: true, escape };
     const pop = pushLayer(layer);
     const enter = () => (tabbable(dialog)[0] ?? dialog).focus();
     if (!dialog.contains(document.activeElement)) dialog.focus();

@@ -20,6 +20,7 @@ export function TidyGenres({ mount, onDone, onClose }: Props) {
   const [collections, setCollections] = useState<Set<string>>(new Set());
   const [busy, setBusy] = useState(false);
   const [done, setDone] = useState<string | null>(null);
+  const [changed, setChanged] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
@@ -46,6 +47,7 @@ export function TidyGenres({ mount, onDone, onClose }: Props) {
       if (next.has(k)) next.delete(k);
       else next.add(k);
       update(next);
+      setChanged(true);
     };
 
   const apply = async () => {
@@ -114,7 +116,7 @@ export function TidyGenres({ mount, onDone, onClose }: Props) {
       ) : nothing ? (
         <p>Every genre already uses its standard name.</p>
       ) : (
-        <div className="tidy-lists">
+        <div className="tidy-lists" data-hold-escape={changed ? "" : undefined}>
           {plan.tags.length > 0 && (
             <section>
               <h3>Tags in your library</h3>

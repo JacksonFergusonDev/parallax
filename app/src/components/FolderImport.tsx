@@ -13,6 +13,7 @@ export function FolderImport({ mount, onDone, onClose }: Props) {
   const [groups, setGroups] = useState<FolderGroup[] | null>(null);
   const [chosen, setChosen] = useState<Set<string>>(new Set());
   const [busy, setBusy] = useState(false);
+  const [changed, setChanged] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
@@ -29,13 +30,15 @@ export function FolderImport({ mount, onDone, onClose }: Props) {
     };
   }, [mount]);
 
-  const toggle = (folder: string) =>
+  const toggle = (folder: string) => {
+    setChanged(true);
     setChosen((prev) => {
       const next = new Set(prev);
       if (next.has(folder)) next.delete(folder);
       else next.add(folder);
       return next;
     });
+  };
 
   const create = async () => {
     const picked = (groups ?? []).filter((g) => chosen.has(g.folder));
@@ -69,7 +72,10 @@ export function FolderImport({ mount, onDone, onClose }: Props) {
       {groups?.length === 0 && (
         <p className="muted">There are no books in folders on this Kobo.</p>
       )}
-      <ul className="check-list">
+      <ul
+        className="check-list"
+        data-hold-escape={changed || busy ? "" : undefined}
+      >
         {groups?.map((g) => (
           <li key={g.folder}>
             <label>

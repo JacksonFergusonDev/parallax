@@ -187,7 +187,14 @@ export function GoodreadsImport({ onClose, onImported }: Props) {
 
       {plan ? (
         <>
-          <div className="goodreads-overview">
+          <div
+            className="goodreads-overview"
+            data-hold-escape={
+              Object.keys(picks).length || Object.keys(missingPicks).length
+                ? ""
+                : undefined
+            }
+          >
             {exportOverview(plan.summary).map((line) => (
               <p key={line}>{line}</p>
             ))}
