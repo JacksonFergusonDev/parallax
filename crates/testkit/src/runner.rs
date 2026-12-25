@@ -1,10 +1,9 @@
 //! Runs a target over mutated inputs and reports how it fails.
 
-use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::panic::{self, AssertUnwindSafe};
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Once, mpsc};
+use std::sync::{Arc, Mutex, MutexGuard, Once, PoisonError, mpsc};
 use std::time::{Duration, Instant};
 
 use peak_alloc::PeakAlloc;
@@ -70,8 +69,17 @@ fn output_dir() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/fuzz")
 }
 
-thread_local! {
-    static PANIC: RefCell<Option<String>> = const { RefCell::new(None) };
+/// The first panic on any thread since the current input started, caught or
+/// not. Release builds abort on a panic, so code that catches one still closes
+/// the app.
+static PANICKED: Mutex<Option<String>> = Mutex::new(None);
+/// Targets in one test binary take turns, so that a panic or a large
+/// allocation belongs to the input that's running.
+static RUNNING: Mutex<()> = Mutex::new(());
+
+/// Locks `mutex`, whether or not a panic once happened while it was held.
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 fn record_panics() {
@@ -79,16 +87,16 @@ fn record_panics() {
     HOOK.call_once(|| {
         let default = panic::take_hook();
         panic::set_hook(Box::new(move |info| {
-            if std::thread::current().name() == Some("fuzz-worker") {
-                let message = info
-                    .payload()
-                    .downcast_ref::<&str>()
-                    .map(|s| (*s).to_owned())
-                    .or_else(|| info.payload().downcast_ref::<String>().cloned())
-                    .unwrap_or_default();
-                let at = info.location().map_or_default(ToString::to_string);
-                PANIC.set(Some(format!("panic at {at}: {message:.200}")));
-            } else {
+            let message = info
+                .payload()
+                .downcast_ref::<&str>()
+                .map(|s| (*s).to_owned())
+                .or_else(|| info.payload().downcast_ref::<String>().cloned())
+                .unwrap_or_default();
+            let at = info.location().map_or_default(ToString::to_string);
+            lock(&PANICKED).get_or_insert_with(|| format!("panic at {at}: {message:.200}"));
+            // The fuzzed code's own panics are reported at the end instead.
+            if std::thread::current().name() != Some("fuzz-worker") {
                 default(info);
             }
         }));
@@ -99,7 +107,7 @@ type Target = Arc<dyn Fn(&[u8]) + Send + Sync>;
 
 struct Worker {
     inputs: mpsc::Sender<Vec<u8>>,
-    results: mpsc::Receiver<Option<String>>,
+    results: mpsc::Receiver<()>,
 }
 
 impl Worker {
@@ -112,9 +120,9 @@ impl Worker {
             .stack_size(2 << 20)
             .spawn(move || {
                 for input in received {
-                    let outcome = panic::catch_unwind(AssertUnwindSafe(|| target(&input)));
-                    let failure = outcome.err().map(|_| PANIC.take().unwrap_or_default());
-                    if sent.send(failure).is_err() {
+                    // The hook has recorded it.
+                    let _ = panic::catch_unwind(AssertUnwindSafe(|| target(&input)));
+                    if sent.send(()).is_err() {
                         break;
                     }
                 }
@@ -166,20 +174,25 @@ pub fn run(
             .or_else(|| seed.cloned())
             .unwrap_or_else(|| generate(&mut rng));
         std::fs::write(&last, &input).expect("saving the input");
+        let turn = lock(&RUNNING);
+        *lock(&PANICKED) = None;
         let before = HEAP.current_usage();
         HEAP.reset_peak_usage();
         worker.inputs.send(input.clone()).expect("the worker is up");
-        let failure = if let Ok(failure) = worker.results.recv_timeout(limits.timeout) {
-            failure
-        } else {
+        let hung = worker.results.recv_timeout(limits.timeout).is_err();
+        let grew = HEAP.peak_usage().saturating_sub(before);
+        let panicked = lock(&PANICKED).take();
+        drop(turn);
+        if hung {
             // The thread can't be stopped; leave it and start another.
             worker = Worker::new(Arc::clone(&target));
-            Some(format!("hang: still running after {:?}", limits.timeout))
-        };
-        let grew = HEAP.peak_usage().saturating_sub(before);
-        let failure = failure.or_else(|| {
-            (grew > limits.memory).then(|| format!("memory: more than {} MB", limits.memory >> 20))
-        });
+        }
+        let failure = panicked
+            .or_else(|| hung.then(|| format!("hang: still running after {:?}", limits.timeout)))
+            .or_else(|| {
+                (grew > limits.memory)
+                    .then(|| format!("memory: more than {} MB", limits.memory >> 20))
+            });
         done += 1;
         if let Some(failure) = failure {
             assert!(seed.is_none(), "{name}: a valid seed failed: {failure}");
@@ -209,4 +222,33 @@ pub fn run(
         })
         .collect();
     assert!(report.is_empty(), "{name}:\n{}", report.join("\n"));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn one(name: &str, target: fn(&[u8])) {
+        let limits = Limits {
+            iterations: 0,
+            ..Limits::quick(0)
+        };
+        run(name, limits, &[Vec::new()], |_| Vec::new(), target);
+    }
+
+    #[test]
+    #[should_panic(expected = "caught, but still a panic")]
+    fn a_panic_that_is_caught_fails_the_input() {
+        one("testkit-caught", |_| {
+            let _ = panic::catch_unwind(|| panic!("caught, but still a panic"));
+        });
+    }
+
+    #[test]
+    #[should_panic(expected = "panic at")]
+    fn a_panic_on_another_thread_fails_the_input() {
+        one("testkit-thread", |_| {
+            let _ = std::thread::spawn(|| panic!("on another thread")).join();
+        });
+    }
 }
