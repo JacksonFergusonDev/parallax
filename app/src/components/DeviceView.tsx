@@ -681,7 +681,7 @@ export function DeviceView({
                 className="sidebar-tool-group"
                 aria-labelledby="device-book-tools"
               >
-                <h3 id="device-book-tools">Books</h3>
+                <h2 id="device-book-tools">Books</h2>
                 <button
                   className="link"
                   onClick={() => addToLibrary(null)}
@@ -696,7 +696,7 @@ export function DeviceView({
                 className="sidebar-tool-group"
                 aria-labelledby="device-care-tools"
               >
-                <h3 id="device-care-tools">Device care</h3>
+                <h2 id="device-care-tools">Device care</h2>
                 <button className="link" onClick={() => onAboutChange(true)}>
                   <Info />
                   About this {name}…

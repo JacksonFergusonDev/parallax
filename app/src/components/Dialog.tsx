@@ -74,7 +74,12 @@ export function Dialog({
       const active = document.activeElement;
       const edge = event.shiftKey ? items[0] : items.at(-1);
       // Only the ends are handled; the platform decides what else Tab visits.
-      if (active === edge || !dialog.contains(active) || !items.length) {
+      if (
+        active === edge ||
+        active === dialog ||
+        !dialog.contains(active) ||
+        !items.length
+      ) {
         event.preventDefault();
         (
           (event.shiftKey ? items.at(-1) : items[0]) ?? (dialog as HTMLElement)

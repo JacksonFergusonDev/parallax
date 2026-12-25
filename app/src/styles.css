@@ -1683,7 +1683,7 @@ button.link.danger {
   border-top: 1px solid var(--border);
 }
 
-.sidebar-tool-group h3 {
+.sidebar-tool-group h2 {
   margin: var(--space-1) var(--space-2) var(--space-2);
   color: var(--muted);
   font-size: var(--text-small);
