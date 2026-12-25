@@ -12,7 +12,9 @@ import {
   activate,
   control,
   nameOf,
+  loadImages,
   openDialog,
+  settled,
   press,
   sleep,
   waitFor,
@@ -163,6 +165,7 @@ const DIALOGS: [string, () => Promise<void>, RegExp][] = [
 ];
 
 beforeAll(async () => {
+  loadImages();
   installMockBackend();
   const host = document.body.appendChild(document.createElement("div"));
   await act(async () =>
@@ -197,8 +200,9 @@ describe("dialogs", { timeout: 30_000 }, () => {
       await close();
       await library();
       await open();
-      const dialog = await openDialog();
-      await sleep(400);
+      await openDialog();
+      await sleep(100);
+      const dialog = await settled();
       expect(dialog.getAttribute("aria-modal")).toBe("true");
       expect(dialog.getAttribute("aria-label")).toBeTruthy();
       expect(dialog.contains(document.activeElement)).toBe(true);
@@ -209,4 +213,53 @@ describe("dialogs", { timeout: 30_000 }, () => {
       expect(nameOf(document.activeElement!)).toMatch(opener);
     },
   );
+});
+
+describe("dialogs, further in", { timeout: 60_000 }, () => {
+  const check = async () => {
+    await sleep(100);
+    await settled();
+    expect(await violations()).toEqual([]);
+  };
+
+  it("Review new books passes axe on every screen", async () => {
+    await close();
+    await library();
+    await button(/^Add books/);
+    const seen: string[] = [];
+    for (let screens = 0; screens < 8; screens++) {
+      await check();
+      const dialog = document.querySelector('[role="dialog"]')!;
+      seen.push(dialog.querySelector("h2")!.textContent!);
+      const next = dialog.querySelector<HTMLButtonElement>(
+        ".form-actions .primary:not(:disabled)",
+      );
+      if (!next || /^Done$/.test(next.textContent ?? "")) break;
+      await activate(next);
+    }
+    expect(seen).toEqual(
+      expect.arrayContaining([
+        "Check the book details",
+        "Choose your covers",
+        "Send to your Kobo?",
+      ]),
+    );
+  });
+
+  it("Check library passes axe with each kind of fix open", async () => {
+    await close();
+    await library();
+    await libraryTool(/^Check library/)();
+    await check();
+    const cards = () => [
+      ...document.querySelectorAll<HTMLButtonElement>(
+        '[role="dialog"] .tool-card:not(:disabled)',
+      ),
+    ];
+    expect(cards().length).toBeGreaterThan(1);
+    for (let i = 0; i < cards().length; i++) {
+      await activate(cards()[i]);
+      await check();
+    }
+  });
 });

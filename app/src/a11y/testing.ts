@@ -10,8 +10,11 @@ export const sleep = (ms: number) =>
   act(() => new Promise<void>((done) => setTimeout(done, ms)));
 
 /** Retries until `get` finds something; the mock backend answers slowly. */
-export async function waitFor<T>(get: () => T | null | undefined): Promise<T> {
-  for (let tries = 0; tries < 200; tries++) {
+export async function waitFor<T>(
+  get: () => T | null | undefined,
+  tries = 200,
+): Promise<T> {
+  for (; tries > 0; tries--) {
     const found = get();
     if (found) return found;
     await sleep(25);
@@ -63,6 +66,41 @@ export async function press(key: string, init: KeyboardEventInit = {}) {
   });
   await sleep(0);
 }
+
+/** jsdom never loads images, so anything waiting to measure one would wait for
+ * good. Every image "loads", at a good cover's size. */
+export function loadImages() {
+  const proto = HTMLImageElement.prototype;
+  Object.defineProperties(proto, {
+    naturalWidth: { get: () => 1600 },
+    naturalHeight: { get: () => 2400 },
+    src: {
+      get(this: HTMLImageElement) {
+        return this.getAttribute("src") ?? "";
+      },
+      set(this: HTMLImageElement, value: string) {
+        this.setAttribute("src", value);
+        setTimeout(() => this.dispatchEvent(new Event("load")));
+      },
+    },
+  });
+}
+
+/** Words a view shows while it's still fetching what it's for. */
+const LOADING =
+  /Looking |Looking up|Checking|Searching|Finishing|Reading folders|Upscaling…/;
+
+/** The open dialog once it shows its results, not just that it's working. */
+export const settled = () =>
+  waitFor(() => {
+    const all = document.querySelectorAll<HTMLElement>('[role="dialog"]');
+    const dialog = all[all.length - 1];
+    return dialog &&
+      !LOADING.test(dialog.textContent ?? "") &&
+      !dialog.querySelector("[data-hold-escape]")
+      ? dialog
+      : null;
+  }, 800);
 
 export const openDialog = () =>
   waitFor(() => {
