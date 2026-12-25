@@ -21,6 +21,7 @@
 - [Retained views and prefetched data](decisions/retained-views.md)
 - [Cover upscaler models: why these two, with benchmarks](decisions/cover-upscaler-models.md)
 - [Archive reader benchmark on Apple Silicon](benchmarks/archive-reader-benchmark.md)
+- [Large libraries: benchmarks and how lists render](benchmarks/large-libraries.md)
 
 ## Plans
 
