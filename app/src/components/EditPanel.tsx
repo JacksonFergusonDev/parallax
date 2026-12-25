@@ -282,7 +282,7 @@ export function EditPanel({
 
   const src = coverSrc(book);
   return (
-    <aside className="panel">
+    <aside className="panel" aria-label="Book details">
       <div className="panel-head">
         <div className="panel-cover-wrap">
           {src ? (
@@ -562,7 +562,11 @@ export function EditPanel({
             {`Highlights and notes (${book.annotations})…`}
           </button>
         )}
-        {error && <p className="notice notice-error">{error}</p>}
+        {error && (
+          <p className="notice notice-error" role="alert">
+            {error}
+          </p>
+        )}
         <p className="hint">
           Changes apply to the copy sent to your Kobo. Your original file is
           never modified.

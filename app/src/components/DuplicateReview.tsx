@@ -3,6 +3,7 @@ import { useEffect, useState, type ReactNode } from "react";
 import type { DuplicateReason } from "../api";
 import { useBookProgress, type PrepareRemoval } from "../bookProgress";
 import { BookProgressBar } from "./BookProgressBar";
+import { Dialog } from "./Dialog";
 
 /** One copy in a group, already described for display. */
 export interface ReviewMember {
@@ -75,57 +76,57 @@ export function DuplicateReview({
   };
 
   return (
-    <div
-      className="modal-backdrop"
-      onClick={step || operation ? undefined : close}
+    <Dialog
+      label={`Duplicates in your ${place}`}
+      className={`duplicates ${step ? "review-large" : ""}`}
+      onClose={step || operation ? null : close}
     >
-      <div
-        className={`modal duplicates ${step ? "review-large" : ""}`}
-        onClick={(e) => e.stopPropagation()}
-      >
-        {step}
-        <div className="modal-head">
-          <div>
-            <h2>Duplicates in your {place}</h2>
-            <p className="muted">
-              {groups === null
-                ? "Looking for duplicates…"
-                : groups.length === 0
-                  ? "No duplicates found."
-                  : group
-                    ? `Group ${index + 1} of ${groups.length} · ${group.reasons.map((r) => REASONS[r]).join(" · ")}`
-                    : `Reviewed all ${groups.length} ${groups.length === 1 ? "group" : "groups"}.`}
-            </p>
-          </div>
+      {step}
+      <div className="modal-head">
+        <div>
+          <h2>Duplicates in your {place}</h2>
+          <p className="muted">
+            {groups === null
+              ? "Looking for duplicates…"
+              : groups.length === 0
+                ? "No duplicates found."
+                : group
+                  ? `Group ${index + 1} of ${groups.length} · ${group.reasons.map((r) => REASONS[r]).join(" · ")}`
+                  : `Reviewed all ${groups.length} ${groups.length === 1 ? "group" : "groups"}.`}
+          </p>
         </div>
-        {operation && <BookProgressBar operation={operation} />}
-        {error && <p className="notice notice-error">{error}</p>}
-        {group ? (
-          <GroupReview
-            key={group.key}
-            group={group}
-            onRemove={async (ids) => {
-              const removal = await prepareRemove(ids);
-              if (!removal) return;
-              await runBookOperation("Removing", removal.run, removal.starting);
-              setIndex((i) => i + 1);
-            }}
-            onDismiss={async () => {
-              await dismiss(group.key);
-              setIndex((i) => i + 1);
-            }}
-            onSkip={() => setIndex((i) => i + 1)}
-            onError={setError}
-          />
-        ) : (
-          <div className="form-actions">
-            <button className="primary" onClick={close} autoFocus>
-              {step ? "Next" : "Done"}
-            </button>
-          </div>
-        )}
       </div>
-    </div>
+      {operation && <BookProgressBar operation={operation} />}
+      {error && (
+        <p className="notice notice-error" role="alert">
+          {error}
+        </p>
+      )}
+      {group ? (
+        <GroupReview
+          key={group.key}
+          group={group}
+          onRemove={async (ids) => {
+            const removal = await prepareRemove(ids);
+            if (!removal) return;
+            await runBookOperation("Removing", removal.run, removal.starting);
+            setIndex((i) => i + 1);
+          }}
+          onDismiss={async () => {
+            await dismiss(group.key);
+            setIndex((i) => i + 1);
+          }}
+          onSkip={() => setIndex((i) => i + 1)}
+          onError={setError}
+        />
+      ) : (
+        <div className="form-actions">
+          <button className="primary" onClick={close} autoFocus>
+            {step ? "Next" : "Done"}
+          </button>
+        </div>
+      )}
+    </Dialog>
   );
 }
 
@@ -213,7 +214,9 @@ function GroupReview({
         })}
       </ul>
       {!keepsOne && (
-        <p className="notice notice-error">Keep at least one copy.</p>
+        <p className="notice notice-error" role="alert">
+          Keep at least one copy.
+        </p>
       )}
       <div className="form-actions">
         <button

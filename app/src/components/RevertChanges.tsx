@@ -11,6 +11,7 @@ import {
   type Snapshot,
 } from "../api";
 import { plural } from "../importReview";
+import { Dialog } from "./Dialog";
 
 export type RevertScope = "library" | "kobo";
 
@@ -194,82 +195,88 @@ export function RevertChanges({ device, start, onReverted, onClose }: Props) {
   };
 
   return (
-    <div className="modal-backdrop" onClick={busy ? undefined : onClose}>
-      <div className="modal revert" onClick={(e) => e.stopPropagation()}>
-        <div className="modal-head">
-          <div>
-            <h2>Revert changes</h2>
-            <p className="muted">
-              Each point is how things were just before that change. Choose one
-              to go back to it.
-            </p>
-          </div>
-        </div>
-        {device && (
-          <div className="segmented" role="group" aria-label="What to revert">
-            {(["library", "kobo"] as const).map((s) => (
-              <button
-                key={s}
-                className={scope === s ? "active" : ""}
-                aria-pressed={scope === s}
-                disabled={busy}
-                onClick={() => showScope(s)}
-              >
-                {s === "library" ? "Library" : device.model}
-              </button>
-            ))}
-          </div>
-        )}
-        {error && <p className="notice notice-error">{error}</p>}
-        {readOnly && (
-          <p className="notice notice-info">
-            This Kobo can't be changed: {readOnly}
-          </p>
-        )}
-        {points === null && !error && <p className="muted">Loading…</p>}
-        {points?.length === 0 && (
+    <Dialog
+      label="Revert changes"
+      className="revert"
+      onClose={busy ? null : onClose}
+    >
+      <div className="modal-head">
+        <div>
+          <h2>Revert changes</h2>
           <p className="muted">
-            Nothing to go back to yet. A point is saved before each change to
-            {scope === "kobo"
-              ? " your Kobo."
-              : " your library that removes books or changes many at once."}
+            Each point is how things were just before that change. Choose one to
+            go back to it.
           </p>
-        )}
-        {points && points.length > 0 && (
-          <ul className="revert-points">
-            {points.map((p) => (
-              <li key={p.file}>
-                <button
-                  className="revert-point"
-                  aria-pressed={p.file === chosen}
-                  disabled={busy || p.blocked !== null}
-                  onClick={() => setChosen(p.file)}
-                >
-                  <span className="revert-when muted">{when(p.at)}</span>
-                  <span className="revert-what">Before: {p.what}</span>
-                  {(p.blocked ?? p.note) && (
-                    <span className="revert-note muted">
-                      {p.blocked ? `Can't use: ${p.blocked}` : p.note}
-                    </span>
-                  )}
-                </button>
-              </li>
-            ))}
-          </ul>
-        )}
-        <div className="form-actions">
-          <button className="secondary" onClick={onClose} disabled={busy}>
-            Cancel
-          </button>
-          <button
-            className="primary"
-            onClick={revert}
-            disabled={!point || busy || Boolean(readOnly)}
-          >
-            {busy ? "Reverting…" : "Revert…"}
-          </button>
         </div>
       </div>
-    </div>
+      {device && (
+        <div className="segmented" role="group" aria-label="What to revert">
+          {(["library", "kobo"] as const).map((s) => (
+            <button
+              key={s}
+              className={scope === s ? "active" : ""}
+              aria-pressed={scope === s}
+              disabled={busy}
+              onClick={() => showScope(s)}
+            >
+              {s === "library" ? "Library" : device.model}
+            </button>
+          ))}
+        </div>
+      )}
+      {error && (
+        <p className="notice notice-error" role="alert">
+          {error}
+        </p>
+      )}
+      {readOnly && (
+        <p className="notice notice-info">
+          This Kobo can't be changed: {readOnly}
+        </p>
+      )}
+      {points === null && !error && <p className="muted">Loading…</p>}
+      {points?.length === 0 && (
+        <p className="muted">
+          Nothing to go back to yet. A point is saved before each change to
+          {scope === "kobo"
+            ? " your Kobo."
+            : " your library that removes books or changes many at once."}
+        </p>
+      )}
+      {points && points.length > 0 && (
+        <ul className="revert-points">
+          {points.map((p) => (
+            <li key={p.file}>
+              <button
+                className="revert-point"
+                aria-pressed={p.file === chosen}
+                disabled={busy || p.blocked !== null}
+                onClick={() => setChosen(p.file)}
+              >
+                <span className="revert-when muted">{when(p.at)}</span>
+                <span className="revert-what">Before: {p.what}</span>
+                {(p.blocked ?? p.note) && (
+                  <span className="revert-note muted">
+                    {p.blocked ? `Can't use: ${p.blocked}` : p.note}
+                  </span>
+                )}
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+      <div className="form-actions">
+        <button className="secondary" onClick={onClose} disabled={busy}>
+          Cancel
+        </button>
+        <button
+          className="primary"
+          onClick={revert}
+          disabled={!point || busy || Boolean(readOnly)}
+        >
+          {busy ? "Reverting…" : "Revert…"}
+        </button>
+      </div>
+    </Dialog>
   );
 }

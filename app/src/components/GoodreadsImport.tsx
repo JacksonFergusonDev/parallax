@@ -13,6 +13,8 @@ import {
   plural,
   shelfList,
 } from "../goodreads";
+import { Dialog } from "./Dialog";
+import { radioGroup } from "../a11y/roving";
 
 interface Props {
   onClose: () => void;
@@ -36,7 +38,12 @@ function Choice<T extends string>({
   onChange: (value: T) => void;
 }) {
   return (
-    <div className="goodreads-choice" role="radiogroup" aria-label={label}>
+    <div
+      className="goodreads-choice"
+      role="radiogroup"
+      aria-label={label}
+      ref={radioGroup}
+    >
       {options.map(([option, text]) => (
         <button
           key={option}
@@ -157,186 +164,180 @@ export function GoodreadsImport({ onClose, onImported }: Props) {
   if (picking && !plan) return null;
 
   return (
-    <div className="modal-backdrop" onClick={busy ? undefined : onClose}>
-      <div
-        className="modal goodreads-import"
-        role="dialog"
-        aria-label="Import from Goodreads"
-        onClick={(e) => e.stopPropagation()}
-      >
-        <div className="modal-head">
-          <div>
-            <h2>Import from Goodreads</h2>
-            <p className="muted">
-              Import a newer export any time and your books update without being
-              added twice.
-            </p>
-          </div>
+    <Dialog
+      label="Import from Goodreads"
+      className="goodreads-import"
+      onClose={busy ? null : onClose}
+    >
+      <div className="modal-head">
+        <div>
+          <h2>Import from Goodreads</h2>
+          <p className="muted">
+            Import a newer export any time and your books update without being
+            added twice.
+          </p>
         </div>
+      </div>
 
-        {error && <p className="notice notice-error wrap">{error}</p>}
+      {error && (
+        <p className="notice notice-error wrap" role="alert">
+          {error}
+        </p>
+      )}
 
+      {plan ? (
+        <>
+          <div className="goodreads-overview">
+            {exportOverview(plan.summary).map((line) => (
+              <p key={line}>{line}</p>
+            ))}
+            {shelfList(plan.summary.shelves, true) && (
+              <p>New shelves: {shelfList(plan.summary.shelves, true)}.</p>
+            )}
+            {shelfList(plan.summary.shelves, false) && (
+              <p className="muted">
+                Shelves you already have:{" "}
+                {shelfList(plan.summary.shelves, false)}.
+              </p>
+            )}
+          </div>
+          <p>{goodreadsSummary(plan)}</p>
+          {needsDecisions && (
+            <>
+              <div className="goodreads-recommend">
+                <span>
+                  {plural(plan.conflicts.length + plan.missing.length, "book")}{" "}
+                  need your decision. Not sure? Keep your changes and keep books
+                  Goodreads no longer lists.
+                </span>
+                <button
+                  className="primary"
+                  disabled={busy}
+                  onClick={() => run(recommended)}
+                >
+                  Use recommended
+                </button>
+              </div>
+              <div className="goodreads-decisions">
+                {plan.conflicts.length > 0 && (
+                  <section>
+                    <h3>You and Goodreads both changed these</h3>
+                    {plan.conflicts.map((c) => (
+                      <div key={c.goodreads_id} className="goodreads-item">
+                        <span className="goodreads-title" title={c.title}>
+                          {c.title}
+                          <span className="muted">
+                            {c.authors[0] && ` · ${c.authors[0]}`}
+                          </span>
+                        </span>
+                        <Choice
+                          label={`Which to keep for ${c.title}`}
+                          value={picks[c.goodreads_id] ?? "mine"}
+                          options={[
+                            ["mine", "Keep mine"],
+                            ["goodreads", "Use Goodreads"],
+                          ]}
+                          onChange={(v) =>
+                            setPicks({ ...picks, [c.goodreads_id]: v })
+                          }
+                        />
+                        <ul className="goodreads-changes">
+                          {c.changes.map((f) => (
+                            <li key={f.field}>
+                              {f.label}: you have {f.mine}, Goodreads has{" "}
+                              {f.theirs}
+                            </li>
+                          ))}
+                        </ul>
+                      </div>
+                    ))}
+                  </section>
+                )}
+                {plan.missing.length > 0 && (
+                  <section>
+                    <h3>
+                      {plural(plan.missing.length, "book")} not in this export
+                    </h3>
+                    <p className="muted">
+                      You saved these from an earlier export. Keep them as books
+                      of your own, or remove them.
+                    </p>
+                    <div className="goodreads-bulk">
+                      <button
+                        className="link"
+                        onClick={() => setAllMissing("keep")}
+                      >
+                        Keep all
+                      </button>
+                      <button
+                        className="link"
+                        onClick={() => setAllMissing("remove")}
+                      >
+                        Remove all
+                      </button>
+                    </div>
+                    {plan.missing.map((m) => (
+                      <div key={m.goodreads_id} className="goodreads-item">
+                        <span className="goodreads-title" title={m.title}>
+                          {m.title}
+                          <span className="muted">{` · ${m.status}`}</span>
+                        </span>
+                        <Choice
+                          label={`What to do with ${m.title}`}
+                          value={missingPicks[m.goodreads_id] ?? "keep"}
+                          options={[
+                            ["keep", "Keep"],
+                            ["remove", "Remove"],
+                          ]}
+                          onChange={(v) =>
+                            setMissingPicks({
+                              ...missingPicks,
+                              [m.goodreads_id]: v,
+                            })
+                          }
+                        />
+                      </div>
+                    ))}
+                  </section>
+                )}
+              </div>
+            </>
+          )}
+        </>
+      ) : (
+        busy && <p className="muted">Reading the export…</p>
+      )}
+
+      <div className="form-actions">
+        <span className="spacer" />
+        <button className="secondary" onClick={onClose} disabled={busy}>
+          Cancel
+        </button>
         {plan ? (
           <>
-            <div className="goodreads-overview">
-              {exportOverview(plan.summary).map((line) => (
-                <p key={line}>{line}</p>
-              ))}
-              {shelfList(plan.summary.shelves, true) && (
-                <p>New shelves: {shelfList(plan.summary.shelves, true)}.</p>
-              )}
-              {shelfList(plan.summary.shelves, false) && (
-                <p className="muted">
-                  Shelves you already have:{" "}
-                  {shelfList(plan.summary.shelves, false)}.
-                </p>
-              )}
-            </div>
-            <p>{goodreadsSummary(plan)}</p>
-            {needsDecisions && (
-              <>
-                <div className="goodreads-recommend">
-                  <span>
-                    {plural(
-                      plan.conflicts.length + plan.missing.length,
-                      "book",
-                    )}{" "}
-                    need your decision. Not sure? Keep your changes and keep
-                    books Goodreads no longer lists.
-                  </span>
-                  <button
-                    className="primary"
-                    disabled={busy}
-                    onClick={() => run(recommended)}
-                  >
-                    Use recommended
-                  </button>
-                </div>
-                <div className="goodreads-decisions">
-                  {plan.conflicts.length > 0 && (
-                    <section>
-                      <h3>You and Goodreads both changed these</h3>
-                      {plan.conflicts.map((c) => (
-                        <div key={c.goodreads_id} className="goodreads-item">
-                          <span className="goodreads-title" title={c.title}>
-                            {c.title}
-                            <span className="muted">
-                              {c.authors[0] && ` · ${c.authors[0]}`}
-                            </span>
-                          </span>
-                          <Choice
-                            label={`Which to keep for ${c.title}`}
-                            value={picks[c.goodreads_id] ?? "mine"}
-                            options={[
-                              ["mine", "Keep mine"],
-                              ["goodreads", "Use Goodreads"],
-                            ]}
-                            onChange={(v) =>
-                              setPicks({ ...picks, [c.goodreads_id]: v })
-                            }
-                          />
-                          <ul className="goodreads-changes">
-                            {c.changes.map((f) => (
-                              <li key={f.field}>
-                                {f.label}: you have {f.mine}, Goodreads has{" "}
-                                {f.theirs}
-                              </li>
-                            ))}
-                          </ul>
-                        </div>
-                      ))}
-                    </section>
-                  )}
-                  {plan.missing.length > 0 && (
-                    <section>
-                      <h3>
-                        {plural(plan.missing.length, "book")} not in this export
-                      </h3>
-                      <p className="muted">
-                        You saved these from an earlier export. Keep them as
-                        books of your own, or remove them.
-                      </p>
-                      <div className="goodreads-bulk">
-                        <button
-                          className="link"
-                          onClick={() => setAllMissing("keep")}
-                        >
-                          Keep all
-                        </button>
-                        <button
-                          className="link"
-                          onClick={() => setAllMissing("remove")}
-                        >
-                          Remove all
-                        </button>
-                      </div>
-                      {plan.missing.map((m) => (
-                        <div key={m.goodreads_id} className="goodreads-item">
-                          <span className="goodreads-title" title={m.title}>
-                            {m.title}
-                            <span className="muted">{` · ${m.status}`}</span>
-                          </span>
-                          <Choice
-                            label={`What to do with ${m.title}`}
-                            value={missingPicks[m.goodreads_id] ?? "keep"}
-                            options={[
-                              ["keep", "Keep"],
-                              ["remove", "Remove"],
-                            ]}
-                            onChange={(v) =>
-                              setMissingPicks({
-                                ...missingPicks,
-                                [m.goodreads_id]: v,
-                              })
-                            }
-                          />
-                        </div>
-                      ))}
-                    </section>
-                  )}
-                </div>
-              </>
-            )}
-          </>
-        ) : (
-          busy && <p className="muted">Reading the export…</p>
-        )}
-
-        <div className="form-actions">
-          <span className="spacer" />
-          <button className="secondary" onClick={onClose} disabled={busy}>
-            Cancel
-          </button>
-          {plan ? (
-            <>
-              <button
-                className="secondary"
-                onClick={() => choose()}
-                disabled={busy}
-              >
-                Choose another…
-              </button>
-              <button
-                className="primary"
-                disabled={busy}
-                onClick={() => run(needsDecisions ? chosen : recommended)}
-              >
-                {removing > 0
-                  ? `Import and remove ${plural(removing, "book")}`
-                  : "Import"}
-              </button>
-            </>
-          ) : (
             <button
-              className="primary"
+              className="secondary"
               onClick={() => choose()}
               disabled={busy}
             >
-              Choose export…
+              Choose another…
             </button>
-          )}
-        </div>
+            <button
+              className="primary"
+              disabled={busy}
+              onClick={() => run(needsDecisions ? chosen : recommended)}
+            >
+              {removing > 0
+                ? `Import and remove ${plural(removing, "book")}`
+                : "Import"}
+            </button>
+          </>
+        ) : (
+          <button className="primary" onClick={() => choose()} disabled={busy}>
+            Choose export…
+          </button>
+        )}
       </div>
-    </div>
+    </Dialog>
   );
 }

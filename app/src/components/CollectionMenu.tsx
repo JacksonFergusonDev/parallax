@@ -1,6 +1,6 @@
 import { FolderPlus } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
 import type { Collection } from "../api";
+import { DropMenu } from "./DropMenu";
 
 interface Props {
   collections: Collection[];
@@ -18,51 +18,34 @@ export function CollectionMenu({
   onPick,
   onNew,
 }: Props) {
-  const [open, setOpen] = useState(false);
-  const root = useRef<HTMLDivElement>(null);
-
-  useEffect(() => {
-    if (!open) return;
-    const close = (e: MouseEvent) => {
-      if (!root.current?.contains(e.target as Node)) setOpen(false);
-    };
-    window.addEventListener("mousedown", close);
-    return () => window.removeEventListener("mousedown", close);
-  }, [open]);
-
-  const choose = (fn: () => void) => () => {
-    setOpen(false);
-    fn();
-  };
-
   return (
-    <div className="menu-root" ref={root}>
-      <button
-        className="secondary"
-        disabled={disabled}
-        onClick={() => setOpen((o) => !o)}
-      >
-        <FolderPlus />
-        {label} ▾
-      </button>
-      {open && (
-        <div className="menu" role="menu">
+    <DropMenu
+      disabled={disabled}
+      trigger={
+        <>
+          <FolderPlus />
+          {label} <span aria-hidden="true">▾</span>
+        </>
+      }
+    >
+      {(pick) => (
+        <>
           {collections.map((c) => (
             <button
               key={c.name}
               role="menuitem"
-              onClick={choose(() => onPick(c.name))}
+              tabIndex={-1}
+              onClick={pick(() => onPick(c.name))}
             >
-              {c.name}
-              <span className="muted">{c.book_count}</span>
+              {c.name} <span className="muted">{c.book_count}</span>
             </button>
           ))}
           {collections.length > 0 && <hr />}
-          <button role="menuitem" onClick={choose(onNew)}>
+          <button role="menuitem" tabIndex={-1} onClick={pick(onNew)}>
             New collection…
           </button>
-        </div>
+        </>
       )}
-    </div>
+    </DropMenu>
   );
 }

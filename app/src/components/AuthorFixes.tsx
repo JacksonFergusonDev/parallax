@@ -124,7 +124,11 @@ export function AuthorFixes({ books, mount, onShow, onSaved }: Props) {
 
   return (
     <>
-      {error && <p className="notice notice-error wrap">{error}</p>}
+      {error && (
+        <p className="notice notice-error wrap" role="alert">
+          {error}
+        </p>
+      )}
       <ul className="author-fixes">
         {groups.map((group) => {
           const ids = group.books.map((b) => b.id);

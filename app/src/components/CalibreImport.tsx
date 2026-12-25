@@ -10,6 +10,7 @@ import {
 
 import { BookProgressBar } from "./BookProgressBar";
 import { useBookProgress } from "../bookProgress";
+import { Dialog } from "./Dialog";
 
 interface Props {
   /** Called with the books that are new to the library. */
@@ -98,116 +99,115 @@ export function CalibreImport({ onImported, onClose }: Props) {
   );
 
   return (
-    <div className="modal-backdrop" onClick={importing ? undefined : onClose}>
-      <div
-        className="modal calibre-import"
-        role="dialog"
-        aria-label="Import from calibre"
-        onClick={(e) => e.stopPropagation()}
-      >
-        <div className="modal-head">
-          <div>
-            <h2>Import from calibre</h2>
-            <p className="muted">
-              Copies your calibre books (EPUB, or KEPUB or a DRM-free Kindle
-              format when that's all there is, converted to EPUB) with calibre's
-              titles, authors, series, tags and covers. calibre's library isn't
-              changed, and books already here aren't added twice.
-            </p>
-          </div>
-        </div>
-
-        <div className="calibre-path">
-          <span className="muted">Library</span>
-          <code title={path ?? undefined}>
-            {path === undefined
-              ? "Looking for calibre…"
-              : (path ?? "No calibre library found")}
-          </code>
-          <button className="secondary" onClick={choose} disabled={importing}>
-            {path ? "Choose another…" : "Choose folder…"}
-          </button>
-        </div>
-
-        {error && <p className="notice notice-error wrap">{error}</p>}
-
-        {outcomes ? (
-          <div className="calibre-result">
-            <p>
-              {plural(count("added"), "book")} added
-              {count("matched") > 0 &&
-                `, ${count("matched")} already in your library`}
-              {problems.length > 0 && `, ${problems.length} not imported`}.
-            </p>
-            {problems.length > 0 && (
-              <ul className="calibre-problems">
-                {problems.map((o) => (
-                  <li key={o.calibre_id}>
-                    {o.title}{" "}
-                    <span className="muted">
-                      {"Err" in o.result
-                        ? o.result.Err
-                        : o.result.Ok.kind === "skipped"
-                          ? o.result.Ok.reason
-                          : ""}
-                    </span>
-                  </li>
-                ))}
-              </ul>
-            )}
-          </div>
-        ) : importing ? (
-          operation && <BookProgressBar operation={operation} />
-        ) : preview ? (
-          <ul className="calibre-preview">
-            <li>
-              <strong>{plural(preview.new, "book")}</strong> to import
-            </li>
-            {preview.already > 0 && (
-              <li className="muted">
-                {preview.already} already in your library
-              </li>
-            )}
-            {preview.no_epub.map(([formats, n]) => (
-              <li key={formats} className="muted">
-                {n} without an EPUB ({formats}), skipped
-              </li>
-            ))}
-          </ul>
-        ) : (
-          path && !error && <p className="muted">Reading calibre's library…</p>
-        )}
-
-        <div className="form-actions">
-          <span className="spacer" />
-          {outcomes ? (
-            <button className="primary" onClick={onClose} autoFocus>
-              Done
-            </button>
-          ) : (
-            <>
-              <button
-                className="secondary"
-                onClick={onClose}
-                disabled={importing}
-              >
-                Cancel
-              </button>
-              <button
-                className="primary"
-                onClick={run}
-                disabled={!preview || preview.new === 0 || importing}
-              >
-                {importing
-                  ? "Importing…"
-                  : preview && preview.new > 0
-                    ? `Import ${plural(preview.new, "book")}`
-                    : "Import"}
-              </button>
-            </>
-          )}
+    <Dialog
+      label="Import from calibre"
+      className="calibre-import"
+      onClose={importing ? null : onClose}
+    >
+      <div className="modal-head">
+        <div>
+          <h2>Import from calibre</h2>
+          <p className="muted">
+            Copies your calibre books (EPUB, or KEPUB or a DRM-free Kindle
+            format when that's all there is, converted to EPUB) with calibre's
+            titles, authors, series, tags and covers. calibre's library isn't
+            changed, and books already here aren't added twice.
+          </p>
         </div>
       </div>
-    </div>
+
+      <div className="calibre-path">
+        <span className="muted">Library</span>
+        <code title={path ?? undefined}>
+          {path === undefined
+            ? "Looking for calibre…"
+            : (path ?? "No calibre library found")}
+        </code>
+        <button className="secondary" onClick={choose} disabled={importing}>
+          {path ? "Choose another…" : "Choose folder…"}
+        </button>
+      </div>
+
+      {error && (
+        <p className="notice notice-error wrap" role="alert">
+          {error}
+        </p>
+      )}
+
+      {outcomes ? (
+        <div className="calibre-result">
+          <p>
+            {plural(count("added"), "book")} added
+            {count("matched") > 0 &&
+              `, ${count("matched")} already in your library`}
+            {problems.length > 0 && `, ${problems.length} not imported`}.
+          </p>
+          {problems.length > 0 && (
+            <ul className="calibre-problems">
+              {problems.map((o) => (
+                <li key={o.calibre_id}>
+                  {o.title}{" "}
+                  <span className="muted">
+                    {"Err" in o.result
+                      ? o.result.Err
+                      : o.result.Ok.kind === "skipped"
+                        ? o.result.Ok.reason
+                        : ""}
+                  </span>
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
+      ) : importing ? (
+        operation && <BookProgressBar operation={operation} />
+      ) : preview ? (
+        <ul className="calibre-preview">
+          <li>
+            <strong>{plural(preview.new, "book")}</strong> to import
+          </li>
+          {preview.already > 0 && (
+            <li className="muted">{preview.already} already in your library</li>
+          )}
+          {preview.no_epub.map(([formats, n]) => (
+            <li key={formats} className="muted">
+              {n} without an EPUB ({formats}), skipped
+            </li>
+          ))}
+        </ul>
+      ) : (
+        path && !error && <p className="muted">Reading calibre's library…</p>
+      )}
+
+      <div className="form-actions">
+        <span className="spacer" />
+        {outcomes ? (
+          <button className="primary" onClick={onClose} autoFocus>
+            Done
+          </button>
+        ) : (
+          <>
+            <button
+              className="secondary"
+              onClick={onClose}
+              disabled={importing}
+            >
+              Cancel
+            </button>
+            <button
+              className="primary"
+              onClick={run}
+              disabled={!preview || preview.new === 0 || importing}
+            >
+              {importing
+                ? "Importing…"
+                : preview && preview.new > 0
+                  ? `Import ${plural(preview.new, "book")}`
+                  : "Import"}
+            </button>
+          </>
+        )}
+      </div>
+    </Dialog>
   );
 }

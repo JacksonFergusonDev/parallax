@@ -129,7 +129,7 @@ input {
 }
 
 input:focus {
-  outline: 2px solid color-mix(in srgb, var(--accent) 45%, transparent);
+  outline: 2px solid var(--accent);
   outline-offset: -1px;
 }
 
@@ -4015,8 +4015,13 @@ button.icon {
   overflow-y: auto;
 }
 @media (max-width: 1100px) {
+  /* Hidden to the eye only: it names the window's heading. */
   .brand span {
-    display: none;
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
   }
   .topbar {
     flex-wrap: wrap;

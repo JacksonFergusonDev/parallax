@@ -63,6 +63,7 @@ import { ProposalChanges } from "./EnhanceReview";
 import { GeneratedCover } from "./GeneratedCover";
 import type { TunedUp } from "./TuneUp";
 import { UpscaleReview } from "./UpscaleReview";
+import { Dialog } from "./Dialog";
 
 export const REVIEW_SETTING = "review_on_add";
 
@@ -501,17 +502,18 @@ export function ImportReview({
 
   const added = ids.length - removed.size;
   return (
-    <div className="modal-backdrop">
-      <div
-        className="modal enhance import-review review-large"
-        role="dialog"
-        aria-label={
+    <>
+      <Dialog
+        label={
           tuneUp
             ? "Tune up library"
             : purpose.kind === "covers"
               ? "Better covers"
               : "Review new books"
         }
+        className="enhance import-review review-large"
+        onClose={sending || removeOperation !== null ? null : onClose}
+        backdropCloses={false}
       >
         {tracker}
         <div className="modal-head">
@@ -566,7 +568,11 @@ export function ImportReview({
         </div>
 
         {removeOperation && <BookProgressBar operation={removeOperation} />}
-        {error && <p className="notice notice-error">{error}</p>}
+        {error && (
+          <p className="notice notice-error" role="alert">
+            {error}
+          </p>
+        )}
 
         {screen === "summary" && (
           <>
@@ -671,6 +677,7 @@ export function ImportReview({
                 </p>
                 <progress
                   className="enhance-progress"
+                  aria-label="Books looked up"
                   value={lookup.done}
                   max={lookup.total || 1}
                 />
@@ -1060,7 +1067,7 @@ export function ImportReview({
             </div>
           </>
         )}
-      </div>
+      </Dialog>
       {picking !== null && books.get(picking) && (
         <CoverPicker
           book={books.get(picking) as Book}
@@ -1074,7 +1081,7 @@ export function ImportReview({
           onClose={() => setPicking(null)}
         />
       )}
-    </div>
+    </>
   );
 }
 

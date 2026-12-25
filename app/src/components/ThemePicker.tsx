@@ -1,5 +1,6 @@
 // The appearance picker shared by Settings and first-run setup.
 import { APP_THEMES, type AppTheme } from "../design/theme";
+import { radioGroup } from "../a11y/roving";
 import "./themePicker.css";
 
 /** Each theme as a small picture of itself. */
@@ -19,7 +20,12 @@ export function ThemePicker({
     </span>
   );
   return (
-    <div className="theme-picker" role="radiogroup" aria-label="Appearance">
+    <div
+      className="theme-picker"
+      role="radiogroup"
+      aria-label="Appearance"
+      ref={radioGroup}
+    >
       {APP_THEMES.map((theme) => (
         <button
           key={theme.value}

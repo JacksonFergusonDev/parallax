@@ -73,6 +73,7 @@ import { FolderImport } from "./FolderImport";
 import { BookProgressBar } from "./BookProgressBar";
 import { useBookProgress, type PrepareRemoval } from "../bookProgress";
 import { sortCommands, useMenuCommands } from "../menu";
+import { useAnnounce } from "../a11y/announce";
 import { NameDialog } from "./NameDialog";
 import { RulesDialog } from "./RulesDialog";
 import {
@@ -316,6 +317,8 @@ export function DeviceView({
       ),
     [visible],
   );
+
+  useAnnounce(notice?.text, { urgent: notice?.kind === "error", key: notice });
 
   /** Runs a device change with busy state, notices and a reload. */
   const run = async (action: () => Promise<string>) => {
@@ -621,9 +624,10 @@ export function DeviceView({
   return (
     <>
       <div className="body">
-        <nav className="sidebar">
+        <nav className="sidebar" aria-label="Collections">
           <button
             className={`shelf ${shelf === null ? "active" : ""}`}
+            aria-current={shelf === null || undefined}
             onClick={() => setShelf(null)}
           >
             All books
@@ -635,6 +639,7 @@ export function DeviceView({
               <button
                 className="icon"
                 title="New collection"
+                aria-label="New collection"
                 disabled={readOnly !== null}
                 onClick={() => setDialog({ kind: "new", addSelected: false })}
               >
@@ -654,6 +659,7 @@ export function DeviceView({
               <button
                 key={c.name}
                 className={`shelf ${shelf === c.name ? "active" : ""}`}
+                aria-current={shelf === c.name || undefined}
                 title={c.name}
                 onClick={() => {
                   setShelf(c.name);
@@ -666,7 +672,11 @@ export function DeviceView({
             ))}
           </div>
           {kindle && (
-            <div className="sidebar-foot" aria-label={`${name} tools`}>
+            <div
+              className="sidebar-foot"
+              role="group"
+              aria-label={`${name} tools`}
+            >
               <section
                 className="sidebar-tool-group"
                 aria-labelledby="device-book-tools"
@@ -792,7 +802,8 @@ export function DeviceView({
             ) : (
               <div
                 className="book-list device-list"
-                role="table"
+                role="group"
+                aria-label="Books"
                 style={
                   {
                     "--tracks": listTracks(deviceColumns),

@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { changeCollections, folderGroups, type FolderGroup } from "../api";
+import { Dialog } from "./Dialog";
 
 interface Props {
   mount: string;
@@ -58,51 +59,53 @@ export function FolderImport({ mount, onDone, onClose }: Props) {
   };
 
   return (
-    <div className="modal-backdrop" onClick={onClose}>
-      <div className="modal small" onClick={(e) => e.stopPropagation()}>
-        <h2>Folders to collections</h2>
-        <p className="muted">
-          Your Kobo ignores folders. Make each folder a collection you can
-          browse on the device. Books stay where they are.
+    <Dialog label="Folders to collections" className="small" onClose={onClose}>
+      <h2>Folders to collections</h2>
+      <p className="muted">
+        Your Kobo ignores folders. Make each folder a collection you can browse
+        on the device. Books stay where they are.
+      </p>
+      {groups === null && !error && <p className="muted">Reading folders…</p>}
+      {groups?.length === 0 && (
+        <p className="muted">There are no books in folders on this Kobo.</p>
+      )}
+      <ul className="check-list">
+        {groups?.map((g) => (
+          <li key={g.folder}>
+            <label>
+              <input
+                type="checkbox"
+                checked={chosen.has(g.folder)}
+                onChange={() => toggle(g.folder)}
+              />
+              <span className="grow">{g.folder}</span>
+              <span className="muted">
+                {g.content_ids.length}{" "}
+                {g.content_ids.length === 1 ? "book" : "books"}
+              </span>
+            </label>
+          </li>
+        ))}
+      </ul>
+      {error && (
+        <p className="notice notice-error" role="alert">
+          {error}
         </p>
-        {groups === null && !error && <p className="muted">Reading folders…</p>}
-        {groups?.length === 0 && (
-          <p className="muted">There are no books in folders on this Kobo.</p>
-        )}
-        <ul className="check-list">
-          {groups?.map((g) => (
-            <li key={g.folder}>
-              <label>
-                <input
-                  type="checkbox"
-                  checked={chosen.has(g.folder)}
-                  onChange={() => toggle(g.folder)}
-                />
-                <span className="grow">{g.folder}</span>
-                <span className="muted">
-                  {g.content_ids.length}{" "}
-                  {g.content_ids.length === 1 ? "book" : "books"}
-                </span>
-              </label>
-            </li>
-          ))}
-        </ul>
-        {error && <p className="notice notice-error">{error}</p>}
-        <div className="form-actions">
-          <button className="secondary" onClick={onClose}>
-            Cancel
-          </button>
-          <button
-            className="primary"
-            disabled={busy || chosen.size === 0}
-            onClick={create}
-          >
-            {busy
-              ? "Creating…"
-              : `Create ${chosen.size} ${chosen.size === 1 ? "collection" : "collections"}`}
-          </button>
-        </div>
+      )}
+      <div className="form-actions">
+        <button className="secondary" onClick={onClose}>
+          Cancel
+        </button>
+        <button
+          className="primary"
+          disabled={busy || chosen.size === 0}
+          onClick={create}
+        >
+          {busy
+            ? "Creating…"
+            : `Create ${chosen.size} ${chosen.size === 1 ? "collection" : "collections"}`}
+        </button>
       </div>
-    </div>
+    </Dialog>
   );
 }

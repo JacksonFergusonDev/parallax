@@ -178,6 +178,9 @@ import { useKoboNotice } from "./koboNotice";
 import { UpdateNotice } from "./components/UpdateNotice";
 import { useUpdate } from "./updates";
 import { useSetup } from "./setup/setup";
+import { useAnnounce } from "./a11y/announce";
+import { modalOpen } from "./a11y/layers";
+import { tabList } from "./a11y/roving";
 import "./styles.css";
 
 const DEVICE_POLL_MS = 2000;
@@ -958,6 +961,14 @@ The pages and cover on your Kobo stay as they are, so comic page settings and co
       ),
     [bySeries, groups, visible],
   );
+  // Notices, and how many books a search or filter leaves.
+  useAnnounce(notice?.text, { urgent: notice?.kind === "error", key: notice });
+  useAnnounce(
+    query.trim() || isFiltered(shownFilter)
+      ? `${visible.length} of ${books.length} books shown`
+      : null,
+    { delay: 700 },
+  );
   const changeFilter = (next: LibraryFilter) => {
     setFilter(next);
     // Remove and Send act on the selection, so it mustn't hold hidden books.
@@ -1070,10 +1081,27 @@ The pages and cover on your Kobo stay as they are, so comic page settings and co
     if (typeof folder === "string") void doImport([folder], true);
   };
 
+  /** Clears the selection. From the details panel, which goes with it, the
+   * keyboard goes back to the book. */
+  const closeDetails = useCallback(() => {
+    const app = appRef.current;
+    const book = app
+      ?.querySelector(".panel-slot")
+      ?.contains(document.activeElement)
+      ? app.querySelector<HTMLElement>(
+          '.tab-panel:not([hidden]) :is(.card, .list-row)[aria-pressed="true"]',
+        )
+      : null;
+    setSelected(new Set());
+    book?.focus();
+  }, []);
+
   useEffect(() => {
     // Setup has the window to itself, so its shortcuts would act unseen.
     if (setup.open) return;
     const onKey = (e: KeyboardEvent) => {
+      // A dialog has the keyboard to itself.
+      if (modalOpen()) return;
       const mod = isPrimaryMod(e) && !e.shiftKey;
       const key = e.key.toLowerCase();
       // App-wide shortcuts work even while typing.
@@ -1086,6 +1114,13 @@ The pages and cover on your Kobo stay as they are, so comic page settings and co
         e.preventDefault();
         searchRef.current?.focus();
         searchRef.current?.select();
+        return;
+      }
+      if (mod && key === "i") {
+        e.preventDefault();
+        appRef.current
+          ?.querySelector<HTMLElement>(".panel-slot :is(input, button, select)")
+          ?.focus();
         return;
       }
       if (mod && key === "o") {
@@ -1106,7 +1141,7 @@ The pages and cover on your Kobo stay as they are, so comic page settings and co
         if (e.key === "Escape") (e.target as HTMLElement).blur();
         return;
       }
-      if (e.key === "Escape") setSelected(new Set());
+      if (e.key === "Escape") closeDetails();
       if (mod && key === "a") {
         e.preventDefault();
         setSelected(new Set(visible.map((b) => b.id)));
@@ -1114,7 +1149,7 @@ The pages and cover on your Kobo stay as they are, so comic page settings and co
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [visible, chooseFiles, setup.open, query]);
+  }, [visible, chooseFiles, closeDetails, setup.open, query]);
 
   const save = async (id: number, edit: MetadataEdit) => {
     const updated = await updateBook(id, edit);
@@ -1622,11 +1657,11 @@ The pages and cover on your Kobo stay as they are, so comic page settings and co
       {/* Setup covers the window; what's behind it keeps its state. */}
       <div className="app-main" inert={setup.open}>
         <header className="topbar">
-          <div className="brand" aria-label="Parallax">
+          <h1 className="brand">
             <img src="/parallax.svg" alt="" />
             <span>Parallax</span>
-          </div>
-          <div className="tabs" role="tablist">
+          </h1>
+          <div className="tabs" role="tablist" aria-label="View" ref={tabList}>
             <button
               role="tab"
               aria-selected={activeView === "library"}
@@ -1710,7 +1745,7 @@ The pages and cover on your Kobo stay as they are, so comic page settings and co
             aria-label="Reading"
             hidden={activeView !== "reading"}
           >
-            <div className="scroll reading-scroll">
+            <main className="scroll reading-scroll">
               <ReadingTab
                 active={activeView === "reading"}
                 source={readingSource}
@@ -1720,7 +1755,7 @@ The pages and cover on your Kobo stay as they are, so comic page settings and co
                 goodreadsStamp={goodreads}
                 onGoodreadsImport={() => setFromGoodreads(true)}
               />
-            </div>
+            </main>
           </div>
         )}
         {device && (
@@ -1947,7 +1982,8 @@ The pages and cover on your Kobo stay as they are, so comic page settings and co
                 ) : (
                   <div
                     className="book-list library-list"
-                    role="table"
+                    role="group"
+                    aria-label="Books"
                     style={
                       { "--tracks": listTracks(columns) } as React.CSSProperties
                     }
@@ -1967,8 +2003,12 @@ The pages and cover on your Kobo stay as they are, so comic page settings and co
                       heading={
                         bySeries
                           ? ({ name, members }) => (
-                              <div role="row" className="series-row">
-                                <span role="cell" aria-colspan={columns.length}>
+                              <div
+                                role="heading"
+                                aria-level={2}
+                                className="series-row"
+                              >
+                                <span>
                                   {name ?? "Without a series"} ·{" "}
                                   {members.length}
                                 </span>
@@ -2017,7 +2057,7 @@ The pages and cover on your Kobo stay as they are, so comic page settings and co
                     }
                     refreshOnDevice(device);
                   }}
-                  onClose={() => setSelected(new Set())}
+                  onClose={closeDetails}
                 />
               ) : (
                 <aside className="panel panel-empty" aria-label="Book details">
@@ -2150,6 +2190,7 @@ The pages and cover on your Kobo stay as they are, so comic page settings and co
                 {sendCollection === NEW_COLLECTION && (
                   <input
                     className="new-collection"
+                    aria-label="Collection name"
                     placeholder="Collection name"
                     value={newCollection}
                     onChange={(e) => setNewCollection(e.target.value)}

@@ -1,4 +1,5 @@
 import type { BookOperation } from "../bookProgress";
+import { useAnnounce } from "../a11y/announce";
 
 export function BookProgressBar({ operation }: { operation: BookOperation }) {
   const { label, starting, progress } = operation;
@@ -14,9 +15,11 @@ export function BookProgressBar({ operation }: { operation: BookOperation }) {
       : total > 0
         ? `${label} ${completed + 1} of ${total}${title ? ` · ${title}` : ""}…`
         : `${label}…`;
+  // Said once: counting every book aloud would never stop.
+  useAnnounce(`${label}…`);
   return (
     <div className="book-operation">
-      <span className="notice notice-info" role="status" title={text}>
+      <span className="notice notice-info" title={text}>
         {text}
       </span>
       {fraction !== undefined && total > 0 ? (
