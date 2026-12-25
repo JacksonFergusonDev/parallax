@@ -6,6 +6,9 @@ use crate::words::{is_unspaced, words};
 
 const MAX_QUERY: usize = 500;
 const MAX_TERMS: usize = 32;
+/// The shortest start of a word worth matching: fewer letters begin too many
+/// words to tell anything, and take far longer to look up.
+const MIN_PREFIX: usize = 3;
 
 /// Words that must appear together, in order.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -24,7 +27,7 @@ pub(crate) struct Query {
 
 impl Query {
     pub fn parse(input: &str) -> Self {
-        let input: String = input.chars().take(MAX_QUERY).collect();
+        let input = tidy(input);
         let mut terms = Vec::new();
         let mut quoted = false;
         for segment in input.split(['"', '“', '”', '„']) {
@@ -51,9 +54,9 @@ impl Query {
             && let Some(term) = terms.last_mut()
             && let Some(word) = term.words.last()
         {
-            let mut chars = word.chars();
-            let first = chars.next();
-            term.prefix = !term.quoted && chars.next().is_some() && !first.is_some_and(is_unspaced);
+            term.prefix = !term.quoted
+                && word.chars().count() >= MIN_PREFIX
+                && !word.chars().next().is_some_and(is_unspaced);
         }
         Self { terms }
     }
@@ -110,6 +113,24 @@ impl Query {
     }
 }
 
+/// `input` without the invisible marks copied text carries, which the index
+/// doesn't have, and no longer than [`MAX_QUERY`], cut between words.
+fn tidy(input: &str) -> String {
+    let mut text: String = input
+        .chars()
+        .filter(|c| !matches!(c, '\u{ad}' | '\u{200b}' | '\u{feff}'))
+        .collect();
+    let Some((end, next)) = text.char_indices().nth(MAX_QUERY) else {
+        return text;
+    };
+    let whole = next.is_whitespace() || next.is_ascii_punctuation() || is_unspaced(next);
+    text.truncate(end);
+    if !whole && let Some(space) = text.rfind(char::is_whitespace) {
+        text.truncate(space + 1);
+    }
+    text
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -145,6 +166,28 @@ mod tests {
     #[test]
     fn unspaced_scripts_match_in_runs() {
         assert_eq!(Query::parse("海边看").all(), r#""海 边 看""#);
+    }
+
+    #[test]
+    fn short_starts_of_words_are_taken_as_typed() {
+        assert_eq!(Query::parse("of th").all(), r#""of" AND "th""#);
+        assert_eq!(Query::parse("of the").all(), r#""of" AND "the"*"#);
+    }
+
+    #[test]
+    fn invisible_hyphens_do_not_split_words() {
+        assert_eq!(
+            Query::parse("extra\u{ad}ordin\u{200b}ary ").all(),
+            r#""extraordinary""#
+        );
+    }
+
+    #[test]
+    fn a_long_quotation_is_cut_between_words() {
+        let line = format!("\"{}\"", "lighthouse ".repeat(60));
+        let query = Query::parse(&line);
+        assert!(query.terms[0].words.iter().all(|w| w == "lighthouse"));
+        assert!(query.terms[0].words.len() > 40);
     }
 
     #[test]

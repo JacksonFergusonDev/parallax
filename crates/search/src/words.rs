@@ -41,7 +41,17 @@ fn fold(text: &str) -> String {
     text.nfkd()
         .filter(|&c| is_word(c) && !is_accent(c))
         .flat_map(char::to_lowercase)
-        .collect()
+        .fold(String::new(), |mut out, c| {
+            match c {
+                // A final sigma and a sharp s are typed both ways, and a
+                // dotless i is often typed with its dot.
+                'ς' => out.push('σ'),
+                'ß' => out.push_str("ss"),
+                'ı' => out.push('i'),
+                c => out.push(c),
+            }
+            out
+        })
 }
 
 pub(crate) fn words(text: &str) -> Vec<Word> {
@@ -102,6 +112,13 @@ mod tests {
         assert_eq!(indexed("Cre\u{300}me"), "creme");
         assert_eq!(indexed("don’t — don't"), "don t don t");
         assert_eq!(indexed("ﬁn ①"), "fin 1");
+    }
+
+    #[test]
+    fn letters_written_two_ways_match() {
+        assert_eq!(indexed("ὈΔΟΣ ὁδός"), "οδοσ οδοσ", "final sigma");
+        assert_eq!(indexed("Straße STRASSE ẞ"), "strasse strasse ss");
+        assert_eq!(indexed("kapı KAPI"), "kapi kapi");
     }
 
     #[test]
