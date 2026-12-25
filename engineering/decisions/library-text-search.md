@@ -61,9 +61,9 @@ Measured December 25, 2026, to choose whether to change the format. **Nothing he
 | 16 KB or 64 KB pages | 327 to 338 | | No real gain |
 | `detail=column` | 316 | | Phrases need the text |
 | `columnsize=0` | 277 | | Loses `contentless_delete`, so removing a book needs its words |
-| Rows of about 4 KB of text | 241 | 233 | A result is found within a longer stretch; a phrase can cross paragraphs |
-| Rows of 4 KB, `detail=column` | 154 | 119 | Phrases need the text |
-| `detail=none`, one row a paragraph | 158 | 147 | Phrases and Chinese or Japanese are checked against the EPUB |
+| Rows of about 4 KB of text | 243 | 233 | The matching paragraph is found by reading the section, and unquoted words can need hundreds of sections read |
+| Rows of 4 KB, `detail=column` | 155 | 119 | Phrases are checked against the text, rare ones at the cost of hundreds of sections; no relevance ranking |
+| `detail=none`, one row a paragraph | 158 | 147 | Phrases and Chinese or Japanese are checked against the EPUB; no relevance ranking |
 | The same, with a zstd text store and dictionary | 455 | | Larger than the index it replaces |
 | `detail=none`, one row a chapter | 48 | 47 | A common word takes over 10 s |
 | tantivy 0.26, positions, merged | 205 | 217 | Another engine |
@@ -74,6 +74,8 @@ Compressing the finished file in 4 to 64 KB blocks with zstd (levels 1 to 19, wi
 tantivy would add about 3.9 MB to a stripped binary and 37 crates that aren't in `Cargo.lock` (all under licences compatible with GPL-3.0). It peaked at 200 to 330 MB of memory while building against 15 MB for FTS5, and allows one writer at a time across processes. Accent folding, prefixes and unspaced scripts work either way, since `words.rs` prepares the text.
 
 A custom format isn't worth building. A positional index holds the order of the words, and the order-0 entropy of that is 108 KB a book for this corpus, so even an ideal one would not reach 100 KB.
+
+For a first page of results at 1,000 books (20 books of up to 3 passages), the index as built reads 20 to 60 sections of 60 paragraphs. With 4 KB rows and `detail=column`, the median is 669 sections (5.7 MB unpacked) for a quoted phrase, 1,827 for a phrase whose last word is unfinished and 166 for Chinese or Japanese, against 26, 22 and 57. Common phrases stay near 30, since a page fills quickly. With 4 KB rows and every position kept, an unquoted line of six words takes 390 sections against 20, because its words can be in different paragraphs of a row. Every option finds the same matches as the current index on the test queries at 200 books.
 
 For 10,000 books, multiply the sizes: 3.9 GB as built, 3.3 GB with consecutive ids, 2.4 GB with 4 KB rows and 2.1 GB with tantivy.
 
