@@ -112,6 +112,28 @@ describe("HighlightsView", () => {
     });
   });
 
+  it("drops an error once you move on", async () => {
+    await show();
+    vi.mocked(invoke).mockRejectedValueOnce("that book is gone");
+    await click(button("Open passage"));
+    expect(host.textContent).toContain("that book is gone");
+    await click(button("Open passage"));
+    expect(host.textContent).not.toContain("that book is gone");
+    vi.mocked(invoke).mockRejectedValueOnce("that book is gone");
+    await click(button("Open passage"));
+    await type("funny");
+    expect(host.textContent).not.toContain("that book is gone");
+  });
+
+  it("says a first read failed, not that there are none", async () => {
+    vi.mocked(invoke).mockRejectedValueOnce("database is locked");
+    await show();
+    expect(host.textContent).toContain("database is locked");
+    expect(host.textContent).not.toContain("No highlights yet");
+    await click(button("Try again"));
+    expect(shown()).toBe(6);
+  });
+
   it("draws a few thousand a page at a time", async () => {
     items = mockHighlights("?highlights=many");
     await show();

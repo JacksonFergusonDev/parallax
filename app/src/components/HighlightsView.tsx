@@ -61,7 +61,8 @@ interface CardProps {
   row: Row;
   /** Name the book, unless it's in the heading above. */
   named: boolean;
-  onError: (message: string) => void;
+  /** Null clears what was said about the last action. */
+  onError: (message: string | null) => void;
 }
 
 const Card = memo(function Card({ row, named, onError }: CardProps) {
@@ -108,12 +109,13 @@ const Card = memo(function Card({ row, named, onError }: CardProps) {
         <button
           type="button"
           className="link"
-          onClick={() =>
+          onClick={() => {
+            onError(null);
             navigator.clipboard.writeText(copyText(row)).then(
               () => setCopied(true),
               (e) => onError(`Couldn't copy: ${String(e)}`),
-            )
-          }
+            );
+          }}
         >
           {copied ? "Copied" : "Copy"}
         </button>
@@ -125,9 +127,12 @@ const Card = memo(function Card({ row, named, onError }: CardProps) {
               ? undefined
               : "Parallax can't find this passage in its copy, so the book opens where you left off"
           }
-          onClick={() =>
-            openReader(book.id, readerPlace(h)).catch((e) => onError(String(e)))
-          }
+          onClick={() => {
+            onError(null);
+            openReader(book.id, readerPlace(h)).catch((e) =>
+              onError(String(e)),
+            );
+          }}
         >
           {label}
         </button>
@@ -182,6 +187,8 @@ export function HighlightsView({ active, library }: Props) {
   const [sort, setSortState] = useState<Sort>(savedSort);
   const [limit, setLimit] = useState(PAGE);
   const [exporting, setExporting] = useState(false);
+  const [actionError, setActionError] = useState<string | null>(null);
+  const [attempt, setAttempt] = useState(0);
 
   // Read again each time it's looked at, keeping what's drawn meanwhile:
   // highlights are made in reader windows, which can't tell this one.
@@ -203,15 +210,17 @@ export function HighlightsView({ active, library }: Props) {
       alive = false;
       window.removeEventListener("focus", load);
     };
-  }, [active, library]);
+  }, [active, library, attempt]);
 
   const change = (next: Partial<Filters>) => {
     setFilters((prev) => ({ ...prev, ...next }));
     setLimit(PAGE);
+    setActionError(null);
   };
   const setSort = (next: Sort) => {
     setSortState(next);
     setLimit(PAGE);
+    setActionError(null);
     try {
       localStorage.setItem(SORT_KEY, next);
     } catch {
@@ -242,10 +251,27 @@ export function HighlightsView({ active, library }: Props) {
   }, [rows]);
 
   const more = useCallback(() => setLimit((n) => n + PAGE), []);
-  const [actionError, setActionError] = useState<string | null>(null);
 
   if (!items && !error)
     return <p className="muted empty">Reading your highlights…</p>;
+  if (!items)
+    return (
+      <div className="reading-empty">
+        <p className="notice notice-error wrap" role="alert">
+          Couldn't read your highlights: {error}
+        </p>
+        <button
+          type="button"
+          className="secondary"
+          onClick={() => {
+            setError(null);
+            setAttempt((n) => n + 1);
+          }}
+        >
+          Try again
+        </button>
+      </div>
+    );
   if (rows.length === 0)
     return (
       <div className="reading-empty">

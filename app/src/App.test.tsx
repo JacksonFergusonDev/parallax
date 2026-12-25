@@ -4,6 +4,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ask, message, open, save } from "@tauri-apps/plugin-dialog";
 import { invoke, isTauri } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
 import App from "./App";
 import { setPlatformForTest } from "./platform";
 import { readCache } from "./readCache";
@@ -1399,4 +1400,36 @@ it("reveals the native window once the initial library has settled and painted",
   });
   expect(calls("show_window")).toHaveLength(1);
   expect(panel("Library").textContent).toContain("Local book");
+});
+
+describe("highlights made while the window is open", () => {
+  it("reads the library again after a device brings some in", async () => {
+    const before = vi.mocked(invoke).getMockImplementation()!;
+    vi.mocked(invoke).mockImplementation(async (command, args, options) =>
+      command === "reconcile_device"
+        ? {
+            series: 0,
+            grouped: 0,
+            places: { to_reader: 0, to_kobo: 0 },
+            annotations: 2,
+          }
+        : before(command, args, options),
+    );
+    await render();
+    expect(calls("library_list").length).toBeGreaterThan(1);
+  });
+
+  it("reads the library again when a reader changes one", async () => {
+    connected = [];
+    vi.mocked(listen).mockClear();
+    await render();
+    const read = calls("library_list").length;
+    const [, handler] = vi
+      .mocked(listen)
+      .mock.calls.find(([name]) => name === "highlights-changed")!;
+    await act(async () =>
+      handler({ event: "highlights-changed", id: 1, payload: null }),
+    );
+    expect(calls("library_list")).toHaveLength(read + 1);
+  });
 });

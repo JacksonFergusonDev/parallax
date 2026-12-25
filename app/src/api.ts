@@ -970,6 +970,13 @@ export const highlightsExport = (
   keys: string[] | null,
 ) => invoke<HighlightsExported>("highlights_export", { format, path, keys });
 
+/** A reader window made, changed or removed a highlight. */
+export const onHighlightsChanged = (handler: () => void): Promise<UnlistenFn> =>
+  listen("highlights-changed", () => {
+    readCache.invalidate("library", "highlights");
+    handler();
+  });
+
 /** A highlight made in the reader. */
 export interface ParallaxHighlight {
   id: number;
