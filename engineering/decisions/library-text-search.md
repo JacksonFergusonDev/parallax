@@ -6,7 +6,7 @@ Decided December 25, 2026. The shared code is `crates/search` (`parallax-search`
 
 The index is SQLite FTS5 in `search.sqlite` in the library folder, apart from the library database. It can always be rebuilt from the books, so it isn't migrated, exported, snapshotted or reverted. A missing, damaged or differently versioned file is replaced without asking.
 
-It stores words and positions, never the text. The FTS5 table is contentless (`content=''`, `contentless_delete=1`), and a result's snippet is cut from the book when it's shown. Keeping the text too, compressed by section, made the index about twice the size for no faster search. The cost is that showing results opens the books they come from, and a book that can't be read at that moment shows its title and match count without passages.
+It stores words and positions, never the text. The FTS5 table is contentless (`content=''`, `contentless_delete=1`), and a result's snippet is cut from the book when it's shown. Keeping the text too, compressed by section, made the index about twice the size (227 MB against 116 MB in the measurement below). The cost is that showing results opens the books they come from, and a book that can't be read at that moment shows its title and match count without passages.
 
 ## What is indexed
 
