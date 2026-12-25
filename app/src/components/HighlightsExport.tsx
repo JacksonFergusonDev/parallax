@@ -32,7 +32,7 @@ const count = (n: number) => `${n} ${n === 1 ? "highlight" : "highlights"}`;
 function Done({ done, path }: { done: HighlightsExported; path: string }) {
   const folder = done.folder;
   return (
-    <div className="notice notice-info wrap" role="status">
+    <div className="notice notice-info wrap highlight-done" role="status">
       <p>
         Saved {count(done.highlights)} from {done.books}{" "}
         {done.books === 1 ? "book" : "books"} to {path}
@@ -164,6 +164,8 @@ export function HighlightsExport({ shown, total, onClose }: Props) {
           <p className="hint">
             Export to the same folder again to bring it up to date. Files you've
             changed are never overwritten: the new export goes beside them.
+            {!everything &&
+              " Files you haven't changed will hold only what you're showing."}
           </p>
         )}
         {done && <Done done={done.result} path={done.path} />}
