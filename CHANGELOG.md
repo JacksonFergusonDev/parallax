@@ -4,6 +4,8 @@ What changed in each release of Parallax, for people using it. The release workf
 
 ## Unreleased
 
+- In **Settings → General → Appearance**, choose **Mist** for a compact catalogue, **Pine** for classic bookshelves or **Dusk** for rounded panels against a night sky. The reader follows your choice on Auto, or you can choose a different theme in **Settings → Reader**.
+
 - **RAR and CBR archives are no longer read directly.** If you have a RAR bundle or CBR comic, extract it and add the folder, or convert CBR comics to CBZ. ZIP, 7z, CBZ and CB7 files now use pure-Rust archive readers, removing the system `libarchive` dependency on Linux, macOS and Windows.
 
 ## 0.2.0 (2026-12-14)

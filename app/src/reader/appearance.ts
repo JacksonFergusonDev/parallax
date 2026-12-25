@@ -21,6 +21,9 @@ const PALETTES: Record<ShownTheme, Palette> = {
   light: { background: "#fffdf8", text: "#29271f", link: "#856015" },
   sepia: { background: "#f1e4cc", text: "#43341f", link: "#8a3c1b" },
   dark: { background: "#191c21", text: "#f1ede4", link: "#f5c568" },
+  mist: { background: "#f6fbff", text: "#1d3345", link: "#785309" },
+  pine: { background: "#102520", text: "#e3f3e9", link: "#f2cc78" },
+  dusk: { background: "#251d30", text: "#f6eaf7", link: "#ffc28a" },
   contrast: { background: "#ffffff", text: "#000000", link: "#5c3f00" },
   "contrast-dark": { background: "#000000", text: "#ffffff", link: "#ffd479" },
 };

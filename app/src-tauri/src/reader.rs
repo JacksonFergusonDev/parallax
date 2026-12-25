@@ -90,6 +90,9 @@ enum Theme {
     Auto,
     Light,
     Sepia,
+    Mist,
+    Pine,
+    Dusk,
     Dark,
     Contrast,
 }

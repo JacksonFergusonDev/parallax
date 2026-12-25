@@ -4,7 +4,7 @@ import { invoke } from "@tauri-apps/api/core";
 import type { BookLoader } from "foliate-js/epub.js";
 import { appTheme, type AppTheme } from "../design/theme";
 
-export type Theme = "auto" | "light" | "sepia" | "dark" | "contrast";
+export type Theme = "auto" | Exclude<AppTheme, "system">;
 
 export type Flow = "paginated" | "scrolled";
 export type Measure = "narrow" | "medium" | "wide";
