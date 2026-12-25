@@ -1,6 +1,6 @@
 //! OPF package document handling.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 
 use roxmltree::{Document, Node};
@@ -31,23 +31,19 @@ pub struct Contributor {
 /// calibre records itself as the "book producer"; that's left alone.
 const PRODUCER_ROLE: &str = "bkp";
 
-/// Far more authors and contributors than a book has. Each one's role is
-/// looked up among all the metadata.
-const MAX_PEOPLE: usize = 1000;
-
 /// A creator or contributor's role, lowercased, from EPUB2 `opf:role` or an
 /// EPUB3 `refines` meta.
-fn role_of(meta: &Node, n: &Node) -> Option<String> {
+fn role_of(refinements: &Refinements, n: &Node) -> Option<String> {
     n.attribute((OPF_NS, "role"))
         .map(str::to_owned)
-        .or_else(|| refinement(meta, n.attribute("id"), "role"))
+        .or_else(|| refinements.get(n.attribute("id"), "role"))
         .map(|r| r.trim().to_lowercase())
 }
 
 /// Contributors this crate manages: `dc:contributor`s and non-author
 /// `dc:creator`s, except the book producer.
-fn is_contributor(meta: &Node, n: &Node) -> bool {
-    let role = role_of(meta, n);
+fn is_contributor(refinements: &Refinements, n: &Node) -> bool {
+    let role = role_of(refinements, n);
     (is_dc(n, "contributor") || is_dc(n, "creator") && role.as_deref().is_some_and(|r| r != "aut"))
         && role.as_deref() != Some(PRODUCER_ROLE)
 }
@@ -86,15 +82,28 @@ fn text(n: &Node) -> Option<String> {
     (!t.is_empty()).then_some(t)
 }
 
-/// EPUB3 `<meta refines="#id" property="...">` values for `id`.
-fn refinement(meta: &Node, id: Option<&str>, property: &str) -> Option<String> {
-    let refines = format!("#{}", id?);
-    meta.children()
-        .filter(is_meta)
-        .find(|m| {
-            m.attribute("refines") == Some(&refines) && m.attribute("property") == Some(property)
-        })
-        .and_then(|m| text(&m))
+/// The EPUB3 `<meta refines="#id" property="...">` elements, found once so
+/// that looking one up doesn't search all the metadata.
+struct Refinements<'a, 'input>(HashMap<(&'a str, &'a str), Node<'a, 'input>>);
+
+impl<'a, 'input> Refinements<'a, 'input> {
+    fn of(meta: &Node<'a, 'input>) -> Self {
+        let mut found = HashMap::new();
+        for m in meta.children().filter(is_meta) {
+            if let (Some(refines), Some(property)) =
+                (m.attribute("refines"), m.attribute("property"))
+                && let Some(id) = refines.strip_prefix('#')
+            {
+                // The first one counts.
+                found.entry((id, property)).or_insert(m);
+            }
+        }
+        Self(found)
+    }
+
+    fn get(&self, id: Option<&str>, property: &str) -> Option<String> {
+        self.0.get(&(id?, property)).and_then(text)
+    }
 }
 
 pub fn read_metadata(doc: &Document) -> Metadata {
@@ -102,6 +111,7 @@ pub fn read_metadata(doc: &Document) -> Metadata {
         return Metadata::default();
     };
     let children: Vec<Node> = meta.children().filter(Node::is_element).collect();
+    let refinements = Refinements::of(&meta);
     let named_meta = |name: &str| {
         children
             .iter()
@@ -114,14 +124,7 @@ pub fn read_metadata(doc: &Document) -> Metadata {
     let authors = children
         .iter()
         .filter(|n| is_dc(n, "creator"))
-        .take(MAX_PEOPLE)
-        .filter(|n| {
-            let role = n
-                .attribute((OPF_NS, "role"))
-                .map(str::to_owned)
-                .or_else(|| refinement(&meta, n.attribute("id"), "role"));
-            role.is_none_or(|r| r.eq_ignore_ascii_case("aut"))
-        })
+        .filter(|n| is_author(&refinements, n))
         .filter_map(text)
         .collect();
 
@@ -134,7 +137,7 @@ pub fn read_metadata(doc: &Document) -> Metadata {
             .map_or((None, None), |n| {
                 (
                     text(n),
-                    refinement(&meta, n.attribute("id"), "group-position"),
+                    refinements.get(n.attribute("id"), "group-position"),
                 )
             }),
     };
@@ -159,13 +162,11 @@ pub fn read_metadata(doc: &Document) -> Metadata {
 
     let contributors = children
         .iter()
-        .filter(|n| is_dc(n, "contributor") || is_dc(n, "creator"))
-        .take(MAX_PEOPLE)
-        .filter(|n| is_contributor(&meta, n))
+        .filter(|n| is_contributor(&refinements, n))
         .filter_map(|n| {
             Some(Contributor {
                 name: text(n)?,
-                role: role_of(&meta, n).unwrap_or_else(|| "ctb".to_owned()),
+                role: role_of(&refinements, n).unwrap_or_else(|| "ctb".to_owned()),
             })
         })
         .collect();
@@ -363,21 +364,13 @@ pub fn apply_edit(opf: &str, edit: &MetadataEdit) -> Result<String> {
         .is_some_and(|v| v.starts_with('3'));
 
     // Elements to drop: managed ones, plus EPUB3 refinements pointing at them.
-    let people = meta
-        .children()
-        .filter(|n| is_dc(n, "contributor") || is_dc(n, "creator"))
-        .count();
-    if people > MAX_PEOPLE {
-        return Err(Error::Invalid(
-            "it lists too many people to edit".to_owned(),
-        ));
-    }
+    let refinements = Refinements::of(&meta);
     let managed: Vec<Node> = meta
         .children()
         .filter(|n| {
             is_dc(n, "title")
-                || is_dc(n, "creator") && is_author(&meta, n)
-                || edit.contributors.is_some() && is_contributor(&meta, n)
+                || is_dc(n, "creator") && is_author(&refinements, n)
+                || edit.contributors.is_some() && is_contributor(&refinements, n)
                 || is_dc(n, "subject")
                 || is_meta(n)
                     && (matches!(
@@ -429,11 +422,11 @@ pub fn apply_edit(opf: &str, edit: &MetadataEdit) -> Result<String> {
     Ok(out)
 }
 
-fn is_author(meta: &Node, creator: &Node) -> bool {
+fn is_author(refinements: &Refinements, creator: &Node) -> bool {
     let role = creator
         .attribute((OPF_NS, "role"))
         .map(str::to_owned)
-        .or_else(|| refinement(meta, creator.attribute("id"), "role"));
+        .or_else(|| refinements.get(creator.attribute("id"), "role"));
     role.is_none_or(|r| r.eq_ignore_ascii_case("aut"))
 }
 

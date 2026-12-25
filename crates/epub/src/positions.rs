@@ -399,6 +399,7 @@ fn spine_step(package: &Document, opf_path: &str, href: &str) -> Option<(String,
     Some((step, path))
 }
 
+/// Steps from `<html>` down to `node`: `/4/2/6`.
 fn element_steps(node: Node) -> String {
     let mut steps: Vec<String> = node
         .ancestors()

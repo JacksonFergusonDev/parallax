@@ -5,7 +5,7 @@ use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 use parallax_epub::positions::cfi_for_quote;
-use parallax_epub::{Epub, MetadataEdit, inspect, repairs, strip_kobo_markup};
+use parallax_epub::{Epub, MetadataEdit, repairs, strip_kobo_markup};
 use zip::write::SimpleFileOptions;
 
 const CONTAINER: &str =
@@ -80,29 +80,83 @@ fn entities_that_expand_into_gigabytes_are_not_expanded() {
 }
 
 #[test]
-fn deeply_nested_chapters_are_skipped() {
+fn deeply_nested_chapters_are_skipped_and_merely_deep_ones_are_not() {
     let dir = tempfile::tempdir().unwrap();
-    let depth = 200_000;
-    let chapter = format!(
-        "<html><body>{}{}</body></html>",
-        "<i>x".repeat(depth),
-        "</i>".repeat(depth)
+    let chapter = |depth: usize| {
+        format!(
+            r#"<html><body>{}<span class="koboSpan" id="kobo.1.1">x</span>{}</body></html>"#,
+            "<i>x".repeat(depth),
+            "</i>".repeat(depth)
+        )
+    };
+    let opf = package(
+        &format!("{}{}", page(1, "deep.xhtml"), page(2, "absurd.xhtml")),
+        r#"<itemref idref="p1"/><itemref idref="p2"/>"#,
     );
-    let opf = package(&page(1, "c.xhtml"), r#"<itemref idref="p1"/>"#);
-    let path = book(&dir, &opf, &[("c.xhtml", &chapter)]);
-    quickly(|| {
-        repairs(&path).unwrap();
-        inspect(&path).unwrap();
-        strip_kobo_markup(&path, &dir.path().join("out.epub")).unwrap();
-    });
+    let path = book(
+        &dir,
+        &opf,
+        &[
+            ("deep.xhtml", &chapter(600)),
+            ("absurd.xhtml", &chapter(30_000)),
+        ],
+    );
+    let report = strip_kobo_markup(&path, &dir.path().join("out.epub")).unwrap();
+    assert_eq!((report.cleaned, report.unparsable), (1, 1));
 }
 
 #[test]
 fn an_entry_that_expands_past_the_limit_is_not_read_whole() {
     let dir = tempfile::tempdir().unwrap();
-    let huge = " ".repeat((64 << 20) + 1);
+    // A package document that reads fine, but for its size.
+    let huge = format!("{}{}", package("", ""), " ".repeat(64 << 20));
     let path = book(&dir, &huge, &[]);
-    assert!(Epub::open(&path).is_err());
+    let error = Epub::open(&path).err().unwrap().to_string();
+    assert!(error.contains("too large"), "{error}");
+}
+
+#[test]
+fn a_book_listing_thousands_of_people_is_read_and_edited() {
+    let dir = tempfile::tempdir().unwrap();
+    let people: String = (0..30_000)
+        .map(|i| {
+            format!(
+                r##"<dc:creator id="c{i}">P {i}</dc:creator><meta refines="#c{i}" property="role">trl</meta>"##
+            )
+        })
+        .collect();
+    let opf = package("", "").replace("</metadata>", &format!("{people}</metadata>"));
+    let path = book(&dir, &opf, &[]);
+    quickly(|| {
+        let epub = Epub::open(&path).unwrap();
+        assert_eq!(epub.metadata().contributors.len(), 30_000);
+        let edit = MetadataEdit {
+            title: "New".into(),
+            ..MetadataEdit::default()
+        };
+        epub.write_with_metadata(&edit, &dir.path().join("out.epub"))
+            .unwrap();
+    });
+}
+
+#[test]
+fn thousands_of_leftover_files_are_left_out_quickly() {
+    let dir = tempfile::tempdir().unwrap();
+    // Every leftover file against every manifest item is twelve billion
+    // comparisons, so this can't pass by being done the slow way.
+    let manifest: String = (0..200_000)
+        .map(|i| page(i, &format!("{i:06}.xhtml")))
+        .collect();
+    let clutter: Vec<String> = (0..60_000).map(|i| format!("__MACOSX/{i:06}")).collect();
+    let files: Vec<_> = clutter.iter().map(|name| (name.as_str(), "")).collect();
+    let path = book(&dir, &package(&manifest, ""), &files);
+    let out = dir.path().join("out.epub");
+    quickly(|| {
+        Epub::open(&path)
+            .unwrap()
+            .write(&MetadataEdit::default(), None, &out)
+            .unwrap();
+    });
 }
 
 #[test]
@@ -122,6 +176,19 @@ fn thousands_of_manifest_items_and_broken_links_finish() {
         repairs(&path).unwrap();
         strip_kobo_markup(&path, &dir.path().join("out.epub")).unwrap();
     });
+}
+
+#[test]
+fn a_chapter_listed_twice_counts_twice() {
+    let dir = tempfile::tempdir().unwrap();
+    let opf = |spine| package(&page(1, "c.xhtml"), spine);
+    let chapter = "<html><body><p>one two three</p></body></html>";
+    let words = |spine| {
+        let path = book(&dir, &opf(spine), &[("c.xhtml", chapter)]);
+        Epub::open(&path).unwrap().extent().unwrap().words
+    };
+    assert_eq!(words(r#"<itemref idref="p1"/>"#), 3);
+    assert_eq!(words(r#"<itemref idref="p1"/><itemref idref="p1"/>"#), 6);
 }
 
 #[test]

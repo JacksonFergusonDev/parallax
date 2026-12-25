@@ -297,6 +297,7 @@ fn with_line(text: &str, range: std::ops::Range<usize>) -> std::ops::Range<usize
     }
 }
 
+/// Deletes `cuts` from `text`. Cuts inside another cut are ignored.
 fn splice(text: &str, mut cuts: Vec<std::ops::Range<usize>>) -> String {
     cuts.sort_by_key(|r| (r.start, std::cmp::Reverse(r.end)));
     let mut out = String::with_capacity(text.len());

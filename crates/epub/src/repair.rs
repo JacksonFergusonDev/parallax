@@ -379,8 +379,6 @@ impl<'a> BookMap<'a> {
     }
 }
 
-/// Ranges of dead navigation entries, keeping those whose list would be left
-/// empty, which isn't allowed either.
 fn body_of<'a, 'input>(doc: &'a Document<'input>) -> Node<'a, 'input> {
     let root = doc.root_element();
     root.descendants()
@@ -394,6 +392,8 @@ fn count_pictures(body: Node) -> usize {
         .count()
 }
 
+/// Ranges of dead navigation entries, keeping those whose list would be left
+/// empty, which isn't allowed either.
 fn entries_to_drop<'a>(entries: &'a [Node<'a, 'a>]) -> impl Iterator<Item = Range<usize>> + 'a {
     let dead: HashSet<_> = entries.iter().map(Node::id).collect();
     entries

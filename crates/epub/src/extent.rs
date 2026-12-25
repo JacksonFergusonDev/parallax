@@ -5,7 +5,7 @@
 //! pages, which is used when present; otherwise the count is estimated from
 //! the words in the book.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 
 use roxmltree::Document;
 
@@ -52,10 +52,17 @@ impl Epub {
         };
 
         let (mut words, mut image_pages) = (0, 0);
-        for text in parts.spine.iter().filter_map(|href| read(href)) {
-            let doc = scan(&text);
-            words += doc.words;
-            image_pages += u64::from(doc.has_image && doc.words < MAX_IMAGE_PAGE_WORDS);
+        // A chapter counts each time it's listed, but is only read once: a
+        // spine can list one thousands of times.
+        let mut scanned = HashMap::new();
+        for href in &parts.spine {
+            let doc = scanned
+                .entry(href.as_str())
+                .or_insert_with(|| read(href).map(|text| scan(&text)));
+            if let Some(doc) = doc {
+                words += doc.words;
+                image_pages += u64::from(doc.has_image && doc.words < MAX_IMAGE_PAGE_WORDS);
+            }
         }
         let listed = parts
             .navigation
@@ -94,8 +101,6 @@ impl Parts {
                 by_id.entry(id).or_insert(item);
             }
         }
-        // A chapter is counted once, however often it's listed.
-        let mut seen = HashSet::new();
         let spine = doc
             .descendants()
             .filter(|n| n.has_tag_name("itemref"))
@@ -106,7 +111,6 @@ impl Parts {
                     .is_some_and(|t| t.contains("html"))
             })
             .filter_map(|i| i.attribute("href"))
-            .filter(|href| seen.insert(*href))
             .map(str::to_owned)
             .collect();
         let navigation = items

@@ -14,6 +14,7 @@ mod reading;
 mod repair;
 mod xml;
 
+use std::collections::HashSet;
 use std::fs::File;
 use std::io::{BufReader, BufWriter, Read, Write};
 use std::path::{Path, PathBuf};
@@ -44,11 +45,11 @@ pub enum Error {
 
 pub type Result<T> = std::result::Result<T, Error>;
 
-/// Metadata this app reads. Only the fields in [`MetadataEdit`] are written.
 /// The largest entry read whole. A damaged or hostile archive can expand
 /// without end.
 const MAX_ENTRY: u64 = 64 << 20;
 
+/// Metadata this app reads. Only the fields in [`MetadataEdit`] are written.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct Metadata {
     pub title: Option<String>,
@@ -176,7 +177,7 @@ impl Epub {
             }
         }
 
-        let manifest_names: Vec<String> = self
+        let manifest_names: HashSet<String> = self
             .doc()
             .descendants()
             .filter(|n| n.tag_name().name() == "item")
