@@ -1870,9 +1870,13 @@ export function installMockBackend(label = "main") {
           return true;
         case "cover_upscale_tiles":
           return (a.ids as number[]).length * 12;
-        case "reader_open":
-          window.open("/reader.html", `reader-${a.id}`);
+        case "reader_open": {
+          const place = a.place
+            ? `?place=${encodeURIComponent(JSON.stringify(a.place))}`
+            : "";
+          window.open(`/reader.html${place}`, `reader-${a.id}`);
           return null;
+        }
         case "cover_info": {
           // About what the real round trip takes, so the UI has to cope.
           await sleep(12);

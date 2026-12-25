@@ -40,6 +40,7 @@ mod e2e;
 mod kindle;
 mod menu;
 mod reader;
+mod reader_place;
 mod settings;
 mod updates;
 mod watch;

@@ -18,6 +18,7 @@ use tauri::{
     WebviewWindowBuilder, WindowEvent,
 };
 
+use crate::reader_place::{self, Places, ReaderPlace};
 use crate::settings::{self, AppTheme};
 use crate::{AppState, CmdResult, err};
 
@@ -42,7 +43,7 @@ type ReaderSlot = Arc<Mutex<ReaderFile>>;
 /// One slot per reader window, by book id. A closed slot cannot be reopened,
 /// even by requests that cloned it before the window closed.
 #[derive(Default)]
-pub struct OpenBooks(Mutex<HashMap<i64, ReaderSlot>>);
+pub struct OpenBooks(Mutex<HashMap<i64, ReaderSlot>>, Places);
 
 impl OpenBooks {
     fn lock(&self) -> MutexGuard<'_, HashMap<i64, ReaderSlot>> {
@@ -67,6 +68,7 @@ impl OpenBooks {
             .is_some_and(|current| Arc::ptr_eq(current, slot))
         {
             readers.remove(&id);
+            self.1.forget(id);
         }
     }
 
@@ -78,6 +80,7 @@ impl OpenBooks {
                 return true;
             }
             Self::close_slot(slot);
+            self.1.forget(*id);
             false
         });
     }
@@ -351,6 +354,9 @@ pub struct ReaderBook {
     #[serde(skip_serializing_if = "Option::is_none")]
     comic: Option<ComicBook>,
     position: Option<ReaderPosition>,
+    /// Where this window was asked to open, ahead of `position`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    place: Option<ReaderPlace>,
     settings: ReaderSettings,
     app_theme: AppTheme,
 }
@@ -416,13 +422,24 @@ fn may_navigate(url: &Url) -> bool {
     may_navigate_for(url, cfg!(windows), tauri::is_dev())
 }
 
-/// Opens `id` in its own window, or brings that window forward.
+/// Opens `id` in its own window, or brings that window forward, and with
+/// `place` shows that spot in it.
 #[tauri::command]
-pub async fn reader_open(app: AppHandle, state: State<'_, AppState>, id: i64) -> CmdResult<()> {
+pub async fn reader_open(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    id: i64,
+    place: Option<ReaderPlace>,
+) -> CmdResult<()> {
+    if let Some(place) = &place {
+        place.check()?;
+    }
     let label = format!("{LABEL_PREFIX}{id}");
     if let Some(window) = app.get_webview_window(&label) {
         window.unminimize().map_err(err)?;
-        return window.set_focus().map_err(err);
+        window.set_focus().map_err(err)?;
+        show_place(&app, id, place);
+        return Ok(());
     }
     let library = state.library.clone();
     let title = tauri::async_runtime::spawn_blocking(move || -> CmdResult<String> {
@@ -464,8 +481,11 @@ pub async fn reader_open(app: AppHandle, state: State<'_, AppState>, id: i64) ->
     {
         let mut readers = open.lock();
         if readers.contains_key(&id) {
+            drop(readers);
+            show_place(&app, id, place);
             return Ok(());
         }
+        open.1.opening(id, place);
         readers.insert(id, slot.clone());
     }
     let window = match builder.build() {
@@ -490,6 +510,16 @@ pub async fn reader_open(app: AppHandle, state: State<'_, AppState>, id: i64) ->
     Ok(())
 }
 
+/// Sends `place` to the window that has `id`, now or once it starts.
+fn show_place(app: &AppHandle, id: i64, place: Option<ReaderPlace>) {
+    let Some(place) = place else { return };
+    if let Some(place) = app.state::<OpenBooks>().1.deliver(id, place)
+        && let Some(window) = app.get_webview_window(&format!("{LABEL_PREFIX}{id}"))
+    {
+        reader_place::push(&window, &place);
+    }
+}
+
 /// What the window needs to start: the book's files and where it left off.
 #[tauri::command]
 pub async fn reader_book(
@@ -508,7 +538,7 @@ pub async fn reader_book(
     let library = state.library.clone();
     let app_theme = AppTheme::saved(&state);
     let window_slot = slot.clone();
-    let (book, can_speak) = tauri::async_runtime::spawn_blocking(move || {
+    let (mut book, can_speak) = tauri::async_runtime::spawn_blocking(move || {
         let lib = library.lock().unwrap_or_else(PoisonError::into_inner);
         let mut file = slot.lock().unwrap_or_else(PoisonError::into_inner);
         if matches!(*file, ReaderFile::Closed) {
@@ -566,6 +596,7 @@ pub async fn reader_book(
                 entries,
                 comic,
                 position,
+                place: None,
                 settings,
                 app_theme,
             },
@@ -574,6 +605,7 @@ pub async fn reader_book(
     })
     .await
     .map_err(err)??;
+    book.place = open.1.start(id);
     let label = webview.label().to_owned();
     let handle = app.clone();
     app.run_on_main_thread(move || {

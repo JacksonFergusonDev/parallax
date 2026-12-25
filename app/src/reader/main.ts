@@ -35,6 +35,7 @@ import {
   type ReadHighlight,
   type OpenedBook,
   type Position,
+  type ReaderPlace,
   type Settings,
 } from "./backend";
 import { contentsList, markCurrent } from "./contents";
@@ -48,6 +49,7 @@ import {
   placeNear,
 } from "./highlights";
 import { keyAction, percent, wheelPager, within } from "./paging";
+import { onPlace, placeHold, placeTarget } from "./place";
 import { chapterMarks, whereabouts } from "./progress";
 import { groupItem, searcher, statusText, stepMatch } from "./search";
 import { Speaker, nextRate, type SpeechSource } from "./speech";
@@ -84,16 +86,44 @@ async function resume(view: View, position: Position | null) {
     return;
   }
   if (!position) return;
-  // The page reflows once its fonts and the reader's text size apply, which
-  // moves it off the saved place, so go there again once that has settled.
+  await settle(view);
+  await within(view.goTo(position.cfi), TURN_TIMEOUT_MS).catch(console.error);
+}
+
+/** The page reflows once its fonts and the reader's text size apply, which
+ * moves it off where it went, so callers go there again after this. */
+async function settle(view: View) {
   const doc = view.renderer.getContents?.()[0]?.doc;
   await within<unknown>(doc?.fonts.ready ?? Promise.resolve(), 2_000).catch(
     () => {},
   );
   await nextFrame();
   await nextFrame();
-  await within(view.goTo(position.cfi), TURN_TIMEOUT_MS).catch(console.error);
 }
+
+/**
+ * Shows `place`, outlining the passage when there is one. Returns the CFI it
+ * outlined, to be cleared once the reader moves on. Back goes to `from`.
+ */
+async function arrive(view: View, place: ReaderPlace, from?: string) {
+  if (from) view.history.pushState(from);
+  const target = await within(placeTarget(view, place), OPEN_TIMEOUT_MS);
+  const show = () =>
+    typeof target === "object"
+      ? view.goToFraction(target.fraction)
+      : view.goTo(target);
+  await within<unknown>(show(), OPEN_TIMEOUT_MS);
+  await settle(view);
+  await within<unknown>(show(), TURN_TIMEOUT_MS).catch(console.error);
+  if (typeof target !== "string") return null;
+  await view
+    .addAnnotation({ value: `${OUTLINE}${target}` })
+    .catch(console.error);
+  return target;
+}
+
+/** The engine's prefix for an outlined passage rather than a highlight. */
+const OUTLINE = "foliate-search:";
 
 /** Saves the EPUB location as a section and CFI. */
 function positionSaver(sections: { id: string }[]) {
@@ -318,6 +348,7 @@ function setUpFooter(
   view: View,
   book: Book,
   go: (turn: () => Promise<unknown>) => void,
+  moved: () => void,
 ) {
   const back = element<HTMLButtonElement>("back");
   const slider = element<HTMLInputElement>("slider");
@@ -327,7 +358,15 @@ function setUpFooter(
   const history = view.history;
   const updateBack = () => (back.hidden = !history.canGoBack);
   history.addEventListener("index-change", updateBack);
-  back.addEventListener("click", () => history.back());
+  const goBack = () => {
+    moved();
+    history.back();
+  };
+  const goForward = () => {
+    moved();
+    history.forward();
+  };
+  back.addEventListener("click", goBack);
 
   const marks = element("marks");
   const titles = chapterTitles(view, book);
@@ -351,8 +390,8 @@ function setUpFooter(
 
   return {
     titles,
-    back: () => history.back(),
-    forward: () => history.forward(),
+    back: goBack,
+    forward: goForward,
     show(location: Location) {
       element("chapter").textContent = location.tocItem?.label ?? "";
       const { page, chapterLeft, bookLeft } = whereabouts(location);
@@ -730,6 +769,7 @@ function setUpSpeech(
   view: View,
   book: Book,
   appearance: ReturnType<typeof setUpAppearance>,
+  moved: () => void,
 ) {
   const listen = element("listen");
   const markerSpeak = element("marker-speak");
@@ -749,6 +789,7 @@ function setUpSpeech(
   });
   let from: Range | null = null;
   const follow = (range: Range) => {
+    moved();
     view.renderer.scrollToAnchor(range, true).catch(console.error);
   };
   const init = () => view.initTTS("sentence", undefined, follow);
@@ -838,7 +879,17 @@ async function read(opened: OpenedBook) {
 
   // Made once the frames' listeners are ready; page turns close its toolbar.
   const marks: { current?: Awaited<ReturnType<typeof setUpHighlights>> } = {};
+  // After opening at a place, nothing is saved until the reader moves on.
+  let outlined: string | null = null;
+  const hold = placeHold(() => {
+    if (outlined)
+      view
+        .deleteAnnotation({ value: `${OUTLINE}${outlined}` })
+        .catch(console.error);
+    outlined = null;
+  });
   const turnWith = (turn: () => Promise<unknown>) => {
+    hold.release();
     marks.current?.close();
     within(turn(), TURN_TIMEOUT_MS).catch(console.error);
   };
@@ -852,8 +903,8 @@ async function read(opened: OpenedBook) {
     if (name === "notes") marks.current?.renderList();
   });
   const finder = setUpSearch(view, panels, go);
-  const footer = setUpFooter(view, book, turnWith);
-  const speech = setUpSpeech(view, book, appearance);
+  const footer = setUpFooter(view, book, turnWith, hold.release);
+  const speech = setUpSpeech(view, book, appearance, hold.release);
 
   const closeAll = () => {
     panels.close();
@@ -933,6 +984,17 @@ async function read(opened: OpenedBook) {
     turnWith(() => view.goRight()),
   );
 
+  // A link in the book that wasn't shown as a note.
+  view.addEventListener("link", (event) => {
+    if (!event.defaultPrevented) hold.release();
+  });
+  // Scrolled text moves by itself when it reflows, so it only counts as
+  // moving once the reader has touched it.
+  let touched = false;
+  const touch = () => (touched = true);
+  for (const type of ["wheel", "pointerdown"])
+    element("book").addEventListener(type, touch, { passive: true });
+
   // Pages are in frames of their own, whose events don't reach this window.
   view.addEventListener("load", (event) => {
     const { doc, index } = (
@@ -940,6 +1002,8 @@ async function read(opened: OpenedBook) {
     ).detail;
     onFrame(doc);
     doc.addEventListener("wheel", onWheel, { passive: true });
+    for (const type of ["wheel", "pointerdown", "keydown"])
+      doc.addEventListener(type, touch, { passive: true });
     doc.addEventListener("click", () => {
       panels.close();
       footnotes.close();
@@ -958,9 +1022,27 @@ async function read(opened: OpenedBook) {
     }),
   );
 
-  await resume(view, opened.position);
-
-  const remember = positionSaver(book.sections);
+  const saver = positionSaver(book.sections);
+  const remember = (location: Location) => {
+    if (!hold.held()) saver(location);
+  };
+  const visit = async (place: ReaderPlace, from?: string) => {
+    closeAll();
+    speech.stop();
+    hold.release();
+    hold.hold();
+    touched = false;
+    outlined = await arrive(view, place, from);
+  };
+  if (opened.place) {
+    await visit(opened.place, opened.position?.cfi).catch(async (error) => {
+      console.error(error);
+      hold.release();
+      await resume(view, opened.position);
+    });
+  } else {
+    await resume(view, opened.position);
+  }
   const show = (location: Location) => {
     footer.show(location);
     markCurrent(toc, location.tocItem?.href)?.scrollIntoView({
@@ -972,7 +1054,21 @@ async function read(opened: OpenedBook) {
     show(location);
     remember(location);
   });
+  view.renderer.addEventListener("relocate", (event) => {
+    const { reason } = (event as CustomEvent<{ reason: string }>).detail;
+    // A swipe, or scrolling by hand; turns made here are released already.
+    if (reason !== "snap" && !(reason === "scroll" && touched)) return;
+    if (hold.release() && view.lastLocation) remember(view.lastLocation);
+  });
   if (view.lastLocation) show(view.lastLocation);
+
+  // Later requests for this window, one at a time.
+  let visiting = Promise.resolve();
+  onPlace((place) => {
+    visiting = visiting
+      .then(() => visit(place, view.lastLocation?.cfi))
+      .catch(console.error);
+  });
 }
 
 async function start() {

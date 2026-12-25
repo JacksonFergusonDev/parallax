@@ -1,0 +1,142 @@
+// @vitest-environment jsdom
+import { describe, expect, it, vi } from "vitest";
+import {
+  comicPlace,
+  findQuote,
+  onPlace,
+  placeHold,
+  placeTarget,
+} from "./place";
+
+const page = (body: string) =>
+  new DOMParser().parseFromString(`<body>${body}</body>`, "text/html");
+
+describe("findQuote", () => {
+  const found = (body: string, quote: string) =>
+    findQuote(page(body), quote)?.toString();
+
+  it("finds text across elements, spacing, case and accents", () => {
+    expect(
+      found(
+        "<p>The <em>Qu\u0301ick</em>\n  brown fox</p>",
+        "the quick BROWN fox",
+      ),
+    ).toBe("The Qu\u0301ick\n  brown fox");
+    expect(found("<p>A caf\u00e9 by the sea</p>", "cafe by")).toBe(
+      "caf\u00e9 by",
+    );
+    expect(found("<h1>One</h1><p>two</p>", "One two")).toBe("Onetwo");
+  });
+
+  it("ignores soft hyphens and script text", () => {
+    expect(found("<p>extra\u00adordinary</p>", "extraordinary")).toBe(
+      "extra\u00adordinary",
+    );
+    expect(
+      found("<script>secret words</script><p>plain</p>", "secret words"),
+    ).toBeUndefined();
+  });
+
+  it("handles text without spaces and characters outside the BMP", () => {
+    expect(found("<p>我们在海边看日出</p>", "海边看")).toBe("海边看");
+    expect(found("<p>a \u{1F600} smile</p>", "\u{1F600} smile")).toBe(
+      "\u{1F600} smile",
+    );
+  });
+
+  it("returns null for nothing to find", () => {
+    expect(findQuote(page("<p>abc</p>"), "")).toBeNull();
+    expect(findQuote(page("<p>abc</p>"), "zzz")).toBeNull();
+  });
+});
+
+function fakeView(docs: string[]) {
+  return {
+    book: {
+      sections: docs.map((body, i) => ({
+        id: `c${i}.xhtml`,
+        createDocument: async () => page(body),
+      })),
+    },
+    resolveCFI: (cfi: string) => ({
+      index: cfi.includes("good") ? 1 : 99,
+      anchor: (doc: Document) => doc.body,
+    }),
+    resolveNavigation: () => null,
+    getCFI: (index: number, range?: Range) =>
+      `epubcfi(${index}:${range?.toString()})`,
+  };
+}
+
+describe("placeTarget", () => {
+  const view = fakeView(["<p>first</p>", "<p>needle here</p>"]);
+
+  it("takes the CFI first", async () => {
+    const cfi = "epubcfi(good)";
+    expect(
+      await placeTarget(view, { href: "c0.xhtml", cfi, quote: "first" }),
+    ).toBe(cfi);
+  });
+
+  it("then the quote within href, the fraction, and the section", async () => {
+    const stale = "epubcfi(gone)";
+    expect(
+      await placeTarget(view, {
+        href: "c1.xhtml",
+        cfi: stale,
+        quote: "needle",
+        fraction: 0.5,
+      }),
+    ).toBe("epubcfi(1:needle)");
+    expect(
+      await placeTarget(view, {
+        href: "c0.xhtml",
+        quote: "needle",
+        fraction: 0.5,
+      }),
+    ).toEqual({ fraction: 0.5 });
+    expect(await placeTarget(view, { href: "c1.xhtml", quote: "nope" })).toBe(
+      1,
+    );
+    expect(await placeTarget(view, { href: "missing.xhtml" })).toBe(0);
+  });
+});
+
+describe("comicPlace", () => {
+  it("reads a page, else a fraction", () => {
+    expect(comicPlace({ href: "comic-page/3" }, 10)).toBe(3);
+    expect(comicPlace({ href: "comic-page/30", fraction: 1 }, 10)).toBe(9);
+    expect(comicPlace({ href: "x", fraction: 0.5 }, 11)).toBe(5);
+    expect(comicPlace({ href: "x" }, 10)).toBeNull();
+  });
+});
+
+describe("placeHold", () => {
+  it("releases once", () => {
+    const released = vi.fn();
+    const hold = placeHold(released);
+    expect(hold.release()).toBe(false);
+    hold.hold();
+    expect(hold.held()).toBe(true);
+    expect(hold.release()).toBe(true);
+    expect(hold.release()).toBe(false);
+    expect(hold.held()).toBe(false);
+    expect(released).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("onPlace", () => {
+  it("keeps the latest request until there is a listener", () => {
+    const send = (href: string) =>
+      window.dispatchEvent(
+        new CustomEvent("parallax-place", { detail: { href } }),
+      );
+    send("a");
+    send("b");
+    const seen = vi.fn();
+    onPlace(seen);
+    expect(seen.mock.calls).toEqual([[{ href: "b" }]]);
+    send("c");
+    expect(seen).toHaveBeenLastCalledWith({ href: "c" });
+  });
+});

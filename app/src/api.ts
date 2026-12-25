@@ -1,7 +1,7 @@
 // Typed wrappers over the Tauri commands in src-tauri/src/lib.rs. Shapes
 // mirror the serde output of the Rust types.
 import { Channel, convertFileSrc, invoke } from "@tauri-apps/api/core";
-import type { Settings as ReaderSettings } from "./reader/backend";
+import type { ReaderPlace, Settings as ReaderSettings } from "./reader/backend";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import { readCache } from "./readCache";
 
@@ -1208,7 +1208,7 @@ export const deleteAllBackups = () =>
 export const showFolder = (folder: "library" | "backups" | "data") =>
   invoke<void>("show_folder", { folder });
 
-export type { Settings as ReaderSettings } from "./reader/backend";
+export type { ReaderPlace, Settings as ReaderSettings } from "./reader/backend";
 export const readerSettings = () =>
   invoke<ReaderSettings>("reader_settings_get");
 export const setReaderSettings = (settings: ReaderSettings) =>
@@ -1453,7 +1453,8 @@ export interface UpscaleProgress {
 }
 
 /** Opens the book in its own reader window, or brings that window forward. */
-export const openReader = (id: number) => invoke<void>("reader_open", { id });
+export const openReader = (id: number, place?: ReaderPlace) =>
+  invoke<void>("reader_open", { id, place });
 
 /** The size and rating of the cover sent to devices; null if there is none. */
 export const coverInfo = (id: number) =>

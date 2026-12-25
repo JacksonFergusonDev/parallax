@@ -66,6 +66,16 @@ export interface Position {
   quote: string | null;
 }
 
+/** Somewhere to open a book. The reader takes the first that works: the CFI,
+ * then the quote within `href`, then the fraction of the whole book, then the
+ * start of `href`. In a comic, `href` is a `comic-page/N`. */
+export interface ReaderPlace {
+  href: string;
+  cfi?: string;
+  quote?: string;
+  fraction?: number;
+}
+
 export interface ComicBook {
   direction: "ltr" | "rtl";
   cover: number;
@@ -78,6 +88,8 @@ export interface OpenedBook {
   entries: { name: string; size: number }[];
   comic?: ComicBook;
   position: Position | null;
+  /** Where the window was asked to open, ahead of `position`. */
+  place?: ReaderPlace;
   settings: Settings;
   appTheme: AppTheme;
 }
