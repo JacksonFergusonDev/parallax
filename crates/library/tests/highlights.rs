@@ -40,7 +40,7 @@ fn epub(dir: &Path, title: &str, author: &str) -> std::path::PathBuf {
 fn add(library: &mut Library, dir: &Path, title: &str, author: &str) -> i64 {
     match library.import(&epub(dir, title, author)).unwrap() {
         ImportOutcome::Added { book, .. } => book.id,
-        other => panic!("{other:?}"),
+        other @ ImportOutcome::AlreadyInLibrary { .. } => panic!("{other:?}"),
     }
 }
 

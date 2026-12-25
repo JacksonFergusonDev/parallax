@@ -107,7 +107,7 @@ fn words(s: &str) -> String {
 pub fn is_page(chapter: &str) -> bool {
     chapter
         .strip_prefix("Page ")
-        .is_some_and(|n| !n.is_empty() && n.chars().all(|c| c.is_alphanumeric()))
+        .is_some_and(|n| !n.is_empty() && n.chars().all(char::is_alphanumeric))
 }
 
 /// Whether `b`, with the same text as `a` in the same book, is the same
@@ -196,15 +196,15 @@ impl Library {
             let clusters = seen
                 .entry((item.highlight.book_id, text.clone()))
                 .or_default();
-            match clusters
+            let found = clusters
                 .iter()
-                .find(|&&i| out[i].iter().all(|a| same_passage(a, &item, &text)))
-            {
-                Some(&i) => out[i].push(item),
-                None => {
-                    clusters.push(out.len());
-                    out.push(vec![item]);
-                }
+                .copied()
+                .find(|&i| out[i].iter().all(|a| same_passage(a, &item, &text)));
+            if let Some(i) = found {
+                out[i].push(item);
+            } else {
+                clusters.push(out.len());
+                out.push(vec![item]);
             }
         }
         Ok(out
