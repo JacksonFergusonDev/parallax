@@ -242,6 +242,28 @@ scenario("epub", "a hostile book runs no scripts and reaches no network", async 
   assert.equal(position(ids.Hostile)?.href, "c3.xhtml", "the reader did not save the final section");
 });
 
+scenario("epub", "the reader's own font loads under its CSP", async () => {
+  // load() rejects a face the CSP blocks, which would otherwise only fall back.
+  await read(
+    ids.Long,
+    [
+      `void (async () => {
+        await Promise.all(['DM Sans', 'JetBrains Mono'].map(async (family) => {
+          const faces = [...document.fonts].filter((f) => f.family.replace(/["']/g, '') === family);
+          if (!faces.length) throw new Error(family + ' is not declared');
+          await Promise.all(faces.map((f) => f.load().catch(() => {
+            throw new Error(family + ' ' + f.weight + ' was blocked');
+          })));
+        }));
+        location.hash = 'e2e-done';
+      })().catch((error) => {
+        location.hash = 'e2e-failed:' + encodeURIComponent(error?.message ?? String(error));
+      })`,
+    ],
+    { PARALLAX_E2E_WAIT: "1", PARALLAX_E2E_SECS: "30" },
+  );
+});
+
 scenario("epub", "control: with the CSP loosened, the same scripts are caught", async () => {
   requests = [];
   await read(ids.Hostile, everySection, { PARALLAX_E2E_LOOSE: "1" });

@@ -11,14 +11,17 @@ const port = Number(process.env.PARALLAX_DEV_PORT) || DEFAULT_PORT;
 const root = (path: string) => fileURLToPath(new URL(path, import.meta.url));
 
 // The dev server needs a socket for reloads, which a built reader never gets.
+// It also serves fonts as files, which a build embeds (see assetsInlineLimit).
 const readerDevPolicy = {
   name: "reader-dev-policy",
   apply: "serve" as const,
   transformIndexHtml: (html: string) =>
-    html.replace(
-      "connect-src ipc: http://ipc.localhost",
-      `connect-src ipc: http://ipc.localhost ws://localhost:${port} http://localhost:${port}`,
-    ),
+    html
+      .replace(
+        "connect-src ipc: http://ipc.localhost",
+        `connect-src ipc: http://ipc.localhost ws://localhost:${port} http://localhost:${port}`,
+      )
+      .replace("font-src blob: data:", "font-src 'self' blob: data:"),
 };
 
 // https://vite.dev/config/
@@ -44,6 +47,11 @@ export default defineConfig(() => ({
   build: {
     // The reader's engine uses top-level await and private fields.
     target: "esnext",
+    // Book frames inherit the reader's CSP, so it can't allow 'self' fonts
+    // without letting books load app files. Embedded as data: URLs, the UI
+    // fonts load under the policy it already has.
+    assetsInlineLimit: (file: string) =>
+      /\/house-style\/fonts\/[^/]+\.woff2$/.test(file) ? true : undefined,
     rollupOptions: {
       input: [
         root("index.html"),
