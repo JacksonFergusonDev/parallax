@@ -20,6 +20,8 @@ mod format;
 mod goodreads;
 mod listing;
 mod metadata_origins;
+#[cfg(any(test, feature = "test-support"))]
+mod query_count;
 mod rules;
 mod schema;
 mod similar;
@@ -45,6 +47,8 @@ pub use format::{Direction, Format, Kind};
 pub use goodreads::{GoodreadsImport, GoodreadsImportRecord, GoodreadsRow, GoodreadsWrite};
 pub use listing::ListedBook;
 pub use metadata_origins::{MetadataField, MetadataOrigin, MetadataOrigins, MetadataSources};
+#[cfg(any(test, feature = "test-support"))]
+pub use query_count::QueryCount;
 pub use rules::{Rule, RuleKind};
 pub use snapshots::{REMOVED_KEPT_DAYS, SNAPSHOTS_KEPT, Snapshot, SnapshotRestore};
 pub use stores::{

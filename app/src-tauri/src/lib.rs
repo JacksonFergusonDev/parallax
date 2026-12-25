@@ -2185,6 +2185,63 @@ mod tests {
         assert_eq!(first_window_size(800.0, 600.0).0, 800.0);
     }
 
+    /// `library_list` itself, asked over IPC: its queries mustn't grow with
+    /// the library, as a few for each book did.
+    #[test]
+    fn listing_the_library_takes_the_same_queries_however_many_books() {
+        use std::sync::{Arc, Mutex};
+
+        use tauri::ipc::{CallbackFn, InvokeBody};
+        use tauri::test::{INVOKE_KEY, get_ipc_response, mock_builder};
+        use tauri::webview::InvokeRequest;
+        use tauri::{WebviewUrl, WebviewWindowBuilder};
+
+        let run = |books: usize| {
+            let dir = tempfile::tempdir().unwrap();
+            let library = parallax_library::Library::open(dir.path()).unwrap();
+            library.add_placeholder_books(books).unwrap();
+            let library = Arc::new(Mutex::new(library));
+            let app = mock_builder()
+                .manage(super::AppState {
+                    library: Arc::clone(&library),
+                    backup_root: dir.path().to_path_buf(),
+                    upscaler: Arc::new(super::Upscaler::new(None, dir.path().join("previews"))),
+                    kindles: Arc::default(),
+                })
+                .invoke_handler(tauri::generate_handler![super::library_list])
+                .build(tauri::generate_context!(test = true))
+                .unwrap();
+            let window = WebviewWindowBuilder::new(&app, "main", WebviewUrl::default())
+                .build()
+                .unwrap();
+            let count = library.lock().unwrap().count_queries().unwrap();
+            let listed = get_ipc_response(
+                &window,
+                InvokeRequest {
+                    cmd: "library_list".into(),
+                    callback: CallbackFn(0),
+                    error: CallbackFn(1),
+                    url: if cfg!(windows) {
+                        "http://tauri.localhost"
+                    } else {
+                        "tauri://localhost"
+                    }
+                    .parse()
+                    .unwrap(),
+                    body: InvokeBody::default(),
+                    headers: tauri::http::HeaderMap::default(),
+                    invoke_key: INVOKE_KEY.to_string(),
+                },
+            )
+            .unwrap()
+            .deserialize::<Vec<serde_json::Value>>()
+            .unwrap();
+            assert_eq!(listed.len(), books);
+            count.statements()
+        };
+        assert_eq!(run(30), run(1));
+    }
+
     #[test]
     fn every_command_is_declared_and_granted_to_its_window() {
         fn names(text: &str, open: &str, close: char) -> Vec<String> {

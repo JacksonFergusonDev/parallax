@@ -99,6 +99,13 @@ impl Library {
         let version: i64 = self
             .conn
             .pragma_query_value(None, "data_version", |r| r.get(0))?;
+        // Inside a transaction the rows may yet be rolled back, taking the
+        // triggers' notes with them, so nothing learned from them is kept.
+        if !self.conn.is_autocommit() {
+            self.similar.take();
+            let index = self.build_similar(version)?;
+            return Ok(index.first(isbn, &similarity_key(title, authors), exclude));
+        }
         let mut cached = self.similar.borrow_mut();
         // Taken out while it's brought up to date, so a failure rebuilds it.
         let index = match cached.take() {
@@ -149,5 +156,58 @@ impl Library {
         }
         self.conn.execute("DELETE FROM similar_stale", [])?;
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use parallax_epub::Metadata;
+
+    use crate::Library;
+    use crate::query_count::tests::with_books;
+
+    fn find(lib: &Library, title: &str) -> Option<i64> {
+        lib.find_similar_to(&Metadata {
+            title: Some(title.to_owned()),
+            ..Metadata::default()
+        })
+        .unwrap()
+    }
+
+    #[test]
+    fn a_lookup_in_a_rolled_back_change_leaves_nothing_behind() {
+        let (_dir, lib) = with_books(2);
+        assert_eq!(find(&lib, "book-0"), Some(1));
+        let tx = lib.conn.unchecked_transaction().unwrap();
+        tx.execute("UPDATE books SET title = 'Renamed' WHERE id = 1", [])
+            .unwrap();
+        assert_eq!(find(&lib, "Renamed"), Some(1));
+        tx.rollback().unwrap();
+        assert_eq!(find(&lib, "Renamed"), None);
+        assert_eq!(find(&lib, "book-0"), Some(1));
+    }
+
+    #[test]
+    fn a_restore_that_fails_partway_forgets_the_old_index() {
+        let (_dir, mut lib) = with_books(1);
+        let snapshot = lib.snapshot("test", None).unwrap();
+        // An old version number on a current database: migrating it fails,
+        // after the rows have been put back.
+        rusqlite::Connection::open(&snapshot)
+            .unwrap()
+            .pragma_update(None, "user_version", 1)
+            .unwrap();
+        lib.conn
+            .execute(
+                "INSERT INTO books (title, authors, file_hash, file_size, original_name,
+                                    added_at, modified_at)
+                 VALUES ('Later', '[]', 'later', 1, 'later', '', '')",
+                [],
+            )
+            .unwrap();
+        assert_eq!(find(&lib, "Later"), Some(2));
+        let name = snapshot.file_name().unwrap().to_str().unwrap().to_owned();
+        assert!(lib.restore_snapshot(&name).is_err());
+        assert_eq!(find(&lib, "Later"), None);
     }
 }

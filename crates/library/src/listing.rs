@@ -29,11 +29,17 @@ impl Library {
         let mut latest = HashMap::new();
         let mut rows = stmt.query([])?;
         while let Some(row) = rows.next()? {
-            if let std::collections::hash_map::Entry::Vacant(entry) = latest.entry(row.get(7)?) {
-                entry.insert(reading_from_row(row)?);
-            }
+            let Ok(book) = row.get(7) else { continue };
+            // A damaged row hides that book's reading, as reading it alone
+            // does, rather than stopping the whole library from listing.
+            latest
+                .entry(book)
+                .or_insert_with(|| reading_from_row(row).ok());
         }
-        Ok(latest)
+        Ok(latest
+            .into_iter()
+            .filter_map(|(book, reading)| Some((book, reading?)))
+            .collect())
     }
 
     /// Adds covers, reading states and note counts to `books`, with a fixed
@@ -53,75 +59,70 @@ impl Library {
     }
 }
 
-/// Counts statements rather than timing them: a query per book is what made
+/// Counts queries rather than timing them: a query per book is what made
 /// large libraries slow.
 #[cfg(test)]
 mod tests {
-    use std::sync::Arc;
-    use std::sync::atomic::{AtomicUsize, Ordering};
-
     use parallax_epub::Metadata;
-    use rusqlite::trace::{TraceEvent, TraceEventCodes};
 
-    use crate::Library;
-
-    fn statements(lib: &mut Library, work: impl FnOnce(&Library)) -> usize {
-        let count = Arc::new(AtomicUsize::new(0));
-        let seen = Arc::clone(&count);
-        lib.conn
-            .trace_v2(
-                TraceEventCodes::SQLITE_TRACE_STMT,
-                Some(move |_: TraceEvent<'_>| {
-                    seen.fetch_add(1, Ordering::Relaxed);
-                }),
-            )
-            .unwrap();
-        work(lib);
-        lib.conn
-            .trace_v2(TraceEventCodes::empty(), None::<fn(TraceEvent<'_>)>)
-            .unwrap();
-        count.load(Ordering::Relaxed)
-    }
-
-    fn with_books(count: usize) -> (tempfile::TempDir, Library) {
-        let dir = tempfile::TempDir::new().unwrap();
-        let lib = Library::open(dir.path()).unwrap();
-        for i in 0..count {
-            lib.conn
-                .execute(
-                    "INSERT INTO books (title, authors, file_hash, file_size, original_name,
-                                        added_at, modified_at)
-                     VALUES (?1, '[]', ?1, 1, ?1, '', '')",
-                    [format!("book-{i}")],
-                )
-                .unwrap();
-        }
-        (dir, lib)
-    }
+    use crate::query_count::tests::with_books;
 
     #[test]
-    fn listing_and_looking_up_take_the_same_queries_however_many_books() {
+    fn listing_takes_the_same_queries_however_many_books() {
         let run = |books: usize| {
             let (_dir, mut lib) = with_books(books);
             let all = lib.books().unwrap();
-            let listing = statements(&mut lib, |lib| {
-                assert_eq!(lib.listed(all).unwrap().len(), books);
-            });
+            let count = lib.count_queries().unwrap();
+            assert_eq!(lib.listed(all).unwrap().len(), books);
+            count.statements()
+        };
+        assert_eq!(run(1), 2);
+        assert_eq!(run(50), 2);
+    }
+
+    /// Looking a book up reads none of the others once the index is built,
+    /// which a scan of the library would.
+    #[test]
+    fn looking_up_reads_no_more_rows_in_a_larger_library() {
+        let run = |books: usize| {
+            let (_dir, mut lib) = with_books(books);
             let meta = Metadata {
                 title: Some("Not there".to_owned()),
                 ..Metadata::default()
             };
             // The first lookup builds the index.
             lib.find_similar_to(&meta).unwrap();
-            let lookups = statements(&mut lib, |lib| {
-                for _ in 0..10 {
-                    assert_eq!(lib.find_similar_to(&meta).unwrap(), None);
-                }
-            });
-            (listing, lookups)
+            let count = lib.count_queries().unwrap();
+            for _ in 0..10 {
+                assert_eq!(lib.find_similar_to(&meta).unwrap(), None);
+            }
+            (count.statements(), count.rows())
         };
         let few = run(1);
-        assert_eq!(few.0, 2);
+        // The database's version, each time.
+        assert_eq!(few.1, 10);
         assert_eq!(run(50), few);
+    }
+
+    #[test]
+    fn a_damaged_reading_row_only_hides_that_books_reading() {
+        let (_dir, lib) = with_books(2);
+        for book in [1, 2] {
+            lib.conn
+                .execute(
+                    "INSERT INTO reading (book_id, device_serial, status, percent, seen_at)
+                     VALUES (?1, 's', 'reading', 40, '2026-01-01')",
+                    [book],
+                )
+                .unwrap();
+        }
+        lib.conn
+            .execute("UPDATE reading SET seen_at = x'ff' WHERE book_id = 1", [])
+            .unwrap();
+        let listed = lib.listed(lib.books().unwrap()).unwrap();
+        for entry in &listed {
+            assert_eq!(entry.reading, lib.reading(entry.book.id).ok().flatten());
+        }
+        assert_eq!(listed.iter().filter(|b| b.reading.is_some()).count(), 1);
     }
 }
