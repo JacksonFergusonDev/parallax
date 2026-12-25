@@ -709,3 +709,9 @@ button.primary:hover {
 .comic-reader #toc p {
   margin: var(--space-2);
 }
+
+/* Focused after choosing a place, so keys turn pages again. The page itself is
+   what has focus, so it needs no ring. */
+#book:focus {
+  outline: none;
+}

@@ -35,7 +35,13 @@ describe("the reader window", () => {
   it("leaves Space to a button and the scroll keys to a panel", () => {
     const button = element("appearance");
     const panel = element("toc");
+    document.body.dispatchEvent(
+      new KeyboardEvent("keydown", { key: "Tab", bubbles: true }),
+    );
+    button.focus();
     expect(keptByControl("next", " ", button)).toBe(true);
+    button.dispatchEvent(new Event("pointerdown", { bubbles: true }));
+    expect(keptByControl("next", " ", button)).toBe(false);
     expect(keptByControl("next", "ArrowDown", panel)).toBe(true);
     expect(keptByControl("next", " ", document.body)).toBe(false);
     expect(keptByControl("close", "Escape", panel)).toBe(false);

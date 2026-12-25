@@ -39,7 +39,14 @@ import {
   type Settings,
 } from "./backend";
 import { contentsList, markCurrent } from "./contents";
-import { keptByControl, setUpPanels, type Panels } from "./panels";
+import {
+  focusReading,
+  keptByControl,
+  releaseControl,
+  setUpPanels,
+  trackFocus,
+  type Panels,
+} from "./panels";
 import { radioGroup } from "../a11y/roving";
 import {
   COLOR_VALUES,
@@ -241,6 +248,7 @@ function setUpSearch(view: View, panels: Panels, go: (target: string) => void) {
       const item = groupItem(group, (_, button) => {
         show(buttons.indexOf(button));
         panels.close();
+        focusReading();
       });
       buttons.push(...item.querySelectorAll("button"));
       results.append(item);
@@ -432,6 +440,7 @@ function setUpFootnotes(
     note.addEventListener("link", (e) => {
       e.preventDefault();
       close();
+      focusReading();
       go((e as CustomEvent<LinkEvent>).detail.href);
     });
     note.addEventListener("load", (e) =>
@@ -456,6 +465,7 @@ function setUpFootnotes(
   element("footnote-close").addEventListener("click", close);
   element("footnote-go").addEventListener("click", () => {
     close();
+    focusReading();
     go(href);
   });
   return { close, isOpen: () => !box.hidden };
@@ -525,6 +535,7 @@ async function setUpHighlights(
     holder.replaceChildren(
       highlightList(list, chapterOf, (h) => {
         closeMarker();
+        focusReading();
         go(h.cfi);
       }),
     );
@@ -920,6 +931,7 @@ async function read(opened: OpenedBook) {
     });
     if (!action || keptByControl(action, event.key, target)) return;
     event.preventDefault();
+    releaseControl(event.key, target);
     actions[action]();
   };
   const pageWheel = wheelPager((direction) =>
@@ -929,7 +941,10 @@ async function read(opened: OpenedBook) {
   const onWheel = (event: WheelEvent) => {
     if (!appearance.scrolled()) pageWheel(event);
   };
-  const onFrame = (doc: Document) => doc.addEventListener("keydown", onKey);
+  const onFrame = (doc: Document) => {
+    trackFocus(doc);
+    doc.addEventListener("keydown", onKey);
+  };
 
   const footnotes = setUpFootnotes(view, book, appearance.styles, go, onFrame);
   const highlights = await setUpHighlights(
@@ -1000,6 +1015,7 @@ async function read(opened: OpenedBook) {
   toc.replaceChildren(
     contentsList(book.toc ?? [], (href) => {
       panels.close();
+      focusReading();
       go(href);
     }),
   );

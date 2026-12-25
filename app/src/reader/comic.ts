@@ -15,7 +15,12 @@ import {
 import { shownTheme } from "./appearance";
 import { comicPlace, onPlace, placeHold } from "./place";
 import { keyAction, wheelPager } from "./paging";
-import { focusInto, keptByControl } from "./panels";
+import {
+  focusInto,
+  focusReading,
+  keptByControl,
+  releaseControl,
+} from "./panels";
 import { announce } from "../a11y/announce";
 import { appTheme, isDark } from "../design/theme";
 
@@ -413,6 +418,7 @@ export async function readComic(opened: OpenedBook, comic: ComicBook) {
       button.textContent = title;
       button.addEventListener("click", () => {
         openPanel();
+        focusReading();
         go(i);
       });
       item.append(button);
@@ -529,8 +535,14 @@ export async function readComic(opened: OpenedBook, comic: ComicBook) {
     if (!action || !(action in actions)) return;
     if (keptByControl(action, event.key, target)) return;
     event.preventDefault();
-    // Arrows move around an enlarged page before they turn it.
-    if (!scrollMode() && event.key.startsWith("Arrow") && pan(event.key))
+    releaseControl(event.key, target);
+    // Arrows move around a zoomed page before they turn it.
+    if (
+      zoom > 1 &&
+      !scrollMode() &&
+      event.key.startsWith("Arrow") &&
+      pan(event.key)
+    )
       return;
     if (scrollMode() && (action === "next" || action === "previous")) {
       const step =
