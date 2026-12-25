@@ -4,6 +4,7 @@ What changed in each release of Parallax, for people using it. The release workf
 
 ## Unreleased
 
+- **The reader's controls now use the same font as the rest of the app.** They were falling back to your system font.
 - **RAR and CBR archives are no longer read directly.** If you have a RAR bundle or CBR comic, extract it and add the folder, or convert CBR comics to CBZ. ZIP, 7z, CBZ and CB7 files now use pure-Rust archive readers, removing the system `libarchive` dependency on Linux, macOS and Windows.
 
 ## 0.2.0 (2026-12-14)
