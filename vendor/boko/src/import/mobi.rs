@@ -416,7 +416,9 @@ fn extract_text_from_source(
         if mobi.compression == Compression::Huffman && mobi.huff_record_index != NULL_INDEX {
             let huff_data = read_record(mobi.huff_record_index as usize)?;
             let mut cdics = Vec::new();
-            for i in 0..mobi.huff_record_count.saturating_sub(1) {
+            // The count is untrusted; there can't be more than there are records.
+            let count = mobi.huff_record_count.min(pdb.num_records.into());
+            for i in 0..count.saturating_sub(1) {
                 let cdic_idx = mobi.huff_record_index as usize + 1 + i as usize;
                 if let Ok(cdic) = read_record(cdic_idx) {
                     cdics.push(cdic);

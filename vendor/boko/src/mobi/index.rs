@@ -270,11 +270,11 @@ impl Cncx {
                     && let Ok(pos32) = u32::try_from(pos)
                 {
                     let s = crate::util::decode_text(&raw[start..end], Some(codec)).into_owned();
-                    strings.insert(pos32 + record_offset, s);
+                    strings.insert(pos32.saturating_add(record_offset), s);
                 }
                 pos = start.saturating_add(length);
             }
-            record_offset += 0x10000;
+            record_offset = record_offset.saturating_add(0x10000);
         }
 
         Self { strings }
@@ -354,25 +354,29 @@ pub fn read_index(
 
         // Read entry positions
         let mut positions: Vec<usize> = Vec::new();
-        for j in 0..rec_header.entry_count as usize {
+        // The count is untrusted; the table can't run past the record.
+        let in_record = rec_data.len().saturating_sub(idxt_pos + 4) / 2;
+        for j in 0..(rec_header.entry_count as usize).min(in_record) {
             let off = idxt_pos + 4 + j * 2;
-            if off + 2 <= rec_data.len() {
-                let pos = u16::from_be_bytes([rec_data[off], rec_data[off + 1]]) as usize;
-                positions.push(pos);
-            }
+            let pos = u16::from_be_bytes([rec_data[off], rec_data[off + 1]]) as usize;
+            positions.push(pos);
         }
         positions.push(idxt_pos); // Last entry ends at IDXT
 
         // Parse each entry
+        let mut read_to = 0;
         for j in 0..positions.len().saturating_sub(1) {
             let start = positions[j];
             let end = positions[j + 1];
             // `end` comes from the (untrusted) IDXT offset table and was never
             // checked against the record length, so an out-of-range value would
             // panic slicing `rec_data[start..end]`.
-            if start >= end || end > rec_data.len() {
+            // Entries also follow one another. Offsets that go back and forth
+            // would parse the same bytes thousands of times.
+            if start < read_to || start >= end || end > rec_data.len() {
                 continue;
             }
+            read_to = end;
 
             let entry_data = &rec_data[start..end];
             let (name, consumed) = decode_string(entry_data, codec);

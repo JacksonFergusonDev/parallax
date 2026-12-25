@@ -490,7 +490,7 @@ impl Azw3Importer {
                     && let Some(elem) = elems.get(frag_idx as usize)
                 {
                     // Position is elem's insert_pos + offset (like KindleUnpack)
-                    (elem.file_number as usize, elem.insert_pos + offset)
+                    (elem.file_number as usize, elem.insert_pos.saturating_add(offset))
                 } else {
                     // Fall back to absolute position
                     let file_num = find_file_for_position(&files, entry.pos)
@@ -577,7 +577,9 @@ impl Azw3Importer {
         {
             let huff_data = read_record(self.mobi.huff_record_index as usize)?;
             let mut cdics = Vec::new();
-            for i in 0..self.mobi.huff_record_count.saturating_sub(1) {
+            // The count is untrusted; there can't be more than there are records.
+            let count = self.mobi.huff_record_count.min(self.pdb.num_records.into());
+            for i in 0..count.saturating_sub(1) {
                 let cdic_idx = self.mobi.huff_record_index as usize + 1 + i as usize;
                 if let Ok(cdic) = read_record(cdic_idx) {
                     cdics.push(cdic);
@@ -953,14 +955,18 @@ fn build_parts(
 ) -> Vec<(String, Vec<u8>)> {
     let mut parts = Vec::new();
     let mut div_ptr = 0;
+    // Skeletons and divs don't overlap in a real book. Untrusted ones could
+    // each claim the whole text, thousands of times over.
+    let mut room = text.len().saturating_mul(4);
 
     for file in files {
         let skel_start = file.start_pos as usize;
         let skel_end = skel_start + file.length as usize;
 
-        if skel_end > text.len() {
+        if skel_end > text.len() || file.length as usize > room {
             continue;
         }
+        room -= file.length as usize;
 
         let mut skeleton = text[skel_start..skel_end].to_vec();
         let mut baseptr = skel_end;
@@ -981,12 +987,10 @@ fn build_parts(
             let part = &text[baseptr..baseptr + part_len];
             let insert_pos = (elem.insert_pos as usize).saturating_sub(skel_start);
 
-            if insert_pos <= skeleton.len() {
-                let mut new_skeleton = Vec::with_capacity(skeleton.len() + part.len());
-                new_skeleton.extend_from_slice(&skeleton[..insert_pos]);
-                new_skeleton.extend_from_slice(part);
-                new_skeleton.extend_from_slice(&skeleton[insert_pos..]);
-                skeleton = new_skeleton;
+            if insert_pos <= skeleton.len() && part_len <= room {
+                // Only what follows moves: divs mostly arrive in order.
+                skeleton.splice(insert_pos..insert_pos, part.iter().copied());
+                room -= part_len;
             }
 
             baseptr += part_len;
@@ -1006,7 +1010,7 @@ fn build_parts(
 
 fn find_file_for_position(files: &[SkeletonFile], pos: u32) -> Option<&SkeletonFile> {
     for file in files {
-        if pos >= file.start_pos && pos < file.start_pos + file.length {
+        if pos >= file.start_pos && pos < file.start_pos.saturating_add(file.length) {
             return Some(file);
         }
     }

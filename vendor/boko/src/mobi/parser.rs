@@ -64,6 +64,15 @@ impl PdbInfo {
             record_offsets.push(offset);
         }
 
+        // Records follow one another. Offsets that go back and forth would let
+        // a small file be read over and over, as if it held gigabytes.
+        if !record_offsets.is_sorted() {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "PDB record offsets are out of order",
+            ));
+        }
+
         let total_consumed = records_start + records_len;
         Ok((
             Self {
@@ -465,6 +474,11 @@ where
     }
 
     // Build hierarchy using parent indices
+    // Deeper entries are listed beside their parent. Building, walking and
+    // dropping the tree all recurse, so a long chain of parents would
+    // otherwise overflow the stack.
+    const MAX_TOC_DEPTH: usize = 32;
+
     let mut entries: Vec<Option<TocNode>> = entries.into_iter().map(Some).collect();
     let mut roots: Vec<usize> = Vec::new();
     let mut children_map: HashMap<usize, Vec<usize>> = HashMap::new();
@@ -479,6 +493,27 @@ where
                 .push(i);
         }
     }
+
+    // Walk down from the roots, moving entries that are too deep up a level.
+    let mut kept: HashMap<usize, Vec<usize>> = HashMap::new();
+    let mut queue: std::collections::VecDeque<(usize, usize, usize)> =
+        roots.iter().map(|&root| (root, root, 1)).collect();
+    let mut seen = std::collections::HashSet::new();
+    while let Some((idx, parent, depth)) = queue.pop_front() {
+        if !seen.insert(idx) {
+            continue;
+        }
+        for &child in children_map.get(&idx).map_or(&[][..], Vec::as_slice) {
+            let (under, child_depth) = if depth < MAX_TOC_DEPTH {
+                (idx, depth + 1)
+            } else {
+                (parent, depth)
+            };
+            kept.entry(under).or_default().push(child);
+            queue.push_back((child, under, child_depth));
+        }
+    }
+    let children_map = kept;
 
     fn take_with_children(
         idx: usize,
