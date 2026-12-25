@@ -104,7 +104,7 @@ export interface Book {
   cover: string | null;
   /** Progress last seen on a Kobo. */
   reading?: Reading | null;
-  /** Highlights and notes copied from a Kobo. */
+  /** Highlights and notes, from a Kobo or Kindle and from Parallax. */
   annotations?: number;
 }
 
@@ -910,7 +910,73 @@ export const peekGoodreadsInsights = () =>
 export function prefetchReading() {
   void savedReadingStats().catch(() => undefined);
   void goodreadsInsights().catch(() => undefined);
+  void highlightsList().catch(() => undefined);
 }
+
+export type HighlightSource = "kobo" | "kindle" | "parallax";
+
+/** A highlight or note, from a device or made in Parallax. */
+export interface Highlight {
+  /** Stable while the highlight is. */
+  key: string;
+  book_id: number;
+  text: string | null;
+  note: string | null;
+  chapter: string | null;
+  /** Only highlights made in Parallax have a colour. */
+  color: string | null;
+  sources: HighlightSource[];
+  created: string | null;
+  modified: string | null;
+  /** Whether a device still has it; null if none ever did. */
+  on_device: boolean | null;
+  position: number;
+  /** Null when the passage can't be found, so only the book can be opened. */
+  place: {
+    href: string;
+    cfi: string | null;
+    quote: string | null;
+    fraction: number | null;
+  } | null;
+}
+
+const HIGHLIGHTS = ["highlights_list", {}] as const;
+export const highlightsList = () =>
+  read<Highlight[]>(...HIGHLIGHTS, ["library", "highlights"]);
+export const peekHighlights = () => readCache.peek<Highlight[]>(HIGHLIGHTS);
+/** Reads them again: reader windows make highlights this window can't see. */
+export const refreshHighlights = () => {
+  readCache.invalidate("highlights");
+  return highlightsList();
+};
+
+export type HighlightFormat = "folder" | "markdown" | "json" | "csv";
+export interface HighlightsExported {
+  highlights: number;
+  books: number;
+  /** Set for a folder export; file names. */
+  folder: {
+    created: string[];
+    updated: string[];
+    unchanged: string[];
+    kept: { file: string; written_as: string }[];
+  } | null;
+}
+/** Writes the highlights named by `keys`, or all of them, to `path`. */
+export const highlightsExport = (
+  format: HighlightFormat,
+  path: string,
+  keys: string[] | null,
+) => invoke<HighlightsExported>("highlights_export", { format, path, keys });
+
+/** A highlight made in the reader. */
+export interface ParallaxHighlight {
+  id: number;
+  text: string;
+  note: string | null;
+}
+export const bookHighlights = (id: number) =>
+  invoke<ParallaxHighlight[]>("book_highlights", { id });
 export const librarySnapshots = () => invoke<Snapshot[]>("library_snapshots");
 export const libraryRestore = (file: string) =>
   write<{

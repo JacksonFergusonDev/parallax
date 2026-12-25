@@ -20,6 +20,7 @@ import type {
 } from "../api";
 import { DEFAULT_SETTINGS } from "../reader/backend";
 import { emptyInsights, mockInsights } from "./goodreadsMock";
+import { mockHighlights } from "./highlightsMock";
 import { mockSearch } from "./mockSearch";
 import { syntheticBooks } from "./syntheticLibrary";
 
@@ -1017,6 +1018,8 @@ export function installMockBackend(label = "main") {
             took_goodreads: 0,
           };
         case "plugin:dialog|open":
+          if ((a.options as { directory?: boolean } | undefined)?.directory)
+            return "/Users/you/Documents/Highlights";
           if (
             (
               a.options as { filters?: { extensions: string[] }[] } | undefined
@@ -1483,6 +1486,37 @@ export function installMockBackend(label = "main") {
             : [];
         case "annotations_export":
           return 4;
+        case "highlights_list":
+          return mockHighlights(location.search);
+        case "highlights_export": {
+          const exported =
+            (a.keys as string[] | null)?.length ??
+            mockHighlights(location.search).length;
+          await sleep(300);
+          return {
+            highlights: exported,
+            books: 3,
+            folder:
+              a.format === "folder"
+                ? {
+                    created: ["Dune - Frank Herbert.md"],
+                    updated: ["Pride and Prejudice - Jane Austen.md"],
+                    unchanged: [],
+                    kept: [
+                      {
+                        file: "Warbreaker - Brandon Sanderson.md",
+                        written_as:
+                          "Warbreaker - Brandon Sanderson (new export).md",
+                      },
+                    ],
+                  }
+                : null,
+          };
+        }
+        case "book_highlights":
+          return mockHighlights(location.search)
+            .filter((h) => h.book_id === a.id && h.sources[0] === "parallax")
+            .map((h, id) => ({ id, text: h.text, note: h.note }));
         case "device_report":
           await sleep(300);
           return null;
