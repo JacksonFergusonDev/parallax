@@ -30,7 +30,7 @@ pub use kepub::{StripReport, has_drm, strip_kobo_markup};
 pub use opf::{Contributor, Identifier};
 pub use reading::{BookFile, Entry};
 pub use repair::{RepairCounts, Repairs, repairs};
-pub use text::{TextSection, section_text, text};
+pub use text::{TextSection, each_section, section_text, text};
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {

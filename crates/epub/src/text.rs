@@ -6,8 +6,12 @@
 //!
 //! Documents are scanned leniently rather than parsed: a broken one still
 //! yields its words, and nothing recurses, so hostile markup can't overflow.
+//!
+//! A book is handed over a document at a time, and every size it could use to
+//! fill memory or a disk has a limit. Past one, the rest of the book is left
+//! out; the limits are many times what real books reach.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fs::File;
 use std::io::{BufReader, Read};
 use std::path::Path;
@@ -15,12 +19,20 @@ use std::path::Path;
 use roxmltree::Node;
 use zip::ZipArchive;
 
-use crate::{Result, open_zip, opf, read_entry, repair, resolve_href};
+use crate::{Result, open_zip, opf, repair, resolve_href};
 
 /// The most one document may unpack to; real ones are far smaller.
-const MAX_DOCUMENT: u64 = 32 * 1024 * 1024;
-/// The most text taken from one book, so a zip bomb can't fill the disk.
-const MAX_BOOK: usize = 64 * 1024 * 1024;
+const MAX_DOCUMENT: u64 = 16 << 20;
+/// The same for the files that only describe the book.
+const MAX_PACKAGE: u64 = 4 << 20;
+/// The most unpacked from one book in all, so a zip bomb can't hold the
+/// indexer for long.
+const MAX_UNPACKED: u64 = 256 << 20;
+/// The most text, documents and blocks taken from one book.
+const MAX_BOOK: usize = 16 << 20;
+const MAX_SPINE: usize = 5_000;
+const MAX_BLOCKS: usize = 200_000;
+const MAX_TITLES: usize = 10_000;
 /// Longer blocks are cut, so a result points somewhere useful.
 const MAX_BLOCK: usize = 1_500;
 
@@ -42,10 +54,21 @@ pub struct TextSection {
 /// The text of the book at `path`, in reading order. A book made of pictures
 /// has sections with no blocks. A document that can't be read is left empty.
 pub fn text(path: &Path) -> Result<Vec<TextSection>> {
+    let mut sections = Vec::new();
+    each_section(path, |section| sections.push(section))?;
+    Ok(sections)
+}
+
+/// [`text`], a document at a time, so a caller need not hold the whole book.
+pub fn each_section(path: &Path, mut section: impl FnMut(TextSection)) -> Result<()> {
     let mut zip = open_zip(path)?;
-    let container = read_entry(&mut zip, "META-INF/container.xml")?;
-    let opf_path = opf::rootfile_path(&container)?;
-    let opf_text = read_entry(&mut zip, &opf_path)?;
+    let package = |zip: &mut ZipArchive<BufReader<File>>, name: &str| {
+        document(zip, name, MAX_PACKAGE)
+            .ok_or_else(|| crate::Error::Invalid(format!("{name} can't be read")))
+    };
+    let container = package(&mut zip, "META-INF/container.xml")?;
+    let opf_path = opf::rootfile_path(&container.0)?;
+    let (opf_text, _) = package(&mut zip, &opf_path)?;
     let doc = repair::parse(&opf_text)
         .ok_or_else(|| crate::Error::Invalid(format!("{opf_path} can't be read")))?;
     let child = |name: &str| {
@@ -65,10 +88,15 @@ pub fn text(path: &Path) -> Result<Vec<TextSection>> {
     let spine = child("spine");
     let titles = contents(&mut zip, &opf_path, &manifest, spine, &by_id);
 
-    let mut sections = Vec::new();
-    let mut taken = 0usize;
+    let mut seen = HashSet::new();
+    let (mut unpacked, mut taken, mut count) = (0u64, 0usize, 0usize);
     let mut chapter = None;
-    for itemref in spine.iter().flat_map(Node::children) {
+    for itemref in spine
+        .iter()
+        .flat_map(Node::children)
+        .filter(Node::is_element)
+        .take(MAX_SPINE)
+    {
         let Some(href) = itemref
             .attribute("idref")
             .and_then(|id| by_id.get(id))
@@ -77,43 +105,61 @@ pub fn text(path: &Path) -> Result<Vec<TextSection>> {
             continue;
         };
         let name = resolve_href(&opf_path, href);
+        // A document listed twice is one place to a reader.
+        if !seen.insert(name.clone()) {
+            continue;
+        }
         let Some(size) = zip.by_name(&name).ok().map(|e| e.size()) else {
             continue;
         };
         if let Some(title) = titles.get(&name) {
             chapter = Some(title.clone());
         }
-        let blocks = if taken < MAX_BOOK {
-            document(&mut zip, &name).map_or_else(Vec::new, |xhtml| blocks(&xhtml))
-        } else {
-            Vec::new()
-        };
-        taken += blocks.iter().map(String::len).sum::<usize>();
-        sections.push(TextSection {
+        let mut found = Vec::new();
+        if unpacked < MAX_UNPACKED
+            && taken < MAX_BOOK
+            && let Some((xhtml, bytes)) = document(&mut zip, &name, MAX_DOCUMENT)
+        {
+            unpacked += bytes;
+            found = blocks(&xhtml);
+            found.truncate(MAX_BLOCKS - count);
+        }
+        count += found.len();
+        taken += found.iter().map(String::len).sum::<usize>();
+        section(TextSection {
             href: name,
             title: chapter.clone(),
             size,
             linear: itemref.attribute("linear") != Some("no"),
-            blocks,
+            blocks: found,
         });
     }
-    Ok(sections)
+    Ok(())
 }
 
 /// The blocks of one document, by the `href` its [`TextSection`] has: the same
 /// ones [`text`] gave for it, without reading the rest of the book.
 pub fn section_text(path: &Path, href: &str) -> Result<Vec<String>> {
     let mut zip = open_zip(path)?;
-    document(&mut zip, href)
-        .map(|xhtml| blocks(&xhtml))
+    document(&mut zip, href, MAX_DOCUMENT)
+        .map(|(xhtml, _)| {
+            let mut found = blocks(&xhtml);
+            found.truncate(MAX_BLOCKS);
+            found
+        })
         .ok_or_else(|| crate::Error::Invalid(format!("missing {href}")))
 }
 
-fn document(zip: &mut ZipArchive<BufReader<File>>, name: &str) -> Option<String> {
+/// An entry's text, unpacking no more than `limit`, and the bytes it took.
+fn document(
+    zip: &mut ZipArchive<BufReader<File>>,
+    name: &str,
+    limit: u64,
+) -> Option<(String, u64)> {
     let entry = zip.by_name(name).ok()?;
     let mut bytes = Vec::new();
-    entry.take(MAX_DOCUMENT).read_to_end(&mut bytes).ok()?;
-    Some(decode(&bytes))
+    entry.take(limit).read_to_end(&mut bytes).ok()?;
+    Some((decode(&bytes), bytes.len() as u64))
 }
 
 fn decode(bytes: &[u8]) -> String {
@@ -152,13 +198,13 @@ fn contents(
             continue;
         };
         let path = resolve_href(opf_path, href);
-        let Some(xml) = document(zip, &path) else {
+        let Some((xml, _)) = document(zip, &path, MAX_PACKAGE) else {
             continue;
         };
         let Some(doc) = repair::parse(&xml) else {
             continue;
         };
-        for (target, label) in entries(&doc, is_nav) {
+        for (target, label) in entries(&doc, is_nav).into_iter().take(MAX_TITLES) {
             titles.entry(resolve_href(&path, target)).or_insert(label);
         }
         if !titles.is_empty() {
@@ -172,6 +218,8 @@ fn entries<'a>(doc: &'a roxmltree::Document, is_nav: bool) -> Vec<(&'a str, Stri
     let label = |node: Node| {
         let text: String = node
             .descendants()
+            // A label is a few words; more is a hostile book.
+            .take(200)
             .filter(Node::is_text)
             .filter_map(|n| n.text())
             .collect();
@@ -315,8 +363,16 @@ impl Blocks {
         while let Some(at) = text.find('&') {
             text[..at].chars().for_each(|c| self.push(c));
             text = &text[at..];
-            let (c, used) = entity(text).unwrap_or(('&', 1));
-            self.push(c);
+            let used = if let Some((c, used)) = numbered(text) {
+                self.push(c);
+                used
+            } else if let Some((named, used)) = named(text) {
+                named.chars().for_each(|c| self.push(c));
+                used
+            } else {
+                self.push('&');
+                1
+            };
             text = &text[used..];
         }
         text.chars().for_each(|c| self.push(c));
@@ -407,64 +463,46 @@ fn blocks(markup: &str) -> Vec<String> {
     out.done
 }
 
-/// The character an entity at the start of `text` stands for, and its length.
-fn entity(text: &str) -> Option<(char, usize)> {
-    let end = text.bytes().take(12).position(|b| b == b';')?;
-    let name = &text[1..end];
-    let c = if let Some(number) = name.strip_prefix('#') {
-        let code = match number.strip_prefix(['x', 'X']) {
-            Some(hex) => u32::from_str_radix(hex, 16),
-            None => number.parse(),
-        };
-        char::from_u32(code.ok()?)?
-    } else {
-        named(name)?
-    };
-    Some((c, end + 1))
+/// The name between the `&` at the start of `text` and its `;`, and the
+/// length of both with it.
+fn reference(text: &str) -> Option<(&str, usize)> {
+    // HTML's longest name has 31 letters.
+    let end = text.bytes().take(34).position(|b| b == b';')?;
+    Some((&text[1..end], end + 1))
 }
 
-/// The named entities books use: XML's own, and HTML's Latin-1 and
-/// punctuation ones, which turn up in XHTML too.
-fn named(name: &str) -> Option<char> {
-    // In code point order from U+00A0.
-    const LATIN: &str = "nbsp iexcl cent pound curren yen brvbar sect uml copy ordf laquo not shy \
-        reg macr deg plusmn sup2 sup3 acute micro para middot cedil sup1 ordm raquo frac14 frac12 \
-        frac34 iquest Agrave Aacute Acirc Atilde Auml Aring AElig Ccedil Egrave Eacute Ecirc Euml \
-        Igrave Iacute Icirc Iuml ETH Ntilde Ograve Oacute Ocirc Otilde Ouml times Oslash Ugrave \
-        Uacute Ucirc Uuml Yacute THORN szlig agrave aacute acirc atilde auml aring aelig ccedil \
-        egrave eacute ecirc euml igrave iacute icirc iuml eth ntilde ograve oacute ocirc otilde \
-        ouml divide oslash ugrave uacute ucirc uuml yacute thorn yuml";
-    let other = match name {
-        "amp" => '&',
-        "lt" => '<',
-        "gt" => '>',
-        "quot" => '"',
-        "apos" => '\'',
-        "ndash" => '\u{2013}',
-        "mdash" => '\u{2014}',
-        "lsquo" => '\u{2018}',
-        "rsquo" => '\u{2019}',
-        "sbquo" => '\u{201a}',
-        "ldquo" => '\u{201c}',
-        "rdquo" => '\u{201d}',
-        "bdquo" => '\u{201e}',
-        "hellip" => '\u{2026}',
-        "bull" => '\u{2022}',
-        "lsaquo" => '\u{2039}',
-        "rsaquo" => '\u{203a}',
-        "trade" => '\u{2122}',
-        "euro" => '\u{20ac}',
-        "OElig" => '\u{152}',
-        "oelig" => '\u{153}',
-        "ensp" => '\u{2002}',
-        "emsp" => '\u{2003}',
-        "thinsp" => '\u{2009}',
-        _ => {
-            let at = LATIN.split_whitespace().position(|n| n == name)?;
-            return char::from_u32(0xa0 + u32::try_from(at).ok()?);
-        }
+/// A numbered character reference.
+fn numbered(text: &str) -> Option<(char, usize)> {
+    let (name, used) = reference(text)?;
+    let number = name.strip_prefix('#')?;
+    let code = match number.strip_prefix(['x', 'X']) {
+        Some(hex) => u32::from_str_radix(hex, 16),
+        None => number.parse(),
     };
-    Some(other)
+    Some((windows_1252(char::from_u32(code.ok()?)?), used))
+}
+
+/// HTML reads references to the C1 controls as Windows-1252, as old books
+/// mean them. The reader compares text the same way.
+fn windows_1252(c: char) -> char {
+    const TABLE: [char; 32] = [
+        '\u{20ac}', '\u{81}', '\u{201a}', '\u{192}', '\u{201e}', '\u{2026}', '\u{2020}',
+        '\u{2021}', '\u{2c6}', '\u{2030}', '\u{160}', '\u{2039}', '\u{152}', '\u{8d}', '\u{17d}',
+        '\u{8f}', '\u{90}', '\u{2018}', '\u{2019}', '\u{201c}', '\u{201d}', '\u{2022}', '\u{2013}',
+        '\u{2014}', '\u{2dc}', '\u{2122}', '\u{161}', '\u{203a}', '\u{153}', '\u{9d}', '\u{17e}',
+        '\u{178}',
+    ];
+    (c as usize)
+        .checked_sub(0x80)
+        .and_then(|i| TABLE.get(i))
+        .copied()
+        .unwrap_or(c)
+}
+
+/// A named reference: any of HTML's, which XHTML books use too.
+fn named(text: &str) -> Option<(&'static str, usize)> {
+    let (name, used) = reference(text)?;
+    Some((quick_xml::escape::resolve_html5_entity(name)?, used))
 }
 
 #[cfg(test)]
@@ -591,6 +629,86 @@ mod tests {
                     &["note".to_owned()][..]
                 ),
             ]
+        );
+    }
+
+    /// A book whose spine and documents are as given.
+    fn book(dir: &Path, spine: &str, documents: &[(&str, &str)]) -> std::path::PathBuf {
+        let path = dir.join("book.epub");
+        let mut zip = ZipWriter::new(File::create(&path).unwrap());
+        let items: String = documents
+            .iter()
+            .map(|(name, _)| format!(r#"<item id="{name}" href="{name}.xhtml"/>"#))
+            .collect();
+        let mut put = |name: &str, body: &str| {
+            zip.start_file(name, SimpleFileOptions::default()).unwrap();
+            zip.write_all(body.as_bytes()).unwrap();
+        };
+        put(
+            "META-INF/container.xml",
+            r#"<container><rootfiles><rootfile full-path="book.opf"/></rootfiles></container>"#,
+        );
+        put(
+            "book.opf",
+            &format!("<package><manifest>{items}</manifest><spine>{spine}</spine></package>"),
+        );
+        for (name, body) in documents {
+            put(&format!("{name}.xhtml"), body);
+        }
+        zip.finish().unwrap();
+        path
+    }
+
+    #[test]
+    fn a_document_listed_again_is_read_once() {
+        let dir = tempfile::tempdir().unwrap();
+        let spine = r#"<itemref idref="a"/>"#.repeat(1_000);
+        let path = book(dir.path(), &spine, &[("a", "<p>once</p>")]);
+        assert_eq!(text(&path).unwrap().len(), 1);
+    }
+
+    #[test]
+    fn a_book_too_big_to_be_real_is_cut_short() {
+        let dir = tempfile::tempdir().unwrap();
+        let names: Vec<String> = (0..6_000).map(|i| format!("d{i}")).collect();
+        let spine: String = names
+            .iter()
+            .map(|n| format!(r#"<itemref idref="{n}"/>"#))
+            .collect();
+        let documents: Vec<(&str, &str)> = names.iter().map(|n| (n.as_str(), "<p>x</p>")).collect();
+        let path = book(dir.path(), &spine, &documents);
+        assert!(text(&path).unwrap().len() <= 5_000);
+
+        let blocks = "<p>x</p>".repeat(300_000);
+        let path = book(dir.path(), r#"<itemref idref="a"/>"#, &[("a", &blocks)]);
+        let count: usize = text(&path).unwrap().iter().map(|s| s.blocks.len()).sum();
+        assert!(count <= 200_000, "{count}");
+
+        // Markup that unpacks to far more than it holds.
+        let comment = format!("<!--{}--><p>x</p>", " ".repeat(15 << 20));
+        let names: Vec<String> = (0..24).map(|i| format!("d{i}")).collect();
+        let spine: String = names
+            .iter()
+            .map(|n| format!(r#"<itemref idref="{n}"/>"#))
+            .collect();
+        let documents: Vec<(&str, &str)> = names
+            .iter()
+            .map(|n| (n.as_str(), comment.as_str()))
+            .collect();
+        let path = book(dir.path(), &spine, &documents);
+        let read = text(&path)
+            .unwrap()
+            .iter()
+            .filter(|s| !s.blocks.is_empty())
+            .count();
+        assert!(read < 24, "{read}");
+    }
+
+    #[test]
+    fn entities_read_as_a_browser_reads_them() {
+        assert_eq!(
+            blocks("<p>&alefsym; &CounterClockwiseContourIntegral; don&#146;t &#x93;go&#x94;</p>"),
+            ["\u{2135} \u{2233} don\u{2019}t \u{201c}go\u{201d}"]
         );
     }
 
