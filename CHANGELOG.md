@@ -7,6 +7,7 @@ What changed in each release of Parallax, for people using it. The release workf
 - In **Settings → General → Appearance**, choose **Mist** for a compact catalogue, **Pine** for classic bookshelves or **Dusk** for rounded panels against a night sky. The reader follows your choice on Auto, or you can choose a different theme in **Settings → Reader**.
 - **The reader's controls now use the same font as the rest of the app.** They were falling back to your system font.
 - **RAR and CBR archives are no longer read directly.** If you have a RAR bundle or CBR comic, extract it and add the folder, or convert CBR comics to CBZ. ZIP, 7z, CBZ and CB7 files now use pure-Rust archive readers, removing the system `libarchive` dependency on Linux, macOS and Windows.
+- **Damaged books are handled more safely.** Some damaged or unusual Kindle, EPUB, comic and PDF files, and some Kindle sidecar and clippings files, could close Parallax, freeze it or use up your memory. You now get an error, or see less of the file. Importing from calibre only takes files from inside the calibre library.
 
 ## 0.2.0 (2026-12-14)
 

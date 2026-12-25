@@ -554,3 +554,14 @@ mod saved {
         assert!(matches!(err, GoodreadsError::NotSaved(_)));
     }
 }
+
+#[test]
+fn a_cell_listing_hundreds_of_thousands_of_names_is_read_quickly() {
+    let names: Vec<String> = (0..200_000).map(|i| format!("n{i}")).collect();
+    let names = names.join(",");
+    let csv =
+        format!("Title,Author,Additional Authors,Bookshelves\nDune,H,\"{names}\",\"{names}\"\n");
+    let books = parallax_core::goodreads::parse(csv.as_bytes()).unwrap();
+    assert_eq!(books[0].authors.len(), 200_001);
+    assert_eq!(books[0].shelves.len(), 200_000);
+}

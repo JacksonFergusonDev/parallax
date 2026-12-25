@@ -286,3 +286,40 @@ fn rejects_a_folder_that_is_not_a_calibre_library() {
     let dir = tempfile::tempdir().unwrap();
     assert!(read_library(dir.path()).is_err());
 }
+
+#[test]
+fn a_database_cannot_reach_files_outside_its_library() {
+    let dir = tempfile::tempdir().unwrap();
+    let outside = dir.path().join("private.epub");
+    epub(&outside, "Private", "Someone", false);
+    let calibre = Calibre::new(dir.path().join("library"));
+    calibre.book(1, "Climbs", "A", &[], false);
+    calibre.book(2, "Absolute", "B", &[], false);
+    calibre.book(3, "Name", "C", &[], false);
+    let conn = &calibre.conn;
+    conn.execute("UPDATE books SET path = '..' WHERE id = 1", [])
+        .unwrap();
+    conn.execute(
+        "UPDATE books SET path = ?1 WHERE id = 2",
+        [dir.path().to_str().unwrap()],
+    )
+    .unwrap();
+    for (book, name) in [(1, "private"), (2, "private"), (3, "../../../private")] {
+        conn.execute(
+            "INSERT INTO data (book, format, uncompressed_size, name) VALUES (?1, 'EPUB', 1, ?2)",
+            params![book, name],
+        )
+        .unwrap();
+    }
+
+    let books = read_library(&calibre.root).unwrap();
+    assert_eq!(books.len(), 3);
+    for book in books {
+        assert!(
+            book.formats.is_empty(),
+            "{}: {:?}",
+            book.title,
+            book.formats
+        );
+    }
+}
