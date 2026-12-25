@@ -20,6 +20,7 @@ import type {
 } from "../api";
 import { DEFAULT_SETTINGS } from "../reader/backend";
 import { emptyInsights, mockInsights } from "./goodreadsMock";
+import { mockSearch } from "./mockSearch";
 import { syntheticBooks } from "./syntheticLibrary";
 
 const PALETTE = [
@@ -532,6 +533,7 @@ export function installMockBackend(label = "main") {
     }
   ).__TAURI_INTERNALS__.convertFileSrc = (p) => p;
 
+  const inside = mockSearch(() => books, params);
   mockIPC(
     async (cmd, args) => {
       const a = (args ?? {}) as Record<string, unknown>;
@@ -1973,6 +1975,10 @@ export function installMockBackend(label = "main") {
             ? ok
             : "No";
         }
+        case "search_books":
+        case "search_activity":
+        case "search_pause":
+          return inside(cmd, a);
         default:
           // Plugin and event-system calls the UI doesn't depend on.
           return null;

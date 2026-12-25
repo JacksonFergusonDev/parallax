@@ -133,6 +133,7 @@ import {
 import { EditPanel } from "./components/EditPanel";
 import { LibraryFilters } from "./components/LibraryFilters";
 import { SavedSearches } from "./components/SavedSearches";
+import { SearchInside } from "./components/SearchInside";
 import { usePanelBook } from "./panelBook";
 import {
   colorColumn,
@@ -269,6 +270,8 @@ export default function App() {
   } | null>(null);
   const [selected, setSelected] = useState<Set<number>>(new Set());
   const [query, setQuery] = useState("");
+  /** What searching inside books was opened with; null while it's closed. */
+  const [inside, setInside] = useState<string | null>(null);
   const [bySeries, setBySeries] = useState(false);
   const [filter, setFilter] = useState<LibraryFilter>(NO_FILTER);
   const [catalog, setCatalog] = useState<{
@@ -1063,6 +1066,11 @@ The pages and cover on your Kobo stay as they are, so comic page settings and co
       const mod = isPrimaryMod(e) && !e.shiftKey;
       const key = e.key.toLowerCase();
       // App-wide shortcuts work even while typing.
+      if (isPrimaryMod(e) && e.shiftKey && key === "f") {
+        e.preventDefault();
+        setInside(query);
+        return;
+      }
       if (mod && key === "f") {
         e.preventDefault();
         searchRef.current?.focus();
@@ -1095,7 +1103,7 @@ The pages and cover on your Kobo stay as they are, so comic page settings and co
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [visible, chooseFiles, setup.open]);
+  }, [visible, chooseFiles, setup.open, query]);
 
   const save = async (id: number, edit: MetadataEdit) => {
     const updated = await updateBook(id, edit);
@@ -1652,6 +1660,9 @@ The pages and cover on your Kobo stay as they are, so comic page settings and co
             placeholder={`Search title, author, series, tag  (${shortcut("F")})`}
             value={query}
             onChange={(e) => setQuery(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Enter" && query.trim()) setInside(query);
+            }}
           />
           <DeviceBadge device={device} onOpen={() => setAboutOpen(true)} />
         </header>
@@ -1774,6 +1785,11 @@ The pages and cover on your Kobo stay as they are, so comic page settings and co
                         ? `${books.length} ${books.length === 1 ? "book" : "books"}`
                         : `${visible.length} of ${books.length}`}
                     </span>
+                    {query.trim() && (
+                      <button className="link" onClick={() => setInside(query)}>
+                        Search inside books
+                      </button>
+                    )}
                     <button
                       className="secondary"
                       ref={toolsButton}
@@ -1887,6 +1903,12 @@ The pages and cover on your Kobo stay as they are, so comic page settings and co
                           Nothing on the shelf by that name
                         </p>
                         <p className="muted">No books match “{query}”.</p>
+                        <button
+                          className="secondary"
+                          onClick={() => setInside(query)}
+                        >
+                          Search inside books
+                        </button>
                       </>
                     )}
                   </div>
@@ -2172,6 +2194,13 @@ The pages and cover on your Kobo stay as they are, so comic page settings and co
             setup.finish(outcome);
             setView("library");
           }}
+        />
+      )}
+      {inside !== null && (
+        <SearchInside
+          initial={inside}
+          books={books}
+          onClose={() => setInside(null)}
         />
       )}
       {naming && (
