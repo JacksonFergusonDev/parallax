@@ -15,6 +15,7 @@
 
 mod authors;
 mod catalogue;
+mod cfi;
 mod color;
 mod comics;
 mod format;

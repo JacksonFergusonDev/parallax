@@ -17,14 +17,15 @@ use parallax_library::{Book, Highlight, Source, is_page};
 use serde::Serialize;
 use sha2::{Digest, Sha256};
 
-/// A book and its highlights to export, in the order to write them.
+/// A book and its highlights to export, in the order to write them
+/// ([`Highlight::position`]).
 #[derive(Debug)]
 pub struct BookHighlights<'a> {
     pub book: &'a Book,
     pub highlights: Vec<&'a Highlight>,
 }
 
-/// `items` by book, books by title, each book's highlights in reading order.
+/// `items` by book, books by title, each book's highlights by their position.
 /// Highlights of books not in `books` are left out.
 pub fn group<'a>(books: &'a [Book], items: &'a [Highlight]) -> Vec<BookHighlights<'a>> {
     let mut by_book: HashMap<i64, Vec<&Highlight>> = HashMap::new();
@@ -35,7 +36,7 @@ pub fn group<'a>(books: &'a [Book], items: &'a [Highlight]) -> Vec<BookHighlight
         .iter()
         .filter_map(|book| {
             let mut highlights = by_book.remove(&book.id)?;
-            highlights.sort_by(|a, b| a.position.total_cmp(&b.position).then(a.key.cmp(&b.key)));
+            highlights.sort_by(|a, b| a.position.cmp(&b.position).then(a.key.cmp(&b.key)));
             Some(BookHighlights { book, highlights })
         })
         .collect();

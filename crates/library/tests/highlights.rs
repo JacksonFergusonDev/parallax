@@ -71,6 +71,16 @@ fn draft(text: &str, note: Option<&str>) -> HighlightDraft {
     }
 }
 
+/// `a` with a verified range in the paragraph the draft highlights.
+fn placed(mut a: Annotation, range: &str) -> Annotation {
+    a.reader_location = Some(HighlightLocation {
+        cfi: format!("epubcfi(/6/4!/4/2,{range})"),
+        href: "c1.xhtml".into(),
+        fraction: 0.25,
+    });
+    a
+}
+
 struct Fixture {
     library: Library,
     book: i64,
@@ -87,7 +97,10 @@ fn fixture() -> Fixture {
 #[test]
 fn merges_copies_of_a_passage_without_losing_anything() {
     let mut f = fixture();
-    let mut kobo = device("uuid-1", "N1", Some(LONG), Some("Litany"));
+    let mut kobo = placed(
+        device("uuid-1", "N1", Some(LONG), Some("Litany")),
+        "/1:0,/1:9",
+    );
     kobo.on_device = true;
     f.library.sync_annotations(f.book, "N1", &[kobo]).unwrap();
     f.library
@@ -103,7 +116,7 @@ fn merges_copies_of_a_passage_without_losing_anything() {
     assert_eq!(h.color.as_deref(), Some("blue"));
     assert_eq!(h.on_device, Some(true));
     assert_eq!(h.created.as_deref(), Some("2026-10-20 20:00:00.000"));
-    assert!((h.position - 2.5).abs() < 1e-9, "the device's order");
+    assert_eq!(h.position, 0);
     assert_eq!(h.place.as_ref().unwrap().href, "c1.xhtml");
 }
 
@@ -320,4 +333,177 @@ fn a_long_passage_is_found_by_how_it_starts() {
     let all = f.library.highlights().unwrap();
     let quote = all[0].place.as_ref().unwrap().quote.as_ref().unwrap();
     assert_eq!(quote.chars().count(), 1_000);
+}
+
+#[test]
+fn long_passages_at_different_places_stay_apart() {
+    let mut f = fixture();
+    f.library
+        .sync_annotations(
+            f.book,
+            "N1",
+            &[placed(device("a", "N1", Some(LONG), None), "/1:0,/1:9")],
+        )
+        .unwrap();
+    let mut later = draft(LONG, None);
+    later.cfi = "epubcfi(/6/4!/4/200,/1:0,/1:9)".into();
+    f.library
+        .save_reader_highlight(f.book, None, &later)
+        .unwrap();
+    assert_eq!(f.library.highlights().unwrap().len(), 2);
+}
+
+#[test]
+fn ranges_that_overlap_are_the_same_passage() {
+    let mut f = fixture();
+    // The device's range starts a character later, and names the elements.
+    let mut kobo = device("a", "N1", Some(LONG), None);
+    kobo.reader_location = Some(HighlightLocation {
+        cfi: "epubcfi(/6/4[c1]!/4[body]/2,/1:1,/1:9)".into(),
+        href: "c1.xhtml".into(),
+        fraction: 0.25,
+    });
+    f.library.sync_annotations(f.book, "N1", &[kobo]).unwrap();
+    f.library
+        .save_reader_highlight(f.book, None, &draft(LONG, None))
+        .unwrap();
+    assert_eq!(f.library.highlights().unwrap().len(), 1);
+}
+
+#[test]
+fn a_passage_with_only_one_known_place_stays_apart() {
+    let mut f = fixture();
+    f.library
+        .sync_annotations(f.book, "N1", &[device("a", "N1", Some(LONG), None)])
+        .unwrap();
+    f.library
+        .save_reader_highlight(f.book, None, &draft(LONG, None))
+        .unwrap();
+    assert_eq!(f.library.highlights().unwrap().len(), 2);
+}
+
+/// Which copies ended up together, however the serials sort.
+fn grouping(serials: [&str; 3]) -> Vec<(Option<String>, Vec<Source>)> {
+    let mut f = fixture();
+    for (serial, note) in serials.into_iter().zip([None, Some("x"), Some("y")]) {
+        let id = format!("id-{}", note.unwrap_or("none"));
+        f.library
+            .sync_annotations(
+                f.book,
+                serial,
+                &[placed(device(&id, serial, Some(LONG), note), "/1:0,/1:9")],
+            )
+            .unwrap();
+    }
+    let mut out: Vec<_> = f
+        .library
+        .highlights()
+        .unwrap()
+        .into_iter()
+        .map(|h| (h.note, h.sources))
+        .collect();
+    out.sort();
+    out
+}
+
+#[test]
+fn grouping_does_not_depend_on_serial_order() {
+    let first = grouping(["N1", "N2", "N3"]);
+    for serials in [["N2", "N1", "N3"], ["N3", "N2", "N1"], ["N2", "N3", "N1"]] {
+        assert_eq!(grouping(serials), first, "{serials:?}");
+    }
+    // The copy without a note could go with either note, so with neither.
+    assert_eq!(first.len(), 3);
+}
+
+#[test]
+fn what_is_written_out_has_no_serial_number() {
+    let mut f = fixture();
+    f.library
+        .sync_annotations(
+            f.book,
+            "N905SECRET",
+            &[device("a", "N905SECRET", Some(LONG), None)],
+        )
+        .unwrap();
+    let all = f.library.highlights().unwrap();
+    let json = serde_json::to_string(&all).unwrap();
+    assert!(!json.contains("N905SECRET"), "{json}");
+}
+
+#[test]
+fn counts_match_what_is_listed() {
+    let mut f = fixture();
+    let other = add(&mut f.library, f.dir.path(), "Emma", "Jane Austen");
+    let mut markup = device("m", "N1", Some("Scribbled on."), None);
+    markup.kind = "markup".into();
+    let mut bare = device("b", "N1", None, None);
+    bare.kind = "bookmark".into();
+    let blank = device("e", "N1", Some(" \u{a0}\n"), None);
+    let mut noted = device("n", "N1", None, Some("Why I marked this"));
+    noted.kind = "bookmark".into();
+    f.library
+        .sync_annotations(f.book, "N1", &[markup, bare, blank, noted])
+        .unwrap();
+    let mut page = draft("Page 3", None);
+    page.href = "comic-page/2".into();
+    page.cfi = "comic-page/2".into();
+    f.library
+        .save_reader_highlight(f.book, None, &page)
+        .unwrap();
+    f.library
+        .save_reader_highlight(other, None, &draft("Badly done.", None))
+        .unwrap();
+
+    let listed = f.library.highlights().unwrap();
+    for book in [f.book, other] {
+        let shown = listed.iter().filter(|h| h.book_id == book).count();
+        assert_eq!(f.library.highlight_count(book).unwrap(), shown);
+    }
+    let all = f.library.highlight_counts().unwrap();
+    assert_eq!((all[&f.book], all[&other], all.len()), (2, 1, 2));
+}
+
+#[test]
+fn orders_a_book_by_place_when_every_place_is_known() {
+    let mut f = fixture();
+    let mut second = placed(device("a", "N1", Some("Second."), None), "/3:0,/3:5");
+    second.position = 0.1;
+    f.library.sync_annotations(f.book, "N1", &[second]).unwrap();
+    for (text, cfi) in [("Third.", "/4/6"), ("First.", "/2/2")] {
+        let mut made = draft(text, None);
+        made.cfi = format!("epubcfi(/6/4!{cfi},/1:0,/1:5)");
+        f.library
+            .save_reader_highlight(f.book, None, &made)
+            .unwrap();
+    }
+    assert_eq!(in_book_order(&f), ["First.", "Second.", "Third."]);
+}
+
+#[test]
+fn otherwise_orders_a_book_by_where_it_was_made() {
+    let mut f = fixture();
+    // Kobo and Kindle positions are on unrelated scales.
+    let mut kindle = device("clip-1", "G1", Some("Kindle."), None);
+    kindle.position = 1.0;
+    let mut kobo = device("k", "N1", Some("Kobo."), None);
+    kobo.position = 7.0;
+    f.library.sync_annotations(f.book, "G1", &[kindle]).unwrap();
+    f.library.sync_annotations(f.book, "N1", &[kobo]).unwrap();
+    f.library
+        .save_reader_highlight(f.book, None, &draft("Parallax.", None))
+        .unwrap();
+    assert_eq!(in_book_order(&f), ["Kobo.", "Kindle.", "Parallax."]);
+}
+
+fn in_book_order(f: &Fixture) -> Vec<String> {
+    select_highlights(
+        &f.library.books().unwrap(),
+        f.library.highlights().unwrap(),
+        &HighlightFilter::default(),
+        HighlightSort::Book,
+    )
+    .into_iter()
+    .filter_map(|h| h.text)
+    .collect()
 }

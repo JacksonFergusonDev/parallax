@@ -930,6 +930,7 @@ export interface Highlight {
   modified: string | null;
   /** Whether a device still has it; null if none ever did. */
   on_device: boolean | null;
+  /** Where it comes among its book's highlights, from 0. */
   position: number;
   /** Null when the passage can't be found, so only the book can be opened. */
   place: {

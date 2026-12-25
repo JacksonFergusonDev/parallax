@@ -58,7 +58,7 @@ fn highlight(book_id: i64, key: &str, text: &str) -> Highlight {
         created: Some("2026-10-20T20:00:00Z".into()),
         modified: None,
         on_device: Some(true),
-        position: 1.0,
+        position: 0,
         place: None,
     }
 }

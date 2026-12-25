@@ -8,15 +8,15 @@
 //!
 //! The same passage can be held twice: highlighted on two devices, or on a
 //! device and again in Parallax. Those copies are shown as one entry only when
-//! nothing can be lost by it (see [`same_passage`]); anything doubtful stays
-//! as two entries.
+//! they're known to be in the same place and nothing can be lost by it (see
+//! `same_passage`); anything doubtful stays as two entries.
 
 use std::collections::{BTreeSet, HashMap};
 
 use rusqlite::params;
 use serde::{Deserialize, Serialize};
 
-use crate::{Book, Library, Result};
+use crate::{Book, Library, Result, cfi};
 
 /// Where a highlight was made.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
@@ -48,7 +48,9 @@ pub struct HighlightPlace {
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Highlight {
-    /// Stable while the highlight is: names one stored copy.
+    /// Names one stored copy. Holds the device's serial number, so it is
+    /// left out of everything written out; the app sends it alongside.
+    #[serde(skip_serializing)]
     pub key: String,
     pub book_id: i64,
     pub text: Option<String>,
@@ -62,9 +64,11 @@ pub struct Highlight {
     pub modified: Option<String>,
     /// Whether any device still has it. `None` if no device ever did.
     pub on_device: Option<bool>,
-    /// Reading order within the book, in the device's own units if it came
-    /// from one, otherwise how far through the book it is.
-    pub position: f64,
+    /// Where it comes among its book's highlights, counting from 0. It's
+    /// reading order when every one of them has a CFI. Otherwise they can't
+    /// all be compared, and they're grouped by where they were made (Kobo,
+    /// Kindle, then Parallax), each group in its own order.
+    pub position: usize,
     /// `None` when the passage can't be found in the library's copy, so the
     /// book can only be opened where you left off.
     pub place: Option<HighlightPlace>,
@@ -100,10 +104,13 @@ struct Stored {
     highlight: Highlight,
     /// The device's serial, or empty for Parallax.
     origin: String,
+    /// Where it is in the units of whatever made it: a Kobo's chapter and
+    /// progress, a Kindle's location, or Parallax's fraction of the book.
+    at: f64,
 }
 
-/// Shorter passages than this can easily recur ("So it goes."), so they only
-/// count as the same passage when the two copies point at the same place.
+/// Shorter passages than this can recur within a few pages ("So it goes."),
+/// too close together for a device's own position to tell them apart.
 const DISTINCT_CHARS: usize = 40;
 
 fn words(s: &str) -> String {
@@ -117,31 +124,140 @@ pub fn is_page(chapter: &str) -> bool {
         .is_some_and(|n| !n.is_empty() && n.chars().all(char::is_alphanumeric))
 }
 
-/// Whether `b`, with the same text as `a` in the same book, is the same
-/// highlight made somewhere else. They must come from different places, must
-/// not carry different notes, and must not point at different parts of the
-/// book.
+/// Whether two copies with the same text in the same book are the same
+/// highlight made in two places. They must come from different places, must
+/// not carry different notes, and must be known to be at the same spot:
+///
+/// - both with a range in the library's copy: the same file, and ranges that
+///   share text. No tolerance is needed beyond that, as two ranges holding the
+///   same words can't share some of them and be different passages.
+/// - neither with a range, both from the same kind of device: a long passage
+///   at exactly the same position in that device's units.
+/// - otherwise, nothing shows where one of them is, so they stay apart.
 fn same_passage(a: &Stored, b: &Stored, text: &str) -> bool {
     if a.origin == b.origin {
         return false;
     }
-    let (a, b) = (&a.highlight, &b.highlight);
-    if let (Some(x), Some(y)) = (&a.note, &b.note)
-        && words(x) != words(y)
+    let (first, second) = (&a.highlight, &b.highlight);
+    if let (Some(one), Some(other)) = (&first.note, &second.note)
+        && words(one) != words(other)
     {
         return false;
     }
-    let long = text.chars().count() >= DISTINCT_CHARS;
-    if let (Some(x), Some(y)) = (&a.place, &b.place) {
-        return x.href == y.href && (long || x.cfi == y.cfi);
+    match (&first.place, &second.place) {
+        (Some(one), Some(other)) => {
+            let range = |place: &HighlightPlace| place.cfi.as_deref().and_then(cfi::parse);
+            one.href == other.href
+                && range(one)
+                    .zip(range(other))
+                    .is_some_and(|(x, y)| x == y || x.overlaps(&y))
+        }
+        (None, None) => {
+            first.sources == second.sources
+                && text.chars().count() >= DISTINCT_CHARS
+                && a.at.total_cmp(&b.at).is_eq()
+        }
+        _ => false,
     }
-    let chapter = |h: &Highlight| h.chapter.clone().filter(|c| !is_page(c));
-    if let (Some(x), Some(y)) = (chapter(a), chapter(b))
-        && x != y
-    {
-        return false;
+}
+
+/// Puts copies of one passage together. Copies that match are only joined when
+/// they all match each other: one that could belong with either of two that
+/// don't match stays on its own, as do they. So what ends up together doesn't
+/// depend on the order the copies were read in.
+fn cluster(copies: Vec<Stored>, text: &str) -> Vec<Vec<Stored>> {
+    let n = copies.len();
+    let matches: Vec<Vec<usize>> = (0..n)
+        .map(|i| {
+            (0..n)
+                .filter(|&j| i == j || same_passage(&copies[i], &copies[j], text))
+                .collect()
+        })
+        .collect();
+    // A group is whole when each member matches exactly the same set.
+    let mut copies: Vec<Option<Stored>> = copies.into_iter().map(Some).collect();
+    let mut out = Vec::new();
+    for i in 0..n {
+        if copies[i].is_none() {
+            continue;
+        }
+        let whole = matches[i].iter().all(|&j| matches[j] == matches[i]);
+        let members: &[usize] = if whole { &matches[i] } else { &[i] };
+        out.push(members.iter().filter_map(|&j| copies[j].take()).collect());
     }
-    long
+    out
+}
+
+/// One entry from copies of a passage. Parallax's copy, then ones with a
+/// known place, give the wording and the place.
+fn combine(mut copies: Vec<Stored>) -> Option<Stored> {
+    copies.sort_by(|a, b| {
+        let rank = |s: &Stored| (!s.origin.is_empty(), s.highlight.place.is_none());
+        rank(a)
+            .cmp(&rank(b))
+            .then(a.at.total_cmp(&b.at))
+            .then_with(|| a.highlight.date().cmp(&b.highlight.date()))
+            .then_with(|| a.highlight.key.cmp(&b.highlight.key))
+    });
+    // A device's position is what orders a device's highlights.
+    let device = copies
+        .iter()
+        .filter(|s| !s.origin.is_empty())
+        .map(|s| s.at)
+        .min_by(f64::total_cmp);
+    let mut copies = copies.into_iter();
+    let mut first = copies.next()?;
+    for copy in copies {
+        merge(&mut first.highlight, copy.highlight);
+    }
+    first.at = device.unwrap_or(first.at);
+    Some(first)
+}
+
+/// Numbers each book's highlights in the order to show them; see
+/// [`Highlight::position`].
+fn number(mut items: Vec<Stored>) -> Vec<Highlight> {
+    let mut by_book: HashMap<i64, Vec<Stored>> = HashMap::new();
+    for item in items.drain(..) {
+        by_book
+            .entry(item.highlight.book_id)
+            .or_default()
+            .push(item);
+    }
+    let mut out = Vec::new();
+    for (_, book) in by_book {
+        let places: Vec<_> = book
+            .iter()
+            .map(|s| {
+                let cfi = s.highlight.place.as_ref()?.cfi.as_deref()?;
+                cfi::parse(cfi)
+            })
+            .collect();
+        // Either every highlight is compared by CFI or none is, so that the
+        // order is a consistent one.
+        let comparable = places.iter().all(Option::is_some);
+        let mut book: Vec<_> = book.into_iter().zip(places).collect();
+        book.sort_by(|(a, p), (b, q)| {
+            let start =
+                |r: &Option<cfi::Range>| r.as_ref().filter(|_| comparable).map(|r| r.start.clone());
+            // Kobo, Kindle, then what was only made in Parallax.
+            let made = |s: &Stored| {
+                let device = s.highlight.sources.iter().find(|&&s| s != Source::Parallax);
+                device.copied().unwrap_or(Source::Parallax)
+            };
+            start(p)
+                .cmp(&start(q))
+                .then_with(|| made(a).cmp(&made(b)))
+                .then(a.at.total_cmp(&b.at))
+                .then_with(|| a.highlight.date().cmp(&b.highlight.date()))
+                .then_with(|| a.highlight.key.cmp(&b.highlight.key))
+        });
+        out.extend(book.into_iter().enumerate().map(|(position, (mut s, _))| {
+            s.highlight.position = position;
+            s.highlight
+        }));
+    }
+    out
 }
 
 fn merge(into: &mut Highlight, other: Highlight) {
@@ -192,45 +308,22 @@ impl Library {
         let mut stored = self.stored_reader_highlights(None)?;
         stored.extend(self.stored_device_highlights()?);
 
-        let mut out: Vec<Vec<Stored>> = Vec::new();
-        // Clusters that share a book and text, by index into `out`.
-        let mut seen: HashMap<(i64, String), Vec<usize>> = HashMap::new();
+        let mut out = Vec::new();
+        // Copies that share a book and text.
+        let mut same: HashMap<(i64, String), Vec<Stored>> = HashMap::new();
         for item in stored {
-            let Some(text) = item.highlight.text.as_deref().map(words) else {
-                out.push(vec![item]);
-                continue;
-            };
-            let clusters = seen
-                .entry((item.highlight.book_id, text.clone()))
-                .or_default();
-            let found = clusters
-                .iter()
-                .copied()
-                .find(|&i| out[i].iter().all(|a| same_passage(a, &item, &text)));
-            if let Some(i) = found {
-                out[i].push(item);
-            } else {
-                clusters.push(out.len());
-                out.push(vec![item]);
+            match item.highlight.text.as_deref().map(words) {
+                Some(text) => same
+                    .entry((item.highlight.book_id, text))
+                    .or_default()
+                    .push(item),
+                None => out.push(item),
             }
         }
-        Ok(out
-            .into_iter()
-            .filter_map(|cluster| {
-                // A device's position is what orders a device's highlights.
-                let position = cluster
-                    .iter()
-                    .find(|s| !s.origin.is_empty())
-                    .map(|s| s.highlight.position);
-                let mut copies = cluster.into_iter().map(|s| s.highlight);
-                let mut first = copies.next()?;
-                for copy in copies {
-                    merge(&mut first, copy);
-                }
-                first.position = position.unwrap_or(first.position);
-                Some(first)
-            })
-            .collect())
+        for ((_, text), copies) in same {
+            out.extend(cluster(copies, &text).into_iter().filter_map(combine));
+        }
+        Ok(number(out))
     }
 
     /// A book's highlights made in Parallax, in reading order, without the
@@ -241,9 +334,48 @@ impl Library {
         Ok(items)
     }
 
-    /// How many highlights and notes a book has, from devices and Parallax.
+    /// How many highlights and notes a book has; see [`Self::highlight_counts`].
     pub fn highlight_count(&self, book_id: i64) -> Result<usize> {
-        Ok(self.annotation_count(book_id)? + self.parallax_highlights(book_id)?.len())
+        Ok(self
+            .count_highlights(Some(book_id))?
+            .remove(&book_id)
+            .unwrap_or(0))
+    }
+
+    /// How many highlights and notes each book has, without reading them.
+    /// Books with none are left out.
+    ///
+    /// This counts every stored copy of what [`Self::highlights`] lists, the
+    /// same ones a book's "Highlights and notes" window shows. A passage
+    /// highlighted in two places counts twice here, though the list puts the
+    /// two together.
+    pub fn highlight_counts(&self) -> Result<HashMap<i64, usize>> {
+        self.count_highlights(None)
+    }
+
+    fn count_highlights(&self, book_id: Option<i64>) -> Result<HashMap<i64, usize>> {
+        // The white space `str::trim` removes, so that blank means the same
+        // here as when highlights are read. `substr` rather than `LIKE`,
+        // which treats `_` as a wildcard.
+        let blank = "char(9,10,11,12,13,32,133,160,5760,8192,8193,8194,8195,8196,8197,8198,\
+                     8199,8200,8201,8202,8232,8233,8239,8287,12288)";
+        let mut stmt = self.conn.prepare(&format!(
+            "SELECT book_id, count(*) FROM (
+                 SELECT book_id FROM annotations
+                 WHERE (?1 IS NULL OR book_id = ?1)
+                   AND (trim(coalesce(note, ''), {blank}) <> ''
+                        OR (kind <> 'bookmark' AND trim(coalesce(text, ''), {blank}) <> ''))
+                 UNION ALL
+                 SELECT book_id FROM reader_highlights
+                 WHERE (?1 IS NULL OR book_id = ?1)
+                   AND (substr(href, 1, 11) <> 'comic-page/'
+                        OR trim(coalesce(note, ''), {blank}) <> '')
+             ) GROUP BY book_id"
+        ))?;
+        let counts = stmt
+            .query_map(params![book_id], |r| Ok((r.get(0)?, r.get(1)?)))?
+            .collect::<rusqlite::Result<_>>()?;
+        Ok(counts)
     }
 
     /// Each book's file hash, which names it for good, unlike its id.
@@ -275,6 +407,7 @@ impl Library {
                 is_bare_bookmark(&href, note.as_deref()),
                 Stored {
                     origin: String::new(),
+                    at: fraction,
                     highlight: Highlight {
                         key: format!("parallax:{id}"),
                         book_id: r.get(1)?,
@@ -293,7 +426,7 @@ impl Library {
                         created: r.get(8)?,
                         modified: r.get(9)?,
                         on_device: None,
-                        position: fraction,
+                        position: 0,
                     },
                 },
             ))
@@ -311,8 +444,8 @@ impl Library {
     fn stored_device_highlights(&self) -> Result<Vec<Stored>> {
         let mut stmt = self.conn.prepare(
             "SELECT bookmark_id, device_serial, book_id, text, note, chapter, position, created,
-                    modified, on_device, reader_cfi, reader_href, reader_fraction
-             FROM annotations WHERE kind <> 'bookmark'
+                    modified, on_device, reader_cfi, reader_href, reader_fraction, kind
+             FROM annotations
              ORDER BY book_id, device_serial, position, bookmark_id",
         )?;
         let rows = stmt.query_map([], |r| {
@@ -335,28 +468,33 @@ impl Library {
                 }),
                 None => None,
             };
-            Ok(Stored {
+            let note = filled(r.get(4)?);
+            // A marked page is only worth listing for what you wrote on it.
+            let bare = r.get::<_, String>(13)? == "bookmark" && note.is_none();
+            let stored = Stored {
                 origin: serial.clone(),
+                at: r.get(6)?,
                 highlight: Highlight {
                     key: format!("device:{serial}:{id}"),
                     book_id: r.get(2)?,
                     text,
-                    note: filled(r.get(4)?),
+                    note,
                     chapter: filled(r.get(5)?),
                     color: None,
                     sources: vec![source],
                     created: r.get(7)?,
                     modified: r.get(8)?,
                     on_device: Some(r.get(9)?),
-                    position: r.get(6)?,
+                    position: 0,
                     place,
                 },
-            })
+            };
+            Ok((bare, stored))
         })?;
         let mut out = Vec::new();
         for row in rows {
-            let stored = row?;
-            if stored.highlight.text.is_some() || stored.highlight.note.is_some() {
+            let (bare, stored) = row?;
+            if !bare && (stored.highlight.text.is_some() || stored.highlight.note.is_some()) {
                 out.push(stored);
             }
         }
@@ -418,7 +556,7 @@ pub fn select_highlights(
     let by_book = |a: &Highlight, b: &Highlight| {
         (&books[&a.book_id].0, a.book_id)
             .cmp(&(&books[&b.book_id].0, b.book_id))
-            .then(a.position.total_cmp(&b.position))
+            .then(a.position.cmp(&b.position))
             .then_with(|| a.key.cmp(&b.key))
     };
     match sort {

@@ -51,6 +51,7 @@ fn lists_searches_and_exports() {
     }
 
     let all = json(&library, &["highlights"]);
+    assert_eq!(all[0].get("key"), None, "it would hold a device's serial");
     assert_eq!(all[0]["note"], "A splendid opening");
     assert!(all[0]["title"].is_string());
     assert_eq!(
