@@ -11,6 +11,10 @@ use crate::mobi::record_offsets;
 const NO_COMPRESSION: u16 = 1;
 const PALMDOC: u16 = 2;
 
+/// The most text a book may claim. Real books, comics included, are far
+/// smaller; the header's figure is otherwise trusted up to 4 GB.
+const MAX_TEXT: usize = 256 << 20;
+
 /// The decompressed text of a whole MOBI/AZW3 file, or `None` when it isn't
 /// one, is encrypted, or uses a compression this doesn't read.
 pub fn extract(bytes: &[u8]) -> Option<Vec<u8>> {
@@ -24,12 +28,20 @@ pub fn extract(bytes: &[u8]) -> Option<Vec<u8>> {
     let compression = u16_at(r0, 0)?;
     let text_length = u32_at(r0, 4)? as usize;
     let count = usize::from(u16_at(r0, 8)?);
-    if u16_at(r0, 12)? != 0 || !matches!(compression, NO_COMPRESSION | PALMDOC) {
+    if u16_at(r0, 12)? != 0
+        || !matches!(compression, NO_COMPRESSION | PALMDOC)
+        || text_length > MAX_TEXT
+    {
         return None;
     }
     let flags = extra_flags(r0);
-    let mut text = Vec::with_capacity(text_length);
+    // A damaged header mustn't reserve far more than the file could hold.
+    let mut text = Vec::with_capacity(text_length.min(bytes.len().saturating_mul(8)));
     for i in 1..=count {
+        // Record offsets may overlap, so stop once there is enough.
+        if text.len() >= text_length {
+            break;
+        }
         let data = record(i)?;
         let data = &data[..data.len() - trailing_size(data, flags).min(data.len())];
         if compression == PALMDOC {
@@ -87,7 +99,9 @@ fn decode_entities(s: &str) -> String {
     while let Some(amp) = rest.find('&') {
         out.push_str(&rest[..amp]);
         let after = &rest[amp..];
-        let decoded = after.find(';').filter(|&semi| semi <= 10).and_then(|semi| {
+        // An entity is short: don't search the whole rest of the text.
+        let semi = after.bytes().take(11).position(|b| b == b';');
+        let decoded = semi.and_then(|semi| {
             let name = &after[1..semi];
             let ch = match name {
                 "amp" => Some('&'),
@@ -276,5 +290,13 @@ mod tests {
         assert_eq!(trailing_size(&data, 0b11), 4);
         assert_eq!(trailing_size(&data, 0), 0);
         assert_eq!(backward_varint(&[0x80 | 0x01, 0x02]), 0x82);
+    }
+
+    #[test]
+    fn a_book_that_claims_gigabytes_of_text_is_refused() {
+        let mut bytes = fixture("book.azw3");
+        let r0 = record_offsets(&bytes).unwrap()[0];
+        bytes[r0 + 4..r0 + 8].copy_from_slice(&u32::MAX.to_be_bytes());
+        assert!(extract(&bytes).is_none());
     }
 }

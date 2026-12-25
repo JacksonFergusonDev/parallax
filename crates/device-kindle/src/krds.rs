@@ -11,6 +11,10 @@ use std::collections::BTreeMap;
 
 const SIGNATURE: &[u8] = b"\x00\x00\x00\x00\x00\x1A\xB1\x26";
 
+/// How deep structures may nest. A Kindle writes about four levels; reading
+/// recurses, so a damaged file could otherwise overflow the stack.
+const MAX_DEPTH: u32 = 32;
+
 #[derive(Debug, Clone, PartialEq)]
 pub enum Value {
     Bool(bool),
@@ -85,7 +89,7 @@ impl Reader<'_> {
         }
     }
 
-    fn value(&mut self) -> Option<Value> {
+    fn value(&mut self, depth: u32) -> Option<Value> {
         let kind = self.i8()?;
         Some(match kind {
             0 => Value::Bool(self.bool()?),
@@ -97,11 +101,11 @@ impl Reader<'_> {
             6 => Value::Float(f64::from(f32::from_be_bytes(self.array()?))),
             7 => Value::Int(i64::from(self.i8()?)),
             9 => Value::Text(char::from(self.take(1)?[0]).to_string()),
-            -2 => {
+            -2 if depth < MAX_DEPTH => {
                 let name = self.utf()?;
                 let mut values = Vec::new();
                 while self.peek_i8()? != -1 {
-                    values.push(self.value()?);
+                    values.push(self.value(depth + 1)?);
                 }
                 self.i8()?;
                 Value::Object(name, values)
@@ -121,13 +125,13 @@ pub fn parse(data: &[u8]) -> Option<BTreeMap<String, Vec<Value>>> {
         data,
         at: SIGNATURE.len(),
     };
-    if r.value()?.as_i64()? != 1 {
+    if r.value(0)?.as_i64()? != 1 {
         return None;
     }
-    let count = r.value()?.as_i64()?;
+    let count = r.value(0)?.as_i64()?;
     let mut out = BTreeMap::new();
     for _ in 0..count {
-        if let Value::Object(name, values) = r.value()? {
+        if let Value::Object(name, values) = r.value(0)? {
             out.insert(name, values);
         }
     }
@@ -422,5 +426,14 @@ pub(crate) mod tests {
         assert!(parse(&f).is_none());
         assert!(is_sidecar("Book.AZW3F"));
         assert!(!is_sidecar("Book.apnx"));
+    }
+
+    #[test]
+    fn deeply_nested_structures_are_refused() {
+        let mut deep = Writer::new(1).0;
+        for _ in 0..100_000 {
+            deep.extend_from_slice(b"\xFE\x01");
+        }
+        assert!(parse(&deep).is_none());
     }
 }

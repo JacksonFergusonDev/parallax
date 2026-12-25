@@ -249,6 +249,10 @@ pub fn with_fixed_layout(bytes: &[u8], layout: &FixedLayout) -> Option<Vec<u8>> 
         record0[84..88].copy_from_slice(&moved.to_be_bytes());
     }
 
+    // The record list, rewritten below, has to come before record 0.
+    if r0_start < PDB_HEADER_LEN + offsets.len() * 8 {
+        return None;
+    }
     let mut out = bytes[..r0_start].to_vec();
     for (i, &offset) in offsets.iter().enumerate().skip(1) {
         let moved = u32::try_from(i64::try_from(offset).ok()? + delta).ok()?;
@@ -418,5 +422,26 @@ mod tests {
             h.thumbnail_name().unwrap(),
             "thumbnail_abc_EBOK_portrait.jpg"
         );
+    }
+
+    #[test]
+    fn a_first_record_inside_the_record_list_is_refused() {
+        // Two records, the first at offset 0, holding its own record list.
+        let mut bytes = vec![0; 300];
+        bytes[16..20].copy_from_slice(b"MOBI");
+        bytes[20..24].copy_from_slice(&184u32.to_be_bytes());
+        bytes[60..68].copy_from_slice(MOBI_IDENT);
+        bytes[76..78].copy_from_slice(&2u16.to_be_bytes());
+        bytes[86..90].copy_from_slice(&300u32.to_be_bytes());
+        bytes[128..132].copy_from_slice(&0x40u32.to_be_bytes());
+        bytes[200..204].copy_from_slice(b"EXTH");
+        bytes[204..208].copy_from_slice(&12u32.to_be_bytes());
+        let layout = FixedLayout {
+            width: 1,
+            height: 1,
+            rtl: false,
+            portrait: true,
+        };
+        assert!(with_fixed_layout(&bytes, &layout).is_none());
     }
 }
