@@ -1,6 +1,7 @@
 // Says things to screen readers without showing them. One helper, so progress
 // and results are announced once and in the same way everywhere.
 import { useEffect } from "react";
+import { inHiddenTab } from "./layers";
 
 /** Long enough for a new live region to be noticed before it's filled. */
 const SETTLE_MS = 100;
@@ -8,8 +9,9 @@ const SETTLE_MS = 100;
 /** VoiceOver ignores live regions outside an open modal dialog, so the region
  * lives in the newest one. */
 function region(urgent: boolean) {
-  const dialogs = document.querySelectorAll('[aria-modal="true"]');
-  const host = dialogs[dialogs.length - 1] ?? document.body;
+  const dialogs = [...document.querySelectorAll('[aria-modal="true"]')];
+  const host =
+    dialogs.filter((dialog) => !inHiddenTab(dialog)).at(-1) ?? document.body;
   const kind = urgent ? "assertive" : "polite";
   let found = host.querySelector<HTMLElement>(
     `:scope > [data-announcer="${kind}"]`,

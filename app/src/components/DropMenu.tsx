@@ -37,7 +37,7 @@ export function DropMenu({ trigger, disabled, children }: Props) {
       if (!root.current?.contains(e.target as Node)) setOpen(null);
     };
     window.addEventListener("mousedown", outside);
-    const pop = pushLayer({ escape: dismiss });
+    const pop = pushLayer({ escape: dismiss, element: () => root.current });
     return () => {
       pop();
       window.removeEventListener("mousedown", outside);

@@ -6,12 +6,20 @@ export interface Layer {
   escape: (() => void) | null;
   /** A modal dialog: the window's own shortcuts are off while it's open. */
   modal?: boolean;
+  /** Where it is, so that one in a hidden tab doesn't count. */
+  element?: () => Element | null;
 }
 
 const layers: Layer[] = [];
 
+/** Whether something is out of sight, in a tab that isn't showing. */
+export const inHiddenTab = (element: Element | null | undefined) =>
+  !!element?.closest("[hidden]");
+
+const showing = () => layers.filter((layer) => !inHiddenTab(layer.element?.()));
+
 function onKey(event: KeyboardEvent) {
-  const top = layers.at(-1);
+  const top = showing().at(-1);
   if (!top || event.key !== "Escape" || event.isComposing) return;
   event.preventDefault();
   event.stopPropagation();
@@ -28,6 +36,6 @@ export function pushLayer(layer: Layer): () => void {
   };
 }
 
-export const isTopLayer = (layer: Layer) => layers.at(-1) === layer;
+export const isTopLayer = (layer: Layer) => showing().at(-1) === layer;
 
-export const modalOpen = () => layers.some((layer) => layer.modal);
+export const modalOpen = () => showing().some((layer) => layer.modal);

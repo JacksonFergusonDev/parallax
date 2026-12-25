@@ -79,7 +79,7 @@ export function Dialog({
     const escape = () => {
       if (!dialog.querySelector("[data-hold-escape]")) close.current?.();
     };
-    const layer: Layer = { modal: true, escape };
+    const layer: Layer = { modal: true, escape, element: () => dialog };
     const pop = pushLayer(layer);
     const enter = () => (tabbable(dialog)[0] ?? dialog).focus();
     if (!dialog.contains(document.activeElement)) dialog.focus();
@@ -107,8 +107,8 @@ export function Dialog({
       // Deferred: whatever is closing the dialog may move the focus first.
       window.clearTimeout(pulling);
       pulling = window.setTimeout(() => {
-        // A dialog in a hidden tab mustn't hold on to the keyboard.
-        if (!isTopLayer(layer) || dialog.closest("[hidden]")) return;
+        // A dialog in a hidden tab is never on top.
+        if (!isTopLayer(layer)) return;
         const active = document.activeElement;
         if (dialog.isConnected && active && !dialog.contains(active)) enter();
       });

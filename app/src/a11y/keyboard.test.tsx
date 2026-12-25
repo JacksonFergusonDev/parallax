@@ -5,6 +5,8 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { Dialog } from "../components/Dialog";
 import { DropMenu } from "../components/DropMenu";
+import { announce } from "./announce";
+import { modalOpen } from "./layers";
 import { radioGroup, tabList } from "./roving";
 import { activate, control, press, sleep } from "./testing";
 
@@ -83,6 +85,53 @@ describe("Dialog", () => {
     );
     await press("Escape");
     expect(document.querySelector('[role="dialog"]')).not.toBeNull();
+  });
+});
+
+describe("a dialog left open in a hidden tab", () => {
+  it("leaves the keyboard and announcements to what's showing", async () => {
+    const shown = vi.fn();
+    const hidden = vi.fn();
+    const Tabs = ({ away }: { away: boolean }) => (
+      <>
+        <button>Behind</button>
+        <div hidden={away}>
+          <Dialog label="Left behind" onClose={hidden}>
+            <button>Inside</button>
+          </Dialog>
+        </div>
+      </>
+    );
+    await render(<Tabs away={false} />);
+    expect(modalOpen()).toBe(true);
+    await act(async () => root!.render(<Tabs away />));
+    expect(modalOpen()).toBe(false);
+
+    await press("Escape");
+    expect(hidden).not.toHaveBeenCalled();
+
+    // Nor does it stand in front of an earlier dialog that is showing.
+    const host = document.body.appendChild(document.createElement("div"));
+    const other = createRoot(host);
+    await act(async () =>
+      other.render(
+        <Dialog label="Showing" onClose={shown}>
+          <button>Ok</button>
+        </Dialog>,
+      ),
+    );
+    await act(async () => root!.render(<Tabs away={false} />));
+    await act(async () => root!.render(<Tabs away />));
+    await press("Escape");
+    expect(shown).toHaveBeenCalledTimes(1);
+    await act(async () => other.unmount());
+
+    announce("Done.");
+    await sleep(150);
+    const region = [...document.querySelectorAll("[data-announcer]")].find(
+      (node) => node.textContent === "Done.",
+    );
+    expect(region?.closest("[hidden]")).toBeNull();
   });
 });
 
