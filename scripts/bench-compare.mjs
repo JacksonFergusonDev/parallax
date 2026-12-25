@@ -200,6 +200,9 @@ async function prepare() {
     );
   buildUi("before", base);
   buildUi("after", root);
+  if (JSON.stringify(await sourceState()) !== JSON.stringify(state))
+    throw new Error("The tree changed while building. Run `prepare` again.");
+  await writeFile(join(bench, "prepared.json"), JSON.stringify(state));
   console.log(
     "\nBuilt. Now run `just bench-compare run` with the machine idle.",
   );
