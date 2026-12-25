@@ -12,6 +12,7 @@ mod opf;
 pub mod positions;
 mod reading;
 mod repair;
+mod text;
 mod xml;
 
 use std::collections::HashSet;
@@ -29,6 +30,7 @@ pub use kepub::{StripReport, has_drm, strip_kobo_markup};
 pub use opf::{Contributor, Identifier};
 pub use reading::{BookFile, Entry};
 pub use repair::{RepairCounts, Repairs, repairs};
+pub use text::{TextSection, text};
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {

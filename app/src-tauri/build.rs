@@ -110,6 +110,9 @@ const COMMANDS: &[&str] = &[
     "reader_highlights",
     "reader_save_highlight",
     "reader_delete_highlight",
+    "search_books",
+    "search_activity",
+    "search_pause",
 ];
 
 fn main() {

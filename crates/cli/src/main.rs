@@ -5,6 +5,7 @@
 
 mod kindle;
 mod output;
+mod search;
 
 use std::path::{Path, PathBuf};
 
@@ -231,6 +232,8 @@ enum LibraryCommand {
     },
     /// List books.
     Ls,
+    /// Search inside every book for words or a phrase.
+    Search(search::SearchArgs),
     /// Edit a book's metadata. Unspecified fields keep their values.
     Edit {
         id: i64,
@@ -1169,6 +1172,7 @@ fn library_command(lib: &mut Library, command: LibraryCommand, json: bool) -> Re
                 }
             }
         }
+        LibraryCommand::Search(args) => search::run(lib.root(), &args, json)?,
         LibraryCommand::Ls => {
             let books = lib.books()?;
             if json {

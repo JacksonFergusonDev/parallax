@@ -14,6 +14,7 @@
 //! ```
 
 mod authors;
+mod catalogue;
 mod color;
 mod comics;
 mod format;
@@ -41,6 +42,7 @@ use serde::Serialize;
 use sha2::{Digest, Sha256};
 
 pub use authors::normalize_authors;
+pub use catalogue::{CatalogueEntry, catalogue};
 pub use color::{dominant_color, dominant_colors};
 pub use comics::COMICS_KIND;
 pub use format::{Direction, Format, Kind};

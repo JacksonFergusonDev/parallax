@@ -80,6 +80,7 @@ thiserror = "2"
 zip = { version = "9", default-features = false, features = ["deflate"] }
 sha2 = "0.11"
 zstd = "0.14"
+unicode-normalization = "0.1"
 image = { version = "0.25", default-features = false, features = ["jpeg", "png", "gif", "webp"] }
 rayon = "1"
 uuid = { version = "1", features = ["v4"] }
@@ -93,6 +94,7 @@ parallax-device = { path = "crates/device" }
 parallax-epub = { path = "crates/epub" }
 parallax-library = { path = "crates/library" }
 parallax-metadata = { path = "crates/metadata" }
+parallax-search = { path = "crates/search" }
 parallax-device-kobo = { path = "crates/device-kobo" }
 parallax-device-kindle = { path = "crates/device-kindle" }
 
