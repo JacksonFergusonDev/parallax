@@ -34,13 +34,16 @@ interface GridProps<T> {
   items: readonly T[];
   keyOf: (item: T) => Key;
   render: (item: T) => ReactNode;
+  /** An item to keep drawn when it's off screen. */
+  keep?: Key | null;
 }
 
 /** A grid of covers. */
-export function BookGrid<T>({ items, keyOf, render }: GridProps<T>) {
+export function BookGrid<T>({ items, keyOf, render, keep }: GridProps<T>) {
   const { windowed, parts, start, onFocus, total } = useWindowing(
     [items],
     keyOf,
+    { keep },
   );
   const part = parts.find((p) => p.kind === "section");
   return (
@@ -51,7 +54,7 @@ export function BookGrid<T>({ items, keyOf, render }: GridProps<T>) {
       {...(windowed && {
         role: "group",
         "aria-label": `${total.toLocaleString()} books`,
-        "data-window-section": "",
+        "data-window-section": 0,
         "data-window-rows": "",
       })}
     >
@@ -71,13 +74,20 @@ interface ShelvesProps<T> {
   groups: readonly Shelf<T>[];
   keyOf: (item: T) => Key;
   render: (item: T) => ReactNode;
+  keep?: Key | null;
 }
 
 /** Covers grouped on series shelves. */
-export function BookShelves<T>({ groups, keyOf, render }: ShelvesProps<T>) {
+export function BookShelves<T>({
+  groups,
+  keyOf,
+  render,
+  keep,
+}: ShelvesProps<T>) {
   const { windowed, parts, start, onFocus } = useWindowing(
     groups.map((g) => g.members),
     keyOf,
+    { keep, headings: groups.map((g) => g.name ?? "") },
   );
   return (
     <>
@@ -90,7 +100,7 @@ export function BookShelves<T>({ groups, keyOf, render }: ShelvesProps<T>) {
             className="series-shelf"
             key={name ?? ""}
             onFocus={(e) => onFocus(e, part.section)}
-            data-window-section=""
+            data-window-section={part.section}
             data-window-shelf=""
           >
             <h2 data-window-header="">
@@ -115,12 +125,33 @@ interface RowsProps<T> {
   heading?: (group: Shelf<T>) => ReactNode;
 }
 
+interface RowsProps<T> {
+  groups: readonly Shelf<T>[];
+  keyOf: (item: T) => Key;
+  render: (item: T) => ReactNode;
+  /** A heading row (`.series-row`) for each group, if they're grouped. */
+  heading?: (group: Shelf<T>) => ReactNode;
+  keep?: Key | null;
+}
+
 /** The body of a list, in one row group or several. */
-export function BookRows<T>({ groups, keyOf, render, heading }: RowsProps<T>) {
-  const { windowed, parts, start, onFocus } = useWindowing(
+export function BookRows<T>({
+  groups,
+  keyOf,
+  render,
+  heading,
+  keep,
+}: RowsProps<T>) {
+  const { windowed, parts, start, onFocus, total } = useWindowing(
     groups.map((g) => g.members),
     keyOf,
+    { keep, headings: heading && groups.map((g) => g.name ?? "") },
   );
+  /** A windowed list says how many books it has, as most aren't there. */
+  const label = ({ name, members }: Shelf<T>) =>
+    heading
+      ? `${name ?? "Without a series"}, ${members.length.toLocaleString()} of ${total.toLocaleString()} books`
+      : `${total.toLocaleString()} books`;
   return (
     <>
       {windowed && <div ref={start} aria-hidden="true" />}
@@ -129,10 +160,10 @@ export function BookRows<T>({ groups, keyOf, render, heading }: RowsProps<T>) {
         const group = groups[part.section];
         return (
           <div
-            role="rowgroup"
             key={group.name ?? ""}
             onFocus={(e) => onFocus(e, part.section)}
-            data-window-section=""
+            {...(windowed && { role: "group", "aria-label": label(group) })}
+            data-window-section={part.section}
             data-window-rows=""
           >
             {heading?.(group)}

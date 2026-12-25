@@ -347,12 +347,6 @@ const onDevice = new Map<number, string>([
   [3, "2026-10-01T00:00:00Z"],
   [5, "2026-10-01T00:00:00Z"],
 ]);
-for (
-  let id = 1;
-  id <= Number(new URLSearchParams(location.search).get("onkobo"));
-  id++
-)
-  onDevice.set(id, "2026-10-01T00:00:00Z");
 // A comic that was on the Kobo as its original CBZ before it was added to
 // the library, so updating it changes only its details.
 // `?setup` empties the library, so the comic may not be there.
@@ -438,6 +432,19 @@ function mockPlan() {
 }
 const contentId = (id: number) =>
   `file:///mnt/onboard/KEpub/book-${id}.kepub.epub`;
+// `?onkobo=N` puts the first N books on the mock device. Some await import and
+// are in a collection, which makes their list rows taller than the rest.
+for (
+  let id = 1;
+  id <= Number(new URLSearchParams(location.search).get("onkobo"));
+  id++
+) {
+  onDevice.set(id, "2026-10-01T00:00:00Z");
+  if (id % 150 === 0) {
+    pendingImport.add(id);
+    shelves.get("Favourites")!.add(contentId(id));
+  }
+}
 let storeBooks: DeviceBook[] = [
   ["Endurance", "Alfred Lansing", "reading", 63, "2026-10-29T20:00:00Z"],
   ["What If?", "Randall Munroe", "reading", 8, "2024-10-11T10:00:00Z"],

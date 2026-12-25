@@ -6,15 +6,16 @@ import {
   type WindowMetrics,
 } from "./windowing";
 
-const grid: WindowMetrics = {
+const even = (header: number, rowHeight = 80): WindowMetrics => ({
   columns: 4,
-  pitch: 100,
   rowGap: 20,
-  header: 10,
+  header: () => header,
+  rowHeight: () => rowHeight,
   marginTop: 0,
   sectionGap: 0,
-};
-const shelves = { ...grid, header: 30, marginTop: 16, sectionGap: 24 };
+});
+const grid = even(10);
+const shelves = { ...even(30), marginTop: 16, sectionGap: 24 };
 
 /** Where the parts end, laid out as a browser would with their margins. */
 function height(counts: number[], m: WindowMetrics, parts: SectionPart[]) {
@@ -26,13 +27,13 @@ function height(counts: number[], m: WindowMetrics, parts: SectionPart[]) {
       margin = 0;
       continue;
     }
-    let inner = m.header;
-    for (const run of part.rows)
-      inner +=
-        run.kind === "space"
-          ? run.height + m.rowGap
-          : Math.ceil((run.to - run.from) / m.columns) * m.pitch;
     const rows = Math.ceil(counts[part.section] / m.columns);
+    let inner = m.header(part.section);
+    for (const run of part.rows)
+      if (run.kind === "space") inner += run.height + m.rowGap;
+      else
+        for (let item = run.from; item < run.to; item += m.columns)
+          inner += m.rowHeight(part.section, item / m.columns) + m.rowGap;
     y += Math.max(margin, m.marginTop) + inner - (rows ? m.rowGap : 0);
     margin = m.sectionGap;
   }
@@ -41,11 +42,12 @@ function height(counts: number[], m: WindowMetrics, parts: SectionPart[]) {
 
 /** The same, with every item rendered. */
 const full = (counts: number[], m: WindowMetrics) =>
-  m.marginTop +
-  counts.reduce(
-    (sum, n) => sum + m.header + Math.ceil(n / m.columns) * m.pitch - m.rowGap,
-    m.sectionGap * counts.length,
-  );
+  counts.reduce((sum, n, section) => {
+    let y = sum + m.header(section) - m.rowGap;
+    for (let row = 0; row < Math.ceil(n / m.columns); row++)
+      y += m.rowHeight(section, row) + m.rowGap;
+    return y + m.sectionGap;
+  }, m.marginTop);
 
 const rendered = (parts: SectionPart[]) =>
   parts.flatMap((p) =>
@@ -89,12 +91,28 @@ describe("layoutWindow", () => {
   it("keeps a pinned item's row, far from view", () => {
     const counts = [400, 400];
     const view = { top: 0, bottom: 500 };
-    const parts = layoutWindow(counts, grid, view, { section: 1, index: 201 });
+    const parts = layoutWindow(counts, grid, view, [
+      { section: 1, index: 201 },
+    ]);
     expect(rendered(parts)).toContainEqual([1, 200, 204]);
     expect(height(counts, grid, parts)).toBe(full(counts, grid));
     // In view already, it isn't rendered twice.
-    const near = layoutWindow(counts, grid, view, { section: 0, index: 1 });
+    const near = layoutWindow(counts, grid, view, [{ section: 0, index: 1 }]);
     expect(rendered(near)).toEqual([[0, 0, 20]]);
+  });
+
+  it("adds up rows and headings of different heights", () => {
+    const uneven: WindowMetrics = {
+      ...shelves,
+      header: (section) => (section % 3 ? 30 : 52),
+      rowHeight: (section, row) => ((section + row) % 7 ? 80 : 94),
+    };
+    const counts = Array.from({ length: 80 }, (_, i) => 1 + ((i * 13) % 40));
+    for (let top = 0; top < full(counts, uneven); top += 211) {
+      const parts = layoutWindow(counts, uneven, { top, bottom: top + 800 });
+      expect(rendered(parts).length).toBeGreaterThan(0);
+      expect(height(counts, uneven, parts)).toBe(full(counts, uneven));
+    }
   });
 
   it("shows the first items before anything is measured", () => {

@@ -1,17 +1,17 @@
 // Which parts of a long grid or list need to be in the DOM. Items are laid out
-// in rows of equal height, in one or more sections (series shelves, list row
+// in rows, each of its own height, in one or more sections (series shelves, list row
 // groups). Everything else is stood in for by blank space of the same height,
 // so scrolling, the scrollbar and saved positions behave as with every item.
 
 export interface WindowMetrics {
   /** Items in a row. */
   columns: number;
-  /** A row's height plus the gap under it. */
-  pitch: number;
-  /** The gap between rows, which the last row of a section doesn't have. */
+  /** The gap between rows. */
   rowGap: number;
   /** Space in a section above its first row, such as its heading. */
-  header: number;
+  header: (section: number) => number;
+  /** A row's height, without the gap under it. */
+  rowHeight: (section: number, row: number) => number;
   /** A section's top margin, and the space between two sections. */
   marginTop: number;
   sectionGap: number;
@@ -42,9 +42,15 @@ export function layoutWindow(
   counts: readonly number[],
   m: WindowMetrics,
   view: WindowView,
-  pin: Pin | null = null,
+  pins: readonly Pin[] = [],
 ): SectionPart[] {
-  const end = contentHeight(counts, m);
+  const sections = counts.map((count, section) =>
+    measureRows(count, m, section),
+  );
+  const end = sections.reduce(
+    (sum, s) => sum + s.height,
+    m.sectionGap * Math.max(0, counts.length - 1),
+  );
   // A list that just got shorter is still scrolled past its end until the
   // browser catches up: show the end.
   if (view.top >= end) {
@@ -56,12 +62,12 @@ export function layoutWindow(
   let skippedFrom: number | null = null;
   let renderedBottom = 0;
   counts.forEach((count, section) => {
-    const rows = Math.ceil(count / m.columns);
-    const height = sectionHeight(count, m);
+    const { offsets, header, height } = sections[section];
+    const rows = offsets.length - 1;
     const bottom = top + height;
     const visible = bottom > view.top && top < view.bottom;
-    const pinned = pin?.section === section && pin.index < count;
-    if (!visible && !pinned) {
+    const pinned = pins.filter((p) => p.section === section && p.index < count);
+    if (!visible && !pinned.length) {
       skippedFrom ??= top;
       top = bottom + m.sectionGap;
       return;
@@ -79,18 +85,22 @@ export function layoutWindow(
     }
     const ranges: [number, number][] = [];
     if (visible) {
-      const first = Math.floor((view.top - top - m.header) / m.pitch);
-      const last = Math.ceil((view.bottom - top - m.header) / m.pitch);
-      ranges.push([clamp(first, rows), clamp(last, rows)]);
+      const from = view.top - top - header;
+      const to = view.bottom - top - header;
+      // Rows ending above the view, and rows starting above its bottom.
+      ranges.push([
+        countBelow(rows, (r) => offsets[r + 1] <= from),
+        countBelow(rows, (r) => offsets[r] < to),
+      ]);
     }
-    if (pinned) {
+    for (const pin of pinned) {
       const row = Math.floor(pin.index / m.columns);
       ranges.push([row, row + 1]);
     }
     parts.push({
       kind: "section",
       section,
-      rows: rowParts(ranges, rows, count, m),
+      rows: rowParts(ranges, offsets, count, m),
     });
     renderedBottom = bottom;
     top = bottom + m.sectionGap;
@@ -107,25 +117,55 @@ export function layoutWindow(
   return parts;
 }
 
-function sectionHeight(count: number, m: WindowMetrics) {
-  const rows = Math.ceil(count / m.columns);
-  return m.header + rows * m.pitch - (rows ? m.rowGap : 0);
+/** Where a row starts, from the top of the first section. */
+export function rowTop(
+  counts: readonly number[],
+  m: WindowMetrics,
+  section: number,
+  row: number,
+): number {
+  let top = 0;
+  for (let s = 0; s < section; s++)
+    top += measureRows(counts[s], m, s).height + m.sectionGap;
+  const { offsets, header } = measureRows(counts[section], m, section);
+  return top + header + offsets[row];
 }
 
-const contentHeight = (counts: readonly number[], m: WindowMetrics) =>
-  counts.reduce(
-    (sum, count) => sum + sectionHeight(count, m),
-    m.sectionGap * Math.max(0, counts.length - 1),
-  );
+/** A section's heading, where each of its rows starts below it (one more
+ * entry than rows, each including the gap under a row), and its height. */
+function measureRows(count: number, m: WindowMetrics, section: number) {
+  const rows = Math.ceil(count / m.columns);
+  const offsets = [0];
+  for (let row = 0; row < rows; row++)
+    offsets.push(offsets[row] + m.rowHeight(section, row) + m.rowGap);
+  const header = m.header(section);
+  return {
+    offsets,
+    header,
+    height: header + offsets[rows] - (rows ? m.rowGap : 0),
+  };
+}
 
-const clamp = (row: number, rows: number) => Math.min(rows, Math.max(0, row));
+/** How many of the first `length` indexes pass a test that only the first
+ * ones do. */
+function countBelow(length: number, passes: (i: number) => boolean) {
+  let low = 0;
+  let high = length;
+  while (low < high) {
+    const middle = (low + high) >> 1;
+    if (passes(middle)) low = middle + 1;
+    else high = middle;
+  }
+  return low;
+}
 
 function rowParts(
   ranges: [number, number][],
-  rows: number,
+  offsets: number[],
   count: number,
   m: WindowMetrics,
 ): RowPart[] {
+  const rows = offsets.length - 1;
   const parts: RowPart[] = [];
   let done = 0;
   const space = (until: number, key: string) => {
@@ -133,7 +173,7 @@ function rowParts(
       parts.push({
         kind: "space",
         key,
-        height: (until - done) * m.pitch - m.rowGap,
+        height: offsets[until] - offsets[done] - m.rowGap,
       });
   };
   ranges.sort((a, b) => a[0] - b[0]);

@@ -99,7 +99,7 @@ import {
 import { BatchTransferBar } from "./components/BatchTransferBar";
 import { BookCard } from "./components/BookCard";
 import { BookGrid, BookRows, BookShelves } from "./components/BookWindow";
-import { WINDOW_AFTER } from "./useWindowing";
+import { only } from "./selection";
 import { CalibreImport } from "./components/CalibreImport";
 import { ExportLibrary } from "./components/ExportLibrary";
 import { GoodreadsImport } from "./components/GoodreadsImport";
@@ -1894,23 +1894,20 @@ The pages and cover on your Kobo stay as they are, so comic page settings and co
                   <BookShelves
                     groups={groups}
                     keyOf={bookId}
+                    keep={only(selected)}
                     render={renderCard}
                   />
                 ) : mode === "grid" ? (
                   <BookGrid
                     items={visible}
                     keyOf={bookId}
+                    keep={only(selected)}
                     render={renderCard}
                   />
                 ) : (
                   <div
                     className="book-list library-list"
                     role="table"
-                    aria-rowcount={
-                      visible.length > WINDOW_AFTER
-                        ? visible.length + (bySeries ? groups.length : 0) + 1
-                        : undefined
-                    }
                     style={
                       { "--tracks": listTracks(columns) } as React.CSSProperties
                     }
@@ -1925,6 +1922,7 @@ The pages and cover on your Kobo stay as they are, so comic page settings and co
                         bySeries ? groups : [{ name: null, members: visible }]
                       }
                       keyOf={bookId}
+                      keep={only(selected)}
                       heading={
                         bySeries
                           ? ({ name, members }) => (

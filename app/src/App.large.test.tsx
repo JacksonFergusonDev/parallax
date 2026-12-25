@@ -223,6 +223,13 @@ describe("a large library", () => {
     expect(document.activeElement).toBe(card);
   });
 
+  it("keeps the one selected book rendered when it scrolls far away", async () => {
+    const card = cards()[1];
+    await click(card);
+    await scrollTo(800 * 300);
+    expect(card.isConnected).toBe(true);
+  });
+
   it("searches every book, and shows a small result whole", async () => {
     await search("book 04999");
     expect(titles()).toEqual(["Book 04999 by Author"]);
@@ -263,9 +270,79 @@ describe("a large library", () => {
     const rows = () => library().querySelectorAll(".list-row:not(.header)");
     expect(rows().length).toBeLessThan(60);
     expect(
-      library().querySelector('[role="table"]')!.getAttribute("aria-rowcount"),
-    ).toBe(String(COUNT + 1));
+      library()
+        .querySelector('.book-list [role="group"]')!
+        .getAttribute("aria-label"),
+    ).toBe(`${COUNT.toLocaleString()} books`);
+    expect(library().querySelector("[aria-rowcount], [role=rowgroup]")).toBe(
+      null,
+    );
     await scrollTo((COUNT - 10) * 64);
     expect([...rows()].at(-1)?.textContent).toContain("Book 05000");
+  });
+});
+
+describe("a Kobo with many books", () => {
+  const onKobo = () =>
+    view.querySelector<HTMLElement>('[role="tabpanel"][aria-label="On Kobo"]')!;
+
+  beforeEach(async () => {
+    const normal = vi.mocked(invoke).getMockImplementation()!;
+    const device = {
+      kind: "kobo",
+      mount: "/kobo",
+      serial: "test",
+      model: "Kobo",
+      firmware: "4.38.23697",
+      capabilities: { native_collections: true, series: true },
+      read_only: null,
+      transport: "drive",
+      unavailable: null,
+      tested: true,
+    };
+    const held = books.slice(0, 600).map((b) => ({
+      id: `file:///mnt/onboard/${b.id}.epub`,
+      title: b.title,
+      author: "Author",
+      path: `${b.id}.epub`,
+      sideloaded: true,
+      series: null,
+      series_number: null,
+      read_status: "unread",
+      percent_read: 0,
+      last_read: null,
+      reading_time_secs: null,
+      added: null,
+      file_size: 1,
+      collections: [],
+      cover: null,
+    }));
+    vi.mocked(invoke).mockImplementation((command, args) => {
+      if (command === "list_devices") return Promise.resolve([device]);
+      if (command === "device_books") return Promise.resolve(held);
+      if (command === "list_collections") return Promise.resolve([]);
+      if (command === "books_on_device") return Promise.resolve([]);
+      return normal(command, args);
+    });
+    await act(async () => root.unmount());
+    readCache.clear();
+    root = createRoot(view);
+    await act(async () => root.render(<App />));
+    // Its button also says how many books are on it.
+    await click(button("On Kobo"));
+  });
+
+  it("renders only the covers and rows near the screen", async () => {
+    const cards = () => onKobo().querySelectorAll(".card");
+    expect(cards().length).toBeGreaterThan(0);
+    expect(cards().length).toBeLessThan(60);
+    await click(
+      [...onKobo().querySelectorAll("button")].find(
+        (b) => b.textContent?.trim() === "List",
+      ) ?? onKobo().querySelector('[aria-label="List view"]')!,
+    );
+    const rows = () => onKobo().querySelectorAll(".list-row:not(.header)");
+    expect(rows().length).toBeGreaterThan(0);
+    expect(rows().length).toBeLessThan(60);
   });
 });

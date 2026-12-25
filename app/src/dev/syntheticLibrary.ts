@@ -46,6 +46,11 @@ const COLORS = [
   "#46603a",
 ];
 
+/** Some series have names long enough to wrap their heading, so that rows of
+ * different heights are there to window. */
+const LONG_NAME =
+  " and the Collected Chronicles of the Northern Kingdoms, Being a Complete and True Account in Many Volumes";
+
 /** A small seeded generator, so every load builds the same library. */
 function random(seed: number) {
   let s = seed;
@@ -69,7 +74,7 @@ export function syntheticBooks(count: number, template: Book): Book[] {
     const author = `${FIRST[a % FIRST.length]} ${LAST[a % LAST.length]}${a >= 400 ? ` ${Math.floor(a / 400)}` : ""}`;
     const series =
       next(10) < 4
-        ? `The ${ADJECTIVES[a % 20]} ${NOUNS[Math.floor(a / 3) % 20]}`
+        ? `The ${ADJECTIVES[a % 20]} ${NOUNS[Math.floor(a / 3) % 20]}${a % 11 ? "" : LONG_NAME}`
         : null;
     const title = `${id % 3 === 0 ? "The " : ""}${ADJECTIVES[id % 20]} ${NOUNS[Math.floor(id / 20) % 20]} ${id}`;
     const hasCover = next(20) !== 0;

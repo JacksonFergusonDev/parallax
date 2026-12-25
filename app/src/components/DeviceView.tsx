@@ -68,7 +68,7 @@ import { EnhanceReview } from "./EnhanceReview";
 import { CollectionMenu } from "./CollectionMenu";
 import { DeviceCard } from "./DeviceCard";
 import { BookGrid, BookRows } from "./BookWindow";
-import { WINDOW_AFTER } from "../useWindowing";
+import { only } from "../selection";
 import { FolderImport } from "./FolderImport";
 import { BookProgressBar } from "./BookProgressBar";
 import { useBookProgress, type PrepareRemoval } from "../bookProgress";
@@ -773,6 +773,7 @@ export function DeviceView({
               <BookGrid
                 items={visible}
                 keyOf={deviceBookId}
+                keep={only(selected)}
                 render={(b) => {
                   const lib = libraryByContentId.get(b.id);
                   return (
@@ -791,9 +792,6 @@ export function DeviceView({
               <div
                 className="book-list device-list"
                 role="table"
-                aria-rowcount={
-                  visible.length > WINDOW_AFTER ? visible.length + 1 : undefined
-                }
                 style={
                   {
                     "--tracks": listTracks(deviceColumns),
@@ -808,6 +806,7 @@ export function DeviceView({
                 <BookRows
                   groups={[{ name: null, members: visible }]}
                   keyOf={deviceBookId}
+                  keep={only(selected)}
                   render={(b) => {
                     const lib = libraryByContentId.get(b.id);
                     const src = deviceCoverSrc(b, lib);
