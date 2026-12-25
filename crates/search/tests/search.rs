@@ -353,10 +353,11 @@ fn a_damaged_or_outdated_index_is_rebuilt() {
 
     // Found only when a result is read.
     let db = rusqlite::Connection::open(&index).unwrap();
-    db.execute("UPDATE sections SET text = x'00010203'", [])
+    db.execute("UPDATE sections SET href = x'00010203'", [])
         .unwrap();
     drop(db);
-    rebuilt("unreadable text");
+    assert!(f.find("lighthouse").books.is_empty(), "nonsense in a row");
+    assert_eq!(f.sync().added, 2);
 
     let mut bytes = fs::read(&index).unwrap();
     let middle = bytes.len() / 2;

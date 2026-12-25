@@ -100,6 +100,15 @@ pub fn text(path: &Path) -> Result<Vec<TextSection>> {
     Ok(sections)
 }
 
+/// The blocks of one document, by the `href` its [`TextSection`] has: the same
+/// ones [`text`] gave for it, without reading the rest of the book.
+pub fn section_text(path: &Path, href: &str) -> Result<Vec<String>> {
+    let mut zip = open_zip(path)?;
+    document(&mut zip, href)
+        .map(|xhtml| blocks(&xhtml))
+        .ok_or_else(|| crate::Error::Invalid(format!("missing {href}")))
+}
+
 fn document(zip: &mut ZipArchive<BufReader<File>>, name: &str) -> Option<String> {
     let entry = zip.by_name(name).ok()?;
     let mut bytes = Vec::new();
@@ -552,6 +561,10 @@ mod tests {
         }
         zip.finish().unwrap();
         let sections = text(&path).unwrap();
+        assert_eq!(
+            section_text(&path, "OPS/text/a b.xhtml").unwrap(),
+            sections[0].blocks
+        );
         let shown: Vec<_> = sections
             .iter()
             .map(|s| (s.href.as_str(), s.title.as_deref(), s.linear, &s.blocks[..]))
@@ -587,5 +600,6 @@ mod tests {
         let path = dir.path().join("book.epub");
         std::fs::write(&path, b"not a zip").unwrap();
         assert!(text(&path).is_err());
+        assert!(section_text(&path, "a.xhtml").is_err());
     }
 }

@@ -2,9 +2,10 @@
 //! that can't be read from the books again, so anything wrong with it (absent,
 //! damaged, or written by another version) is met by making a new one.
 //!
-//! Each section's text is kept once, compressed, to cut snippets from; the
-//! FTS5 table is contentless and holds only the words. A passage's row id is
-//! its section's id and its block number, so no third table is needed.
+//! It keeps no copy of the text: the FTS5 table is contentless and holds only
+//! the words, and snippets are cut from the book itself when a result is shown,
+//! which keeps the index about half the size. A passage's row id is its
+//! section's id and its block number, so no third table is needed.
 //!
 //! The app and the CLI may use one library at once. Writes are SQLite
 //! transactions, one book each. `search.lock` is held shared while the file is
@@ -23,7 +24,8 @@ use crate::{Error, Result, words};
 
 pub(crate) const FILE: &str = "search.sqlite";
 const LOCK: &str = "search.lock";
-/// Change this when what is stored changes; older indexes are then rebuilt.
+/// Change this when what is stored changes, or how [`parallax_epub::text`]
+/// splits a book into blocks; older indexes are then rebuilt.
 pub(crate) const VERSION: i64 = 1;
 /// Row ids are `section * SPAN + block`.
 pub(crate) const SPAN: i64 = 1 << 16;
@@ -50,7 +52,8 @@ const SCHEMA: &str = "
         title TEXT,
         start REAL NOT NULL,
         span  REAL NOT NULL,
-        text  BLOB NOT NULL
+        -- Of the document's blocks, the one this row starts at.
+        first INTEGER NOT NULL
     );
     CREATE VIRTUAL TABLE passages USING fts5(
         words,
@@ -236,18 +239,17 @@ pub(crate) fn remove(conn: &mut Connection, ids: &[i64]) -> Result<()> {
     Ok(())
 }
 
-/// A section ready to store: its text compressed and its words split out, so
-/// the write itself is short.
+/// A section ready to store, its words split out so the write is short.
 pub(crate) struct Prepared {
     href: String,
     title: Option<String>,
     start: f64,
     span: f64,
-    text: Vec<u8>,
+    first: i64,
     words: Vec<String>,
 }
 
-pub(crate) fn prepare(sections: Vec<TextSection>) -> Result<Vec<Prepared>> {
+pub(crate) fn prepare(sections: Vec<TextSection>) -> Vec<Prepared> {
     // Readers measure a book by the size of its documents.
     let total: u64 = sections.iter().filter(|s| s.linear).map(|s| s.size).sum();
     let total = total.max(1) as f64;
@@ -264,23 +266,17 @@ pub(crate) fn prepare(sections: Vec<TextSection>) -> Result<Vec<Prepared>> {
         let chunks: Vec<&[String]> = section.blocks.chunks(BLOCKS).collect();
         let n = chunks.len().max(1) as f64;
         for (i, blocks) in chunks.into_iter().enumerate() {
-            let text = zstd::bulk::compress(blocks.join("\n").as_bytes(), 6).map_err(|source| {
-                Error::Io {
-                    path: FILE.into(),
-                    source,
-                }
-            })?;
             out.push(Prepared {
                 href: section.href.clone(),
                 title: section.title.clone(),
                 start: start + span * i as f64 / n,
                 span: span / n,
-                text,
+                first: i64::try_from(i * BLOCKS).unwrap_or(i64::MAX),
                 words: blocks.iter().map(|b| words::indexed(b)).collect(),
             });
         }
     }
-    Ok(out)
+    out
 }
 
 /// Stores a book, unless another process already has this copy of it.
@@ -305,11 +301,11 @@ pub(crate) fn add(
     let mut last = None;
     {
         let mut section = tx.prepare(
-            "INSERT INTO sections (href, title, start, span, text) VALUES (?1, ?2, ?3, ?4, ?5)",
+            "INSERT INTO sections (href, title, start, span, first) VALUES (?1, ?2, ?3, ?4, ?5)",
         )?;
         let mut passage = tx.prepare("INSERT INTO passages (rowid, words) VALUES (?1, ?2)")?;
         for s in sections {
-            let row = section.insert(params![s.href, s.title, s.start, s.span, s.text])?;
+            let row = section.insert(params![s.href, s.title, s.start, s.span, s.first])?;
             first.get_or_insert(row);
             last = Some(row);
             for (block, words) in (0i64..).zip(&s.words) {

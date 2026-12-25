@@ -10,9 +10,10 @@ mod index;
 mod query;
 mod words;
 
+use std::collections::hash_map::Entry;
 use std::collections::{HashMap, HashSet};
 use std::io;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use parallax_library::{CatalogueEntry, catalogue};
 use rusqlite::{Connection, params};
@@ -180,16 +181,16 @@ enum Read {
     Gone,
 }
 
-fn read(book: &CatalogueEntry) -> Result<Read> {
+fn read(book: &CatalogueEntry) -> Read {
     if parallax_epub::has_drm(&book.file).unwrap_or(false) {
-        return Ok(Read::Text(Vec::new()));
+        return Read::Text(Vec::new());
     }
-    Ok(match parallax_epub::text(&book.file) {
-        Ok(sections) => Read::Text(index::prepare(sections)?),
+    match parallax_epub::text(&book.file) {
+        Ok(sections) => Read::Text(index::prepare(sections)),
         Err(parallax_epub::Error::Io { .. }) => Read::Gone,
         Err(_) if !book.file.is_file() => Read::Gone,
         Err(_) => Read::Unreadable,
-    })
+    }
 }
 
 impl Search {
@@ -247,7 +248,7 @@ impl Search {
             }
             let text = {
                 let _guard = guard();
-                read(book)?
+                read(book)
             };
             let (state, sections) = match text {
                 Read::Text(sections) => (OK, sections),
@@ -274,75 +275,84 @@ impl Search {
     }
 }
 
-/// Matching books with their best rank and number of passages.
+/// What one book has of a match.
+struct Matched {
+    rank: f64,
+    count: usize,
+    /// The best passages' ranks and row ids, best first.
+    top: Vec<(f64, i64)>,
+}
+
+/// Matching books, each with its `keep` best passages. One pass over the
+/// matches: ranking a book at a time would repeat FTS5's counting of every
+/// word for each of them.
 fn ranked(
     conn: &Connection,
     matching: &str,
     rows: (i64, i64),
     owners: &[(i64, i64, i64)],
-) -> Result<HashMap<i64, (f64, usize)>> {
+    keep: usize,
+) -> Result<HashMap<i64, Matched>> {
     let mut stmt = conn.prepare_cached(
         "SELECT rowid, rank FROM passages
          WHERE passages MATCH ?1 AND rowid BETWEEN ?2 AND ?3",
     )?;
-    let mut out: HashMap<i64, (f64, usize)> = HashMap::new();
+    let mut out: HashMap<i64, Matched> = HashMap::new();
     let mut found = stmt.query(params![matching, rows.0, rows.1])?;
     while let Some(row) = found.next()? {
-        let section = row.get::<_, i64>(0)? / SPAN;
+        let id: i64 = row.get(0)?;
+        let section = id / SPAN;
         let rank: f64 = row.get(1)?;
         // `owners` holds each book's sections, in order.
         let at = owners.partition_point(|&(_, last, _)| last < section);
         if let Some(&(first, _, book)) = owners.get(at)
             && first <= section
         {
-            let entry = out.entry(book).or_insert((rank, 0));
-            entry.0 = entry.0.min(rank);
-            entry.1 += 1;
+            let entry = out.entry(book).or_insert_with(|| Matched {
+                rank,
+                count: 0,
+                top: Vec::new(),
+            });
+            entry.rank = entry.rank.min(rank);
+            entry.count += 1;
+            // Rows come in order, so equal ranks stay in reading order.
+            let place = entry.top.partition_point(|&(other, _)| other <= rank);
+            if place < keep {
+                entry.top.insert(place, (rank, id));
+                entry.top.truncate(keep);
+            }
         }
     }
     Ok(out)
 }
 
-/// The best `count` passages' row ids among `rows`.
-fn best(conn: &Connection, matching: &str, rows: (i64, i64), count: usize) -> Result<Vec<i64>> {
-    let mut stmt = conn.prepare_cached(
-        "SELECT rowid FROM passages
-         WHERE passages MATCH ?1 AND rowid BETWEEN ?2 AND ?3
-         ORDER BY rank, rowid LIMIT ?4",
-    )?;
-    let count = i64::try_from(count).unwrap_or(i64::MAX);
-    let ids = stmt
-        .query_map(params![matching, rows.0, rows.1, count], |r| r.get(0))?
-        .collect::<rusqlite::Result<_>>()?;
-    Ok(ids)
-}
-
+/// A section of a result, with its text read back from the book.
 struct Section {
     href: String,
     title: Option<String>,
     start: f64,
     span: f64,
+    /// Empty when the book can't be read just now.
     blocks: Vec<String>,
     characters: usize,
 }
 
-fn section(conn: &Connection, id: i64) -> Result<Section> {
+fn section(conn: &Connection, file: &Path, id: i64) -> Result<Section> {
     let mut stmt =
-        conn.prepare_cached("SELECT href, title, start, span, text FROM sections WHERE id = ?1")?;
-    let (href, title, start, span, packed) = stmt.query_row([id], |r| {
+        conn.prepare_cached("SELECT href, title, start, span, first FROM sections WHERE id = ?1")?;
+    let (href, title, start, span, first) = stmt.query_row([id], |r| {
         Ok((
-            r.get(0)?,
+            r.get::<_, String>(0)?,
             r.get(1)?,
             r.get(2)?,
             r.get(3)?,
-            r.get::<_, Vec<u8>>(4)?,
+            r.get::<_, i64>(4)?,
         ))
     })?;
-    let text = zstd::stream::decode_all(packed.as_slice())
-        .ok()
-        .and_then(|bytes| String::from_utf8(bytes).ok())
-        .ok_or(Error::Damaged)?;
-    let blocks: Vec<String> = text.split('\n').map(str::to_owned).collect();
+    let first = usize::try_from(first).map_err(|_| Error::Damaged)?;
+    let mut blocks = parallax_epub::section_text(file, &href).unwrap_or_default();
+    blocks.drain(..first.min(blocks.len()));
+    blocks.truncate(usize::try_from(SPAN).unwrap_or(usize::MAX));
     let characters = blocks.iter().map(|b| b.chars().count()).sum();
     Ok(Section {
         href,
@@ -354,32 +364,37 @@ fn section(conn: &Connection, id: i64) -> Result<Section> {
     })
 }
 
+/// `None` when the passage can't be read back, such as from a book being
+/// removed.
 fn passage(
     conn: &Connection,
     sections: &mut HashMap<i64, Section>,
+    file: &Path,
     row: i64,
     query: &Query,
-) -> Result<Passage> {
+) -> Result<Option<Passage>> {
     let id = row / SPAN;
     let section = match sections.entry(id) {
-        std::collections::hash_map::Entry::Occupied(found) => found.into_mut(),
-        std::collections::hash_map::Entry::Vacant(free) => free.insert(section(conn, id)?),
+        Entry::Occupied(found) => found.into_mut(),
+        Entry::Vacant(free) => free.insert(section(conn, file, id)?),
     };
     let block = usize::try_from(row % SPAN).map_err(|_| Error::Damaged)?;
-    let text = section.blocks.get(block).ok_or(Error::Damaged)?;
+    let Some(text) = section.blocks.get(block) else {
+        return Ok(None);
+    };
     let before: usize = section.blocks[..block]
         .iter()
         .map(|b| b.chars().count())
         .sum();
     let within = before as f64 / section.characters.max(1) as f64;
     let excerpt = excerpt::excerpt(text, query);
-    Ok(Passage {
+    Ok(Some(Passage {
         href: section.href.clone(),
         chapter: section.title.clone(),
         snippet: excerpt.snippet,
         quote: excerpt.quote,
         fraction: (section.start + section.span * within).clamp(0.0, 1.0),
-    })
+    }))
 }
 
 fn find(
@@ -420,75 +435,59 @@ fn find(
         None => (0, i64::MAX),
     };
 
-    let mut matching = query.all();
-    let mut found = ranked(&conn, &matching, everywhere, &owners)?;
-    found.retain(|id, _| visible.contains_key(id));
-    if found.is_empty() && query.may_relax() {
-        matching = query.any();
-        found = ranked(&conn, &matching, everywhere, &owners)?;
+    let per_book = options.passages.clamp(1, MAX_PASSAGES);
+    let (skip_books, take_books, skip) = if options.book.is_some() {
+        (0, 1, options.offset)
+    } else {
+        (options.offset, options.limit.clamp(1, MAX_BOOKS), 0)
+    };
+    let wanted = skip.saturating_add(per_book);
+    let search = |matching: &str| -> Result<HashMap<i64, Matched>> {
+        let mut found = ranked(&conn, matching, everywhere, &owners, wanted)?;
         found.retain(|id, _| visible.contains_key(id));
+        Ok(found)
+    };
+
+    let mut found = search(&query.all())?;
+    if found.is_empty() && query.may_relax() {
+        found = search(&query.any())?;
         results.relaxed = !found.is_empty();
     }
-    let phrase = query.phrase();
-    let phrased: HashSet<i64> = match &phrase {
-        Some(phrase) if !found.is_empty() => ranked(&conn, phrase, everywhere, &owners)?
-            .into_keys()
-            .collect(),
-        _ => HashSet::new(),
+    let mut phrased = match query.phrase() {
+        Some(phrase) if !found.is_empty() => search(&phrase)?,
+        _ => HashMap::new(),
     };
 
     results.total_books = found.len();
-    results.total_matches = found.values().map(|f| f.1).sum();
-    let mut order: Vec<(i64, f64, usize)> = found
-        .into_iter()
-        .map(|(id, (rank, count))| (id, rank, count))
-        .collect();
+    results.total_matches = found.values().map(|f| f.count).sum();
+    let mut order: Vec<(i64, Matched)> = found.into_iter().collect();
     order.sort_by(|a, b| {
-        (!phrased.contains(&a.0))
-            .cmp(&!phrased.contains(&b.0))
-            .then_with(|| a.1.total_cmp(&b.1))
+        (!phrased.contains_key(&a.0))
+            .cmp(&!phrased.contains_key(&b.0))
+            .then_with(|| a.1.rank.total_cmp(&b.1.rank))
             .then_with(|| visible[&a.0].0.title.cmp(&visible[&b.0].0.title))
             .then_with(|| a.0.cmp(&b.0))
     });
 
-    let per_book = options.passages.clamp(1, MAX_PASSAGES);
-    let (skip_books, take_books, skip, take) = if options.book.is_some() {
-        (0, 1, options.offset, per_book)
-    } else {
-        (
-            options.offset,
-            options.limit.clamp(1, MAX_BOOKS),
-            0,
-            per_book,
-        )
-    };
     let mut sections = HashMap::new();
-    for (id, _, matches) in order.into_iter().skip(skip_books).take(take_books) {
-        let (book, stored) = visible[&id];
-        let Some(rows) = stored.rows() else { continue };
-        let wanted = skip.saturating_add(take);
+    for (id, matched) in order.into_iter().skip(skip_books).take(take_books) {
+        let (book, _) = visible[&id];
         // Passages with the words together come first.
-        let mut ids = match &phrase {
-            Some(phrase) if phrased.contains(&id) => best(&conn, phrase, rows, wanted)?,
-            _ => Vec::new(),
-        };
-        let seen: HashSet<i64> = ids.iter().copied().collect();
-        ids.extend(
-            best(&conn, &matching, rows, wanted)?
-                .into_iter()
-                .filter(|row| !seen.contains(row)),
-        );
-        let passages = ids
-            .into_iter()
-            .skip(skip)
-            .take(take)
-            .map(|row| passage(&conn, &mut sections, row, query))
-            .collect::<Result<_>>()?;
+        let together = phrased.remove(&id).map_or_default(|p| p.top);
+        let seen: HashSet<i64> = together.iter().map(|&(_, row)| row).collect();
+        let ids = together
+            .iter()
+            .chain(matched.top.iter().filter(|(_, row)| !seen.contains(row)))
+            .map(|&(_, row)| row);
+        let mut passages = Vec::new();
+        for row in ids.skip(skip).take(per_book) {
+            passages.extend(passage(&conn, &mut sections, &book.file, row, query)?);
+        }
         results.books.push(BookHit {
             book_id: id,
             title: book.title.clone(),
             authors: book.authors.clone(),
-            matches,
+            matches: matched.count,
             passages,
         });
     }
