@@ -28,7 +28,7 @@ How quick Parallax is with 1,000, 10,000 and 25,000 books, what was slow before 
 
 ## Timings
 
-Measured on December 25, 2026 on an Apple M3 (8 cores, 16 GB) with macOS 27.2.1 and Rust 1.100.1, comparing `ce22211` (before) with `86429f2` (after): `just bench-compare prepare`, then `just bench-compare run`. Each figure is the median of five samples, with the fastest and slowest in brackets. The 1-minute load average was between 2.5 and 4.3 across the run.
+Measured on December 25, 2026 on an Apple M3 (8 cores, 16 GB) with macOS 27.2.1 and Rust 1.100.1, comparing `ce22211` (before) with the branch that added this page, before it was rebased onto the parser limits (after): `just bench-compare prepare`, then `just bench-compare run`. Each figure is the median of five samples, with the fastest and slowest in brackets. The 1-minute load average was between 2.5 and 4.3 across the run.
 
 The interface timings come from Playwright's WebKit with a mock backend, not from the real app, so they leave out Tauri's IPC, including the transfer and parsing of the library payload.
 
