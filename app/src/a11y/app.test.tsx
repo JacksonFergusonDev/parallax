@@ -65,6 +65,18 @@ const fromDetails = (name: RegExp) => async () => {
   await button(name);
 };
 
+/** Selects each book in turn until `found` says this is the one. */
+async function forEachBook(found: () => Promise<boolean>) {
+  for (const card of document.querySelectorAll<HTMLElement>(
+    ".tab-panel:not([hidden]) .card",
+  )) {
+    await activate(card);
+    await sleep(100);
+    if (await found()) return;
+  }
+  throw new Error("no book offers that");
+}
+
 /** Each dialog, how to open it from the library, and the control that should
  * have the keyboard again once it closes. */
 const DIALOGS: [string, () => Promise<void>, RegExp][] = [
@@ -94,6 +106,36 @@ const DIALOGS: [string, () => Promise<void>, RegExp][] = [
     },
     /^Change cover/,
   ],
+  [
+    "Upscale cover",
+    async () => {
+      // Offered only for a cover that could be better.
+      await forEachBook(async () => {
+        await button(/^Change cover/);
+        const item = [...document.querySelectorAll('[role="menuitem"]')].find(
+          (el) => /Upscale cover/.test(el.textContent ?? ""),
+        );
+        if (item) await activate(item as HTMLElement);
+        else await press("Escape");
+        return !!item;
+      });
+    },
+    /^Change cover/,
+  ],
+  [
+    "Highlights and notes",
+    async () => {
+      // The mock has one book with highlights.
+      await forEachBook(async () =>
+        /Highlights and notes/.test(
+          document.querySelector(".panel-slot")?.textContent ?? "",
+        ),
+      );
+      await button(/^Highlights and notes/);
+    },
+    /^Highlights and notes/,
+  ],
+  ["Review new books", () => button(/^Add books/), /^Add books/],
   [
     "Kobo tools",
     async () => {

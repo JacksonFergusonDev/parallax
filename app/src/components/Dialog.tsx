@@ -39,6 +39,13 @@ function tabbable(dialog: HTMLElement) {
  * can still return focus to the window. */
 const openers = new WeakMap<Element, HTMLElement[]>();
 
+/** The last control that had the keyboard: a button that disables itself while
+ * its work runs drops it before the dialog it leads to appears. */
+let lastFocused: HTMLElement | null = null;
+document.addEventListener("focusin", (event) => {
+  lastFocused = event.target as HTMLElement;
+});
+
 export function Dialog({
   label,
   className = "",
@@ -50,8 +57,9 @@ export function Dialog({
   const box = useRef<HTMLElement>(null);
   // Read while rendering, before an autoFocus inside moves it.
   const [from] = useState(() => {
-    const active = document.activeElement as HTMLElement | null;
-    if (!active || active === document.body) return [];
+    let active = document.activeElement as HTMLElement | null;
+    if (!active || active === document.body) active = lastFocused;
+    if (!active) return [];
     const within = active.closest('[role="dialog"]');
     return [active, ...((within && openers.get(within)) || [])];
   });
