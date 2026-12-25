@@ -75,7 +75,7 @@ const SETTINGS: [(&str, Allowed); 50] = [
     ),
     (
         THEME,
-        Allowed::OneOf(&["light", "dark", "sepia", "contrast"]),
+        Allowed::OneOf(&["light", "dark", "sepia", "mist", "pine", "dusk", "contrast"]),
     ),
     (OPEN_VIEW, Allowed::OneOf(&["reading", "last"])),
     (LAST_VIEW, Allowed::OneOf(&["library", "device", "reading"])),
@@ -217,6 +217,9 @@ pub enum AppTheme {
     Light,
     Dark,
     Sepia,
+    Mist,
+    Pine,
+    Dusk,
     /// Stronger text and borders, light or dark as macOS is.
     Contrast,
 }
@@ -227,6 +230,9 @@ impl AppTheme {
             Some("light") => Self::Light,
             Some("dark") => Self::Dark,
             Some("sepia") => Self::Sepia,
+            Some("mist") => Self::Mist,
+            Some("pine") => Self::Pine,
+            Some("dusk") => Self::Dusk,
             Some("contrast") => Self::Contrast,
             _ => Self::System,
         }
@@ -242,8 +248,8 @@ impl AppTheme {
     #[cfg(not(target_os = "linux"))]
     fn native(self) -> Option<tauri::Theme> {
         match self {
-            Self::Light | Self::Sepia => Some(tauri::Theme::Light),
-            Self::Dark => Some(tauri::Theme::Dark),
+            Self::Light | Self::Sepia | Self::Mist => Some(tauri::Theme::Light),
+            Self::Dark | Self::Pine | Self::Dusk => Some(tauri::Theme::Dark),
             Self::System | Self::Contrast => None,
         }
     }
@@ -628,6 +634,19 @@ mod tests {
             Some(tauri::Theme::Dark)
         );
         assert_eq!(AppTheme::parse(Some("contrast")).native(), None);
+    }
+
+    #[test]
+    fn fixed_palettes_round_trip_through_settings() {
+        for (value, theme) in [
+            ("mist", AppTheme::Mist),
+            ("pine", AppTheme::Pine),
+            ("dusk", AppTheme::Dusk),
+        ] {
+            let saved = checked(THEME, Some(value.into())).unwrap();
+            assert_eq!(AppTheme::parse(saved.as_deref()), theme);
+            assert_eq!(serde_json::to_value(theme).unwrap(), value);
+        }
     }
 
     #[test]

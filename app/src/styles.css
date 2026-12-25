@@ -1,4 +1,5 @@
 @import "./design/tokens.css";
+@import "./design/appearances.css";
 
 /* Parallax: warm paper, ink, and an observatory-gold accent. DM Sans
    throughout; weight and size, not a second typeface, set titles apart. */
@@ -21,6 +22,8 @@
 
 /* The main window always has a data-theme before it is shown. */
 [data-theme="dark"],
+[data-theme="pine"],
+[data-theme="dusk"],
 [data-theme="contrast-dark"] {
   --shadow-book:
     0 1px 1px rgb(0 0 0 / 30%), 0 4px 8px rgb(0 0 0 / 30%),

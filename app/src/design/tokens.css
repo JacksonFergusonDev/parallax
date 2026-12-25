@@ -26,7 +26,8 @@
   --control-compact: 32px;
   --icon-size: 16px;
   --icon-large: 20px;
-  --radius-small: 6px;
+  --radius-default: 6px;
+  --radius-small: var(--radius-default);
   --radius: 10px;
   --radius-large: 14px;
   --panel-width: 320px;
@@ -111,6 +112,54 @@
   --warn: #7a4710;
   --danger: #9c2d20;
   color-scheme: light;
+}
+
+[data-theme="mist"] {
+  --bg: #e6eff5;
+  --surface: #f6fbff;
+  --sunken: #d8e5ee;
+  --fg: #1d3345;
+  --muted: #475e71;
+  --border: #b3c9d9;
+  --accent: #785309;
+  --accent-fg: #fffbf1;
+  --status-fg: #f6fbff;
+  --ok: #226044;
+  --warn: #814612;
+  --danger: #a02d3c;
+  color-scheme: light;
+}
+
+[data-theme="pine"] {
+  --bg: #102520;
+  --surface: #1b352e;
+  --sunken: #142c26;
+  --fg: #e3f3e9;
+  --muted: #a7c6b9;
+  --border: #3e5a50;
+  --accent: #f2cc78;
+  --accent-fg: #30230b;
+  --status-fg: #102520;
+  --ok: #87d9ad;
+  --warn: #f6b77c;
+  --danger: #ff9d94;
+  color-scheme: dark;
+}
+
+[data-theme="dusk"] {
+  --bg: #251d30;
+  --surface: #352941;
+  --sunken: #2b2237;
+  --fg: #f6eaf7;
+  --muted: #c7b4d1;
+  --border: #564564;
+  --accent: #ffc28a;
+  --accent-fg: #341e10;
+  --status-fg: #251d30;
+  --ok: #94d6bb;
+  --warn: #f5ce84;
+  --danger: #ff9cae;
+  color-scheme: dark;
 }
 
 /* High contrast: at least 7:1 for text, and borders that stand out. */
