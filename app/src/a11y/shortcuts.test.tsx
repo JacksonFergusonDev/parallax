@@ -35,6 +35,34 @@ describe("the main window", { timeout: 30_000 }, () => {
     expect(document.activeElement).toBe(book);
   });
 
+  it("returns to the book after Escape from a field", async () => {
+    const book = await control(/^Dune by/);
+    await activate(book);
+    const field = await waitFor(() =>
+      document.querySelector<HTMLInputElement>(".panel-slot input"),
+    );
+    await act(async () => field.focus());
+    await press("Escape");
+    // The first press leaves the field, without losing the place.
+    expect(document.activeElement?.closest(".panel-slot")).not.toBeNull();
+    expect(selected()).toBe(1);
+    await press("Escape");
+    expect(selected()).toBe(0);
+    expect(document.activeElement).toBe(book);
+  });
+
+  it("returns to the book once a button has let the keyboard go", async () => {
+    const book = await control(/^Dune by/);
+    await activate(book);
+    await waitFor(() => document.querySelector(".panel-slot input"));
+    await press("i", mod);
+    // Browsers drop the focus of a button that disables itself, as Save does.
+    await act(async () => (document.activeElement as HTMLElement).blur());
+    await press("Escape");
+    expect(selected()).toBe(0);
+    expect(document.activeElement).toBe(book);
+  });
+
   it("leaves the library alone behind a dialog", async () => {
     await activate(await control("Library tools"));
     await sleep(10);

@@ -750,6 +750,11 @@ button.badge.connected:hover {
   background: var(--surface);
 }
 
+/* Holds the keyboard between leaving a field and closing. */
+.panel-slot > :focus {
+  outline: none;
+}
+
 .panel-slot {
   display: flex;
   flex-shrink: 0;

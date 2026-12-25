@@ -1081,17 +1081,19 @@ The pages and cover on your Kobo stay as they are, so comic page settings and co
     if (typeof folder === "string") void doImport([folder], true);
   };
 
-  /** Clears the selection. From the details panel, which goes with it, the
+  /** Clears the selection. From the details panel, which goes with it, or with
+   * the keyboard nowhere (a Save button that disabled itself drops it), the
    * keyboard goes back to the book. */
   const closeDetails = useCallback(() => {
     const app = appRef.current;
-    const book = app
-      ?.querySelector(".panel-slot")
-      ?.contains(document.activeElement)
-      ? app.querySelector<HTMLElement>(
-          '.tab-panel:not([hidden]) :is(.card, .list-row)[aria-pressed="true"]',
-        )
-      : null;
+    const active = document.activeElement;
+    const book =
+      active === document.body ||
+      app?.querySelector(".panel-slot")?.contains(active)
+        ? app?.querySelector<HTMLElement>(
+            '.tab-panel:not([hidden]) :is(.card, .list-row)[aria-pressed="true"]',
+          )
+        : null;
     setSelected(new Set());
     book?.focus();
   }, []);
@@ -1138,7 +1140,15 @@ The pages and cover on your Kobo stay as they are, so comic page settings and co
         "input, textarea, select",
       );
       if (typing) {
-        if (e.key === "Escape") (e.target as HTMLElement).blur();
+        if (e.key === "Escape") {
+          // Out of the field, but not out of the panel it's in.
+          const field = e.target as HTMLElement;
+          const panel = field.closest<HTMLElement>(".panel-slot > *");
+          if (panel) {
+            panel.tabIndex = -1;
+            panel.focus();
+          } else field.blur();
+        }
         return;
       }
       if (e.key === "Escape") closeDetails();
