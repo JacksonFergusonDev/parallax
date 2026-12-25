@@ -18,12 +18,15 @@ mod color;
 mod comics;
 mod format;
 mod goodreads;
+mod listing;
 mod metadata_origins;
 mod rules;
 mod schema;
+mod similar;
 mod snapshots;
 mod stores;
 
+use std::cell::RefCell;
 use std::fs;
 use std::io::{self, Read};
 use std::path::{Path, PathBuf};
@@ -40,6 +43,7 @@ pub use color::{dominant_color, dominant_colors};
 pub use comics::COMICS_KIND;
 pub use format::{Direction, Format, Kind};
 pub use goodreads::{GoodreadsImport, GoodreadsImportRecord, GoodreadsRow, GoodreadsWrite};
+pub use listing::ListedBook;
 pub use metadata_origins::{MetadataField, MetadataOrigin, MetadataOrigins, MetadataSources};
 pub use rules::{Rule, RuleKind};
 pub use snapshots::{REMOVED_KEPT_DAYS, SNAPSHOTS_KEPT, Snapshot, SnapshotRestore};
@@ -179,21 +183,25 @@ impl Book {
     /// The first identifier with one of these schemes, given either as the
     /// scheme or as a `scheme:` prefix on the value (how calibre writes some).
     fn identifier(&self, schemes: &[&str]) -> Option<&str> {
-        self.identifiers.iter().find_map(|i| {
-            if let Some(s) = i.scheme.as_deref() {
-                schemes
-                    .iter()
-                    .any(|w| s.eq_ignore_ascii_case(w))
-                    .then_some(i.value.as_str())
-            } else {
-                let (s, value) = i.value.split_once(':')?;
-                schemes
-                    .iter()
-                    .any(|w| s.eq_ignore_ascii_case(w))
-                    .then_some(value.trim())
-            }
-        })
+        identifier_in(&self.identifiers, schemes)
     }
+}
+
+fn identifier_in<'a>(identifiers: &'a [Identifier], schemes: &[&str]) -> Option<&'a str> {
+    identifiers.iter().find_map(|i| {
+        if let Some(s) = i.scheme.as_deref() {
+            schemes
+                .iter()
+                .any(|w| s.eq_ignore_ascii_case(w))
+                .then_some(i.value.as_str())
+        } else {
+            let (s, value) = i.value.split_once(':')?;
+            schemes
+                .iter()
+                .any(|w| s.eq_ignore_ascii_case(w))
+                .then_some(value.trim())
+        }
+    })
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -222,6 +230,7 @@ pub struct DeviceCopy {
 pub struct Library {
     root: PathBuf,
     conn: Connection,
+    similar: RefCell<Option<similar::SimilarIndex>>,
 }
 
 impl Library {
@@ -230,7 +239,11 @@ impl Library {
         fs::create_dir_all(root.join("books")).map_err(|e| io_err(&root, e))?;
         let conn = Connection::open(root.join("library.sqlite"))?;
         schema::migrate(&conn)?;
-        let library = Self { root, conn };
+        let library = Self {
+            root,
+            conn,
+            similar: RefCell::default(),
+        };
         library.backfill_contributors();
         library.backfill_extents();
         Ok(library)
@@ -899,25 +912,6 @@ impl Library {
             .map(|i| i.value.as_str());
         let title = meta.title.as_deref().unwrap_or_default();
         self.find_matching(title, &normalize_authors(&meta.authors), isbn, None)
-    }
-
-    fn find_matching(
-        &self,
-        title: &str,
-        authors: &[String],
-        isbn: Option<&str>,
-        exclude: Option<i64>,
-    ) -> Result<Option<i64>> {
-        let key = similarity_key(title, authors);
-        Ok(self
-            .books()?
-            .into_iter()
-            .filter(|other| Some(other.id) != exclude)
-            .find(|other| {
-                (isbn.is_some() && isbn == other.isbn())
-                    || similarity_key(&other.title, &other.authors) == key
-            })
-            .map(|other| other.id))
     }
 }
 
