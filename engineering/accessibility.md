@@ -6,15 +6,19 @@ What every view should do, how the checks cover it, and what still needs a perso
 
 | Element | Keys and behaviour | Use |
 | --- | --- | --- |
-| Dialog | Focus moves in on opening and can't leave. Tab wraps at the ends. Escape closes it, unless its work can't be stopped. Focus returns to whatever opened it. Window shortcuts are off behind it. | [`Dialog`](../app/src/components/Dialog.tsx) |
+| Dialog | Focus moves in on opening and can't leave. Tab wraps at the ends. Escape closes it, unless its work can't be stopped or closing would lose work or choices (see below). Focus returns to whatever opened it, or to the current tab if that can't take it. Window shortcuts are off behind it. | [`Dialog`](../app/src/components/Dialog.tsx) |
 | Menu button | Return or Space opens at the first item, Up Arrow at the last. Arrows, Home and End move. Escape and Tab close it and return to the button. | [`DropMenu`](../app/src/components/DropMenu.tsx) |
 | Segmented choice (`radiogroup`) | One tab stop. Arrows, Home and End move and choose. | [`radioGroup`](../app/src/a11y/roving.ts) as the group's `ref` |
 | Tabs (`tablist`) | One tab stop. Left, Right, Home and End move and choose. | [`tabList`](../app/src/a11y/roving.ts) as the list's `ref` |
 | Filters and view switches | Ordinary buttons with `aria-pressed`, each a tab stop. | |
 | Other floating layers | Escape closes only the topmost. | [`pushLayer`](../app/src/a11y/layers.ts) |
-| Book details | ⌘I (Ctrl+I) moves to the panel. Escape there closes it and returns to the book. | |
-| Reader panels and footnotes | Focus moves in and returns to the button or link. Space presses a focused button. Up, Down and Page keys scroll an open panel instead of turning the page. | [`panels.ts`](../app/src/reader/panels.ts) |
-| Comic pages | On an enlarged page, arrows scroll first and turn once there's no further to go. | |
+| Book details | ⌘I (Ctrl+I) moves to the panel. In a field, Escape first leaves the field for the panel. Escape then closes the panel and returns to the book, also after Save has let the focus go. | |
+| Reader panels and footnotes | Opened from the keyboard, focus moves in and returns to the button or link; opened with the mouse, it stays put. Going to a chapter, note, bookmark or search result puts focus on the page. Space presses a button reached by keyboard; a button left focused by a click doesn't take it, so Space turns the page. Up, Down and Page keys scroll an open panel instead of turning the page. | [`panels.ts`](../app/src/reader/panels.ts) |
+| Comic pages | Arrows turn the page. When zoomed past 100%, they scroll the page first and turn once there's no further to go. | |
+
+## Escape and unsaved work
+
+Escape is easy to press by accident. Anything inside a dialog with `data-hold-escape` makes it wait: a lookup still running, ticks or text the user changed, a key half typed, a Kobo update in progress. The dialog's own buttons still work. Set the attribute in any new dialog that holds something Escape would throw away. A dialog or menu left open in a hidden tab doesn't count: it gets no keys or announcements.
 
 On macOS, the web view may skip buttons when you press Tab unless **Keyboard navigation** is on in System Settings › Keyboard.
 
@@ -30,7 +34,7 @@ On macOS, the web view may skip buttons when you press Tab unless **Keyboard nav
 
 `pnpm --dir app test` runs these in jsdom.
 
-- A view or dialog in the main window: add a line to `VIEWS` or `DIALOGS` in [`app.test.tsx`](../app/src/a11y/app.test.tsx). A dialog entry also checks its name, initial focus, Escape and where focus returns.
+- A view or dialog in the main window: add a line to `VIEWS` or `DIALOGS` in [`app.test.tsx`](../app/src/a11y/app.test.tsx). A dialog entry also checks its name, initial focus, Escape and where focus returns. It waits for results, so if the dialog shows a new loading message, add its words to `LOADING` in [`testing.ts`](../app/src/a11y/testing.ts), and give later screens their own test.
 - Anything else: render it and `expect(await violations()).toEqual([])`, with [`violations`](../app/src/a11y/axe.ts) and the keyboard helpers in [`testing.ts`](../app/src/a11y/testing.ts).
 - A state behind a mock flag (`?kindle`, `?setup`, `?readonly`) needs its own test file, using [`renderApp`](../app/src/a11y/mockApp.ts), because the mock reads its flags once.
 
@@ -41,6 +45,7 @@ jsdom computes no layout, so these checks can't judge contrast, focus visibility
 - Highlighting text in the reader needs a pointer selection.
 - Every cover in the grid and row in the lists is its own tab stop. There is no arrow-key movement between books.
 - Some explanations appear only as hover tooltips.
+- A book's accessible name is its title and author, which doesn't contain the badges drawn on its card as written. Voice Control users can say the title.
 
 ## VoiceOver checklist
 
