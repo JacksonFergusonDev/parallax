@@ -912,8 +912,14 @@ The pages and cover on your Kobo stay as they are, so comic page settings and co
     [columns, colorOf],
   );
   const shownSort = useSettledSort(sort, colorsLoading);
-  const searched = useMemo(() => filterBooks(books, query), [books, query]);
-  const shownFilter = device ? filter : withoutKobo(filter);
+  // Put in order once; searching and filtering keep it.
+  const ordered = useMemo(() => defaultOrder(books), [books]);
+  const searched = useMemo(() => filterBooks(ordered, query), [ordered, query]);
+  // Memoised: a new object each render would refilter and re-sort every book.
+  const shownFilter = useMemo(
+    () => (device ? filter : withoutKobo(filter)),
+    [device, filter],
+  );
   const facets = useMemo(
     () => libraryFacets(searched, shownFilter, facts),
     [searched, shownFilter, facts],
@@ -921,7 +927,7 @@ The pages and cover on your Kobo stay as they are, so comic page settings and co
   const visible = useMemo(
     () =>
       applySort(
-        defaultOrder(filterLibrary(searched, shownFilter, facts)),
+        filterLibrary(searched, shownFilter, facts),
         shownSort,
         sortColumns,
       ),

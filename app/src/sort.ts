@@ -34,6 +34,10 @@ function compare(a: string | number, b: string | number): number {
 }
 
 function compareValues(a: SortValue, b: SortValue): number {
+  // Most columns are a single value; don't wrap them for every comparison.
+  if (typeof a === "string" && typeof b === "string")
+    return collator.compare(a, b);
+  if (typeof a === "number" && typeof b === "number") return a - b;
   const xs = Array.isArray(a) ? a : [a ?? ""];
   const ys = Array.isArray(b) ? b : [b ?? ""];
   for (let i = 0; i < Math.min(xs.length, ys.length); i++) {

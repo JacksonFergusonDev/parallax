@@ -42,15 +42,24 @@ export function sendStatusLabel(status: SendStatus): string {
     : STATUS_LABEL[status.stage];
 }
 
+/** What a search looks in, kept per book: every keystroke reads them all.
+ * A changed book is a new object, so entries never go stale. */
+const haystacks = new WeakMap<Book, string>();
+function haystack(b: Book): string {
+  let text = haystacks.get(b);
+  if (text === undefined) {
+    text = [b.title, ...b.authors, b.series ?? "", ...b.tags]
+      .join(" ")
+      .toLowerCase();
+    haystacks.set(b, text);
+  }
+  return text;
+}
+
 export function filterBooks(books: Book[], query: string): Book[] {
   const terms = query.toLowerCase().split(/\s+/).filter(Boolean);
   if (terms.length === 0) return books;
-  return books.filter((b) => {
-    const haystack = [b.title, ...b.authors, b.series ?? "", ...b.tags]
-      .join(" ")
-      .toLowerCase();
-    return terms.every((t) => haystack.includes(t));
-  });
+  return books.filter((b) => terms.every((t) => haystack(b).includes(t)));
 }
 
 /** Applies a progress event; `batch` is the id list passed to send. */
@@ -228,10 +237,10 @@ export const seriesValue = (
 
 /** The library's default order: by title, ignoring leading articles. */
 export const defaultOrder = (books: Book[]) =>
-  [...books].sort(
-    (a, b) =>
-      collator.compare(titleKey(a.title), titleKey(b.title)) || a.id - b.id,
-  );
+  books
+    .map((book) => ({ book, key: titleKey(book.title) }))
+    .sort((a, b) => collator.compare(a.key, b.key) || a.book.id - b.book.id)
+    .map((x) => x.book);
 
 /** Group in current shelf order, with numbered volumes in reading order. */
 export function seriesGroups(books: Book[]) {

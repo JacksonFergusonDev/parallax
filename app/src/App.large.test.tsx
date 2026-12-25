@@ -8,6 +8,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { invoke } from "@tauri-apps/api/core";
 import App from "./App";
 import { setPlatformForTest } from "./platform";
+import { collator } from "./sort";
 import { readCache } from "./readCache";
 import type { Book } from "./api";
 
@@ -188,6 +189,30 @@ describe("a large library", () => {
     expect(
       cards().every((c) => c.getAttribute("aria-pressed") === "true"),
     ).toBe(true);
+  });
+
+  // Ordering thousands of books takes a while, so only a changed list should.
+  it("doesn't reorder the library to select, switch tabs or clear", async () => {
+    await act(async () => {
+      const sort = library().querySelector<HTMLSelectElement>(
+        '[aria-label="Sort by"]',
+      )!;
+      sort.value = "author";
+      sort.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    // `compare` is a getter on the prototype; count reads of it from here on.
+    const real = collator.compare;
+    const compare = vi.fn(() => real);
+    Object.defineProperty(collator, "compare", {
+      get: compare,
+      configurable: true,
+    });
+    await click(cards()[0]);
+    await click(cards()[3], { shiftKey: true });
+    await click(button("Reading"));
+    await click(button("Library"));
+    expect(compare).not.toHaveBeenCalled();
+    Reflect.deleteProperty(collator, "compare");
   });
 
   it("keeps the focused book rendered when it scrolls far away", async () => {
