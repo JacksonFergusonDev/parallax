@@ -1,6 +1,7 @@
-// The book grid and list bodies. Beyond a couple of hundred books only the
-// rows near what's on screen are rendered (see useWindowing), so a library of
-// thousands stays quick. Smaller ones render exactly as they would without it.
+// The book grid and list bodies. In a library or device of more than a couple
+// of hundred books only the rows near what's on screen are rendered (see
+// useWindowing), so thousands stay quick. Smaller ones render exactly as they
+// would without it.
 
 import { type Key, type ReactNode } from "react";
 import { useWindowing } from "../useWindowing";
@@ -30,20 +31,31 @@ function rows<T>(
   );
 }
 
+const bookCount = (n: number) =>
+  `${n.toLocaleString()} ${n === 1 ? "book" : "books"}`;
+
 interface GridProps<T> {
   items: readonly T[];
   keyOf: (item: T) => Key;
+  /** How many books there are before searching and filtering. */
+  size: number;
   render: (item: T) => ReactNode;
   /** An item to keep drawn when it's off screen. */
   keep?: Key | null;
 }
 
 /** A grid of covers. */
-export function BookGrid<T>({ items, keyOf, render, keep }: GridProps<T>) {
+export function BookGrid<T>({
+  items,
+  keyOf,
+  render,
+  size,
+  keep,
+}: GridProps<T>) {
   const { windowed, parts, start, onFocus, total } = useWindowing(
     [items],
     keyOf,
-    { keep },
+    { size, keep },
   );
   const part = parts.find((p) => p.kind === "section");
   return (
@@ -53,7 +65,7 @@ export function BookGrid<T>({ items, keyOf, render, keep }: GridProps<T>) {
       onFocus={(e) => onFocus(e, 0)}
       {...(windowed && {
         role: "group",
-        "aria-label": `${total.toLocaleString()} books`,
+        "aria-label": bookCount(total),
         "data-window-section": 0,
         "data-window-rows": "",
       })}
@@ -74,6 +86,7 @@ interface ShelvesProps<T> {
   groups: readonly Shelf<T>[];
   keyOf: (item: T) => Key;
   render: (item: T) => ReactNode;
+  size: number;
   keep?: Key | null;
 }
 
@@ -82,12 +95,13 @@ export function BookShelves<T>({
   groups,
   keyOf,
   render,
+  size,
   keep,
 }: ShelvesProps<T>) {
   const { windowed, parts, start, onFocus } = useWindowing(
     groups.map((g) => g.members),
     keyOf,
-    { keep, headings: groups.map((g) => g.name ?? "") },
+    { size, keep, headings: groups.map((g) => g.name ?? "") },
   );
   return (
     <>
@@ -123,14 +137,7 @@ interface RowsProps<T> {
   render: (item: T) => ReactNode;
   /** A heading row (`.series-row`) for each group, if they're grouped. */
   heading?: (group: Shelf<T>) => ReactNode;
-}
-
-interface RowsProps<T> {
-  groups: readonly Shelf<T>[];
-  keyOf: (item: T) => Key;
-  render: (item: T) => ReactNode;
-  /** A heading row (`.series-row`) for each group, if they're grouped. */
-  heading?: (group: Shelf<T>) => ReactNode;
+  size: number;
   keep?: Key | null;
 }
 
@@ -140,18 +147,19 @@ export function BookRows<T>({
   keyOf,
   render,
   heading,
+  size,
   keep,
 }: RowsProps<T>) {
   const { windowed, parts, start, onFocus, total } = useWindowing(
     groups.map((g) => g.members),
     keyOf,
-    { keep, headings: heading && groups.map((g) => g.name ?? "") },
+    { size, keep, headings: heading && groups.map((g) => g.name ?? "") },
   );
   /** A windowed list says how many books it has, as most aren't there. */
   const label = ({ name, members }: Shelf<T>) =>
     heading
-      ? `${name ?? "Without a series"}, ${members.length.toLocaleString()} of ${total.toLocaleString()} books`
-      : `${total.toLocaleString()} books`;
+      ? `${name ?? "Without a series"}, ${members.length.toLocaleString()} of ${bookCount(total)}`
+      : bookCount(total);
   return (
     <>
       {windowed && <div ref={start} aria-hidden="true" />}

@@ -773,6 +773,7 @@ export function DeviceView({
               <BookGrid
                 items={visible}
                 keyOf={deviceBookId}
+                size={books?.length ?? 0}
                 keep={only(selected)}
                 render={(b) => {
                   const lib = libraryByContentId.get(b.id);
@@ -806,6 +807,7 @@ export function DeviceView({
                 <BookRows
                   groups={[{ name: null, members: visible }]}
                   keyOf={deviceBookId}
+                  size={books?.length ?? 0}
                   keep={only(selected)}
                   render={(b) => {
                     const lib = libraryByContentId.get(b.id);

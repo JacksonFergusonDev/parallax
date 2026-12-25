@@ -39,6 +39,11 @@ beforeEach(() => {
   errors = [];
   fickle = false;
   let measurements = 0;
+  vi.spyOn(Element.prototype, "scrollHeight", "get").mockImplementation(
+    function (this: Element) {
+      return this.matches(".scroll") ? heightOf(this) : 0;
+    },
+  );
   vi.spyOn(Element.prototype, "clientHeight", "get").mockImplementation(
     function (this: Element) {
       return this.matches(".scroll") ? VIEW : 0;
@@ -88,6 +93,7 @@ async function show(
         <BookRows
           groups={groups}
           keyOf={(item: Item) => item.id}
+          size={groups.reduce((sum, g) => sum + g.members.length, 0)}
           keep={keep}
           heading={
             groups.some((g) => g.heading)
@@ -204,6 +210,19 @@ describe("rows of different heights", () => {
       const after = rows().find((r) => r.dataset.id === String(before.id))!;
       expect(after.getBoundingClientRect().top).toBe(before.top + 100);
     }
+  });
+
+  it("stays at the end when rows there turn out taller", async () => {
+    await show([{ name: null, members: list(500, (i) => i >= 420) }]);
+    await scrollTo(Infinity);
+    expect(rows().at(-1)!.dataset.id).toBe("499");
+    expect(scroller().scrollTop).toBe(heightOf(scroller()) - VIEW);
+    // Scrolling up from there goes up, rather than back to the end.
+    const top = scroller().scrollTop - 300;
+    await scrollTo(top);
+    expect(heightOf(scroller()) - VIEW - scroller().scrollTop).toBeGreaterThan(
+      0,
+    );
   });
 
   it("gives up rather than loop when a height never stays put", async () => {

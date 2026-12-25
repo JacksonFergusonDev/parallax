@@ -230,7 +230,7 @@ describe("a large library", () => {
     expect(card.isConnected).toBe(true);
   });
 
-  it("searches every book, and shows a small result whole", async () => {
+  it("searches every book, and shows the one match", async () => {
     await search("book 04999");
     expect(titles()).toEqual(["Book 04999 by Author"]);
     await search("");
@@ -279,6 +279,92 @@ describe("a large library", () => {
     );
     await scrollTo((COUNT - 10) * 64);
     expect([...rows()].at(-1)?.textContent).toContain("Book 05000");
+  });
+});
+
+// Whether to window goes by the size of the library, so a filter that leaves a
+// couple of hundred books doesn't draw them all.
+describe("a short result in a library of 1,000", () => {
+  beforeEach(async () => {
+    const normal = vi.mocked(invoke).getMockImplementation()!;
+    vi.mocked(invoke).mockImplementation((command, args) =>
+      command === "library_list"
+        ? Promise.resolve(books.slice(0, 1000))
+        : normal(command, args),
+    );
+    await act(async () => root.unmount());
+    readCache.clear();
+    root = createRoot(view);
+    await act(async () => root.render(<App />));
+  });
+
+  const selectAll = () =>
+    act(async () => {
+      document.body.dispatchEvent(
+        new KeyboardEvent("keydown", {
+          key: "a",
+          metaKey: true,
+          bubbles: true,
+        }),
+      );
+    });
+
+  it("draws only the cards near the screen that weren't there", async () => {
+    const before = new Set(cards());
+    // Books 00100 to 00199 and a few others with "001" in title or series.
+    await search("book 001");
+    const drawn = cards().filter((c) => !before.has(c));
+    expect(drawn.length).toBeGreaterThan(0);
+    expect(drawn.length).toBeLessThan(60);
+    expect(cards().length).toBeLessThan(60);
+    expect(library().querySelector(".grid")!.getAttribute("aria-label")).toBe(
+      "114 books",
+    );
+  });
+
+  it("selects, shift-clicks and keeps focus across a short result", async () => {
+    await search("book 001");
+    await selectAll();
+    expect(selectedCount()).toBe("114");
+    await click(cards()[0], { metaKey: true });
+    expect(selectedCount()).toBe("113");
+    await click(cards()[0]);
+    const first = cards()[0];
+    await act(async () => first.focus());
+    await scrollTo(100 * 300);
+    expect(document.activeElement).toBe(first);
+    await click(cards().at(-1)!, { shiftKey: true });
+    expect(selectedCount()).toBe("114");
+    await search("");
+    expect(cards().length).toBeLessThan(60);
+  });
+
+  it("shows one book, a part-filled row, nothing, and everything again", async () => {
+    await scrollTo(200 * 300);
+    await search("book 00999");
+    expect(titles()).toEqual(["Book 00999 by Author"]);
+    expect(library().querySelector(".grid")!.getAttribute("aria-label")).toBe(
+      "1 book",
+    );
+    await search("book 0099");
+    expect(titles()).toHaveLength(11);
+    await search("no such book");
+    expect(cards()).toHaveLength(0);
+    expect(view.textContent).toContain("No books match");
+    await search("");
+    await scrollTo(249 * 300);
+    expect(titles().at(-1)).toContain("Book 01000");
+    expect(cards().length).toBeLessThan(60);
+  });
+
+  it("windows the shelves and rows of a short grouped result", async () => {
+    await click(button("Group by series"));
+    await search("book 001");
+    expect(cards().length).toBeGreaterThan(0);
+    expect(cards().length).toBeLessThan(80);
+    await click(button("List"));
+    const rows = library().querySelectorAll(".list-row:not(.header)");
+    expect(rows.length).toBeLessThan(60);
   });
 });
 

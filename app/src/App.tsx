@@ -1894,6 +1894,7 @@ The pages and cover on your Kobo stay as they are, so comic page settings and co
                   <BookShelves
                     groups={groups}
                     keyOf={bookId}
+                    size={books.length}
                     keep={only(selected)}
                     render={renderCard}
                   />
@@ -1901,6 +1902,7 @@ The pages and cover on your Kobo stay as they are, so comic page settings and co
                   <BookGrid
                     items={visible}
                     keyOf={bookId}
+                    size={books.length}
                     keep={only(selected)}
                     render={renderCard}
                   />
@@ -1922,6 +1924,7 @@ The pages and cover on your Kobo stay as they are, so comic page settings and co
                         bySeries ? groups : [{ name: null, members: visible }]
                       }
                       keyOf={bookId}
+                      size={books.length}
                       keep={only(selected)}
                       heading={
                         bySeries

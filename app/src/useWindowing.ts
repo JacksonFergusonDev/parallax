@@ -18,7 +18,8 @@ import {
   type WindowView,
 } from "./windowing";
 
-/** Up to this many items, everything is rendered, as before windowing. */
+/** A library or device with up to this many books is rendered whole, as before
+ * windowing. A larger one is windowed however few a search leaves. */
 export const WINDOW_AFTER = 200;
 /** Rendered before the first measurement; more than a large window holds. */
 const FIRST_ITEMS = 120;
@@ -97,6 +98,8 @@ const sameParts = (a: SectionPart[], b: SectionPart[]) =>
   JSON.stringify(a) === JSON.stringify(b);
 
 export interface WindowOptions {
+  /** How many books there are before searching and filtering. */
+  size: number;
   /** An item to keep drawn off screen besides the focused one. */
   keep?: Key | null;
   /** A name for each section, if each has a heading. */
@@ -111,10 +114,10 @@ export interface WindowOptions {
 export function useWindowing<T>(
   sections: readonly (readonly T[])[],
   keyOf: (item: T) => Key,
-  { keep = null, headings }: WindowOptions = {},
+  { size, keep = null, headings }: WindowOptions,
 ) {
   const total = sections.reduce((sum, items) => sum + items.length, 0);
-  const windowed = total > WINDOW_AFTER;
+  const windowed = size > WINDOW_AFTER;
   const start = useRef<HTMLElement | null>(null);
   const [caches] = useState(() => new ListHeights());
   const [measured, setMeasured] = useState<{
@@ -168,8 +171,9 @@ export function useWindowing<T>(
     metricsFor,
   };
   const latest = useRef(current);
-  /** The row to hold in place over the next render, and where it is now. */
-  const anchor = useRef<{ element: Element; top: number } | null>(null);
+  /** What to hold in place over the next render: the end of the list, or a
+   * row and where it is now. */
+  const anchor = useRef<"end" | { element: Element; top: number } | null>(null);
   const passes = useRef(0);
   /** Set while the coming render is one this hook asked for. */
   const ours = useRef(false);
@@ -232,9 +236,18 @@ export function useWindowing<T>(
       // Where the view will be once the row on screen is held where it is:
       // corrected heights above it move everything, the view included.
       if (relaid) held = null;
-      const at = held
-        ? rowTop(counts, metrics, held.section, held.row) - held.top
-        : scroller.scrollTop - origin;
+      // Someone at the end stays there, however tall the rows there turn out.
+      const atEnd =
+        !relaid &&
+        scroller.scrollTop > 0 &&
+        scroller.scrollHeight > scroller.clientHeight &&
+        scroller.scrollHeight - scroller.clientHeight - scroller.scrollTop <= 1;
+      // Past the end of the list shows its end.
+      const at = atEnd
+        ? Number.MAX_SAFE_INTEGER
+        : held
+          ? rowTop(counts, metrics, held.section, held.row) - held.top
+          : scroller.scrollTop - origin;
       const overscan = Math.max(MIN_OVERSCAN, scroller.clientHeight);
       const view = {
         top: at - overscan,
@@ -244,10 +257,12 @@ export function useWindowing<T>(
       if (passes.current >= MAX_PASSES) return;
       passes.current++;
       ours.current = true;
-      anchor.current = held && {
-        element: held.element,
-        top: held.element.getBoundingClientRect().top,
-      };
+      anchor.current = atEnd
+        ? "end"
+        : held && {
+            element: held.element,
+            top: held.element.getBoundingClientRect().top,
+          };
       if (immediately) flushSync(() => setMeasured({ frame, view }));
       else setMeasured({ frame, view });
     },
@@ -261,7 +276,10 @@ export function useWindowing<T>(
     const held = anchor.current;
     anchor.current = null;
     const scroller = start.current?.closest<HTMLElement>(".scroll");
-    if (held?.element.isConnected && scroller) {
+    if (held === "end" && scroller) {
+      const end = scroller.scrollHeight - scroller.clientHeight;
+      if (Math.abs(end - scroller.scrollTop) >= 0.5) scroller.scrollTop = end;
+    } else if (held && held !== "end" && held.element.isConnected && scroller) {
       const moved = held.element.getBoundingClientRect().top - held.top;
       if (Math.abs(moved) >= 0.5) scroller.scrollTop += moved;
     }
