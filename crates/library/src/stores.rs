@@ -2,7 +2,7 @@
 //! duplicate groups the user dismissed, app settings, reading progress,
 //! reading statistics and annotations seen on devices, and calibre imports.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 
 use parallax_epub::positions::HighlightLocation;
 use rusqlite::{OptionalExtension, params};
@@ -512,27 +512,6 @@ impl Library {
             })
         })?;
         Ok(rows.collect::<rusqlite::Result<_>>()?)
-    }
-
-    /// A book's highlights and notes (bookmarks not counted).
-    pub fn annotation_count(&self, book_id: i64) -> Result<usize> {
-        Ok(self.conn.query_row(
-            "SELECT count(*) FROM annotations WHERE book_id = ?1 AND kind IN ('highlight', 'note')",
-            [book_id],
-            |r| r.get(0),
-        )?)
-    }
-
-    /// Highlights and notes per book (bookmarks not counted).
-    pub fn annotation_counts(&self) -> Result<HashMap<i64, usize>> {
-        let mut stmt = self.conn.prepare(
-            "SELECT book_id, count(*) FROM annotations
-             WHERE kind IN ('highlight', 'note') GROUP BY book_id",
-        )?;
-        let counts = stmt
-            .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
-            .collect::<rusqlite::Result<_>>()?;
-        Ok(counts)
     }
 
     /// The library book imported from the calibre book with this uuid.

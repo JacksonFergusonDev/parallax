@@ -98,11 +98,16 @@ function blockOf(node: Node, root: Element): Element | null {
   return block ?? root;
 }
 
+/** A quote at least this long may begin or end inside a word, as a highlight
+ * can. A shorter one would turn up inside other words by chance. */
+const MIN_PARTIAL = 12;
+
 /**
  * The run of whole words in `doc` that reads as `quote`, across elements, and
  * ignoring accents, case and spacing, which differ between the book's markup
  * and the text a search stored. Of several, the one nearest `near`, a fraction
- * of the way through the document, else the first.
+ * of the way through the document, else the first. Failing whole words, a long
+ * quote is found where it cuts into them.
  */
 export function findQuote(
   doc: Document,
@@ -145,6 +150,7 @@ export function findQuote(
     }
   }
   let best: number | null = null;
+  let partial: number | null = null;
   const away = (at: number) => Math.abs(at / text.length - (near ?? 0));
   for (let at = text.indexOf(wanted); at >= 0;) {
     const end = at + wanted.length;
@@ -154,9 +160,12 @@ export function findQuote(
     ) {
       if (best === null || away(at) < away(best)) best = at;
       if (near === undefined) break;
+    } else if (partial === null || away(at) < away(partial)) {
+      partial = at;
     }
     at = text.indexOf(wanted, at + 1);
   }
+  if (wanted.length >= MIN_PARTIAL) best ??= partial;
   if (best === null) return null;
   const first = spots[best];
   const last = spots[best + wanted.length - 1];

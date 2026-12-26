@@ -291,7 +291,7 @@ fn annotations_are_copied_and_kept_after_deletion() {
     let stored = library.annotations(book_id).unwrap();
     assert_eq!(stored.len(), 2);
     assert_eq!(stored[1].kind, "note");
-    assert_eq!(library.annotation_counts().unwrap()[&book_id], 2);
+    assert_eq!(library.highlight_counts().unwrap()[&book_id], 2);
     assert!(
         dir.path()
             .join("lib/annotation-files/N000000000001/KEpub/Plain.epub.annot")
