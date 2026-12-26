@@ -13,6 +13,7 @@ import {
   type Theme,
 } from "./backend";
 import { shownTheme } from "./appearance";
+import { comicPlace, onPlace, placeHold } from "./place";
 import { keyAction, wheelPager } from "./paging";
 import { appTheme, isDark } from "../design/theme";
 
@@ -135,6 +136,14 @@ export async function readComic(opened: OpenedBook, comic: ComicBook) {
   let fit: Fit = "page";
   let zoom = 1;
   let page = pageIndex(opened.position?.href, count) ?? 0;
+  // After opening at a place, nothing is saved until the reader moves on.
+  const hold = placeHold();
+  let touched = false;
+  const placed = opened.place ? comicPlace(opened.place, count) : null;
+  if (placed !== null) {
+    page = placed;
+    hold.hold();
+  }
   let groups: number[][] = [];
   let groupOf: number[] = [];
   let figures = new Map<number, HTMLElement>();
@@ -150,13 +159,15 @@ export async function readComic(opened: OpenedBook, comic: ComicBook) {
   const fraction = (i: number) => (count > 1 ? i / (count - 1) : 0);
   const currentGroup = () => groups[groupOf[page]] ?? [page];
 
-  const remember = () =>
+  const remember = () => {
+    if (hold.held()) return;
     save({
       href: reference(page),
       cfi: "",
       fraction: fraction(page),
       quote: null,
     });
+  };
 
   function release(request: PageRequest) {
     void request.then(
@@ -312,6 +323,12 @@ export async function readComic(opened: OpenedBook, comic: ComicBook) {
 
   function go(i: number) {
     if (i < 0 || i >= count) return;
+    hold.release();
+    jump(i);
+    remember();
+  }
+
+  function jump(i: number) {
     page = i;
     if (scrollMode()) {
       viewer.scrollTop = figures.get(page)?.offsetTop ?? 0;
@@ -320,7 +337,6 @@ export async function readComic(opened: OpenedBook, comic: ComicBook) {
       renderPaged();
     }
     updateUI();
-    remember();
   }
 
   function relayout() {
@@ -578,6 +594,9 @@ export async function readComic(opened: OpenedBook, comic: ComicBook) {
     const onLeft = event.clientX < rect.left + rect.width / 2;
     turn(onLeft === rtl ? 1 : -1);
   });
+  const touch = () => (touched = true);
+  for (const type of ["wheel", "pointerdown", "keydown"])
+    window.addEventListener(type, touch, { passive: true });
   const wheel = wheelPager(turn);
   viewer.addEventListener(
     "wheel",
@@ -597,6 +616,8 @@ export async function readComic(opened: OpenedBook, comic: ComicBook) {
         return;
       }
       page = visiblePage;
+      // Scrolling to a place also lands here; only a hand moves on.
+      if (touched) hold.release();
       keepPages();
       updateUI();
       remember();
@@ -613,4 +634,13 @@ export async function readComic(opened: OpenedBook, comic: ComicBook) {
   });
 
   relayout();
+
+  onPlace((place) => {
+    const next = comicPlace(place, count);
+    if (next === null) return;
+    openPanel();
+    hold.hold();
+    touched = false;
+    jump(next);
+  });
 }

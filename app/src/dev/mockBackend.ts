@@ -20,6 +20,7 @@ import type {
 } from "../api";
 import { DEFAULT_SETTINGS } from "../reader/backend";
 import { emptyInsights, mockInsights } from "./goodreadsMock";
+import { mockSearch } from "./mockSearch";
 import { syntheticBooks } from "./syntheticLibrary";
 
 const PALETTE = [
@@ -532,6 +533,7 @@ export function installMockBackend(label = "main") {
     }
   ).__TAURI_INTERNALS__.convertFileSrc = (p) => p;
 
+  const inside = mockSearch(() => books, params);
   mockIPC(
     async (cmd, args) => {
       const a = (args ?? {}) as Record<string, unknown>;
@@ -1870,9 +1872,13 @@ export function installMockBackend(label = "main") {
           return true;
         case "cover_upscale_tiles":
           return (a.ids as number[]).length * 12;
-        case "reader_open":
-          window.open("/reader.html", `reader-${a.id}`);
+        case "reader_open": {
+          const place = a.place
+            ? `?place=${encodeURIComponent(JSON.stringify(a.place))}`
+            : "";
+          window.open(`/reader.html${place}`, `reader-${a.id}`);
           return null;
+        }
         case "cover_info": {
           // About what the real round trip takes, so the UI has to cope.
           await sleep(12);
@@ -1969,6 +1975,12 @@ export function installMockBackend(label = "main") {
             ? ok
             : "No";
         }
+        case "search_books":
+        case "search_activity":
+        case "search_info":
+        case "search_set_enabled":
+        case "search_pause":
+          return inside(cmd, a);
         default:
           // Plugin and event-system calls the UI doesn't depend on.
           return null;

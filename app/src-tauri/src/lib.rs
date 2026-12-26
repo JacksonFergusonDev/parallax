@@ -40,6 +40,8 @@ mod e2e;
 mod kindle;
 mod menu;
 mod reader;
+mod reader_place;
+mod search;
 mod settings;
 mod updates;
 mod watch;
@@ -2032,6 +2034,7 @@ pub fn run() {
             size_first_window(app)?;
             updates::start(app.handle());
             watch::start(app.handle())?;
+            search::start(app.handle())?;
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -2140,7 +2143,12 @@ pub fn run() {
             reader::reader_save_settings,
             reader::reader_highlights,
             reader::reader_save_highlight,
-            reader::reader_delete_highlight
+            reader::reader_delete_highlight,
+            search::search_books,
+            search::search_activity,
+            search::search_pause,
+            search::search_info,
+            search::search_set_enabled
         ])
         .on_window_event(|window, event| match event {
             tauri::WindowEvent::Focused(true) => menu::focused(window.app_handle(), window.label()),

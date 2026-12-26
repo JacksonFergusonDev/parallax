@@ -107,6 +107,11 @@
     "allow-cover-upscale-cancel",
     "allow-cover-upscale-cancel-detailed",
     "allow-cover-colors",
-    "allow-reader-open"
+    "allow-reader-open",
+    "allow-search-books",
+    "allow-search-activity",
+    "allow-search-pause",
+    "allow-search-info",
+    "allow-search-set-enabled"
   ]
 }

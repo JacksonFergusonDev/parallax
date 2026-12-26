@@ -37,7 +37,7 @@ When a run finds something, cut the input down to the smallest change that still
 | Crate | Targets |
 | --- | --- |
 | `device-kindle` | reading-position sidecars (KRDS), MOBI details, text and page numbers, clippings |
-| `epub` | opening and inspecting books, editing and repairing them, reading positions |
+| `epub` | opening and inspecting books, editing and repairing them, reading positions, the text that search indexes |
 | `comic` | CBZ, CB7, PDF, `ComicInfo.xml`, page names, page images |
 | `convert` (and `vendor/boko`) | AZW3, old MOBI, combined MOBI, KFX, and EPUB to AZW3 |
 | `core` | ZIP and 7z bundles, export manifests, Goodreads CSV, calibre databases |

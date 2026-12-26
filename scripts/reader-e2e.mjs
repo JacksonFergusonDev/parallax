@@ -301,6 +301,20 @@ scenario("epub", "searching for a line goes to it", async () => {
   assert.ok(Number(from) <= 16 && 16 <= Number(to), `page ${found.cfi} doesn't show the line`);
 });
 
+scenario("epub", "opening at a passage keeps the saved place until you move on", async () => {
+  const before = position(ids.Long);
+  assert.ok(before, "no saved place to keep");
+  const env = {
+    PARALLAX_E2E_PLACE: JSON.stringify({ href: "c2.xhtml", quote: "Paragraph 3.5." }),
+  };
+  await new Promise((resolve) => setTimeout(resolve, 1100));
+  await read(ids.Long, [], env);
+  assert.deepEqual(position(ids.Long), before, "opening at a passage saved a place");
+
+  await read(ids.Long, [`document.getElementById('next').click()`], env);
+  assert.equal(position(ids.Long).href, "c2.xhtml", "turning from the passage saved nothing");
+});
+
 scenario("epub", "a highlight with a note is kept for its book", async () => {
   const page = `${view}.renderer.getContents()[0].doc`;
   await read(ids.Long, [

@@ -14,6 +14,7 @@
 //! ```
 
 mod authors;
+mod catalogue;
 mod color;
 mod comics;
 mod format;
@@ -41,6 +42,7 @@ use serde::Serialize;
 use sha2::{Digest, Sha256};
 
 pub use authors::normalize_authors;
+pub use catalogue::{CatalogueEntry, catalogue, setting_at};
 pub use color::{dominant_color, dominant_colors};
 pub use comics::COMICS_KIND;
 pub use format::{Direction, Format, Kind};
@@ -1029,6 +1031,11 @@ fn reencode(data: &[u8], format: image::ImageFormat) -> Result<Vec<u8>> {
     img.write_to(&mut out, format)
         .map_err(|e| Error::BadImage(e.to_string()))?;
     Ok(out.into_inner())
+}
+
+/// The hash a book's row holds for the file at `path`.
+pub fn file_hash(path: &Path) -> Result<String> {
+    hash_file(path).map(|(hash, _)| hash)
 }
 
 fn hash_file(path: &Path) -> Result<(String, u64)> {

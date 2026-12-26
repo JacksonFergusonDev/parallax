@@ -98,6 +98,10 @@ const FILE: &[Command] = &[
 ];
 
 const FIND: Command = key(command("edit.find", "Find", Front), "CmdOrCtrl+F");
+const FIND_INSIDE: Command = key(
+    command("edit.findInside", "Search Inside Books…", Main),
+    "CmdOrCtrl+Shift+F",
+);
 
 const VIEWS: &[Command] = &[
     check(key(command("view.library", "Library", Main), "CmdOrCtrl+1")),
@@ -407,6 +411,7 @@ pub fn build(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
     let settings_item = items.command(&SETTINGS)?;
     let file = items.group(FILE)?;
     let find = items.command(&FIND)?;
+    let find_inside = items.command(&FIND_INSIDE)?;
     let views = items.group(VIEWS)?;
     let layouts = items.group(LAYOUTS)?;
     let mut sorts = vec![items.command(&check(command("sort.default", "Default Order", Main)))?];
@@ -509,7 +514,7 @@ pub fn build(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
                 &[
                     &[&undo, &redo],
                     &[&cut, &copy, &paste, &select_all],
-                    &[&find],
+                    &[&find, &find_inside],
                 ],
                 &sep,
             ),
@@ -593,7 +598,7 @@ pub fn build(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
                     &[
                         &[&undo, &redo],
                         &[&cut, &copy, &paste, &select_all],
-                        &[&find],
+                        &[&find, &find_inside],
                         &[&settings_item],
                     ],
                     &sep,
@@ -601,7 +606,12 @@ pub fn build(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
             )?
         };
         #[cfg(target_os = "linux")]
-        let edit_menu = Submenu::with_items(app, "Edit", true, &[&find, &sep, &settings_item])?;
+        let edit_menu = Submenu::with_items(
+            app,
+            "Edit",
+            true,
+            &[&find, &find_inside, &sep, &settings_item],
+        )?;
 
         let fullscreen = items.command(&FULLSCREEN)?;
         let view_menu = Submenu::with_items(
@@ -825,6 +835,7 @@ mod tests {
             &CHECK_UPDATES,
             &SETTINGS,
             &FIND,
+            &FIND_INSIDE,
             &EJECT,
             &LIBRARY_WINDOW,
         ]);

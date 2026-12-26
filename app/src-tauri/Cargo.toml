@@ -38,6 +38,7 @@ parallax-device-kindle.workspace = true
 parallax-epub.workspace = true
 parallax-library.workspace = true
 parallax-metadata.workspace = true
+parallax-search.workspace = true
 parallax-upscale.workspace = true
 serde.workspace = true
 serde_json.workspace = true

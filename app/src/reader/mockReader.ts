@@ -96,6 +96,8 @@ export function installMockReader() {
             size: text.length,
           })),
           position: null,
+          // ?place=<json> previews opening at a passage.
+          place: JSON.parse(params.get("place") ?? "null") ?? undefined,
           settings: { fontSize: 100, theme: "auto" },
           // ?appTheme=sepia previews the reader under another app theme.
           app_theme: params.get("appTheme") ?? "system",

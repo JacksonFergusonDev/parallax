@@ -1045,6 +1045,39 @@ describe("selection and collections", () => {
     expect(panel("On Kobo").hidden).toBe(false);
   });
 
+  it("doesn't search inside books on the Enter that ends composing", async () => {
+    const normal = vi.mocked(invoke).getMockImplementation()!;
+    vi.mocked(invoke).mockImplementation(async (command, args) =>
+      command === "search_info"
+        ? { enabled: false, books: 1, estimate_bytes: 1, index_bytes: 0 }
+        : normal(command, args),
+    );
+    await render();
+    const search = container.querySelector<HTMLInputElement>("input.search")!;
+    const enter = (init: KeyboardEventInit) =>
+      act(async () => {
+        search.dispatchEvent(
+          new KeyboardEvent("keydown", {
+            key: "Enter",
+            bubbles: true,
+            ...init,
+          }),
+        );
+      });
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(
+        HTMLInputElement.prototype,
+        "value",
+      )!.set!.call(search, "sea");
+      search.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await enter({ isComposing: true });
+    await enter({ keyCode: 229 });
+    expect(container.querySelector(".search-inside")).toBeNull();
+    await enter({});
+    expect(container.querySelector(".search-inside")).not.toBeNull();
+  });
+
   it("filters the Library by what's on the Kobo and drops hidden selections", async () => {
     const normal = vi.mocked(invoke).getMockImplementation()!;
     vi.mocked(invoke).mockImplementation(async (command, args) =>

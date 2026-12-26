@@ -6,7 +6,8 @@ import { invoke } from "@tauri-apps/api/core";
 import { ask, open } from "@tauri-apps/plugin-dialog";
 import { setPlatformForTest, type Platform } from "../platform";
 import { DEFAULT_SETTINGS } from "../reader/backend";
-import { deletesNow, formatBytes } from "./BackupsPane";
+import { formatBytes } from "../formatBytes";
+import { deletesNow } from "./BackupsPane";
 import { SettingsApp } from "./SettingsApp";
 
 vi.mock("@tauri-apps/api/core", () => ({
