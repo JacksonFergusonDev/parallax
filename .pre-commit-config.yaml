@@ -93,7 +93,8 @@ repos:
         alias: cargo-clippy
         name: cargo clippy
         args: [bash, -c, 'PATH="/opt/homebrew/opt/rustup/bin:$PATH" cargo clippy --locked --workspace --all-targets -- -D warnings']
-        exclude: &not_rust ^(app/(?!src-tauri/)|site/|docs/|engineering/|\.github/|\.claude/|scripts/[^/]+\.py$|scripts/tests/[^/]+\.py$|[^/]+\.md$)
+        # A Rust test checks app/src/genres.ts against the genre list.
+        exclude: &not_rust ^(app/(?!src-tauri/|src/genres\.ts$)|site/|docs/|engineering/|\.github/|\.claude/|scripts/[^/]+\.py$|scripts/tests/[^/]+\.py$|[^/]+\.md$)
         stages: [pre-push]
       - id: one-at-a-time
         alias: cargo-test

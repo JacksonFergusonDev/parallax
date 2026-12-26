@@ -97,10 +97,11 @@ site: sync
 release version *flags:
     uv run {{ infra }}/scripts/tauri_release.py release --name Parallax {{ version }} {{ flags }}
 
+# --all-files keeps prek from stashing unstaged edits while the hook runs.
 # Copy compiled third-party crates into an empty target/ (after `cargo clean`), and prune old builds
 [private]
 build-cache:
-    prek run --hook-stage pre-push worktree-target
+    prek run --all-files --hook-stage pre-push worktree-target
 
 # Run the local CI suite on demand
 ci: fmt-check lint typecheck test check-site
