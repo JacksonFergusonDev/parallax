@@ -15,7 +15,8 @@ jobs:
   native:
     name: Rust and desktop / ${{ matrix.platform }}
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 40
+    # An Intel Mac build with no cache takes about 45 minutes.
+    timeout-minutes: 60
     defaults:
       run:
         shell: bash
