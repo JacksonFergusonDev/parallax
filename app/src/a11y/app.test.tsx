@@ -224,9 +224,14 @@ beforeAll(async () => {
   await control(/^Dune by/);
 });
 
+/** Closes every dialog. One that's still sending ignores Escape until it's
+ * done, and left open it would be taken for the next test's. */
 const close = async () => {
-  for (let i = 0; i < 3 && document.querySelector('[role="dialog"]'); i++)
+  for (let i = 0; document.querySelector('[role="dialog"]'); i++) {
+    if (i === 800) throw new Error("a dialog won't close");
     await press("Escape");
+    await sleep(25);
+  }
 };
 
 // The mock answers slowly, and CI machines more slowly still.
