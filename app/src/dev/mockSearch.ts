@@ -54,8 +54,8 @@ export function mockSearch(library: () => Book[], params: URLSearchParams) {
     return {
       enabled,
       books,
-      estimate_bytes: books * 400_000,
-      index_bytes: enabled ? books * 390_000 : 0,
+      estimate_bytes: books * 330_000,
+      index_bytes: enabled ? books * 328_000 : 0,
     };
   };
   const search = (query: string, options: SearchOptions): SearchResults => {

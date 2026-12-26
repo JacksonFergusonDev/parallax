@@ -9,8 +9,13 @@
 //!
 //! It keeps no copy of the text: the FTS5 table is contentless and holds only
 //! the words, and snippets are cut from the book itself when a result is shown,
-//! which keeps the index about half the size. A passage's row id is its
-//! section's id and its block number, so no third table is needed.
+//! which keeps the index about half the size.
+//!
+//! Passages are numbered one after another, a book's in one run, which keeps
+//! the index small. A section's id is the row id of its first passage, so a
+//! passage is block `row - id` of the last section at or before it. Numbers
+//! are never used again: `next_row` only goes up, and is read and moved in the
+//! transaction that stores the book, so two writers can't share a run.
 //!
 //! The app and the CLI may use one library at once. Writes are SQLite
 //! transactions, one book each. `search.lock` is held shared while the file is
@@ -35,10 +40,7 @@ const INDEXING_LOCK: &str = "search.indexing.lock";
 const SIDE_FILES: [&str; 4] = ["", "-wal", "-shm", "-journal"];
 /// Change this when what is stored changes, or how [`parallax_epub::text`]
 /// splits a book into blocks; older indexes are then rebuilt.
-pub(crate) const VERSION: i64 = 2;
-/// Row ids are `section * SPAN + block`.
-pub(crate) const SPAN: i64 = 1 << 16;
-const BLOCKS: usize = 1 << 16;
+pub(crate) const VERSION: i64 = 3;
 const BUSY: Duration = Duration::from_secs(30);
 
 pub(crate) const OK: i64 = 0;
@@ -60,18 +62,19 @@ const SCHEMA: &str = "
         tries         INTEGER NOT NULL,
         -- When it was last tried, in seconds since 1970.
         tried         INTEGER NOT NULL,
-        first_section INTEGER,
-        last_section  INTEGER
+        first_row     INTEGER,
+        last_row      INTEGER
     );
     CREATE TABLE sections (
+        -- The row id of its first block.
         id    INTEGER PRIMARY KEY,
         href  TEXT NOT NULL,
         title TEXT,
         start REAL NOT NULL,
-        span  REAL NOT NULL,
-        -- Of the document's blocks, the one this row starts at.
-        first INTEGER NOT NULL
+        span  REAL NOT NULL
     );
+    CREATE TABLE next_row (row INTEGER NOT NULL);
+    INSERT INTO next_row VALUES (1);
     CREATE VIRTUAL TABLE passages USING fts5(
         words,
         content = '',
@@ -202,7 +205,7 @@ impl Store {
             conn.pragma_update(None, "synchronous", "NORMAL")?;
             // Keeps the log from holding on to disk space after a big write.
             conn.pragma_update(None, "journal_size_limit", 4 << 20)?;
-            for table in ["books", "sections", "passages"] {
+            for table in ["books", "sections", "passages", "next_row"] {
                 conn.prepare(&format!("SELECT rowid FROM {table} LIMIT 0"))?;
             }
             Ok(Some(conn))
@@ -293,18 +296,18 @@ impl Store {
 }
 
 fn delete_book(conn: &Connection, id: i64) -> Result<()> {
-    let sections: Option<(i64, i64)> = conn
+    let rows: Option<(i64, i64)> = conn
         .query_row(
-            "SELECT first_section, last_section FROM books
-             WHERE book_id = ?1 AND first_section IS NOT NULL",
+            "SELECT first_row, last_row FROM books
+             WHERE book_id = ?1 AND first_row IS NOT NULL",
             [id],
             |r| Ok((r.get(0)?, r.get(1)?)),
         )
         .optional()?;
-    if let Some((first, last)) = sections {
+    if let Some((first, last)) = rows {
         conn.execute(
             "DELETE FROM passages WHERE rowid BETWEEN ?1 AND ?2",
-            params![first * SPAN, last * SPAN + SPAN - 1],
+            params![first, last],
         )?;
         conn.execute(
             "DELETE FROM sections WHERE id BETWEEN ?1 AND ?2",
@@ -364,11 +367,11 @@ pub(crate) fn add(
 ) -> Result<()> {
     let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
     delete_book(&tx, id)?;
-    let mut first = None;
-    let mut last = None;
+    let first: i64 = tx.query_row("SELECT row FROM next_row", [], |r| r.get(0))?;
+    let mut row = first;
     {
         let mut section = tx.prepare(
-            "INSERT INTO sections (href, title, start, span, first) VALUES (?1, ?2, ?3, ?4, ?5)",
+            "INSERT INTO sections (id, href, title, start, span) VALUES (?1, ?2, ?3, ?4, ?5)",
         )?;
         let mut passage = tx.prepare("INSERT INTO passages (rowid, words) VALUES (?1, ?2)")?;
         // Readers measure a book by the size of its documents.
@@ -383,33 +386,37 @@ pub(crate) fn add(
             } else {
                 0.0
             };
-            let chunks: Vec<&[String]> = s.words.chunks(BLOCKS).collect();
-            let n = chunks.len().max(1) as f64;
-            for (i, chunk) in chunks.into_iter().enumerate() {
-                let row = section.insert(params![
-                    s.href,
-                    s.title,
-                    start + span * i as f64 / n,
-                    span / n,
-                    i64::try_from(i * BLOCKS).unwrap_or(i64::MAX)
-                ])?;
-                first.get_or_insert(row);
-                last = Some(row);
-                for (block, words) in (0i64..).zip(chunk) {
-                    if !words.is_empty() {
-                        passage.execute(params![row * SPAN + block, words])?;
-                    }
+            // Without blocks it has no row to take its id from.
+            if s.words.is_empty() {
+                continue;
+            }
+            section.execute(params![row, s.href, s.title, start, span])?;
+            // A block without words keeps its number, so the rest keep theirs.
+            for words in &s.words {
+                if !words.is_empty() {
+                    passage.execute(params![row, words])?;
                 }
+                row += 1;
             }
         }
     }
+    tx.execute("UPDATE next_row SET row = ?1", [row])?;
+    let rows = (row > first).then_some((first, row - 1));
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |d| i64::try_from(d.as_secs()).unwrap_or(i64::MAX));
     tx.execute(
-        "INSERT INTO books (book_id, hash, state, tries, tried, first_section, last_section)
+        "INSERT INTO books (book_id, hash, state, tries, tried, first_row, last_row)
          VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
-        params![id, hash, state, tries, now, first, last],
+        params![
+            id,
+            hash,
+            state,
+            tries,
+            now,
+            rows.map(|r| r.0),
+            rows.map(|r| r.1)
+        ],
     )?;
     tx.commit()?;
     Ok(())
@@ -437,5 +444,44 @@ mod tests {
             _lock: Dropped(&order, "lock"),
         });
         assert_eq!(*order.lock().unwrap(), ["connection", "lock"]);
+    }
+
+    #[test]
+    fn two_writers_never_share_a_run() {
+        const BOOKS: i64 = 60;
+        let root = tempfile::tempdir().unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::temporary(root.path().into(), dir.path().into());
+        store.with(|_| Ok(())).unwrap();
+        std::thread::scope(|scope| {
+            // As two processes would, each with its own connection.
+            for writer in 0..2 {
+                let store = &store;
+                scope.spawn(move || {
+                    for book in 0..BOOKS {
+                        let sections = [Prepared {
+                            href: "a.xhtml".into(),
+                            title: None,
+                            size: 1,
+                            linear: true,
+                            words: vec!["sea".into(), "tide".into()],
+                        }];
+                        store
+                            .with(|conn| add(conn, writer * BOOKS + book, "", OK, 0, &sections))
+                            .unwrap();
+                    }
+                });
+            }
+        });
+        let runs: Vec<(i64, i64)> = store
+            .with(|conn| {
+                let mut stmt =
+                    conn.prepare("SELECT first_row, last_row FROM books ORDER BY first_row")?;
+                let runs = stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?;
+                Ok(runs.collect::<rusqlite::Result<_>>()?)
+            })
+            .unwrap();
+        let expected: Vec<(i64, i64)> = (0..2 * BOOKS).map(|i| (2 * i + 1, 2 * i + 2)).collect();
+        assert_eq!(runs, expected);
     }
 }

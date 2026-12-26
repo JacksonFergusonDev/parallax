@@ -693,3 +693,312 @@ fn a_book_is_only_read_for_results_while_guarded() {
         .unwrap();
     assert_eq!(held.get(), 2);
 }
+
+/// A small repeatable generator.
+struct Random(u64);
+
+impl Random {
+    fn below(&mut self, n: usize) -> usize {
+        self.0 ^= self.0 << 13;
+        self.0 ^= self.0 >> 7;
+        self.0 ^= self.0 << 17;
+        usize::try_from(self.0 % n as u64).unwrap()
+    }
+}
+
+type Chapters = Vec<Vec<String>>;
+
+const VOCABULARY: [&str; 10] = [
+    "sea", "tide", "keeper", "lamp", "orchard", "night", "海", "边", "看", "日",
+];
+
+fn chapters(random: &mut Random) -> Chapters {
+    let paragraph = |random: &mut Random| {
+        let words: Vec<&str> = (0..2 + random.below(5))
+            .map(|_| VOCABULARY[random.below(VOCABULARY.len())])
+            .collect();
+        words.join(" ")
+    };
+    (0..=random.below(4))
+        .map(|_| (0..=random.below(3)).map(|_| paragraph(random)).collect())
+        .collect()
+}
+
+fn write_book(path: &Path, title: &str, chapters: &Chapters) {
+    let chapters: Vec<Vec<&str>> = chapters
+        .iter()
+        .map(|c| c.iter().map(String::as_str).collect())
+        .collect();
+    let chapters: Vec<&[&str]> = chapters.iter().map(Vec::as_slice).collect();
+    epub(path, title, &chapters);
+}
+
+/// The words of a paragraph or a query, a Chinese character counting as one.
+fn units(text: &str) -> Vec<String> {
+    text.split_whitespace()
+        .flat_map(|word| {
+            if word.is_ascii() {
+                vec![word.to_owned()]
+            } else {
+                word.chars().map(String::from).collect()
+            }
+        })
+        .collect()
+}
+
+/// Each match as (title, document, paragraph), as one row a paragraph finds
+/// them: words are only together within a paragraph.
+fn expected(books: &[(i64, String, Chapters)], query: &str) -> Vec<(String, String, String)> {
+    let wanted = units(query.trim_matches('"'));
+    let mut found = Vec::new();
+    for (_, title, chapters) in books {
+        for (i, chapter) in chapters.iter().enumerate() {
+            for paragraph in chapter {
+                if units(paragraph).windows(wanted.len()).any(|w| w == wanted) {
+                    let href = format!("c{}.xhtml", i + 1);
+                    found.push((title.clone(), href, paragraph.clone()));
+                }
+            }
+        }
+    }
+    found.sort();
+    found
+}
+
+#[test]
+fn any_history_of_changes_finds_what_each_paragraph_holds() {
+    let options = Options {
+        limit: 50,
+        passages: 50,
+        ..Options::default()
+    };
+    for seed in [3, 11, 29] {
+        let mut random = Random(seed);
+        let mut f = Fixture::new();
+        let mut books: Vec<(i64, String, Chapters)> = Vec::new();
+        for step in 0..40 {
+            match random.below(if books.len() < 2 { 1 } else { 4 }) {
+                // Added.
+                0 | 1 if books.len() < 6 => {
+                    let title = format!("Book {step}");
+                    let text = chapters(&mut random);
+                    let path = f.dir.path().join(format!("{title}.epub"));
+                    write_book(&path, &title, &text);
+                    let id = match f.library.import(&path).unwrap() {
+                        ImportOutcome::Added { book, .. }
+                        | ImportOutcome::AlreadyInLibrary { book } => book.id,
+                    };
+                    books.push((id, title, text));
+                }
+                // Its file changed, so it's indexed again.
+                2 => {
+                    let at = random.below(books.len());
+                    let (id, title, text) = &mut books[at];
+                    *text = chapters(&mut random);
+                    let file = f.library.book_file(*id);
+                    write_book(&file, title, text);
+                    rusqlite::Connection::open(f.library.root().join("library.sqlite"))
+                        .unwrap()
+                        .execute(
+                            "UPDATE books SET file_hash = ?1 WHERE id = ?2",
+                            rusqlite::params![parallax_library::file_hash(&file).unwrap(), *id],
+                        )
+                        .unwrap();
+                }
+                _ => {
+                    let (id, ..) = books.remove(random.below(books.len()));
+                    f.library.remove(id).unwrap();
+                }
+            }
+            // Sometimes a pass is stopped part way and finished by the next.
+            if random.below(3) == 0 {
+                f.search().sync(|done, _| done < 1).unwrap();
+            }
+            if random.below(4) == 0 {
+                continue;
+            }
+            f.sync();
+            // A word, a phrase, Chinese, and the words either side of a
+            // paragraph break.
+            let mut queries: Vec<String> = ["sea ", "\"tide keeper\"", "海边", "看日"]
+                .map(String::from)
+                .to_vec();
+            if let Some((_, _, text)) = books.first() {
+                let all: Vec<&String> = text.iter().flatten().collect();
+                if let [first, second, ..] = all[..] {
+                    let (before, after) = (units(first), units(second));
+                    queries.push(format!("\"{} {}\"", before.last().unwrap(), after[0]));
+                }
+            }
+            for query in queries {
+                let results = f.search().search(&query, &options).unwrap();
+                let mut found: Vec<_> = results
+                    .books
+                    .iter()
+                    .flat_map(|b| {
+                        assert_eq!(b.matches, b.passages.len(), "seed {seed} step {step}");
+                        b.passages
+                            .iter()
+                            .map(|p| (b.title.clone(), p.href.clone(), p.quote.clone()))
+                    })
+                    .collect();
+                found.sort();
+                if let Ok(path) = std::env::var("DUMP") {
+                    let mut file = fs::OpenOptions::new()
+                        .create(true)
+                        .append(true)
+                        .open(path)
+                        .unwrap();
+                    writeln!(
+                        file,
+                        "{seed} {step} {query} {}",
+                        serde_json::to_string(&results).unwrap()
+                    )
+                    .unwrap();
+                }
+                assert_eq!(
+                    found,
+                    expected(&books, query.trim()),
+                    "seed {seed} step {step} {query}"
+                );
+            }
+        }
+    }
+}
+
+/// Each book's run of row ids, by library id.
+fn runs(f: &Fixture) -> Vec<(i64, i64, i64)> {
+    let db = rusqlite::Connection::open(f.library.root().join("search.sqlite")).unwrap();
+    db.prepare("SELECT book_id, first_row, last_row FROM books ORDER BY first_row")
+        .unwrap()
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+        .unwrap()
+        .map(Result::unwrap)
+        .collect()
+}
+
+/// Rows the full-text table still finds `word` in.
+fn rows_with(f: &Fixture, word: &str) -> i64 {
+    let db = rusqlite::Connection::open(f.library.root().join("search.sqlite")).unwrap();
+    db.query_row(
+        "SELECT count(*) FROM passages WHERE passages MATCH ?1",
+        [word],
+        |r| r.get(0),
+    )
+    .unwrap()
+}
+
+#[test]
+fn a_books_rows_are_one_run_and_blocks_without_words_keep_their_place() {
+    let mut f = Fixture::new();
+    let a = f.add(
+        "A",
+        &[&["one", "* * *"], &["<img src='a.jpg'/>"], &["the sea"]],
+    );
+    let b = f.add("B", &[&["two", "three"]]);
+    f.sync();
+    let mut runs = runs(&f);
+    runs.sort_unstable_by_key(|r| r.0);
+    let [(first, start, end), (second, next, last)] = runs[..] else {
+        panic!("{runs:?}");
+    };
+    // Newest first, so B was stored before A.
+    assert_eq!((first, second), (a, b));
+    assert_eq!(
+        (next, last, start, end),
+        (1, 2, 3, 5),
+        "no gaps between books"
+    );
+    let found = f.find("sea");
+    let passage = &found.books[0].passages[0];
+    assert_eq!(
+        (passage.href.as_str(), passage.quote.as_str()),
+        ("c3.xhtml", "the sea")
+    );
+}
+
+#[test]
+fn row_ids_are_never_used_again() {
+    let mut f = Fixture::new();
+    f.add("Kept", &[&["kept words"]]);
+    f.add("Gone", &[&["alpha", "beta"]]);
+    f.sync();
+    let highest = runs(&f).iter().map(|r| r.2).max().unwrap();
+    // The book holding the last run goes: a number taken from what's stored
+    // would be handed out again.
+    let owner = runs(&f).iter().find(|r| r.2 == highest).unwrap().0;
+    f.library.remove(owner).unwrap();
+    f.sync();
+    f.add("New", &[&["gamma"]]);
+    f.sync();
+    let newest = runs(&f).iter().map(|r| r.1).max().unwrap();
+    assert!(newest > highest, "{newest} was used before");
+}
+
+#[test]
+fn removing_a_book_removes_its_rows_and_no_others() {
+    let mut f = Fixture::new();
+    f.add("Before", &[&["shared before"]]);
+    let middle = f.add("Middle", &[&["shared middle"], &["shared again"]]);
+    f.add("After", &[&["shared after"]]);
+    f.sync();
+    assert_eq!(rows_with(&f, "shared"), 4);
+    f.library.remove(middle).unwrap();
+    f.sync();
+    assert_eq!(rows_with(&f, "shared"), 2);
+    assert_eq!(f.find("shared").total_matches, 2);
+}
+
+#[test]
+fn a_book_cut_off_while_being_stored_leaves_nothing_behind() {
+    let mut f = Fixture::new();
+    f.add("Whole", &[&["whole"]]);
+    f.sync();
+    f.add("Cut", &[&["half"], &["other half"]]);
+    let index = f.library.root().join("search.sqlite");
+    let db = rusqlite::Connection::open(&index).unwrap();
+    db.execute_batch(
+        "CREATE TRIGGER cut BEFORE INSERT ON sections WHEN NEW.title = 'Chapter 2'
+         BEGIN SELECT RAISE(ABORT, 'cut off'); END",
+    )
+    .unwrap();
+    f.search().sync(|_, _| true).unwrap_err();
+    assert_eq!(rows_with(&f, "half"), 0, "its first chapter isn't kept");
+    assert_eq!(f.find("whole").total_matches, 1);
+    db.execute_batch("DROP TRIGGER cut").unwrap();
+    f.sync();
+    let found = f.find("half");
+    assert_eq!((found.total_books, found.total_matches), (1, 2));
+}
+
+#[test]
+fn an_index_in_the_old_layout_is_rebuilt() {
+    let (f, ..) = library();
+    let index = f.library.root().join("search.sqlite");
+    for suffix in ["", "-wal", "-shm"] {
+        let _ = fs::remove_file(f.library.root().join(format!("search.sqlite{suffix}")));
+    }
+    // As development builds made it, with row ids of section * 65536 + block.
+    let db = rusqlite::Connection::open(&index).unwrap();
+    db.execute_batch(
+        "CREATE TABLE books (book_id INTEGER PRIMARY KEY, hash TEXT NOT NULL,
+             state INTEGER NOT NULL, tries INTEGER NOT NULL, tried INTEGER NOT NULL,
+             first_section INTEGER, last_section INTEGER);
+         CREATE TABLE sections (id INTEGER PRIMARY KEY, href TEXT NOT NULL, title TEXT,
+             start REAL NOT NULL, span REAL NOT NULL, first INTEGER NOT NULL);
+         CREATE VIRTUAL TABLE passages USING fts5(words, content = '',
+             contentless_delete = 1,
+             tokenize = \"unicode61 remove_diacritics 0 categories 'L* M* N* Co'\");
+         INSERT INTO sections VALUES (1, 'gone.xhtml', NULL, 0, 1, 0);
+         INSERT INTO passages (rowid, words) VALUES (65536, 'lighthouse');
+         PRAGMA user_version = 2;",
+    )
+    .unwrap();
+    drop(db);
+    assert!(
+        f.find("lighthouse").books.is_empty(),
+        "not read as the new one"
+    );
+    assert_eq!(f.sync().added, 2);
+    assert_eq!(f.find("lighthouse").books[0].passages[0].href, "c1.xhtml");
+}

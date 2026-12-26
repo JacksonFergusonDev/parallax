@@ -20,11 +20,11 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use parallax_library::{CatalogueEntry, catalogue, file_hash};
-use rusqlite::{Connection, ErrorCode, params};
+use rusqlite::{Connection, ErrorCode, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 
 pub use excerpt::Part;
-use index::{FAILED, OK, READING, SPAN, Store, UNAVAILABLE};
+use index::{FAILED, OK, READING, Store, UNAVAILABLE};
 use query::Query;
 
 /// The library setting that turns searching inside books `on` or `off`.
@@ -33,7 +33,7 @@ pub const SETTING: &str = "search_inside";
 /// that says.
 pub const ON_BY_DEFAULT: bool = false;
 /// About what one novel adds to the index.
-pub const BYTES_PER_BOOK: u64 = 400_000;
+pub const BYTES_PER_BOOK: u64 = 330_000;
 /// Room indexing always leaves free, so the library can still be written.
 pub const SPACE_FLOOR: u64 = 1_000_000_000;
 /// More matching passages than this are listed by number per book rather than
@@ -220,14 +220,13 @@ struct Stored {
 
 impl Stored {
     fn rows(&self) -> Option<(i64, i64)> {
-        Some((self.first? * SPAN, self.last? * SPAN + SPAN - 1))
+        Some((self.first?, self.last?))
     }
 }
 
 fn stored(conn: &Connection) -> Result<HashMap<i64, Stored>> {
-    let mut stmt = conn.prepare(
-        "SELECT book_id, hash, state, tries, tried, first_section, last_section FROM books",
-    )?;
+    let mut stmt =
+        conn.prepare("SELECT book_id, hash, state, tries, tried, first_row, last_row FROM books")?;
     let books = stmt
         .query_map([], |r| {
             Ok((
@@ -626,12 +625,11 @@ fn matched(
     let mut found = stmt.query(params![matching, rows.0, rows.1])?;
     while let Some(row) = found.next()? {
         let id: i64 = row.get(0)?;
-        let section = id / SPAN;
         let rank: f64 = row.get(1)?;
-        // `owners` holds each book's sections, in order.
-        let at = owners.partition_point(|&(_, last, _)| last < section);
+        // `owners` holds each book's rows, in order.
+        let at = owners.partition_point(|&(_, last, _)| last < id);
         if let Some(&(first, _, book)) = owners.get(at)
-            && first <= section
+            && first <= id
         {
             let entry = out.entry(book).or_insert_with(|| Matched {
                 rank,
@@ -664,20 +662,11 @@ struct Section {
 
 fn section(conn: &Connection, file: &Path, id: i64) -> Result<Section> {
     let mut stmt =
-        conn.prepare_cached("SELECT href, title, start, span, first FROM sections WHERE id = ?1")?;
-    let (href, title, start, span, first) = stmt.query_row([id], |r| {
-        Ok((
-            r.get::<_, String>(0)?,
-            r.get(1)?,
-            r.get(2)?,
-            r.get(3)?,
-            r.get::<_, i64>(4)?,
-        ))
+        conn.prepare_cached("SELECT href, title, start, span FROM sections WHERE id = ?1")?;
+    let (href, title, start, span) = stmt.query_row([id], |r| {
+        Ok((r.get::<_, String>(0)?, r.get(1)?, r.get(2)?, r.get(3)?))
     })?;
-    let first = usize::try_from(first).map_err(|_| Error::Damaged)?;
-    let mut blocks = parallax_epub::section_text(file, &href).unwrap_or_default();
-    blocks.drain(..first.min(blocks.len()));
-    blocks.truncate(usize::try_from(SPAN).unwrap_or(usize::MAX));
+    let blocks = parallax_epub::section_text(file, &href).unwrap_or_default();
     let characters = blocks.iter().map(|b| b.chars().count()).sum();
     Ok(Section {
         href,
@@ -698,12 +687,16 @@ fn passage(
     row: i64,
     query: &Query,
 ) -> Result<Option<Passage>> {
-    let id = row / SPAN;
+    let id: i64 = conn
+        .prepare_cached("SELECT id FROM sections WHERE id <= ?1 ORDER BY id DESC LIMIT 1")?
+        .query_row([row], |r| r.get(0))
+        .optional()?
+        .ok_or(Error::Damaged)?;
     let section = match sections.entry(id) {
         Entry::Occupied(found) => found.into_mut(),
         Entry::Vacant(free) => free.insert(section(conn, file, id)?),
     };
-    let block = usize::try_from(row % SPAN).map_err(|_| Error::Damaged)?;
+    let block = usize::try_from(row - id).map_err(|_| Error::Damaged)?;
     let Some(text) = section.blocks.get(block) else {
         return Ok(None);
     };
