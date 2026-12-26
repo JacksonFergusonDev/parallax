@@ -6,12 +6,16 @@
 # Homebrew formula.
 #
 # Run it by hand (Actions › Release › Run workflow, or `gh workflow run
-# release.yml --ref BRANCH`), or open a pull request that changes the release
-# files listed under `pull_request`, for a dry run: it checks the manifests
+# release.yml --ref BRANCH`) for a dry run: it checks the manifests
 # agree, reruns CI, builds and signs the apps and CLIs, writes latest.json and
 # the Homebrew formula, and uploads them all as workflow artifacts, but creates
 # no release, deploys no site and pushes nothing to the tap. It builds the
 # version the manifests say, with the changelog's Unreleased notes.
+#
+# Pull requests don't start a dry run: one holds most of the account's macOS
+# and Windows runners for a long time, and a real release publishes nothing
+# until every build has passed. Run one by hand before merging a change to
+# how releases are built.
 #
 # Secrets (engineering/releasing.md says how to make each):
 # - TAURI_SIGNING_PRIVATE_KEY: signs the update archives/installers. Required;
@@ -28,23 +32,14 @@ on:
   push:
     tags: [ "v*" ]
   workflow_dispatch:
-  # Pull requests that change how a release is built get a dry run too.
-  pull_request:
-    paths:
-      - ".github/workflows/release.yml"
-      - ".github/actions/fetch-kepubify/**"
-      - "scripts/download.py"
-      - "scripts/fetch_kepubify.py"
-      - "scripts/build_upscale_model.py"
-      - "app/src-tauri/tauri*.conf.json"
-      - "app/src-tauri/linux/**"
 
 permissions: {}
 
-# A newer push to a pull request replaces its dry run; releases never cancel.
+# Runs for the same tag or branch queue; neither a release nor a dry run is
+# cancelled part way.
 concurrency:
-  group: release-${{ github.event.pull_request.number || github.ref_name }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  group: release-${{ github.ref_name }}
+  cancel-in-progress: false
 
 defaults:
   run:
@@ -59,15 +54,19 @@ jobs:
     name: Check the tag and notes
     permissions:
       contents: read
-    uses: JacksonFergusonDev/ci-cd-release-infrastructure/.github/workflows/verify-release.yml@9191e6cfc82f70ee77878546e7600bfb52978efc # v1.0.0
+    uses: JacksonFergusonDev/ci-cd-release-infrastructure/.github/workflows/verify-release.yml@86d0d83771e3fc895359f013879a7f62b3244dc7 # v1.5.0
     with:
       dry_run: ${{ github.event_name != 'push' }}
+      # The CLI's targets; the matrix picks their runners.
+      targets: aarch64-apple-darwin,x86_64-apple-darwin,x86_64-unknown-linux-gnu,aarch64-unknown-linux-gnu,x86_64-pc-windows-msvc,aarch64-pc-windows-msvc
 
   ci:
     name: CI
     needs: verify
     permissions:
       contents: read
+      # ci.yml's prune job asks for this; it runs only on pushes to main.
+      actions: write
     uses: ./.github/workflows/ci.yml # zizmor: ignore[self-repository] actionlint resolves the local workflow with this syntax.
 
   # One app for Apple silicon and Intel, so the site needs one download button:
@@ -87,13 +86,13 @@ jobs:
           persist-credentials: false
 
       - name: Install Rust for both Mac architectures
-        uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # v1
+        uses: JacksonFergusonDev/ci-cd-release-infrastructure/.github/actions/rust-toolchain@86d0d83771e3fc895359f013879a7f62b3244dc7 # v1.5.0
         with:
-          toolchain: 1.100.0
+          toolchain: 1.100.1
           targets: aarch64-apple-darwin,x86_64-apple-darwin
 
       - name: Install uv
-        uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           enable-cache: false
 
@@ -111,7 +110,7 @@ jobs:
         run: uv run --directory scripts --no-project python fetch_kepubify.py --target universal-apple-darwin
 
       # Built fresh rather than restored from a cache a pull request could write.
-      - name: Build the cover upscaler
+      - name: Build the cover upscalers
         run: uv run --directory scripts --no-project python build_upscale_model.py
 
       - name: Install pnpm
@@ -120,7 +119,7 @@ jobs:
           package_json_file: app/package.json
 
       - name: Install Node
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: "26"
           package-manager-cache: false
@@ -238,18 +237,22 @@ jobs:
           persist-credentials: false
 
       - name: Install Linux system libraries
+        # A stalled mirror can hang one download for minutes; fail fast instead.
+        timeout-minutes: 5
         run: |
+          # Drop a mirror connection that stalls for 20 s and retry the download.
+          echo 'Acquire::http::Timeout "20"; Acquire::Retries "5";' | sudo tee /etc/apt/apt.conf.d/80-ci-retries > /dev/null
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
-            libarchive-dev libwebkit2gtk-4.1-dev libxdo-dev libayatana-appindicator3-dev librsvg2-dev patchelf
+            libwebkit2gtk-4.1-dev libxdo-dev libayatana-appindicator3-dev librsvg2-dev patchelf
 
       - name: Install native Rust toolchain
-        uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # v1
+        uses: JacksonFergusonDev/ci-cd-release-infrastructure/.github/actions/rust-toolchain@86d0d83771e3fc895359f013879a7f62b3244dc7 # v1.5.0
         with:
-          toolchain: 1.100.0-${{ matrix.target }}
+          toolchain: 1.100.1-${{ matrix.target }}
 
       - name: Install uv
-        uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           enable-cache: false
 
@@ -264,7 +267,7 @@ jobs:
           package_json_file: app/package.json
 
       - name: Install Node
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: "26"
           package-manager-cache: false
@@ -331,11 +334,9 @@ jobs:
         include:
           - os: windows-2025
             target: x86_64-pc-windows-msvc
-            vcpkg-triplet: x64-windows-static-md
             nsis_arch: x64
           - os: windows-11-arm
             target: aarch64-pc-windows-msvc
-            vcpkg-triplet: arm64-windows-static-md
             nsis_arch: arm64
     env:
       VERSION: ${{ needs.verify.outputs.version }}
@@ -347,23 +348,12 @@ jobs:
           persist-credentials: false
 
       - name: Install native Rust toolchain
-        uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # v1
+        uses: JacksonFergusonDev/ci-cd-release-infrastructure/.github/actions/rust-toolchain@86d0d83771e3fc895359f013879a7f62b3244dc7 # v1.5.0
         with:
-          toolchain: 1.100.0-${{ matrix.target }}
-
-      - name: Install Windows libarchive
-        shell: pwsh
-        env:
-          VCPKGRS_TRIPLET: ${{ matrix.vcpkg-triplet }}
-        run: |
-          $root = $env:VCPKG_INSTALLATION_ROOT
-          & "$root/vcpkg.exe" install "libarchive[core,bzip2,lz4,lzma,zstd]:${env:VCPKGRS_TRIPLET}" --classic
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          "VCPKG_ROOT=$root" >> $env:GITHUB_ENV
-          "VCPKGRS_TRIPLET=$env:VCPKGRS_TRIPLET" >> $env:GITHUB_ENV
+          toolchain: 1.100.1-${{ matrix.target }}
 
       - name: Install uv
-        uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           enable-cache: false
 
@@ -378,7 +368,7 @@ jobs:
           package_json_file: app/package.json
 
       - name: Install Node
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: "26"
           package-manager-cache: false
@@ -434,28 +424,7 @@ jobs:
       contents: read
     strategy:
       fail-fast: false
-      matrix:
-        include:
-          - os: macos-15
-            target: aarch64-apple-darwin
-            archive_ext: tar.gz
-          - os: macos-15-intel
-            target: x86_64-apple-darwin
-            archive_ext: tar.gz
-          - os: ubuntu-24.04
-            target: x86_64-unknown-linux-gnu
-            archive_ext: tar.gz
-          - os: ubuntu-24.04-arm
-            target: aarch64-unknown-linux-gnu
-            archive_ext: tar.gz
-          - os: windows-2025
-            target: x86_64-pc-windows-msvc
-            vcpkg-triplet: x64-windows-static-md
-            archive_ext: zip
-          - os: windows-11-arm
-            target: aarch64-pc-windows-msvc
-            vcpkg-triplet: arm64-windows-static-md
-            archive_ext: zip
+      matrix: ${{ fromJSON(needs.verify.outputs.matrix) }}
     env:
       VERSION: ${{ needs.verify.outputs.version }}
       TARGET: ${{ matrix.target }}
@@ -464,31 +433,8 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Install native Rust toolchain
-        uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # v1
-        with:
-          toolchain: 1.100.0-${{ matrix.target }}
-
-      - name: Install Linux system libraries
-        if: runner.os == 'Linux'
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends libarchive-dev
-
-      - name: Install Windows libarchive
-        if: runner.os == 'Windows'
-        shell: pwsh
-        env:
-          VCPKGRS_TRIPLET: ${{ matrix.vcpkg-triplet }}
-        run: |
-          $root = $env:VCPKG_INSTALLATION_ROOT
-          & "$root/vcpkg.exe" install "libarchive[core,bzip2,lz4,lzma,zstd]:${env:VCPKGRS_TRIPLET}" --classic
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          "VCPKG_ROOT=$root" >> $env:GITHUB_ENV
-          "VCPKGRS_TRIPLET=$env:VCPKGRS_TRIPLET" >> $env:GITHUB_ENV
-
       - name: Install uv
-        uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           enable-cache: false
 
@@ -497,55 +443,24 @@ jobs:
         with:
           target: ${{ matrix.target }}
 
-      - name: Build the CLI
-        run: cargo build --locked --release -p parallax-cli --target "$TARGET"
-
-      - name: Package it with kepubify
-        if: matrix.archive_ext == 'tar.gz'
-        run: |
-          stage="$RUNNER_TEMP/stage"
-          mkdir -p "$stage" "$RUNNER_TEMP/cli"
-          cp "target/$TARGET/release/parallax-cli" "$stage/"
-          cp "app/src-tauri/binaries/kepubify-$TARGET" "$stage/kepubify"
-          cp LICENSE "$stage/"
-          "$stage/parallax-cli" --version | grep -F "$VERSION"
-          archive="$RUNNER_TEMP/cli/parallax-cli-${VERSION}-${TARGET}.tar.gz"
-          tar -czf "$archive" -C "$stage" parallax-cli kepubify LICENSE
-          if command -v sha256sum >/dev/null 2>&1; then
-            (cd "$RUNNER_TEMP/cli" && sha256sum "$(basename "$archive")" > "$(basename "$archive").sha256")
-          else
-            (cd "$RUNNER_TEMP/cli" && shasum -a 256 "$(basename "$archive")" > "$(basename "$archive").sha256")
-          fi
-
-      - name: Package it with kepubify (Windows)
-        if: matrix.archive_ext == 'zip'
-        shell: pwsh
-        run: |
-          $ErrorActionPreference = "Stop"
-          $stage = Join-Path $env:RUNNER_TEMP "stage"
-          $outDir = Join-Path $env:RUNNER_TEMP "cli"
-          New-Item -ItemType Directory -Force -Path $stage, $outDir | Out-Null
-          Copy-Item "target/$env:TARGET/release/parallax-cli.exe" (Join-Path $stage "parallax-cli.exe")
-          Copy-Item "app/src-tauri/binaries/kepubify-$env:TARGET.exe" (Join-Path $stage "kepubify.exe")
-          Copy-Item "LICENSE" (Join-Path $stage "LICENSE")
-          $versionOut = & (Join-Path $stage "parallax-cli.exe") --version
-          if ($LASTEXITCODE -ne 0 -or -not ($versionOut -match [regex]::Escape($env:VERSION))) {
-            throw "Unexpected version output: $versionOut"
-          }
-          $name = "parallax-cli-$env:VERSION-$env:TARGET.zip"
-          $archive = Join-Path $outDir $name
-          Compress-Archive -Path (Join-Path $stage "*") -DestinationPath $archive -Force
-          $hash = (Get-FileHash -Path $archive -Algorithm SHA256).Hash.ToLower()
-          [System.IO.File]::WriteAllText("$archive.sha256", "$hash  $name`n")
-
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+      # The archive ships kepubify beside the CLI, as before.
+      - name: Build and package the CLI with kepubify
+        uses: JacksonFergusonDev/ci-cd-release-infrastructure/.github/actions/build-rust-binary@86d0d83771e3fc895359f013879a7f62b3244dc7 # v1.5.0
         with:
-          name: cli-${{ matrix.target }}
-          path: ${{ runner.temp }}/cli/
-          if-no-files-found: error
+          target: ${{ matrix.target }}
+          toolchain: 1.100.1
+          package: parallax-cli
+          binary: parallax-cli
+          version: ${{ needs.verify.outputs.version }}
+          archive-template: "{binary}-{version}-{target}"
+          extra-files: |
+            app/src-tauri/binaries/kepubify-${{ matrix.target }}${{ matrix.ext }}=kepubify${{ matrix.ext }}
+            LICENSE
+          artifact-name: "cli-{target}"
 
   # In a dry run this writes latest.json and checks every file is there, then
-  # uploads them as an artifact instead of publishing.
+  # uploads it as an artifact instead of publishing. A real release is a draft
+  # until every file is up, so nobody sees a release half there.
   publish:
     name: Publish the GitHub release
     needs: [ verify, ci, app-macos, app-linux, app-windows, cli ]
@@ -553,6 +468,8 @@ jobs:
     timeout-minutes: 10
     permissions:
       contents: write
+      id-token: write
+      attestations: write
     env:
       VERSION: ${{ needs.verify.outputs.version }}
       PRERELEASE: ${{ needs.verify.outputs.prerelease }}
@@ -618,43 +535,7 @@ jobs:
               }
             }' \
             > latest.json
-
-      - name: Check every release file is there
-        working-directory: ${{ runner.temp }}/release
-        run: |
-          for file in \
-            "Parallax_${VERSION}_universal.dmg" \
-            "Parallax_${VERSION}_universal.app.tar.gz" \
-            "Parallax_${VERSION}_universal.app.tar.gz.sig" \
-            "Parallax_${VERSION}_amd64.AppImage" \
-            "Parallax_${VERSION}_amd64.AppImage.sig" \
-            "Parallax_${VERSION}_amd64.deb" \
-            "Parallax_${VERSION}_amd64.deb.sig" \
-            "Parallax_${VERSION}_aarch64.AppImage" \
-            "Parallax_${VERSION}_aarch64.AppImage.sig" \
-            "Parallax_${VERSION}_arm64.deb" \
-            "Parallax_${VERSION}_arm64.deb.sig" \
-            "Parallax_${VERSION}_x64-setup.exe" \
-            "Parallax_${VERSION}_x64-setup.exe.sig" \
-            "Parallax_${VERSION}_arm64-setup.exe" \
-            "Parallax_${VERSION}_arm64-setup.exe.sig" \
-            "parallax-cli-${VERSION}-aarch64-apple-darwin.tar.gz" \
-            "parallax-cli-${VERSION}-aarch64-apple-darwin.tar.gz.sha256" \
-            "parallax-cli-${VERSION}-x86_64-apple-darwin.tar.gz" \
-            "parallax-cli-${VERSION}-x86_64-apple-darwin.tar.gz.sha256" \
-            "parallax-cli-${VERSION}-x86_64-unknown-linux-gnu.tar.gz" \
-            "parallax-cli-${VERSION}-x86_64-unknown-linux-gnu.tar.gz.sha256" \
-            "parallax-cli-${VERSION}-aarch64-unknown-linux-gnu.tar.gz" \
-            "parallax-cli-${VERSION}-aarch64-unknown-linux-gnu.tar.gz.sha256" \
-            "parallax-cli-${VERSION}-x86_64-pc-windows-msvc.zip" \
-            "parallax-cli-${VERSION}-x86_64-pc-windows-msvc.zip.sha256" \
-            "parallax-cli-${VERSION}-aarch64-pc-windows-msvc.zip" \
-            "parallax-cli-${VERSION}-aarch64-pc-windows-msvc.zip.sha256" \
-            latest.json; do
-            [[ -s "$file" ]] || { echo "::error::Missing ${file}"; exit 1; }
-          done
           jq . latest.json
-          ls -l
 
       - name: Keep the dry run's files
         if: env.DRY_RUN == 'true'
@@ -664,39 +545,53 @@ jobs:
           path: ${{ runner.temp }}/release/latest.json
           if-no-files-found: error
 
-      # A draft until every file is up, so nobody sees a release half there.
+      - name: Check, attest and upload the release files to a draft
+        uses: JacksonFergusonDev/ci-cd-release-infrastructure/.github/actions/create-draft-release@86d0d83771e3fc895359f013879a7f62b3244dc7 # v1.5.0
+        with:
+          tag: ${{ env.TAG }}
+          title: Parallax ${{ env.VERSION }}
+          working-directory: ${{ runner.temp }}/release
+          notes-file: notes.md
+          prerelease: ${{ env.PRERELEASE }}
+          dry-run: ${{ env.DRY_RUN }}
+          files: |
+            Parallax_${{ env.VERSION }}_universal.dmg
+            Parallax_${{ env.VERSION }}_universal.app.tar.gz
+            Parallax_${{ env.VERSION }}_universal.app.tar.gz.sig
+            Parallax_${{ env.VERSION }}_amd64.AppImage
+            Parallax_${{ env.VERSION }}_amd64.AppImage.sig
+            Parallax_${{ env.VERSION }}_amd64.deb
+            Parallax_${{ env.VERSION }}_amd64.deb.sig
+            Parallax_${{ env.VERSION }}_aarch64.AppImage
+            Parallax_${{ env.VERSION }}_aarch64.AppImage.sig
+            Parallax_${{ env.VERSION }}_arm64.deb
+            Parallax_${{ env.VERSION }}_arm64.deb.sig
+            Parallax_${{ env.VERSION }}_x64-setup.exe
+            Parallax_${{ env.VERSION }}_x64-setup.exe.sig
+            Parallax_${{ env.VERSION }}_arm64-setup.exe
+            Parallax_${{ env.VERSION }}_arm64-setup.exe.sig
+            parallax-cli-${{ env.VERSION }}-aarch64-apple-darwin.tar.gz
+            parallax-cli-${{ env.VERSION }}-aarch64-apple-darwin.tar.gz.sha256
+            parallax-cli-${{ env.VERSION }}-x86_64-apple-darwin.tar.gz
+            parallax-cli-${{ env.VERSION }}-x86_64-apple-darwin.tar.gz.sha256
+            parallax-cli-${{ env.VERSION }}-x86_64-unknown-linux-gnu.tar.gz
+            parallax-cli-${{ env.VERSION }}-x86_64-unknown-linux-gnu.tar.gz.sha256
+            parallax-cli-${{ env.VERSION }}-aarch64-unknown-linux-gnu.tar.gz
+            parallax-cli-${{ env.VERSION }}-aarch64-unknown-linux-gnu.tar.gz.sha256
+            parallax-cli-${{ env.VERSION }}-x86_64-pc-windows-msvc.zip
+            parallax-cli-${{ env.VERSION }}-x86_64-pc-windows-msvc.zip.sha256
+            parallax-cli-${{ env.VERSION }}-aarch64-pc-windows-msvc.zip
+            parallax-cli-${{ env.VERSION }}-aarch64-pc-windows-msvc.zip.sha256
+            latest.json
+
       # A prerelease never becomes "latest", so the updater and the site's
       # download button keep offering the newest stable version.
-      - name: Publish
+      - name: Publish the release
         if: env.DRY_RUN != 'true'
-        working-directory: ${{ runner.temp }}/release
-        run: |
-          flags=(--draft --verify-tag --title "Parallax ${VERSION}" --notes-file notes.md)
-          if [[ "$PRERELEASE" == "true" ]]; then flags+=(--prerelease); fi
-          gh release create "$TAG" "${flags[@]}" \
-            "Parallax_${VERSION}_universal.dmg" \
-            "Parallax_${VERSION}_universal.app.tar.gz" \
-            "Parallax_${VERSION}_universal.app.tar.gz.sig" \
-            "Parallax_${VERSION}_amd64.AppImage" \
-            "Parallax_${VERSION}_amd64.AppImage.sig" \
-            "Parallax_${VERSION}_amd64.deb" \
-            "Parallax_${VERSION}_amd64.deb.sig" \
-            "Parallax_${VERSION}_aarch64.AppImage" \
-            "Parallax_${VERSION}_aarch64.AppImage.sig" \
-            "Parallax_${VERSION}_arm64.deb" \
-            "Parallax_${VERSION}_arm64.deb.sig" \
-            "Parallax_${VERSION}_x64-setup.exe" \
-            "Parallax_${VERSION}_x64-setup.exe.sig" \
-            "Parallax_${VERSION}_arm64-setup.exe" \
-            "Parallax_${VERSION}_arm64-setup.exe.sig" \
-            parallax-cli-*.tar.gz parallax-cli-*.tar.gz.sha256 \
-            parallax-cli-*.zip parallax-cli-*.zip.sha256 \
-            latest.json
-          if [[ "$PRERELEASE" == "true" ]]; then
-            gh release edit "$TAG" --draft=false
-          else
-            gh release edit "$TAG" --draft=false --latest
-          fi
+        uses: JacksonFergusonDev/ci-cd-release-infrastructure/.github/actions/publish-draft-release@86d0d83771e3fc895359f013879a7f62b3244dc7 # v1.5.0
+        with:
+          tag: ${{ env.TAG }}
+          prerelease: ${{ env.PRERELEASE }}
 
   site:
     name: Site
@@ -715,7 +610,7 @@ jobs:
     if: needs.verify.outputs.prerelease == 'false'
     permissions:
       contents: read
-    uses: JacksonFergusonDev/ci-cd-release-infrastructure/.github/workflows/update-homebrew-binary.yml@9191e6cfc82f70ee77878546e7600bfb52978efc # v1.0.0
+    uses: JacksonFergusonDev/ci-cd-release-infrastructure/.github/workflows/update-homebrew-binary.yml@86d0d83771e3fc895359f013879a7f62b3244dc7 # v1.5.0
     with:
       tag: v${{ needs.verify.outputs.version }}
       formula_path: Formula/parallax-cli.rb

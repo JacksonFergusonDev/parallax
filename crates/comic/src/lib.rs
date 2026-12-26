@@ -2,8 +2,7 @@
 //!
 //! - [`Cbz`] lists a CBZ's pages in reading order and reads them one at a
 //!   time, with its ComicInfo.xml.
-//! - [`convert_to_cbz`] turns CBR and CB7 into CBZ through macOS's own
-//!   libarchive.
+//! - [`convert_to_cbz`] turns CB7 into CBZ with a pure-Rust 7z reader.
 //! - [`ComicInfo`] reads and rewrites ComicInfo.xml without losing fields.
 //! - [`parse_file_name`] gets series, volume and chapter from file names.
 //! - [`shape`] tells pages, spreads and webtoon strips apart.

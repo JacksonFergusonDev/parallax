@@ -224,6 +224,11 @@ body {
   flex-wrap: wrap;
 }
 
+.settings-control .segmented[aria-label="Theme"] {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+}
+
 .settings-control .segmented button {
   font-size: var(--text-body);
 }

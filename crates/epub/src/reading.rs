@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use serde::Serialize;
 use zip::ZipArchive;
 
-use crate::{Error, Result};
+use crate::{Error, Repairs, Result, repairs};
 
 /// The most one file in a book may unpack to, so a zip bomb can't exhaust
 /// memory. Real entries are far smaller: the largest in a 95 MB book is 12 MB.
@@ -25,6 +25,7 @@ pub struct Entry {
 pub struct BookFile {
     path: PathBuf,
     zip: ZipArchive<BufReader<File>>,
+    repairs: Repairs,
 }
 
 impl BookFile {
@@ -36,6 +37,16 @@ impl BookFile {
         Ok(Self {
             path: path.to_owned(),
             zip: ZipArchive::new(BufReader::new(file))?,
+            repairs: Repairs::default(),
+        })
+    }
+
+    /// Like [`BookFile::open`], with broken links and cover pages put right
+    /// as they're read. A book that can't be repaired reads as it is.
+    pub fn open_repaired(path: &Path) -> Result<Self> {
+        Ok(Self {
+            repairs: repairs(path).unwrap_or_default(),
+            ..Self::open(path)?
         })
     }
 
@@ -45,10 +56,13 @@ impl BookFile {
         for i in 0..self.zip.len() {
             let entry = self.zip.by_index(i)?;
             if !entry.is_dir() {
-                entries.push(Entry {
-                    name: entry.name()?.into_owned(),
-                    size: entry.size(),
-                });
+                let name = entry.name()?.into_owned();
+                let size = self
+                    .repairs
+                    .documents
+                    .get(&name)
+                    .map_or(entry.size(), |text| text.len() as u64);
+                entries.push(Entry { name, size });
             }
         }
         Ok(entries)
@@ -57,6 +71,9 @@ impl BookFile {
     /// The contents of the file called `name`. Names only ever look inside the
     /// zip, so a book can't use one to reach the file system.
     pub fn read(&mut self, name: &str) -> Result<Vec<u8>> {
+        if let Some(text) = self.repairs.documents.get(name) {
+            return Ok(text.clone().into_bytes());
+        }
         let entry = self.zip.by_name(name)?;
         let mut data = Vec::new();
         entry

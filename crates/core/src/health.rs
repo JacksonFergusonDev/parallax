@@ -8,7 +8,7 @@ use std::sync::Mutex;
 use std::path::Path;
 
 use parallax_comic::{Cbz, SkipReason};
-use parallax_epub::{Inspection, inspect};
+use parallax_epub::{Inspection, RepairCounts, inspect, repairs};
 use parallax_library::{Book, BookFiles, CoverQuality, Library};
 use rayon::prelude::*;
 use serde::Serialize;
@@ -39,6 +39,9 @@ pub struct Finding {
     pub check: Check,
     pub book_ids: Vec<i64>,
     pub detail: String,
+    /// For broken links: what repairing the book would do.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub repairs: Option<RepairCounts>,
 }
 
 /// Runs every check. Book files are read across the CPU's cores;
@@ -70,8 +73,21 @@ pub fn check_files(
             let read = if is_comic(&file.book) {
                 comic_read(&file.book, file.cover_size())
             } else {
+                let inspection = inspect(&file.book).map_err(|e| e.to_string());
+                let broken = inspection
+                    .as_ref()
+                    .is_ok_and(|found| !found.broken_links.is_empty());
+                let (repairs, remaining_links) = broken
+                    .then(|| repairs(&file.book).ok())
+                    .flatten()
+                    .map_or_else(
+                        || (RepairCounts::default(), Vec::new()),
+                        |r| (r.counts, r.remaining),
+                    );
                 FileRead {
-                    inspection: inspect(&file.book).map_err(|e| e.to_string()),
+                    repairs,
+                    remaining_links,
+                    inspection,
                     cover_size: file.cover_size(),
                     damaged_pages: Vec::new(),
                 }
@@ -99,6 +115,10 @@ struct FileRead {
     cover_size: Option<(u32, u32)>,
     /// Comic pages whose size can't be read from their headers.
     damaged_pages: Vec<String>,
+    /// What can be done about broken links, if there are any.
+    repairs: RepairCounts,
+    /// Distinct broken targets that can't be repaired.
+    remaining_links: Vec<String>,
 }
 
 fn is_comic(path: &Path) -> bool {
@@ -112,6 +132,8 @@ fn comic_read(path: &Path, cover_size: Option<(u32, u32)>) -> FileRead {
         inspection: Err(String::new()),
         cover_size,
         damaged_pages: Vec::new(),
+        repairs: RepairCounts::default(),
+        remaining_links: Vec::new(),
     };
     let mut comic = match Cbz::open(path) {
         Ok(c) => c,
@@ -141,6 +163,7 @@ fn book_findings(book: &Book, read: FileRead, out: &mut Vec<Finding>) {
         check,
         book_ids: vec![book.id],
         detail,
+        repairs: None,
     };
     match read.inspection {
         Err(e) => out.push(one(Check::Unreadable, e)),
@@ -160,14 +183,31 @@ fn book_findings(book: &Book, read: FileRead, out: &mut Vec<Finding>) {
             if !found.missing_files.is_empty() {
                 out.push(one(Check::MissingFiles, list(&found.missing_files)));
             }
-            if !found.broken_links.is_empty() {
-                let mut links: Vec<String> = Vec::new();
-                for (_, target) in &found.broken_links {
-                    if !links.contains(target) {
-                        links.push(target.clone());
-                    }
+            // Once a book is repaired, only what can't be put right is left.
+            let repairs = if book.repaired {
+                RepairCounts {
+                    remaining: read.repairs.remaining,
+                    ..RepairCounts::default()
                 }
-                out.push(one(Check::BrokenLinks, list(&links)));
+            } else {
+                read.repairs
+            };
+            if !found.broken_links.is_empty() && (!book.repaired || repairs.remaining > 0) {
+                let detail = if book.repaired {
+                    list(&read.remaining_links)
+                } else {
+                    let mut links: Vec<String> = Vec::new();
+                    for (_, target) in &found.broken_links {
+                        if !links.contains(target) {
+                            links.push(target.clone());
+                        }
+                    }
+                    list(&links)
+                };
+                out.push(Finding {
+                    repairs: (repairs.fixable() + repairs.remaining > 0).then_some(repairs),
+                    ..one(Check::BrokenLinks, detail)
+                });
             }
             if !found.unmanifested.is_empty() {
                 out.push(one(Check::Unmanifested, list(&found.unmanifested)));
@@ -245,6 +285,7 @@ pub fn series_gaps(books: &[Book]) -> Vec<Finding> {
                 check: Check::SeriesGap,
                 book_ids: members.iter().map(|m| m.1).collect(),
                 detail: format!("{name}: {} missing", missing.join(", ")),
+                repairs: None,
             })
         })
         .collect()
@@ -280,6 +321,7 @@ mod tests {
             has_cover: true,
             custom_cover: false,
             cover_upscaled: false,
+            repaired: false,
             added_at: String::new(),
             modified_at: String::new(),
         }

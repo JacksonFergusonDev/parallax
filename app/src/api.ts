@@ -96,6 +96,8 @@ export interface Book {
   custom_cover: boolean;
   /** The custom cover came from the upscaler. */
   cover_upscaled: boolean;
+  /** Broken links and cover pages are put right in copies of the book. */
+  repaired?: boolean;
   added_at: string;
   modified_at: string;
   /** Absolute path of the cover thumbnail. */
@@ -403,14 +405,21 @@ export interface CatalogRecord {
 }
 
 export interface ComicDetails {
-  authors: string[];
   contributors: Contributor[];
   description: string | null;
   publisher: string | null;
 }
 
+/** Who wrote a book that doesn't say. */
+export interface ProposedAuthors {
+  names: string[];
+  sources: string[];
+  confident: boolean;
+}
+
 export interface Proposal {
   book_id: number;
+  authors?: ProposedAuthors;
   series: ProposedSeries | null;
   genres: ProposedGenre[];
   /** A comic's details, or only a description for a book. */
@@ -423,6 +432,8 @@ export interface Proposal {
 
 export interface Accepted {
   book_id: number;
+  authors?: string[];
+  author_sources?: string[];
   series: [string, string | null] | null;
   genres: string[];
   details?: ComicDetails;
@@ -1216,10 +1227,24 @@ export type CheckKind =
   | "embedded_fonts"
   | "damaged_pages";
 
+/** How many of a book's broken links can be put right, and how. */
+export interface RepairCounts {
+  /** Cover pages that will show the cover again. */
+  covers: number;
+  /** Links and pictures pointed at the right file. */
+  paths: number;
+  /** Links to missing pages, kept as plain text. */
+  unlinked: number;
+  /** Pictures that aren't in the book. */
+  remaining: number;
+}
+
 export interface Finding {
   check: CheckKind;
   book_ids: number[];
   detail: string;
+  /** For broken links. */
+  repairs?: RepairCounts;
 }
 
 export type Issue =
@@ -1250,6 +1275,19 @@ export const reviewBooks = (ids: number[]) =>
 
 export const libraryCheck = () =>
   read<Finding[]>("library_check", {}, ["library"]);
+export const repairBooks = (ids: number[]) =>
+  write<Book[]>("library_repair", { ids }, ["library", "plans"]);
+/** Saves a snapshot, then makes the fixes that need no lookup. Gives the
+ * number of books repaired, and whose genres were tidied. */
+export const tuneUpStart = () =>
+  write<{ repaired: number; retagged: number }>("tune_up_start", {}, [
+    "library",
+    "plans",
+  ]);
+/** Saves metadata under the snapshot `tuneUpStart` made (or creates it if
+ * `snapshot` is true). */
+export const tuneUpSave = (accepted: Accepted[], snapshot = false) =>
+  write<Book[]>("tune_up_save", { accepted, snapshot }, ["library", "plans"]);
 export const onCheckProgress = (
   handler: (p: ImportProgress) => void,
 ): Promise<UnlistenFn> =>
@@ -1398,6 +1436,8 @@ export interface CoverInfo {
 
 export interface UpscaleProgress {
   id: number;
+  /** Whether the slower, detailed model is the one running. */
+  detailed: boolean;
   done: number;
   total: number;
 }
@@ -1414,13 +1454,17 @@ export const upscaleAvailable = () =>
 /** Tiles the upscaler will run for these books, for estimating time left. */
 export const upscaleTiles = (ids: number[]) =>
   invoke<number>("cover_upscale_tiles", { ids });
-/** Upscales without touching the book; null if already full size. */
-export const previewUpscale = (id: number) =>
-  invoke<UpscalePreview | null>("cover_upscale_preview", { id });
+/** Upscales without touching the book; null if already full size. `detailed`
+ * picks the slower model. */
+export const previewUpscale = (id: number, detailed = false) =>
+  invoke<UpscalePreview | null>("cover_upscale_preview", { id, detailed });
 export const applyUpscale = (id: number, run: number) =>
   write<Book>("cover_upscale_apply", { id, run }, ["library"]);
 /** Stops the running job and discards undecided previews. */
 export const cancelUpscale = () => invoke<void>("cover_upscale_cancel");
+/** Stops the detailed model only, keeping the queue and its previews. */
+export const cancelDetailedUpscale = () =>
+  invoke<void>("cover_upscale_cancel_detailed");
 export const onUpscaleProgress = (
   handler: (p: UpscaleProgress) => void,
 ): Promise<UnlistenFn> =>

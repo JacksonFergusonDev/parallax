@@ -52,6 +52,9 @@
     "allow-open-metadata-source",
     "allow-kobo-health",
     "allow-library-check",
+    "allow-library-repair",
+    "allow-tune-up-start",
+    "allow-tune-up-save",
     "allow-annotations-list",
     "allow-annotations-export",
     "allow-device-report",
@@ -102,6 +105,7 @@
     "allow-cover-upscale-preview",
     "allow-cover-upscale-apply",
     "allow-cover-upscale-cancel",
+    "allow-cover-upscale-cancel-detailed",
     "allow-cover-colors",
     "allow-reader-open"
   ]

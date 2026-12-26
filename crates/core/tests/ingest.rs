@@ -126,23 +126,35 @@ fn an_archive_without_books_reports_why_nothing_was_added() {
 }
 
 #[test]
-fn rar_and_7z_bundles_import_books_from_the_native_reader() {
-    for archive in ["books.rar", "books.7z"] {
-        let dir = tempfile::tempdir().unwrap();
-        let mut library = Library::open(dir.path()).unwrap();
-        let path = fixture("../book-archives").join(archive);
-        let results = import_archive(&mut library, &InProcess, &path, |_| {});
-        assert_eq!(results.len(), 2, "{archive}: {results:?}");
-        assert!(
-            matches!(results[0].1, Ok(ImportOutcome::Added { .. })),
-            "{archive}: {results:?}"
-        );
-        assert!(matches!(
-            results[1].1,
-            Ok(ImportOutcome::AlreadyInLibrary { .. })
-        ));
-        assert_eq!(library.books().unwrap().len(), 1);
-    }
+fn seven_zip_bundles_import_books() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut library = Library::open(dir.path()).unwrap();
+    let path = fixture("../book-archives/books.7z");
+    let results = import_archive(&mut library, &InProcess, &path, |_| {});
+    assert_eq!(results.len(), 2, "{results:?}");
+    assert!(
+        matches!(results[0].1, Ok(ImportOutcome::Added { .. })),
+        "{results:?}"
+    );
+    assert!(matches!(
+        results[1].1,
+        Ok(ImportOutcome::AlreadyInLibrary { .. })
+    ));
+    assert_eq!(library.books().unwrap().len(), 1);
+}
+
+#[test]
+fn rar_bundles_return_clear_unsupported_error() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut library = Library::open(dir.path()).unwrap();
+    let path = fixture("../book-archives/books.rar");
+    let results = import_archive(&mut library, &InProcess, &path, |_| unreachable!());
+    assert_eq!(results.len(), 1, "{results:?}");
+    assert_eq!(results[0].0, path);
+    let message = results[0].1.as_ref().unwrap_err().to_string();
+    assert!(message.contains("RAR"), "{message}");
+    assert!(message.contains("Extract"), "{message}");
+    assert!(library.books().unwrap().is_empty());
 }
 
 #[test]

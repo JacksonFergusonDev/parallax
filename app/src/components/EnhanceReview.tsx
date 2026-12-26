@@ -18,6 +18,7 @@ import {
   resolveIssue,
   selectAll,
   toAccepted,
+  toggleAuthors,
   toggleGenre,
   toggleDetails,
   toggleSeries,
@@ -176,6 +177,9 @@ export function EnhanceReview({ ids, mount, onApplied, kobo, onClose }: Props) {
                         proposal={p}
                         book={book}
                         choice={choice}
+                        onToggleAuthors={() =>
+                          setSelection((s) => toggleAuthors(s, p.book_id))
+                        }
                         onToggleSeries={() =>
                           setSelection((s) => toggleSeries(s, p.book_id))
                         }
@@ -262,6 +266,7 @@ export function ProposalChanges({
   proposal,
   book,
   choice,
+  onToggleAuthors,
   onToggleSeries,
   onToggleGenre,
   onToggleDetails,
@@ -270,12 +275,13 @@ export function ProposalChanges({
   proposal: Proposal;
   book: Book | undefined;
   choice: Choice | undefined;
+  onToggleAuthors: () => void;
   onToggleSeries: () => void;
   onToggleGenre: (genre: string) => void;
   onToggleDetails: () => void;
   onResolveIssue: (issue: number) => Promise<void>;
 }) {
-  const { series, genres, details, record } = proposal;
+  const { authors, series, genres, details, record } = proposal;
   const numberOnly = !!book?.series && !!series?.index;
   const [showSynopsis, setShowSynopsis] = useState(false);
   const description =
@@ -284,6 +290,19 @@ export function ProposalChanges({
     <>
       {!!proposal.issues?.length && (
         <IssuePicker issues={proposal.issues} onResolve={onResolveIssue} />
+      )}
+      {authors && (
+        <label className="enhance-change">
+          <input
+            type="checkbox"
+            checked={choice?.authors ?? false}
+            onChange={onToggleAuthors}
+          />
+          <span className="enhance-field">Author</span>
+          <span>{authors.names.join(", ")}</span>
+          <span className="muted">{authors.sources.join(", ")}</span>
+          {!authors.confident && <span className="unsure">unsure</span>}
+        </label>
       )}
       {series && (
         <label className="enhance-change">
@@ -339,11 +358,6 @@ export function ProposalChanges({
             {details.source && <span className="muted">{details.source}</span>}
             {!details.confident && <span className="unsure">Review</span>}
           </label>
-          {details.authors.length > 0 && (
-            <div>
-              <strong>Authors</strong> {details.authors.join(", ")}
-            </div>
-          )}
           {details.contributors.map((c) => (
             <div key={`${c.name}:${c.role}`}>
               {c.name} ·{" "}

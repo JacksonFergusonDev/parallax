@@ -601,65 +601,144 @@ describe("read-only Kobos", () => {
     );
     expect(menus.map((b) => b.disabled)).toEqual([true, true]);
     expect(button("Add 1 to library").disabled).toBe(false);
+    await click(button("Kobo tools"));
+    const card = (name: string) =>
+      [...container.querySelectorAll<HTMLButtonElement>(".tool-card")].find(
+        (el) => el.querySelector(".tool-card-name")?.textContent === name,
+      )!;
+    expect(card("Enhance and organise").disabled).toBe(true);
+    expect(card("Automatic collections").disabled).toBe(true);
+    expect(card("Folders to collections").disabled).toBe(true);
+    expect(card("Add all to library").disabled).toBe(false);
+    expect(card("About this Kobo").disabled).toBe(false);
   });
 });
 
 describe("library toolbar", () => {
-  it("groups library tools and opens an action from the menu", async () => {
+  const card = (name: string) =>
+    [...container.querySelectorAll<HTMLButtonElement>(".tool-card")].find(
+      (el) => el.querySelector(".tool-card-name")?.textContent === name,
+    )!;
+
+  it("explains the library tools and opens the one you pick", async () => {
     await render();
     expect(
       panel("Library").querySelector('[aria-label="Library controls"]'),
     ).not.toBeNull();
-    expect(panel("Library").querySelector('[role="menu"]')).toBeNull();
-    const tools = button("Library tools ▾");
+    const tools = button("Library tools");
     await click(tools);
     expect(tools.getAttribute("aria-expanded")).toBe("true");
     expect(
-      [...panel("Library").querySelectorAll('[role="menuitem"]')].map(
+      [...container.querySelectorAll(".tool-card-name")].map(
         (el) => el.textContent,
       ),
     ).toEqual([
-      "Add comic folder…",
-      "Find duplicates…",
-      "Check library…",
-      "Revert changes…",
-      "Import from calibre…",
-      "Import from Goodreads…",
-      "Tidy genres…",
-      "Export library…",
-      "Find metadata…",
+      "Tune up library",
+      "Find metadata",
+      "Find duplicates",
+      "Tidy genres",
+      "Check library",
+      "Export library",
+      "Revert changes",
+      "Import from calibre",
+      "Import from Goodreads",
+      "Add comic folder",
     ]);
     await act(async () => {
-      tools.dispatchEvent(
+      document.body.dispatchEvent(
         new KeyboardEvent("keydown", { key: "Escape", bubbles: true }),
       );
     });
     expect(tools.getAttribute("aria-expanded")).toBe("false");
     expect(document.activeElement).toBe(tools);
     await click(tools);
-    await click(
-      [
-        ...panel("Library").querySelectorAll<HTMLButtonElement>(
-          '[role="menuitem"]',
-        ),
-      ].find((el) => el.textContent === "Revert changes…")!,
-    );
-    expect(panel("Library").querySelector('[role="menu"]')).toBeNull();
+    await click(card("Revert changes"));
+    expect(container.querySelector(".library-tools")).toBeNull();
     // StrictMode runs the dialog's mount effect twice.
     expect(calls("library_snapshots")).toHaveLength(2);
+  });
+
+  it("asks before tuning up the library, from the toolbar or the tools", async () => {
+    await render();
+    await click(button("Tune up library"));
+    expect(
+      container.querySelector('[aria-label="Tune up library"]'),
+    ).not.toBeNull();
+    expect(calls("tune_up_start")).toHaveLength(0);
+    await click(button("Cancel"));
+    await click(button("Library tools"));
+    await click(card("Tune up library"));
+    expect(
+      container.querySelector('[aria-label="Tune up library"]'),
+    ).not.toBeNull();
+  });
+
+  it("explains the Kobo tools in a dialog and opens the one you pick", async () => {
+    connected = [device];
+    await render();
+    await click(button("On Kobo"));
+    expect(panel("On Kobo").querySelector(".sidebar-foot")).toBeNull();
+    const tools = button("Kobo tools");
+    await click(tools);
+    expect(tools.getAttribute("aria-expanded")).toBe("true");
+    expect(container.querySelector('[aria-label="Kobo tools"]')).not.toBeNull();
+    expect(
+      [...container.querySelectorAll(".tool-card-name")].map(
+        (el) => el.textContent,
+      ),
+    ).toEqual([
+      "Enhance and organise",
+      "Add all to library",
+      "Automatic collections",
+      "Folders to collections",
+      "Find duplicates",
+      "Revert changes",
+      "Remove macOS clutter",
+      "Check this Kobo",
+      "About this Kobo",
+    ]);
+    await act(async () => {
+      document.body.dispatchEvent(
+        new KeyboardEvent("keydown", { key: "Escape", bubbles: true }),
+      );
+    });
+    expect(tools.getAttribute("aria-expanded")).toBe("false");
+    expect(document.activeElement).toBe(tools);
+    await click(tools);
+    await click(button("Library"));
+    expect(container.querySelector('[aria-label="Kobo tools"]')).toBeNull();
+    await click(button("On Kobo"));
+    expect(container.querySelector('[aria-label="Kobo tools"]')).toBeNull();
+    await click(tools);
+    await click(card("About this Kobo"));
+    expect(container.querySelector('[aria-label="Kobo tools"]')).toBeNull();
+    expect(document.body.textContent).toContain("About this Kobo");
+  });
+
+  it("keeps Kindle tools inline in the sidebar instead of a Kobo tools dialog", async () => {
+    connected = [{ ...device, kind: "kindle", model: "Kindle Paperwhite" }];
+    await render();
+    await click(button("On Kindle"));
+    expect(
+      [...panel("On Kindle").querySelectorAll("button")].find((b) =>
+        b.textContent?.includes("Kobo tools"),
+      ),
+    ).toBeUndefined();
+    const foot = panel("On Kindle").querySelector(".sidebar-foot");
+    expect(foot).not.toBeNull();
+    expect(foot?.textContent).toContain("Add all to library");
+    expect(foot?.textContent).toContain("About this Kindle");
   });
 });
 
 describe("exporting the library", () => {
   async function openExport() {
     await render();
-    await click(button("Library tools ▾"));
+    await click(button("Library tools"));
     await click(
-      [
-        ...panel("Library").querySelectorAll<HTMLButtonElement>(
-          '[role="menuitem"]',
-        ),
-      ].find((el) => el.textContent === "Export library…")!,
+      [...container.querySelectorAll<HTMLButtonElement>(".tool-card")].find(
+        (el) => el.textContent?.includes("Export library"),
+      )!,
     );
   }
 

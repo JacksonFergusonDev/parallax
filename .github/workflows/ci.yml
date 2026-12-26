@@ -31,41 +31,41 @@ jobs:
           package_json_file: app/package.json
 
       - name: Install Node
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: "26"
           cache: pnpm
           cache-dependency-path: app/pnpm-lock.yaml
 
       - name: Install uv
-        uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           enable-cache: false
 
       - name: Install Rustfmt
-        uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # v1
+        uses: JacksonFergusonDev/ci-cd-release-infrastructure/.github/actions/rust-toolchain@86d0d83771e3fc895359f013879a7f62b3244dc7 # v1.5.0
         with:
-          toolchain: 1.100.0
+          toolchain: 1.100.1
           components: rustfmt
 
       - name: Check Rust formatting
         run: cargo fmt --all --check
 
       - name: Lint Markdown
-        uses: rvben/rumdl@ba563d6780c6119bd526c869a730b492c1ad54e5 # v0.3.5
+        uses: rvben/rumdl@237760b9734bb27a55594226f9a5aa91eeb33d90 # v0.4.2
         with:
           version: "0.3.2"
           report-type: annotations
 
       - name: Validate workflows
-        uses: raven-actions/actionlint@3d39aea434753780c3b3d4a1a31c854b4dbf49d7 # v2.2.0
+        uses: raven-actions/actionlint@b2c081142d48083ced1b35912160cab58b91b816 # v2.3.0
         with:
           version: "1.7.12"
           # Workflows have no inline Python, so skip the optional pipx install.
           pyflakes: false
 
       - name: Audit workflow security
-        uses: zizmorcore/zizmor-action@a818f16177a5395fc11d3c73577caabaa7119391 # v0.9.1
+        uses: zizmorcore/zizmor-action@1b4550e929643b8b26a62303c6bd64814271a4f1 # v0.9.2
         with:
           version: "1.32.0"
           inputs: .github/
@@ -121,7 +121,7 @@ jobs:
           package_json_file: site/package.json
 
       - name: Install Node
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: "26"
           cache: pnpm
@@ -175,11 +175,22 @@ jobs:
       targets: >-
         [
           {"platform": "macOS arm64", "os": "macos-15", "target": "aarch64-apple-darwin"},
-          {"platform": "macOS x64", "os": "macos-15-intel", "target": "x86_64-apple-darwin"},
+          {"platform": "macOS x64", "os": "macos-15-intel", "target": "x86_64-apple-darwin"}
+        ]
+
+  native-portability:
+    name: Native (Linux and Windows)
+    # Temporarily disabled while focusing on macOS; remove this `if:` or set
+    # repository variable ENABLE_PORTABILITY_CI=true to re-enable.
+    if: ${{ vars.ENABLE_PORTABILITY_CI == 'true' }}
+    uses: ./.github/workflows/native.yml # zizmor: ignore[self-repository] actionlint resolves the local workflow with this syntax.
+    with:
+      targets: >-
+        [
           {"platform": "Linux x64", "os": "ubuntu-24.04", "target": "x86_64-unknown-linux-gnu"},
           {"platform": "Linux arm64", "os": "ubuntu-24.04-arm", "target": "aarch64-unknown-linux-gnu"},
-          {"platform": "Windows x64", "os": "windows-2025", "target": "x86_64-pc-windows-msvc", "vcpkg-triplet": "x64-windows-static-md"},
-          {"platform": "Windows arm64", "os": "windows-11-arm", "target": "aarch64-pc-windows-msvc", "vcpkg-triplet": "arm64-windows-static-md"}
+          {"platform": "Windows x64", "os": "windows-2025", "target": "x86_64-pc-windows-msvc"},
+          {"platform": "Windows arm64", "os": "windows-11-arm", "target": "aarch64-pc-windows-msvc"}
         ]
 
   webview:
@@ -201,12 +212,12 @@ jobs:
 
       - name: Install native Rust toolchain
         id: rust
-        uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # v1
+        uses: JacksonFergusonDev/ci-cd-release-infrastructure/.github/actions/rust-toolchain@86d0d83771e3fc895359f013879a7f62b3244dc7 # v1.5.0
         with:
-          toolchain: 1.100.0-aarch64-apple-darwin
+          toolchain: 1.100.1-aarch64-apple-darwin
 
       - name: Install uv
-        uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           enable-cache: false
 
@@ -219,7 +230,7 @@ jobs:
           package_json_file: app/package.json
 
       - name: Install Node
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: "26"
           cache: pnpm
@@ -233,7 +244,7 @@ jobs:
 
       - name: Restore full macOS Rust cache
         id: rust-cache
-        uses: JacksonFergusonDev/ci-cd-release-infrastructure/.github/actions/macos-rust-cache@bc4cf5030fcf4f848c703a097990b2173642dd97 # v1.1.0
+        uses: JacksonFergusonDev/ci-cd-release-infrastructure/.github/actions/macos-rust-cache@86d0d83771e3fc895359f013879a7f62b3244dc7 # v1.5.0
         with:
           target: aarch64-apple-darwin
           rust-version: ${{ steps.rust.outputs.cachekey }}
@@ -252,13 +263,20 @@ jobs:
       - name: Save full macOS Rust cache from main
         # Pull request caches can't be shared and would evict main's cache,
         # so the finish action saves only on the default branch.
-        uses: JacksonFergusonDev/ci-cd-release-infrastructure/.github/actions/macos-rust-cache-finish@bc4cf5030fcf4f848c703a097990b2173642dd97 # v1.1.0
+        uses: JacksonFergusonDev/ci-cd-release-infrastructure/.github/actions/macos-rust-cache-finish@86d0d83771e3fc895359f013879a7f62b3244dc7 # v1.5.0
         with:
           key: ${{ steps.rust-cache.outputs.key }}
           cache-hit: ${{ steps.rust-cache.outputs.cache-hit }}
+          # The Cargo commands above. Output that none of them uses is deleted
+          # before saving, so the cache doesn't grow with every save.
+          prune-commands: |
+            cargo build --locked -p parallax-app -p parallax-cli --features parallax-app/e2e
 
   webview-linux:
     name: WebKitGTK integration
+    # Temporarily disabled while focusing on macOS; remove this `if:` or set
+    # repository variable ENABLE_PORTABILITY_CI=true to re-enable.
+    if: ${{ vars.ENABLE_PORTABILITY_CI == 'true' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
@@ -267,25 +285,28 @@ jobs:
           persist-credentials: false
 
       - name: Install Linux system libraries and Xvfb
+        # A stalled mirror can hang one download for minutes; fail fast instead.
+        timeout-minutes: 5
         run: |
+          # Drop a mirror connection that stalls for 20 s and retry the download.
+          echo 'Acquire::http::Timeout "20"; Acquire::Retries "5";' | sudo tee /etc/apt/apt.conf.d/80-ci-retries > /dev/null
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
-            libarchive-dev libwebkit2gtk-4.1-dev libxdo-dev libayatana-appindicator3-dev librsvg2-dev \
+            libwebkit2gtk-4.1-dev libxdo-dev libayatana-appindicator3-dev librsvg2-dev \
             xvfb dbus-x11
 
       - name: Install native Rust toolchain
-        uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # v1
+        uses: JacksonFergusonDev/ci-cd-release-infrastructure/.github/actions/rust-toolchain@86d0d83771e3fc895359f013879a7f62b3244dc7 # v1.5.0
         with:
-          toolchain: 1.100.0-x86_64-unknown-linux-gnu
+          toolchain: 1.100.1-x86_64-unknown-linux-gnu
 
       - name: Restore Rust cache
-        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        uses: JacksonFergusonDev/ci-cd-release-infrastructure/.github/actions/rust-cache@86d0d83771e3fc895359f013879a7f62b3244dc7 # v1.5.0
         with:
           key: x86_64-unknown-linux-gnu-e2e
-          save-if: ${{ github.ref == 'refs/heads/main' }}
 
       - name: Install uv
-        uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           enable-cache: false
 
@@ -298,7 +319,7 @@ jobs:
           package_json_file: app/package.json
 
       - name: Install Node
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: "26"
           cache: pnpm
@@ -322,6 +343,9 @@ jobs:
 
   webview-windows:
     name: WebView2 integration
+    # Temporarily disabled while focusing on macOS; remove this `if:` or set
+    # repository variable ENABLE_PORTABILITY_CI=true to re-enable.
+    if: ${{ vars.ENABLE_PORTABILITY_CI == 'true' }}
     runs-on: windows-2025
     timeout-minutes: 35
     defaults:
@@ -333,29 +357,17 @@ jobs:
           persist-credentials: false
 
       - name: Install native Rust toolchain
-        uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # v1
+        uses: JacksonFergusonDev/ci-cd-release-infrastructure/.github/actions/rust-toolchain@86d0d83771e3fc895359f013879a7f62b3244dc7 # v1.5.0
         with:
-          toolchain: 1.100.0-x86_64-pc-windows-msvc
+          toolchain: 1.100.1-x86_64-pc-windows-msvc
 
       - name: Restore Rust cache
-        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        uses: JacksonFergusonDev/ci-cd-release-infrastructure/.github/actions/rust-cache@86d0d83771e3fc895359f013879a7f62b3244dc7 # v1.5.0
         with:
           key: x86_64-pc-windows-msvc-e2e
-          save-if: ${{ github.ref == 'refs/heads/main' }}
-
-      - name: Install Windows libarchive
-        shell: pwsh
-        env:
-          VCPKGRS_TRIPLET: x64-windows-static-md
-        run: |
-          $root = $env:VCPKG_INSTALLATION_ROOT
-          & "$root/vcpkg.exe" install "libarchive[core,bzip2,lz4,lzma,zstd]:${env:VCPKGRS_TRIPLET}" --classic
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          "VCPKG_ROOT=$root" >> $env:GITHUB_ENV
-          "VCPKGRS_TRIPLET=$env:VCPKGRS_TRIPLET" >> $env:GITHUB_ENV
 
       - name: Install uv
-        uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           enable-cache: false
 
@@ -368,7 +380,7 @@ jobs:
           package_json_file: app/package.json
 
       - name: Install Node
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: "26"
           cache: pnpm
@@ -389,37 +401,13 @@ jobs:
           READER_E2E_NO_BUILD: "1"
         run: node --test scripts/reader-e2e.mjs
 
-  prune-macos-caches:
-    name: Prune superseded macOS caches
+  # Keep only the newest Rust cache per job and target on main, so superseded
+  # caches don't push the repository past GitHub's 10 GB limit and evict the
+  # ones pull requests restore from.
+  prune-rust-caches:
+    name: Prune superseded Rust caches
     if: ${{ !cancelled() && github.event_name == 'push' && github.ref == 'refs/heads/main' }}
-    needs: [native, webview]
-    runs-on: ubuntu-26.04-arm
-    timeout-minutes: 5
+    needs: [native, native-portability, webview, webview-linux, webview-windows]
     permissions:
       actions: write
-    steps:
-      - name: Delete superseded main macOS Rust caches
-        env:
-          GH_TOKEN: ${{ github.token }}
-          REPO: ${{ github.repository }}
-        run: |
-          set -euo pipefail
-          # Keep only the newest macos-target-v1-<target>-<job>-* cache per
-          # (target, job) on refs/heads/main so older source-tree snapshots do
-          # not push the repository over GitHub's 10 GB cache limit and evict
-          # the Linux and Windows dependency caches.
-          ids=$(gh api --paginate \
-            "repos/${REPO}/actions/caches?ref=refs/heads/main&per_page=100" \
-            --jq '.actions_caches[] | select(.key | startswith("macos-target-v1-")) | {id, key, created_at}' \
-            | jq -sr '
-                map(select(.key | test("^macos-target-v1-.+?-[0-9]{8}\\.")) | . + {
-                  group: (.key | capture("^(?<g>macos-target-v1-.+?)-[0-9]{8}\\.").g)
-                })
-                | group_by(.group)
-                | map(sort_by(.created_at) | reverse | .[1:][].id)
-                | .[]
-              ')
-          for id in $ids; do
-            echo "Deleting superseded cache ${id}"
-            gh api -X DELETE "repos/${REPO}/actions/caches/${id}" >/dev/null || true
-          done
+    uses: JacksonFergusonDev/ci-cd-release-infrastructure/.github/workflows/prune-rust-caches.yml@86d0d83771e3fc895359f013879a7f62b3244dc7 # v1.5.0

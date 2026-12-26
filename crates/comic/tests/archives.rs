@@ -1,5 +1,5 @@
 //! Comic archives end to end: CBZ files built here, a 7z made with macOS's
-//! bsdtar, and libarchive's own RAR4 and RAR5 test files.
+//! bsdtar, and RAR4 and RAR5 fixtures that should return a clear error.
 
 use std::fs::{self, File};
 use std::io::{Cursor, Write};
@@ -200,26 +200,29 @@ fn seven_zip_converts_to_cbz() {
 }
 
 #[test]
-fn macos_libarchive_reads_rar4_and_rar5() {
-    for (name, entry, size) in [
-        ("libarchive-rar4.rar", "test.txt", 20),
-        ("libarchive-rar5.rar", "test.bin", 1200),
-    ] {
+fn rar_archives_return_clear_unsupported_error() {
+    for name in ["libarchive-rar4.rar", "libarchive-rar5.rar"] {
         let path = fixture(name);
         assert_eq!(sniff(&path).unwrap(), Format::Rar, "{name}");
-        let mut out = Vec::new();
-        compress_tools::uncompress_archive_file(File::open(&path).unwrap(), &mut out, entry)
-            .unwrap();
-        assert_eq!(out.len(), size, "{name}");
-        // They hold no pages, so they aren't comics.
         let dir = tempfile::tempdir().unwrap();
         let dest = dir.path().join("x.cbz");
-        assert!(matches!(
-            convert_to_cbz(&path, &dest),
-            Err(Error::NoPages(_))
-        ));
+        let err = convert_to_cbz(&path, &dest).unwrap_err();
+        assert!(matches!(err, Error::UnsupportedRar(_)), "{name}: {err}");
+        let message = err.to_string();
+        assert!(message.contains("RAR"), "{name}: {message}");
+        assert!(message.contains("CBZ"), "{name}: {message}");
         assert!(!dest.exists());
     }
+}
+
+#[test]
+fn zip_renamed_to_cbr_still_opens_as_cbz() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("misnamed.cbr");
+    write_zip(&path, &[("p1.png", &png(4, 6))]);
+    assert_eq!(sniff(&path).unwrap(), Format::Zip);
+    let cbz = Cbz::open(&path).unwrap();
+    assert_eq!(page_names(&cbz), ["p1.png"]);
 }
 
 #[test]

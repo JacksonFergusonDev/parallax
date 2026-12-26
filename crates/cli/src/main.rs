@@ -269,9 +269,12 @@ enum LibraryCommand {
     Upscale {
         id: i64,
         out: PathBuf,
-        /// The compiled Core ML model.
-        #[arg(long, default_value = "app/src-tauri/models/cover-upscaler.mlmodelc")]
-        model: PathBuf,
+        /// Use the slower, more detailed model.
+        #[arg(long)]
+        detailed: bool,
+        /// The folder holding the compiled Core ML models.
+        #[arg(long, default_value = "app/src-tauri/models")]
+        models: PathBuf,
     },
     /// Replace a book's cover from a URL or image file, or reset it.
     Cover {
@@ -333,6 +336,15 @@ enum LibraryCommand {
         /// Write to this file instead of printing.
         #[arg(long)]
         out: Option<PathBuf>,
+    },
+    /// Find broken links and cover pages that can be put right. Originals are
+    /// never changed: repairs are made in the copies read, sent and exported.
+    Repair {
+        /// Library book ids; all books if none.
+        ids: Vec<i64>,
+        /// Repair the books found (the default only lists them).
+        #[arg(long)]
+        apply: bool,
     },
     /// Check every book: covers, authors, series numbers and gaps, and EPUB
     /// structure (missing files, broken links, clutter, DRM).
@@ -1237,12 +1249,22 @@ fn library_command(lib: &mut Library, command: LibraryCommand, json: bool) -> Re
                 println!("{rows}");
             }
         }
-        LibraryCommand::Upscale { id, out, model } => {
+        LibraryCommand::Upscale {
+            id,
+            out,
+            detailed,
+            models,
+        } => {
             let source = lib
                 .cover_source(id)?
                 .context("this book has no cover to upscale")?;
             let started = std::time::Instant::now();
-            let engine = parallax_upscale::CoreMl::load(&model)?;
+            let model = if detailed {
+                parallax_upscale::Model::Detailed
+            } else {
+                parallax_upscale::Model::Fast
+            };
+            let engine = parallax_upscale::CoreMl::load(&models.join(model.file_name()), model)?;
             let up = parallax_upscale::upscale_cover(
                 &engine,
                 &source,
@@ -1432,6 +1454,14 @@ fn library_command(lib: &mut Library, command: LibraryCommand, json: bool) -> Re
                 .filter(|p| !p.is_empty() || !p.problems.is_empty())
             {
                 println!("#{} {}", p.book_id, lib.book(p.book_id)?.title);
+                if let Some(a) = &p.authors {
+                    println!(
+                        "  {} authors {}  ({})",
+                        mark(a.confident),
+                        a.names.join(", "),
+                        a.sources.join(", ")
+                    );
+                }
                 if let Some(s) = &p.series {
                     let index = s.index.as_deref().map_or_default(|i| format!(" #{i}"));
                     println!(
@@ -1452,9 +1482,6 @@ fn library_command(lib: &mut Library, command: LibraryCommand, json: bool) -> Re
                 if let Some(details) = &p.details {
                     let detail_mark = mark(details.confident);
                     let values = &details.values;
-                    if !values.authors.is_empty() {
-                        println!("  {detail_mark} authors  {}", values.authors.join(", "));
-                    }
                     if !values.contributors.is_empty() {
                         println!(
                             "  {detail_mark} contributors  {}",
@@ -1505,8 +1532,11 @@ fn library_command(lib: &mut Library, command: LibraryCommand, json: bool) -> Re
                             })
                     })
                     .cloned();
+                let authors = p.authors.as_ref().filter(|a| a.confident);
                 accepted.push(enhance::Accepted {
                     book_id: p.book_id,
+                    authors: authors.map_or_default(|a| a.names.clone()),
+                    author_sources: authors.map_or_default(|a| a.sources.clone()),
                     series: p
                         .series
                         .as_ref()
@@ -1585,6 +1615,39 @@ fn library_command(lib: &mut Library, command: LibraryCommand, json: bool) -> Re
             }
             println!("{rows}");
             println!("{} findings", findings.len());
+        }
+        LibraryCommand::Repair { ids, apply } => {
+            let books = if ids.is_empty() {
+                lib.books()?
+            } else {
+                ids.iter()
+                    .map(|&id| lib.book(id))
+                    .collect::<parallax_library::Result<Vec<_>>>()?
+            };
+            let files: Vec<_> = books.iter().map(|b| lib.book_files(b.id)).collect();
+            let found = parallax_core::tune_up::repairable(&books, &files);
+            if apply {
+                let ids: Vec<i64> = found.iter().map(|f| f.book_id).collect();
+                parallax_core::tune_up::repair(lib, &ids)?;
+            }
+            if json {
+                return print_json(&found);
+            }
+            let mut rows = table(&["Book", "Cover pages", "Links corrected", "Links removed"]);
+            for f in &found {
+                rows.add_row(vec![
+                    lib.book(f.book_id)?.title,
+                    f.counts.covers.to_string(),
+                    f.counts.paths.to_string(),
+                    f.counts.unlinked.to_string(),
+                ]);
+            }
+            println!("{rows}");
+            if apply {
+                println!("repaired {} books", found.len());
+            } else {
+                println!("(dry run; pass --apply to repair these books)");
+            }
         }
         LibraryCommand::Review { ids } => {
             let books = ids

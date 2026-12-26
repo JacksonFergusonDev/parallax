@@ -1,0 +1,401 @@
+/* Only the root changes the interface. A nested data-theme is a preview. */
+:root[data-theme="mist"] {
+  --radius-small: 2px;
+  --radius: 3px;
+  --radius-large: 4px;
+  --rule: color-mix(in srgb, var(--fg) 18%, var(--border));
+  --ink-shadow: 3px 3px 0 var(--border);
+}
+
+:root[data-theme="pine"] {
+  --radius-small: 3px;
+  --radius: 5px;
+  --radius-large: 8px;
+  --book-type: "Iowan Old Style", "Palatino Linotype", Palatino, Georgia, serif;
+  --brass: color-mix(in srgb, var(--accent) 48%, var(--surface));
+  --binding: inset 0 0 0 3px var(--surface), inset 0 0 0 4px var(--brass);
+  --linen:
+    repeating-linear-gradient(
+      90deg,
+      transparent 0 2px,
+      rgb(255 255 255 / 2%) 2px 3px
+    ),
+    repeating-linear-gradient(0deg, transparent 0 3px, rgb(0 0 0 / 5%) 3px 4px);
+}
+
+:root[data-theme="dusk"] {
+  --radius-small: 12px;
+  --radius: 18px;
+  --radius-large: 24px;
+  --halo: inset 0 1px 0 rgb(255 255 255 / 9%), 0 8px 20px rgb(10 4 20 / 20%);
+  --twilight:
+    radial-gradient(ellipse at top left, #513550, transparent 55%),
+    radial-gradient(ellipse at bottom right, #382e56, transparent 60%),
+    var(--bg);
+}
+
+/* Counts sit inside the selected control and must follow its foreground. */
+:root:is([data-theme="mist"], [data-theme="dusk"])
+  .segmented
+  button.active
+  .filter-count {
+  color: inherit;
+}
+:root:is([data-theme="mist"], [data-theme="pine"], [data-theme="dusk"])
+  .search::placeholder {
+  color: var(--muted);
+  opacity: 1;
+}
+
+/* Mist: a ruled catalogue with a separate navigation rail on wide screens. */
+:root[data-theme="mist"]
+  :is(.topbar, .settings-tabs, .about-header, .actions, .bar) {
+  background: var(--surface);
+  border-color: var(--rule);
+}
+:root[data-theme="mist"] :is(.tabs, .segmented) {
+  border-color: transparent;
+  background: transparent;
+}
+:root[data-theme="mist"]
+  :is(
+    .tabs button.active,
+    .settings-tabs button[aria-selected="true"],
+    .segmented button.active,
+    .choices button[aria-checked="true"],
+    button.primary
+  ) {
+  background: var(--fg);
+  color: var(--surface);
+  box-shadow: none;
+}
+:root[data-theme="mist"] button.primary:not(:disabled):hover {
+  background: var(--accent);
+}
+:root[data-theme="mist"]
+  :is(
+    .brand,
+    .settings-label,
+    .stat-label,
+    .sidebar-heading,
+    .series-shelf h2,
+    #title
+  ) {
+  font-weight: 700;
+  letter-spacing: 0.055em;
+  text-transform: uppercase;
+}
+:root[data-theme="mist"]
+  :is(
+    .library-toolbar,
+    .stat-tile,
+    .now-card,
+    .setup-card,
+    .modal,
+    .menu,
+    #settings
+  ) {
+  border-color: var(--rule);
+  box-shadow: var(--ink-shadow);
+}
+:root[data-theme="mist"] .library-toolbar .view-toolbar {
+  background: var(--sunken);
+}
+:root[data-theme="mist"] .grid {
+  gap: var(--space-4);
+}
+:root[data-theme="mist"] .grid > .card {
+  padding: var(--space-2);
+  background: var(--surface);
+  box-shadow: inset 0 0 0 1px var(--border);
+}
+:root[data-theme="mist"] .grid > .card:is(:hover, .selected) {
+  box-shadow:
+    inset 0 0 0 2px var(--fg),
+    var(--ink-shadow);
+}
+:root[data-theme="mist"] .grid > .card > .cover {
+  border-radius: 0;
+  box-shadow: none;
+  transform: none;
+  margin-bottom: var(--space-1);
+}
+:root[data-theme="mist"] .grid > .card > .cover::after {
+  background: none;
+}
+:root[data-theme="mist"] .card-title {
+  border-top: 1px solid var(--border);
+  padding-top: var(--space-1);
+}
+:root[data-theme="mist"] :is(.list-row, .settings-row) {
+  box-shadow: 0 1px var(--border);
+}
+:root[data-theme="mist"] .settings-row {
+  padding-bottom: var(--space-3);
+  margin-bottom: var(--space-3);
+}
+:root[data-theme="mist"] .list-row.selected {
+  box-shadow: inset 4px 0 var(--fg);
+}
+@media (min-width: 1180px) {
+  :root[data-theme="mist"] .app {
+    --rail: 104px;
+    position: relative;
+    padding-left: var(--rail);
+  }
+  :root[data-theme="mist"] .topbar .tabs {
+    position: absolute;
+    inset: 0 auto 0 0;
+    width: var(--rail);
+    flex-direction: column;
+    padding: var(--space-3) var(--space-2);
+    gap: var(--space-2);
+    background: var(--fg);
+    border: none;
+    border-radius: 0;
+    overflow: auto;
+  }
+  :root[data-theme="mist"] .topbar .tabs button {
+    flex-direction: column;
+    justify-content: center;
+    gap: var(--space-2);
+    padding: var(--space-3) var(--space-1);
+    color: var(--surface);
+    white-space: normal;
+  }
+  :root[data-theme="mist"] .topbar .tabs button.active {
+    background: var(--surface);
+    color: var(--fg);
+  }
+  :root[data-theme="mist"] .tabs button:not(.active):hover {
+    background: rgb(255 255 255 / 14%);
+  }
+  :root[data-theme="mist"] .tabs button:focus-visible {
+    outline-color: var(--brand-gold);
+  }
+  :root[data-theme="mist"] .tabs .lucide {
+    width: var(--icon-large);
+    height: var(--icon-large);
+  }
+}
+
+/* Pine: cloth boards, brass rules and centred book labels. */
+:root[data-theme="pine"]
+  :is(
+    .brand,
+    h1,
+    h2,
+    h3,
+    .card-title,
+    .stat-value,
+    .reading-headline,
+    .settings-label,
+    .tool-card-name,
+    .list-row .cell:nth-child(2),
+    .tabs button,
+    #title
+  ) {
+  font-family: var(--book-type);
+}
+:root[data-theme="pine"] :is(.brand, .reading-section h3, .panel-empty h2) {
+  color: var(--accent);
+  font-size: var(--text-heading);
+  letter-spacing: 0.035em;
+}
+:root[data-theme="pine"]
+  :is(.tabs button, .card-title, .settings-label, #title) {
+  font-size: var(--text-label);
+}
+:root[data-theme="pine"] :is(.app, .settings, .setup, .about) {
+  background: var(--linen), var(--bg);
+}
+:root[data-theme="pine"]
+  :is(.topbar, .settings-tabs, .about-header, header.bar) {
+  background: var(--linen), var(--surface);
+  box-shadow:
+    inset 0 -1px var(--brass),
+    inset 0 -4px var(--surface),
+    inset 0 -5px var(--brass);
+  border-color: transparent;
+}
+:root[data-theme="pine"] :is(.actions, footer.bar) {
+  background: var(--surface);
+  box-shadow: inset 0 1px var(--brass);
+}
+:root[data-theme="pine"] :is(.panel, .sidebar) {
+  background: var(--linen), var(--surface);
+  border-color: var(--brass);
+}
+:root[data-theme="pine"]
+  :is(.library-toolbar, .stat-tile, .setup-card, .modal, .now-card, #settings) {
+  border-color: var(--brass);
+  box-shadow: var(--binding);
+  background: var(--surface);
+}
+:root[data-theme="pine"] .library-toolbar {
+  padding-block: var(--space-1);
+}
+:root[data-theme="pine"] :is(.tabs, .segmented) {
+  background: transparent;
+  border-color: transparent;
+}
+:root[data-theme="pine"]
+  :is(
+    .tabs button.active,
+    .settings-tabs button[aria-selected="true"],
+    .segmented button.active,
+    .choices button[aria-checked="true"]
+  ) {
+  background: var(--sunken);
+  color: var(--accent);
+  box-shadow: inset 0 -2px var(--accent);
+}
+:root[data-theme="pine"] .grid > .card {
+  text-align: center;
+  gap: 0;
+}
+:root[data-theme="pine"] .grid > .card > .cover {
+  margin-bottom: 0;
+}
+/* One ledge per label. Adjacent ledges meet across the grid gap. */
+:root[data-theme="pine"] .grid > .card > .card-title {
+  padding-top: var(--space-1);
+}
+:root[data-theme="pine"] .grid > .card::before {
+  content: "";
+  order: 1;
+  height: 7px;
+  margin: 1px calc(-1 * var(--space-2)) var(--space-1);
+  background: linear-gradient(
+    var(--accent),
+    var(--brass) 22%,
+    #694727 35%,
+    #422d20 85%,
+    #231d17
+  );
+  box-shadow: 0 4px 5px rgb(0 0 0 / 32%);
+}
+:root[data-theme="pine"] .grid > .card :is(.card-title, .card-author) {
+  order: 2;
+}
+:root[data-theme="pine"] .list-row:not(:hover, .selected) {
+  box-shadow: inset 0 -1px var(--border);
+}
+:root[data-theme="pine"] .settings-section {
+  border-top: 3px double var(--brass);
+  color: var(--accent);
+}
+
+/* Dusk: floating controls, rounded jackets and a sparse night sky. */
+:root[data-theme="dusk"] :is(.app, .setup, .settings, .about) {
+  background: var(--twilight);
+}
+:root[data-theme="dusk"] :is(.topbar, .settings-tabs, .about-header, .actions) {
+  background: transparent;
+  border-color: transparent;
+}
+:root[data-theme="dusk"]
+  :is(
+    .topbar .search,
+    .tabs,
+    .tabs button,
+    .segmented,
+    .segmented button,
+    .actions > button,
+    button.primary,
+    .choices button,
+    .bar button,
+    .badge
+  ) {
+  border-radius: 999px;
+}
+:root[data-theme="dusk"]
+  :is(
+    .library-toolbar,
+    .tabs,
+    .search,
+    .stat-tile,
+    .now-card,
+    .modal,
+    .menu,
+    .setup-card,
+    .panel,
+    .sidebar,
+    #settings,
+    .bar
+  ) {
+  background: var(--surface);
+  box-shadow: var(--halo);
+  border-color: transparent;
+}
+:root[data-theme="dusk"]
+  :is(
+    .tabs button.active,
+    .settings-tabs button[aria-selected="true"],
+    .segmented button.active,
+    .choices button[aria-checked="true"]
+  ) {
+  background: var(--accent);
+  color: var(--accent-fg);
+  box-shadow: 0 2px 12px color-mix(in srgb, var(--accent) 18%, transparent);
+}
+:root[data-theme="dusk"] .library-toolbar {
+  margin-top: 0;
+  padding-block: var(--space-1);
+}
+:root[data-theme="dusk"] :is(.panel, .sidebar) {
+  border-radius: var(--radius-large);
+  margin-block: var(--space-1);
+}
+/* Two rows of choices read as a card; a pill would crowd the corners. */
+:root[data-theme="dusk"] .segmented[aria-label="Theme"] {
+  border-radius: var(--radius);
+}
+/* The inset is added to the slot so the floating panel keeps its full width. */
+:root[data-theme="dusk"] .panel-slot {
+  width: calc(var(--panel-width) + var(--space-2));
+  padding-right: var(--space-2);
+}
+:root[data-theme="dusk"] .panel-slot .panel {
+  min-width: 0;
+  width: 100%;
+}
+:root[data-theme="dusk"] .panel-empty {
+  background:
+    radial-gradient(circle at 22% 23%, var(--accent) 1px, transparent 1.5px),
+    radial-gradient(circle at 70% 68%, var(--muted) 0.7px, transparent 1px),
+    radial-gradient(
+      circle at 45% 50%,
+      rgb(255 255 255 / 25%) 0.7px,
+      transparent 1px
+    ),
+    var(--surface);
+  background-size:
+    143px 189px,
+    97px 137px,
+    73px 91px,
+    auto;
+}
+:root[data-theme="dusk"] .grid > .card {
+  padding: var(--space-2) var(--space-2) var(--space-3);
+  background: color-mix(in srgb, var(--surface) 80%, transparent);
+  border-radius: var(--radius);
+  box-shadow: var(--halo);
+}
+:root[data-theme="dusk"] .grid > .card > .cover {
+  border-radius: var(--radius-small);
+  margin-bottom: var(--space-2);
+}
+:root[data-theme="dusk"] .grid > .card:is(.selected, :hover) {
+  background: color-mix(in srgb, var(--surface) 92%, var(--accent));
+}
+:root[data-theme="dusk"] .list-row.selected {
+  box-shadow: inset 0 0 0 1px var(--accent);
+}
+:root[data-theme="dusk"] .settings-row {
+  background: var(--surface);
+  box-shadow: var(--halo);
+  border-radius: var(--radius);
+  margin-bottom: var(--space-3);
+  padding: var(--space-4);
+}

@@ -7,23 +7,26 @@ use std::path::Path;
 use std::sync::atomic::AtomicBool;
 
 use image::{Rgb, RgbImage};
-use parallax_upscale::{CoreMl, Error, upscale};
+use parallax_upscale::{CoreMl, Error, Model, upscale};
 
-const MODEL: &str = concat!(
-    env!("CARGO_MANIFEST_DIR"),
-    "/../../app/src-tauri/models/cover-upscaler.mlmodelc"
-);
+const MODELS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../app/src-tauri/models");
 
 #[test]
 fn a_missing_model_is_reported() {
-    let result = CoreMl::load(Path::new("/no/such/model.mlmodelc"));
+    let result = CoreMl::load(Path::new("/no/such/model.mlmodelc"), Model::Fast);
     assert!(matches!(result, Err(Error::Unavailable(_))));
 }
 
 #[test]
-#[ignore = "needs the built model and takes a while"]
-fn the_model_keeps_the_picture() {
-    let engine = CoreMl::load(Path::new(MODEL)).unwrap();
+#[ignore = "needs the built models and takes a while"]
+fn the_models_keep_the_picture() {
+    for model in [Model::Fast, Model::Detailed] {
+        keeps_the_picture(model);
+    }
+}
+
+fn keeps_the_picture(model: Model) {
+    let engine = CoreMl::load(&Path::new(MODELS).join(model.file_name()), model).unwrap();
     // Two flat halves: the result must keep both colours on the right sides.
     let image = RgbImage::from_fn(300, 40, |x, _| {
         Rgb(if x < 150 {
@@ -37,7 +40,10 @@ fn the_model_keeps_the_picture() {
     for (x, expected) in [(100, [200, 40, 40]), (1100, [30, 60, 180])] {
         let Rgb(pixel) = *out.get_pixel(x, 80);
         for (got, want) in pixel.into_iter().zip(expected) {
-            assert!(got.abs_diff(want) < 6, "at {x}: {pixel:?} vs {expected:?}");
+            assert!(
+                got.abs_diff(want) < 6,
+                "{model:?} at {x}: {pixel:?} vs {expected:?}"
+            );
         }
     }
 }

@@ -31,9 +31,9 @@ jobs:
 
       - name: Install native Rust toolchain
         id: rust
-        uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # v1
+        uses: JacksonFergusonDev/ci-cd-release-infrastructure/.github/actions/rust-toolchain@86d0d83771e3fc895359f013879a7f62b3244dc7 # v1.5.0
         with:
-          toolchain: 1.100.0-${{ matrix.target }}
+          toolchain: 1.100.1-${{ matrix.target }}
           components: clippy
 
       - name: Confirm native Rust architecture
@@ -45,32 +45,23 @@ jobs:
 
       - name: Restore Rust dependencies for portability
         if: runner.os != 'macOS'
-        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        uses: JacksonFergusonDev/ci-cd-release-infrastructure/.github/actions/rust-cache@86d0d83771e3fc895359f013879a7f62b3244dc7 # v1.5.0
         with:
           key: ${{ matrix.target }}
-          save-if: ${{ github.ref == 'refs/heads/main' }}
 
       - name: Install Linux system libraries
         if: runner.os == 'Linux'
+        # A stalled mirror can hang one download for minutes; fail fast instead.
+        timeout-minutes: 5
         run: |
+          # Drop a mirror connection that stalls for 20 s and retry the download.
+          echo 'Acquire::http::Timeout "20"; Acquire::Retries "5";' | sudo tee /etc/apt/apt.conf.d/80-ci-retries > /dev/null
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
-            libarchive-dev libwebkit2gtk-4.1-dev libxdo-dev libayatana-appindicator3-dev librsvg2-dev
-
-      - name: Install Windows libarchive
-        if: runner.os == 'Windows'
-        shell: pwsh
-        env:
-          VCPKGRS_TRIPLET: ${{ matrix.vcpkg-triplet }}
-        run: |
-          $root = $env:VCPKG_INSTALLATION_ROOT
-          & "$root/vcpkg.exe" install "libarchive[core,bzip2,lz4,lzma,zstd]:${env:VCPKGRS_TRIPLET}" --classic
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          "VCPKG_ROOT=$root" >> $env:GITHUB_ENV
-          "VCPKGRS_TRIPLET=$env:VCPKGRS_TRIPLET" >> $env:GITHUB_ENV
+            libwebkit2gtk-4.1-dev libxdo-dev libayatana-appindicator3-dev librsvg2-dev
 
       - name: Install uv
-        uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           enable-cache: false
 
@@ -80,7 +71,7 @@ jobs:
       - name: Restore full macOS Rust cache
         id: rust-cache
         if: runner.os == 'macOS'
-        uses: JacksonFergusonDev/ci-cd-release-infrastructure/.github/actions/macos-rust-cache@bc4cf5030fcf4f848c703a097990b2173642dd97 # v1.1.0
+        uses: JacksonFergusonDev/ci-cd-release-infrastructure/.github/actions/macos-rust-cache@86d0d83771e3fc895359f013879a7f62b3244dc7 # v1.5.0
         with:
           target: ${{ matrix.target }}
           rust-version: ${{ steps.rust.outputs.cachekey }}
@@ -101,7 +92,13 @@ jobs:
         # Pull request caches can't be shared and would evict main's cache,
         # so the finish action saves only on the default branch.
         if: runner.os == 'macOS'
-        uses: JacksonFergusonDev/ci-cd-release-infrastructure/.github/actions/macos-rust-cache-finish@bc4cf5030fcf4f848c703a097990b2173642dd97 # v1.1.0
+        uses: JacksonFergusonDev/ci-cd-release-infrastructure/.github/actions/macos-rust-cache-finish@86d0d83771e3fc895359f013879a7f62b3244dc7 # v1.5.0
         with:
           key: ${{ steps.rust-cache.outputs.key }}
           cache-hit: ${{ steps.rust-cache.outputs.cache-hit }}
+          # The Cargo commands above. Output that none of them uses is deleted
+          # before saving, so the cache doesn't grow with every save.
+          prune-commands: |
+            cargo clippy --locked --workspace --all-targets -- -D warnings
+            cargo test --locked --workspace --no-run
+            cargo build --locked --workspace --bins

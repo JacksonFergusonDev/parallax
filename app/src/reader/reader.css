@@ -1,4 +1,5 @@
 @import "../design/tokens.css";
+@import "../design/appearances.css";
 
 :root {
   --page: var(--surface);
@@ -291,6 +292,11 @@ foliate-view {
   min-width: 42px;
   text-align: center;
   font-variant-numeric: tabular-nums;
+}
+
+.choices[aria-labelledby="theme-label"] {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
 }
 
 .choices button {

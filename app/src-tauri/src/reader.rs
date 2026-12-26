@@ -90,6 +90,9 @@ enum Theme {
     Auto,
     Light,
     Sepia,
+    Mist,
+    Pine,
+    Dusk,
     Dark,
     Contrast,
 }
@@ -515,6 +518,7 @@ pub async fn reader_book(
             title,
             format,
             direction,
+            repaired,
             ..
         } = lib.book(id).map_err(err)?;
         let position = lib.reader_position(id).map_err(err)?;
@@ -522,7 +526,14 @@ pub async fn reader_book(
         if matches!(*file, ReaderFile::Pending) {
             let path = lib.book_file(id);
             *file = ReaderFile::Open(match format {
-                Format::Epub => OpenBook::Epub(Box::new(BookFile::open(&path).map_err(err)?)),
+                Format::Epub => OpenBook::Epub(Box::new(
+                    if repaired {
+                        BookFile::open_repaired(&path)
+                    } else {
+                        BookFile::open(&path)
+                    }
+                    .map_err(err)?,
+                )),
                 Format::Cbz => OpenBook::Comic(Box::new(Cbz::open(&path).map_err(err)?)),
             });
         }
