@@ -21,6 +21,7 @@ import {
   UpscaleEstimate,
   type UpscaleStatus,
 } from "../upscaleEstimate";
+import { Dialog } from "./Dialog";
 
 interface Props {
   books: Book[];
@@ -113,12 +114,6 @@ export function UpscaleReview({ books, onChanged, onClose, step }: Props) {
     };
   }, []);
 
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => e.key === "Escape" && onClose();
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [onClose]);
-
   const current = ready.at(position);
   const book = books.find((b) => b.id === current?.id);
   const done = finished && position >= ready.length;
@@ -194,84 +189,91 @@ export function UpscaleReview({ books, onChanged, onClose, step }: Props) {
   const left = status ? timeLeft(status.secondsLeft) : "";
 
   return (
-    <div className="modal-backdrop">
-      <div
-        className={`modal upscale-review ${step ? "review-large" : ""}`}
-        role="dialog"
-        aria-label="Upscale covers"
-      >
-        {step}
-        <div className="modal-head">
-          <div>
-            <h2>Upscale {books.length === 1 ? "cover" : "covers"}</h2>
-            <p className="muted">
-              {current && book
-                ? books.length === 1
-                  ? book.title
-                  : `${book.title} · ${position + 1} of ${books.length - fullSize}`
-                : working}
-            </p>
-          </div>
-          <button className="icon" aria-label="Close" onClick={onClose}>
-            ×
-          </button>
-        </div>
-        {error && <p className="notice notice-error">{error}</p>}
-        {retryError && <p className="notice notice-error">{retryError}</p>}
-        {current && shown ? (
-          // Keyed by the cover, not the result, so switching models keeps
-          // the divider and zoom where they are.
-          <Compare key={`${current.id}-${current.run}`} preview={shown} />
-        ) : done ? (
-          <p className="muted modal-empty">
-            {kept === 1 ? "1 cover" : `${kept} covers`} upscaled.
+    <Dialog
+      label="Upscale covers"
+      className={`upscale-review ${step ? "review-large" : ""}`}
+      onClose={onClose}
+      backdropCloses={false}
+    >
+      {step}
+      <div className="modal-head">
+        <div>
+          <h2>Upscale {books.length === 1 ? "cover" : "covers"}</h2>
+          <p className="muted">
+            {current && book
+              ? books.length === 1
+                ? book.title
+                : `${book.title} · ${position + 1} of ${books.length - fullSize}`
+              : working}
           </p>
-        ) : (
-          !error && (
-            <div className="modal-empty upscale-waiting">
-              <UpscaleBar status={status} />
-              <span className="muted">{left || "\u00a0"}</span>
-            </div>
-          )
-        )}
-        {current && (
-          <ModelChoice
-            retry={retried}
-            status={retryStatus}
-            disabled={saving}
-            onTry={tryDetailed}
-            onStop={dropRetry}
-            onShow={(showing) => setRetry((r) => r && { ...r, showing })}
-          />
-        )}
-        <div className="form-actions">
-          <span className="muted upscale-credit">
-            {current && running ? (
-              <>
-                <UpscaleBar status={status} />
-                {[working, left].filter(Boolean).join(" · ")}
-              </>
-            ) : (
-              CREDITS[retried?.showing ? "detailed" : "fast"]
-            )}
-          </span>
-          {current ? (
+        </div>
+        <button className="icon" aria-label="Close" onClick={onClose}>
+          ×
+        </button>
+      </div>
+      {error && (
+        <p className="notice notice-error" role="alert">
+          {error}
+        </p>
+      )}
+      {retryError && (
+        <p className="notice notice-error" role="alert">
+          {retryError}
+        </p>
+      )}
+      {current && shown ? (
+        // Keyed by the cover, not the result, so switching models keeps
+        // the divider and zoom where they are.
+        <Compare key={`${current.id}-${current.run}`} preview={shown} />
+      ) : done ? (
+        <p className="muted modal-empty">
+          {kept === 1 ? "1 cover" : `${kept} covers`} upscaled.
+        </p>
+      ) : (
+        !error && (
+          <div className="modal-empty upscale-waiting">
+            <UpscaleBar status={status} />
+            <span className="muted">{left || "\u00a0"}</span>
+          </div>
+        )
+      )}
+      {current && (
+        <ModelChoice
+          retry={retried}
+          status={retryStatus}
+          disabled={saving}
+          onTry={tryDetailed}
+          onStop={dropRetry}
+          onShow={(showing) => setRetry((r) => r && { ...r, showing })}
+        />
+      )}
+      <div className="form-actions">
+        <span className="muted upscale-credit">
+          {current && running ? (
             <>
-              <button disabled={saving} onClick={next}>
-                Keep original
-              </button>
-              <button className="primary" disabled={saving} onClick={keep}>
-                Use upscaled
-              </button>
+              <UpscaleBar status={status} />
+              {[working, left].filter(Boolean).join(" · ")}
             </>
           ) : (
-            <button className={done ? "primary" : ""} onClick={onClose}>
-              {done ? "Done" : "Cancel"}
-            </button>
+            CREDITS[retried?.showing ? "detailed" : "fast"]
           )}
-        </div>
+        </span>
+        {current ? (
+          <>
+            <button disabled={saving} onClick={next}>
+              Keep original
+            </button>
+            <button className="primary" disabled={saving} onClick={keep}>
+              Use upscaled
+            </button>
+          </>
+        ) : (
+          <button className={done ? "primary" : ""} onClick={onClose}>
+            {done ? "Done" : "Cancel"}
+          </button>
+        )}
       </div>
-    </div>
+    </Dialog>
   );
 }
 

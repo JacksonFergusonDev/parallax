@@ -124,23 +124,22 @@ export function SortHeader<T, K extends string>({
   onSort,
 }: HeaderProps<T, K>) {
   return (
-    <div className="list-row header" role="row">
+    <div className="list-row header" role="group" aria-label="Sort">
       <span />
       {columns.map((c) => {
         const dir = sort?.key === c.key ? sort.dir : null;
+        const name = c.label;
         return (
           <button
             key={c.key}
-            role="columnheader"
             data-column={c.key}
             title={c.label}
-            aria-sort={
-              dir === "desc"
-                ? "descending"
-                : dir === "asc"
-                  ? "ascending"
-                  : "none"
+            aria-label={
+              dir
+                ? `${name}, sorted ${dir === "desc" ? "descending" : "ascending"}`
+                : name
             }
+            aria-pressed={dir !== null}
             className={`col-head ${c.align === "end" ? "end" : ""} ${dir ? "sorted" : ""}`}
             onClick={() => onSort(nextSort(sort, c.key))}
           >

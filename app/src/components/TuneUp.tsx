@@ -11,6 +11,8 @@ import {
 import { plural } from "../importReview";
 import { batches, fixedLines, splitSure, type Fixed } from "../tuneUp";
 import { ToolArt } from "./ToolArt";
+import { Dialog } from "./Dialog";
+import { useAnnounce } from "../a11y/announce";
 
 /** What's left to decide once the sure fixes are saved. */
 export interface TunedUp {
@@ -50,6 +52,16 @@ export function TuneUp({ ids, mount, onChanged, onDone, onClose }: Props) {
   const [books] = useState(ids);
   const alive = useRef(true);
   const working = phase.kind !== "start" && phase.kind !== "failed";
+  // Each stage once, not each book.
+  useAnnounce(
+    phase.kind === "repairing"
+      ? "Repairing books and tidying genres…"
+      : phase.kind === "looking"
+        ? "Looking up your books…"
+        : phase.kind === "checking"
+          ? "Checking what's left…"
+          : null,
+  );
 
   useEffect(() => {
     alive.current = true;
@@ -57,12 +69,6 @@ export function TuneUp({ ids, mount, onChanged, onDone, onClose }: Props) {
       alive.current = false;
     };
   }, []);
-
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => e.key === "Escape" && onClose();
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [onClose]);
 
   const run = async () => {
     setPhase({ kind: "repairing" });
@@ -123,82 +129,82 @@ export function TuneUp({ ids, mount, onChanged, onDone, onClose }: Props) {
   };
 
   return (
-    <div className="modal-backdrop">
-      <div
-        className="modal tune-up"
-        role="dialog"
-        aria-modal="true"
-        aria-label="Tune up library"
-      >
-        <div className="modal-head">
-          <h2>Tune up library</h2>
-          <button className="icon" aria-label="Close" onClick={onClose}>
-            ×
-          </button>
-        </div>
-        <ToolArt of="tune-up" />
-        {phase.kind === "failed" ? (
-          <p className="notice notice-error wrap">{phase.message}</p>
-        ) : working ? (
-          <>
-            <p role="status">
-              {phase.kind === "repairing"
-                ? "Repairing books and tidying genres…"
-                : phase.kind === "looking"
-                  ? `Looking up ${Math.min(phase.done + 1, books.length)} of ${books.length}${phase.title ? `: ${phase.title}` : "…"}`
-                  : "Checking what's left…"}
-            </p>
-            <progress
-              className="enhance-progress"
-              value={phase.kind === "looking" ? phase.done : undefined}
-              max={books.length}
-            />
-            <p className="muted">
-              You can close this at any time. Everything fixed so far is saved.
-            </p>
-          </>
-        ) : (
-          <>
-            <p>
-              Goes through all {plural(books.length, "book")} and fixes
-              everything it can. It can take several minutes for a large
-              library.
-            </p>
-            <div className="tune-up-plan">
-              <section>
-                <h3>Fixed for you</h3>
-                <ul>
-                  <li>Broken links and cover pages</li>
-                  <li>Genres with different spellings</li>
-                  <li>Authors, series, genres and descriptions it's sure of</li>
-                </ul>
-              </section>
-              <section>
-                <h3>You decide</h3>
-                <ul>
-                  <li>Duplicate copies</li>
-                  <li>Details it isn't sure of</li>
-                  <li>New or sharper covers</li>
-                </ul>
-              </section>
-            </div>
-            <p className="muted">
-              Your original files aren't changed. To undo what's fixed for you,
-              use Revert changes in Library tools.
-            </p>
-          </>
-        )}
-        <div className="form-actions">
-          <button className="secondary" onClick={onClose}>
-            {phase.kind === "start" ? "Cancel" : working ? "Stop" : "Close"}
-          </button>
-          {phase.kind === "start" && (
-            <button className="primary" autoFocus onClick={() => void run()}>
-              Tune up
-            </button>
-          )}
-        </div>
+    <Dialog
+      label="Tune up library"
+      className="tune-up"
+      onClose={onClose}
+      backdropCloses={false}
+    >
+      <div className="modal-head">
+        <h2>Tune up library</h2>
+        <button className="icon" aria-label="Close" onClick={onClose}>
+          ×
+        </button>
       </div>
-    </div>
+      <ToolArt of="tune-up" />
+      {phase.kind === "failed" ? (
+        <p className="notice notice-error wrap" role="alert">
+          {phase.message}
+        </p>
+      ) : working ? (
+        <>
+          <p className="tune-up-progress">
+            {phase.kind === "repairing"
+              ? "Repairing books and tidying genres…"
+              : phase.kind === "looking"
+                ? `Looking up ${Math.min(phase.done + 1, books.length)} of ${books.length}${phase.title ? `: ${phase.title}` : "…"}`
+                : "Checking what's left…"}
+          </p>
+          <progress
+            className="enhance-progress"
+            aria-label="Tune up progress"
+            value={phase.kind === "looking" ? phase.done : undefined}
+            max={books.length}
+          />
+          <p className="muted">
+            You can close this at any time. Everything fixed so far is saved.
+          </p>
+        </>
+      ) : (
+        <>
+          <p>
+            Goes through all {plural(books.length, "book")} and fixes everything
+            it can. It can take several minutes for a large library.
+          </p>
+          <div className="tune-up-plan">
+            <section>
+              <h3>Fixed for you</h3>
+              <ul>
+                <li>Broken links and cover pages</li>
+                <li>Genres with different spellings</li>
+                <li>Authors, series, genres and descriptions it's sure of</li>
+              </ul>
+            </section>
+            <section>
+              <h3>You decide</h3>
+              <ul>
+                <li>Duplicate copies</li>
+                <li>Details it isn't sure of</li>
+                <li>New or sharper covers</li>
+              </ul>
+            </section>
+          </div>
+          <p className="muted">
+            Your original files aren't changed. To undo what's fixed for you,
+            use Revert changes in Library tools.
+          </p>
+        </>
+      )}
+      <div className="form-actions">
+        <button className="secondary" onClick={onClose}>
+          {phase.kind === "start" ? "Cancel" : working ? "Stop" : "Close"}
+        </button>
+        {phase.kind === "start" && (
+          <button className="primary" autoFocus onClick={() => void run()}>
+            Tune up
+          </button>
+        )}
+      </div>
+    </Dialog>
   );
 }

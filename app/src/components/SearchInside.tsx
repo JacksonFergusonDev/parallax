@@ -14,6 +14,8 @@ import {
   type SearchResults,
 } from "../bookSearch";
 import { formatBytes } from "../formatBytes";
+import { announce } from "../a11y/announce";
+import { Dialog } from "./Dialog";
 import { GeneratedCover } from "./GeneratedCover";
 import "./searchInside.css";
 
@@ -81,18 +83,6 @@ export function SearchInside({ initial, books, onClose }: Props) {
   useEffect(() => {
     input.current?.select();
   }, []);
-
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      // An input method uses Escape to drop what it's composing.
-      if (e.key !== "Escape" || e.isComposing || e.keyCode === 229) return;
-      // A search field would otherwise only clear itself.
-      e.preventDefault();
-      onClose();
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [onClose]);
 
   useEffect(() => {
     let alive = true;
@@ -257,152 +247,189 @@ export function SearchInside({ initial, books, onClose }: Props) {
     void pauseIndexing(paused).catch((e) => setOpenError(String(e)));
   };
 
+  const summary = !results
+    ? null
+    : results.relaxed
+      ? "No passage has every word. These have some of them."
+      : `${count(results.total_matches, "passage")} in ${count(results.total_books, "book")}`;
+  const nothing = `No passages match “${searched}”${pending > 0 ? " in the books read so far" : ""}.`;
+  const found =
+    !error && enabled && searched && results
+      ? results.books.length
+        ? summary
+        : nothing
+      : null;
+  const reading = !enabled
+    ? null
+    : activity?.low_space
+      ? "Indexing is waiting for disk space."
+      : activity?.paused && pending > 0
+        ? "Indexing is paused."
+        : activity?.indexing
+          ? "Reading your books. Results may be incomplete."
+          : null;
+  const stopped = activity?.error
+    ? `Indexing stopped: ${activity.error}`
+    : "Finished reading your books.";
+  // Said once for each search, not again as books are read behind it, and once
+  // when reading starts, waits or ends, not for each book.
+  const said = useRef<{ query: string | null; reading: string | null }>({
+    query: null,
+    reading: null,
+  });
+  useEffect(() => {
+    const was = said.current;
+    const words = [
+      found && searched !== was.query ? found : "",
+      reading !== was.reading && enabled ? (reading ?? stopped) : "",
+    ];
+    said.current = { query: found ? searched : null, reading };
+    if (words.some(Boolean)) announce(words.filter(Boolean).join(" "));
+  }, [found, searched, reading, stopped, enabled]);
+
   return (
-    <div className="modal-backdrop" onClick={onClose}>
-      <div
-        className="modal search-inside"
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby="inside-title"
-        onClick={(e) => e.stopPropagation()}
-        onKeyDown={move}
-      >
-        <div className="modal-head">
-          <h2 id="inside-title">Search inside books</h2>
-          <button className="secondary" onClick={onClose}>
-            Close
-          </button>
-        </div>
-        <input
-          ref={input}
-          type="search"
-          aria-label="Words to find inside books"
-          placeholder="A line you remember, or an “exact phrase” in quotes"
-          value={query}
-          onChange={(e) => setQuery(e.target.value)}
-          autoFocus
-        />
-        <div className="inside-status" role="status">
-          {enabled &&
-            (activity?.low_space ? (
-              <span className="inside-warning">
-                Indexing is waiting for disk space: {""}
-                {formatBytes(activity.low_space.free)} free, and it needs{" "}
-                {formatBytes(activity.low_space.needed)}.
-              </span>
-            ) : (
-              (pending > 0 || activity?.indexing) && (
-                <>
-                  <span>
-                    {activity?.paused
-                      ? `Indexing is paused with ${count(pending, "book")} left.`
-                      : activity?.busy
-                        ? "Another copy of Parallax is reading your books."
-                        : activity?.indexing
-                          ? `Reading your books: ${activity.done} of ${activity.total}. Results may be incomplete.`
-                          : `${count(pending, "book")} ${pending === 1 ? "is" : "are"} still to be read.`}
-                  </span>
-                  <button className="link" onClick={togglePause}>
-                    {activity?.paused ? "Resume" : "Pause"}
-                  </button>
-                </>
-              )
-            ))}
-          {activity?.error && (
+    <Dialog
+      label="Search inside books"
+      className="search-inside"
+      onClose={onClose}
+      onKeyDown={move}
+    >
+      <div className="modal-head">
+        <h2>Search inside books</h2>
+        <button className="secondary" onClick={onClose}>
+          Close
+        </button>
+      </div>
+      <input
+        ref={input}
+        type="search"
+        aria-label="Words to find inside books"
+        placeholder="A line you remember, or an “exact phrase” in quotes"
+        value={query}
+        onChange={(e) => setQuery(e.target.value)}
+        autoFocus
+      />
+      <div className="inside-status">
+        {enabled &&
+          (activity?.low_space ? (
             <span className="inside-warning">
-              Indexing stopped: {activity.error}
+              Indexing is waiting for disk space: {""}
+              {formatBytes(activity.low_space.free)} free, and it needs{" "}
+              {formatBytes(activity.low_space.needed)}.
             </span>
-          )}
-          {enabled && !!results?.status.failed && (
-            <span>
-              {count(results.status.failed, "book")} couldn’t be read.
-            </span>
-          )}
-          {enabled && !!results?.status.unavailable && (
-            <span>
-              {count(results.status.unavailable, "book")}’
-              {results.status.unavailable === 1
-                ? "s file isn’t"
-                : " files aren’t"}{" "}
-              available.
-            </span>
-          )}
-        </div>
-        {openError && <p className="notice notice-error">{openError}</p>}
-        <div className="inside-results" ref={list}>
-          {error ? (
-            <div className="modal-empty" role="alert">
-              <p>Search didn’t work.</p>
-              <p className="muted">{error}</p>
+          ) : (
+            (pending > 0 || activity?.indexing) && (
+              <>
+                <span>
+                  {activity?.paused
+                    ? `Indexing is paused with ${count(pending, "book")} left.`
+                    : activity?.busy
+                      ? "Another copy of Parallax is reading your books."
+                      : activity?.indexing
+                        ? `Reading your books: ${activity.done} of ${activity.total}. Results may be incomplete.`
+                        : `${count(pending, "book")} ${pending === 1 ? "is" : "are"} still to be read.`}
+                </span>
+                <button
+                  className="link"
+                  aria-label={
+                    activity?.paused ? "Resume indexing" : "Pause indexing"
+                  }
+                  onClick={togglePause}
+                >
+                  {activity?.paused ? "Resume" : "Pause"}
+                </button>
+              </>
+            )
+          ))}
+        {activity?.error && (
+          <span className="inside-warning">
+            Indexing stopped: {activity.error}
+          </span>
+        )}
+        {enabled && !!results?.status.failed && (
+          <span>{count(results.status.failed, "book")} couldn’t be read.</span>
+        )}
+        {enabled && !!results?.status.unavailable && (
+          <span>
+            {count(results.status.unavailable, "book")}’
+            {results.status.unavailable === 1
+              ? "s file isn’t"
+              : " files aren’t"}{" "}
+            available.
+          </span>
+        )}
+      </div>
+      {openError && (
+        <p className="notice notice-error" role="alert">
+          {openError}
+        </p>
+      )}
+      <div className="inside-results" ref={list}>
+        {error ? (
+          <div className="modal-empty" role="alert">
+            <p>Search didn’t work.</p>
+            <p className="muted">{error}</p>
+            <button
+              className="secondary"
+              onClick={() => {
+                setError(null);
+                setAttempt((n) => n + 1);
+              }}
+            >
+              Try again
+            </button>
+          </div>
+        ) : info && !info.enabled ? (
+          <div className="modal-empty">
+            <p>
+              Parallax can read your {count(info.books, "book")} in the
+              background and keep an index of their words, so you can find a
+              line you remember in any of them.
+            </p>
+            <p className="muted">
+              The index would take about {formatBytes(info.estimate_bytes)} on
+              this computer. You can turn this off, and delete the index, in
+              Settings › Library.
+            </p>
+            <button className="primary" disabled={turning} onClick={turnOn}>
+              Turn on
+            </button>
+          </div>
+        ) : !results ? (
+          <p className="modal-empty muted">Searching…</p>
+        ) : !searched ? (
+          <p className="modal-empty muted">
+            Type words you remember to find them in any book. Comics aren’t
+            searched.
+          </p>
+        ) : results.books.length === 0 ? (
+          <p className="modal-empty muted">{nothing}</p>
+        ) : (
+          <>
+            <p className="muted inside-summary">{summary}</p>
+            {results.books.map((hit) => (
+              <Found
+                key={hit.book_id}
+                hit={hit}
+                book={byId.get(hit.book_id)}
+                onOpen={(passage) => open(hit.book_id, passage)}
+                onMore={() => void morePassages(hit)}
+                busy={loadingMore}
+              />
+            ))}
+            {results.books.length < results.total_books && (
               <button
                 className="secondary"
-                onClick={() => {
-                  setError(null);
-                  setAttempt((n) => n + 1);
-                }}
+                disabled={loadingMore}
+                onClick={() => void moreBooks()}
               >
-                Try again
+                More books
               </button>
-            </div>
-          ) : info && !info.enabled ? (
-            <div className="modal-empty">
-              <p>
-                Parallax can read your {count(info.books, "book")} in the
-                background and keep an index of their words, so you can find a
-                line you remember in any of them.
-              </p>
-              <p className="muted">
-                The index would take about {formatBytes(info.estimate_bytes)} on
-                this computer. You can turn this off, and delete the index, in
-                Settings › Library.
-              </p>
-              <button className="primary" disabled={turning} onClick={turnOn}>
-                Turn on
-              </button>
-            </div>
-          ) : !results ? (
-            <p className="modal-empty muted">Searching…</p>
-          ) : !searched ? (
-            <p className="modal-empty muted">
-              Type words you remember to find them in any book. Comics aren’t
-              searched.
-            </p>
-          ) : results.books.length === 0 ? (
-            <p className="modal-empty muted">
-              No passages match “{searched}”
-              {pending > 0 ? " in the books read so far" : ""}.
-            </p>
-          ) : (
-            <>
-              <p className="muted inside-summary">
-                {results.relaxed
-                  ? "No passage has every word. These have some of them."
-                  : `${results.total_matches} ${results.total_matches === 1 ? "passage" : "passages"} in ${results.total_books} ${results.total_books === 1 ? "book" : "books"}`}
-              </p>
-              {results.books.map((hit) => (
-                <Found
-                  key={hit.book_id}
-                  hit={hit}
-                  book={byId.get(hit.book_id)}
-                  onOpen={(passage) => open(hit.book_id, passage)}
-                  onMore={() => void morePassages(hit)}
-                  busy={loadingMore}
-                />
-              ))}
-              {results.books.length < results.total_books && (
-                <button
-                  className="secondary"
-                  disabled={loadingMore}
-                  onClick={() => void moreBooks()}
-                >
-                  More books
-                </button>
-              )}
-            </>
-          )}
-        </div>
+            )}
+          </>
+        )}
       </div>
-    </div>
+    </Dialog>
   );
 }
 
@@ -461,7 +488,12 @@ function Found({
           ))}
         </ul>
         {left > 0 && (
-          <button className="link" disabled={busy} onClick={onMore}>
+          <button
+            className="link"
+            aria-description={hit.title}
+            disabled={busy}
+            onClick={onMore}
+          >
             Show more from this book ({left} left)
           </button>
         )}

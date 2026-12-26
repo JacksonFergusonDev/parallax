@@ -15,6 +15,13 @@ import {
 import { shownTheme } from "./appearance";
 import { comicPlace, onPlace, placeHold } from "./place";
 import { keyAction, wheelPager } from "./paging";
+import {
+  focusInto,
+  focusReading,
+  keptByControl,
+  releaseControl,
+} from "./panels";
+import { announce } from "../a11y/announce";
 import { appTheme, isDark } from "../design/theme";
 
 type Layout = "auto" | "single" | "scroll";
@@ -321,10 +328,12 @@ export async function readComic(opened: OpenedBook, comic: ComicBook) {
     keepPages();
   }
 
+  /** A turn the reader asked for, as opposed to scrolling past. */
   function go(i: number) {
     if (i < 0 || i >= count) return;
     hold.release();
     jump(i);
+    announce(element("progress").textContent ?? "");
     remember();
   }
 
@@ -392,9 +401,12 @@ export async function readComic(opened: OpenedBook, comic: ComicBook) {
       ["settings", "appearance"],
     ]) {
       const node = element(id);
+      const held = !node.hidden && node.contains(document.activeElement);
       node.hidden = which !== id;
       element(button).setAttribute("aria-expanded", String(!node.hidden));
+      if (held && node.hidden) element(button).focus();
     }
+    if (which) focusInto(element(which));
   }
 
   function navigationList(rows: ComicBook["chapters"], label: string) {
@@ -406,6 +418,7 @@ export async function readComic(opened: OpenedBook, comic: ComicBook) {
       button.textContent = title;
       button.addEventListener("click", () => {
         openPanel();
+        focusReading();
         go(i);
       });
       item.append(button);
@@ -510,7 +523,6 @@ export async function readComic(opened: OpenedBook, comic: ComicBook) {
   };
   window.addEventListener("keydown", (event) => {
     const target = event.target as HTMLElement | null;
-    if (event.key === " " && target?.closest?.("button")) return;
     const typing = !!target?.closest?.("input, select");
     const action = keyAction({
       key: event.key,
@@ -521,7 +533,17 @@ export async function readComic(opened: OpenedBook, comic: ComicBook) {
       typing,
     });
     if (!action || !(action in actions)) return;
+    if (keptByControl(action, event.key, target)) return;
     event.preventDefault();
+    releaseControl(event.key, target);
+    // Arrows move around a zoomed page before they turn it.
+    if (
+      zoom > 1 &&
+      !scrollMode() &&
+      event.key.startsWith("Arrow") &&
+      pan(event.key)
+    )
+      return;
     if (scrollMode() && (action === "next" || action === "previous")) {
       const step =
         viewer.clientHeight * (event.key.startsWith("Arrow") ? 0.1 : 0.85);
@@ -554,6 +576,18 @@ export async function readComic(opened: OpenedBook, comic: ComicBook) {
   const panEnabled = () =>
     viewer.scrollWidth > viewer.clientWidth ||
     viewer.scrollHeight > viewer.clientHeight;
+  /** Scrolls the page that way if there's further to go. */
+  function pan(key: string) {
+    const across = key === "ArrowLeft" || key === "ArrowRight";
+    const forward = key === "ArrowRight" || key === "ArrowDown";
+    const at = across ? viewer.scrollLeft : viewer.scrollTop;
+    const size = across ? viewer.clientWidth : viewer.clientHeight;
+    const end = (across ? viewer.scrollWidth : viewer.scrollHeight) - size;
+    if (forward ? at >= end - 1 : at <= 0) return false;
+    const step = size * (forward ? 0.4 : -0.4);
+    viewer.scrollBy(across ? step : 0, across ? 0 : step);
+    return true;
+  }
   let drag: {
     id: number;
     x: number;

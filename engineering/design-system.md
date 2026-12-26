@@ -58,6 +58,8 @@ Sepia is warm paper for long reading, built around the reader's sepia page. Mist
 
 ## Verification and future changes
 
+Every view also follows the [keyboard and screen reader patterns](accessibility.md) and passes its checks.
+
 `app/src/design/design.test.ts` scans authored CSS for unapproved type sizes, restricts artwork exceptions, rejects alternative common control radii, verifies the type range, and checks palette contrast. It runs through the ordinary `pnpm test` / `just check` workflow. New tokens need a role and a corresponding update here; do not add a token merely to preserve an arbitrary local value. Inline font sizes and local font shorthands are not permitted for new UI.
 
 Before accepting visual changes, inspect Library (covers and list), selected book details, On Kobo, Reading, menus, a large review dialog, and the reader. Check every theme (at least Light, Dark and High contrast), the default and minimum window sizes, long metadata, increased text scale, keyboard focus, and reduced motion. Browser mock data is appropriate for presentation checks; it does not verify actual hardware behavior.

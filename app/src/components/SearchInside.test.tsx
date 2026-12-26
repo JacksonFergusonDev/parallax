@@ -225,6 +225,32 @@ describe("SearchInside", () => {
     expect(passages()).toHaveLength(3);
   });
 
+  it("says a search's result once, and not each book read", async () => {
+    const spoken: string[] = [];
+    const note = () => {
+      const words = document.querySelector("[data-announcer]")?.textContent;
+      if (words && words !== spoken.at(-1)) spoken.push(words);
+    };
+    const settle = async () => {
+      await act(async () => vi.advanceTimersByTimeAsync(500));
+      note();
+    };
+    await show();
+    await settle();
+    for (let done = 1; done < 4; done++) {
+      await activity({ indexing: true, done, total: 4, changes: done });
+      await settle();
+    }
+    await activity({ changes: 3 });
+    await settle();
+    expect(spoken).toEqual([
+      "3 passages in 1 book",
+      "Reading your books. Results may be incomplete.",
+      "Finished reading your books.",
+    ]);
+    expect(host.querySelector("[role=status]")).toBeNull();
+  });
+
   it("leaves Escape to an input method that is composing", async () => {
     await show();
     for (const init of [{ isComposing: true }, { keyCode: 229 }]) {

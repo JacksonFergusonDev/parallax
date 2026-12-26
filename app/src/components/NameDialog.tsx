@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { Dialog } from "./Dialog";
 
 interface Props {
   title: string;
@@ -23,10 +24,7 @@ export function NameDialog({
 
   useEffect(() => {
     input.current?.select();
-    const onKey = (e: KeyboardEvent) => e.key === "Escape" && onClose();
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [onClose]);
+  }, []);
 
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -42,33 +40,32 @@ export function NameDialog({
   };
 
   return (
-    <div className="modal-backdrop" onClick={onClose}>
-      <form
-        className="modal small"
-        onSubmit={submit}
-        onClick={(e) => e.stopPropagation()}
-      >
-        <h2>{title}</h2>
-        <input
-          ref={input}
-          value={name}
-          onChange={(e) => setName(e.target.value)}
-          autoFocus
-        />
-        {error && <p className="notice notice-error">{error}</p>}
-        <div className="form-actions">
-          <button type="button" className="secondary" onClick={onClose}>
-            Cancel
-          </button>
-          <button
-            type="submit"
-            className="primary"
-            disabled={busy || !name.trim()}
-          >
-            {confirmLabel}
-          </button>
-        </div>
-      </form>
-    </div>
+    <Dialog label={title} className="small" onClose={onClose} onSubmit={submit}>
+      <h2>{title}</h2>
+      <input
+        ref={input}
+        aria-label="Name"
+        value={name}
+        onChange={(e) => setName(e.target.value)}
+        autoFocus
+      />
+      {error && (
+        <p className="notice notice-error" role="alert">
+          {error}
+        </p>
+      )}
+      <div className="form-actions">
+        <button type="button" className="secondary" onClick={onClose}>
+          Cancel
+        </button>
+        <button
+          type="submit"
+          className="primary"
+          disabled={busy || !name.trim()}
+        >
+          {confirmLabel}
+        </button>
+      </div>
+    </Dialog>
   );
 }

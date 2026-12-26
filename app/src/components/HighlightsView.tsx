@@ -30,6 +30,7 @@ import {
 } from "../highlights";
 import { COLOR_NAMES, COLOR_VALUES, COLORS } from "../reader/highlights";
 import type { HighlightColor } from "../reader/backend";
+import { useAnnounce } from "../a11y/announce";
 import { HighlightsExport } from "./HighlightsExport";
 import { ShelfArt } from "./ShelfArt";
 import "./highlightsView.css";
@@ -89,6 +90,10 @@ const Card = memo(function Card({ row, named, onError }: CardProps) {
       ? "Open page"
       : "Open passage"
     : "Open book";
+  // There are many of each button, so its name says which highlight it's for.
+  const text = h.text || h.note || book.title;
+  const which = text.length > 60 ? `${text.slice(0, 60)}…` : text;
+  useAnnounce(copied ? "Copied" : null);
 
   return (
     <li className={removed ? "highlight removed" : "highlight"}>
@@ -109,6 +114,7 @@ const Card = memo(function Card({ row, named, onError }: CardProps) {
         <button
           type="button"
           className="link"
+          aria-label={`${copied ? "Copied" : "Copy"}: ${which}`}
           onClick={() => {
             onError(null);
             navigator.clipboard.writeText(copyText(row)).then(
@@ -122,6 +128,7 @@ const Card = memo(function Card({ row, named, onError }: CardProps) {
         <button
           type="button"
           className="link"
+          aria-label={`${label}: ${which}`}
           title={
             h.place
               ? undefined
@@ -417,7 +424,7 @@ export function HighlightsView({ active, library }: Props) {
       ) : (
         byBook(visible).map((group) => (
           <section key={group.book.id}>
-            <h3>{group.book.title}</h3>
+            <h2>{group.book.title}</h2>
             {group.book.authors.length > 0 && (
               <p className="muted highlight-author">
                 {group.book.authors.join(", ")}

@@ -45,7 +45,11 @@ export function SearchInsideSetting({ value }: { value?: string | null }) {
             : `Find a line you remember in any book. It keeps an index of their words, about ${formatBytes(info.estimate_bytes)} for your library.`}
         </p>
       )}
-      {error && <p className="notice notice-error">{error}</p>}
+      {error && (
+        <p className="notice notice-error" role="alert">
+          {error}
+        </p>
+      )}
     </div>
   );
 }

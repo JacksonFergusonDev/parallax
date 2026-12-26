@@ -5,6 +5,7 @@
 ## Maintained references
 
 - [Design system](design-system.md) covers shared UI tokens, identity, layout, and visual verification.
+- [Keyboard and screen reader support](accessibility.md) records the expected keyboard patterns, how to test a new view, and the VoiceOver checklist.
 - [App caching](app-caching.md) covers retained views, cache invalidation, and asynchronous refresh.
 - [Kobo engineering notes](device-notes.md) cover the database, device writes, backups, and how to add a device report.
 - [Goodreads import](goodreads.md) covers the export format, re-import merging and how saved books link to the library.

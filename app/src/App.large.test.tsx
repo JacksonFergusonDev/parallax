@@ -230,6 +230,21 @@ describe("a large library", () => {
     expect(card.isConnected).toBe(true);
   });
 
+  it("returns to the selected book, far off screen, when Escape closes its details", async () => {
+    const card = cards()[1];
+    await click(card);
+    await scrollTo(800 * 300);
+    await act(async () => {
+      document.body.dispatchEvent(
+        new KeyboardEvent("keydown", { key: "Escape", bubbles: true }),
+      );
+    });
+    expect(selectedCount()).toBe("0");
+    expect(card.getAttribute("aria-pressed")).toBe("false");
+    expect(card.isConnected).toBe(true);
+    expect(document.activeElement).toBe(card);
+  });
+
   it("searches every book, and shows the one match", async () => {
     await search("book 04999");
     expect(titles()).toEqual(["Book 04999 by Author"]);
@@ -271,7 +286,7 @@ describe("a large library", () => {
     expect(rows().length).toBeLessThan(60);
     expect(
       library()
-        .querySelector('.book-list [role="group"]')!
+        .querySelector(".book-list [data-window-rows]")!
         .getAttribute("aria-label"),
     ).toBe(`${COUNT.toLocaleString()} books`);
     expect(library().querySelector("[aria-rowcount], [role=rowgroup]")).toBe(

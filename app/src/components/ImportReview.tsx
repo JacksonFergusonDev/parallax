@@ -2,6 +2,7 @@ import {
   useCallback,
   useEffect,
   useMemo,
+  useRef,
   useState,
   type ReactNode,
 } from "react";
@@ -63,6 +64,7 @@ import { ProposalChanges } from "./EnhanceReview";
 import { GeneratedCover } from "./GeneratedCover";
 import type { TunedUp } from "./TuneUp";
 import { UpscaleReview } from "./UpscaleReview";
+import { Dialog } from "./Dialog";
 
 export const REVIEW_SETTING = "review_on_add";
 
@@ -186,6 +188,8 @@ export function ImportReview({
       : { kind: "running", done: 0, total: 0, title: "" },
   );
   const [selection, setSelection] = useState<Selection>(new Map());
+  /** The ticks as looked up, to tell them from the user's. */
+  const [suggested, setSuggested] = useState(selection);
   const [edits, setEdits] = useState<Map<number, ManualEdit>>(new Map());
   const [covers, setCovers] = useState<Map<number, CoverRow>>(new Map());
   const [picking, setPicking] = useState<number | null>(null);
@@ -202,6 +206,7 @@ export function ImportReview({
   const [toSend, setToSend] = useState(() =>
     initialSend(sendableIds(batch, new Set(), onKobo), review),
   );
+  const [suggestedSend] = useState(toSend);
   const [sending, setSending] = useState(false);
   /** Set when the duplicates step opens, so refreshes don't reshuffle it. */
   const [duplicateGroups, setDuplicateGroups] = useState<Promise<
@@ -236,7 +241,9 @@ export function ImportReview({
           const all = await enhancePropose(ids, mount);
           if (!alive) return;
           const proposals = reviewProposals(all, review);
-          setSelection(initialSelection(proposals));
+          const ticks = initialSelection(proposals);
+          setSelection(ticks);
+          setSuggested(ticks);
           setLookup({
             kind: "done",
             proposals,
@@ -295,8 +302,24 @@ export function ImportReview({
     [books],
   );
 
+  // Ends the review once. A save can finish after the window has gone, and a
+  // second call would drop the next review waiting.
+  const closed = useRef(false);
+  useEffect(() => {
+    closed.current = false;
+    return () => {
+      closed.current = true;
+    };
+  }, []);
+  const finish = () => {
+    if (closed.current) return;
+    closed.current = true;
+    onClose();
+  };
+
   /** Moves past `from`, ending the review when nothing's left. */
   const advance = (from: Screen, changes = done) => {
+    if (closed.current) return;
     const position = ORDER.indexOf(from as Step);
     const next = steps.find((s) => ORDER.indexOf(s) > position);
     if (next) setScreen(next);
@@ -305,7 +328,7 @@ export function ImportReview({
       removed.size > 0
     )
       setScreen("done");
-    else onClose();
+    else finish();
   };
 
   const [removeOperation, runBookOperation] = useBookProgress();
@@ -500,21 +523,33 @@ export function ImportReview({
     );
 
   const added = ids.length - removed.size;
+  // What closing now would throw away: lookups still running, anything typed
+  // or ticked, and what tuning up left to decide.
+  const unsaved =
+    screen !== "done" &&
+    (lookup.kind === "running" ||
+      !searched ||
+      edits.size > 0 ||
+      selection !== suggested ||
+      toSend !== suggestedSend ||
+      [...covers.values()].some((c) => c.choice !== "keep" || c.picked) ||
+      (tuneUp !== null && fixes.length > 0));
   return (
-    <div className="modal-backdrop">
-      <div
-        className="modal enhance import-review review-large"
-        role="dialog"
-        aria-label={
+    <>
+      <Dialog
+        label={
           tuneUp
             ? "Tune up library"
             : purpose.kind === "covers"
               ? "Better covers"
               : "Review new books"
         }
+        className="enhance import-review review-large"
+        onClose={saving || sending || removeOperation !== null ? null : finish}
+        backdropCloses={false}
       >
         {tracker}
-        <div className="modal-head">
+        <div className="modal-head" data-hold-escape={unsaved ? "" : undefined}>
           <div>
             <h2>
               {screen === "summary"
@@ -558,15 +593,19 @@ export function ImportReview({
           <button
             className="icon"
             aria-label="Close"
-            disabled={sending || removeOperation !== null}
-            onClick={onClose}
+            disabled={saving || sending || removeOperation !== null}
+            onClick={finish}
           >
             ×
           </button>
         </div>
 
         {removeOperation && <BookProgressBar operation={removeOperation} />}
-        {error && <p className="notice notice-error">{error}</p>}
+        {error && (
+          <p className="notice notice-error" role="alert">
+            {error}
+          </p>
+        )}
 
         {screen === "summary" && (
           <>
@@ -623,7 +662,7 @@ export function ImportReview({
                     className="secondary"
                     disabled={removeOperation !== null}
                     onClick={() =>
-                      steps.includes("send") ? setScreen("send") : onClose()
+                      steps.includes("send") ? setScreen("send") : finish()
                     }
                   >
                     {tuneUp ? "Not now" : "Keep as is"}
@@ -651,7 +690,7 @@ export function ImportReview({
                   className="primary"
                   disabled={removeOperation !== null}
                   autoFocus
-                  onClick={onClose}
+                  onClick={finish}
                 >
                   Done
                 </button>
@@ -671,6 +710,7 @@ export function ImportReview({
                 </p>
                 <progress
                   className="enhance-progress"
+                  aria-label="Books looked up"
                   value={lookup.done}
                   max={lookup.total || 1}
                 />
@@ -934,7 +974,13 @@ export function ImportReview({
             {sending && batchTransfer && (
               <BatchTransferBar progress={batchTransfer} />
             )}
-            <ul className="enhance-list review-send">
+            <ul
+              className="enhance-list review-send"
+              aria-label="Books to send"
+              // Nothing in it takes focus while sending, so it must itself to
+              // be scrolled by keyboard.
+              tabIndex={sending ? 0 : undefined}
+            >
               {sendList
                 .filter((id) => !removed.has(id))
                 .map((id) => {
@@ -1054,13 +1100,13 @@ export function ImportReview({
                 0 && <li>Nothing was changed.</li>}
             </ul>
             <div className="form-actions">
-              <button className="primary" autoFocus onClick={onClose}>
+              <button className="primary" autoFocus onClick={finish}>
                 Done
               </button>
             </div>
           </>
         )}
-      </div>
+      </Dialog>
       {picking !== null && books.get(picking) && (
         <CoverPicker
           book={books.get(picking) as Book}
@@ -1074,7 +1120,7 @@ export function ImportReview({
           onClose={() => setPicking(null)}
         />
       )}
-    </div>
+    </>
   );
 }
 

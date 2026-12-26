@@ -8,6 +8,8 @@ import {
   type Book,
   type ParallaxHighlight,
 } from "../api";
+import { Dialog } from "./Dialog";
+import { useAnnounce } from "../a11y/announce";
 
 interface Props {
   book: Book;
@@ -75,77 +77,81 @@ export function AnnotationsDialog({ book, onClose }: Props) {
   const bookmarks = (items ?? []).length - shown.length;
   const total = shown.length + own.length;
 
+  useAnnounce(message?.text, { key: message });
+
   return (
-    <div className="modal-backdrop" onClick={onClose}>
-      <div className="modal annotations" onClick={(e) => e.stopPropagation()}>
-        <div className="modal-head">
-          <div>
-            <h2>Highlights and notes</h2>
-            <p className="muted">
-              {book.title}
-              {items &&
-                ` · ${total} ${total === 1 ? "highlight" : "highlights"}` +
-                  (bookmarks
-                    ? ` · ${bookmarks} bookmarked ${bookmarks === 1 ? "page" : "pages"}`
-                    : "")}
-            </p>
-          </div>
-        </div>
-        <div className="annotation-list">
-          {items?.length === 0 && own.length === 0 && (
-            <p className="muted">
-              Nothing yet. Highlights you make while reading here, or on a Kobo
-              or Kindle, appear here.
-            </p>
-          )}
-          {withHeadings(shown).map(({ a, heading }) => {
-            return (
-              <div key={`${a.device_serial}-${a.id}`}>
-                {heading && <h3>{heading}</h3>}
-                <figure className={a.on_device ? "" : "removed"}>
-                  {a.text && <blockquote>{a.text}</blockquote>}
-                  {a.note && <figcaption>{a.note}</figcaption>}
-                  {!a.on_device && (
-                    <p className="muted">Removed from the device; kept here.</p>
-                  )}
-                </figure>
-              </div>
-            );
-          })}
-          {own.length > 0 && <h3>Highlighted in Parallax</h3>}
-          {own.map((h) => (
-            <figure key={h.id}>
-              <blockquote>{h.text}</blockquote>
-              {h.note && <figcaption>{h.note}</figcaption>}
-            </figure>
-          ))}
-        </div>
-        {message && (
-          <p className={`notice notice-${message.error ? "error" : "info"}`}>
-            {message.text}
+    <Dialog
+      label="Highlights and notes"
+      className="annotations"
+      onClose={onClose}
+    >
+      <div className="modal-head">
+        <div>
+          <h2>Highlights and notes</h2>
+          <p className="muted">
+            {book.title}
+            {items &&
+              ` · ${total} ${total === 1 ? "highlight" : "highlights"}` +
+                (bookmarks
+                  ? ` · ${bookmarks} bookmarked ${bookmarks === 1 ? "page" : "pages"}`
+                  : "")}
           </p>
-        )}
-        <div className="form-actions">
-          <button
-            className="secondary"
-            disabled={!total}
-            onClick={() => exportAs("markdown")}
-          >
-            Export Markdown…
-          </button>
-          <button
-            className="secondary"
-            disabled={!items?.length && !own.length}
-            onClick={() => exportAs("json")}
-          >
-            Export JSON…
-          </button>
-          <span className="spacer" />
-          <button className="primary" onClick={onClose} autoFocus>
-            Done
-          </button>
         </div>
       </div>
-    </div>
+      <div className="annotation-list">
+        {items?.length === 0 && own.length === 0 && (
+          <p className="muted">
+            Nothing yet. Highlights you make while reading here, or on a Kobo or
+            Kindle, appear here.
+          </p>
+        )}
+        {withHeadings(shown).map(({ a, heading }) => {
+          return (
+            <div key={`${a.device_serial}-${a.id}`}>
+              {heading && <h3>{heading}</h3>}
+              <figure className={a.on_device ? "" : "removed"}>
+                {a.text && <blockquote>{a.text}</blockquote>}
+                {a.note && <figcaption>{a.note}</figcaption>}
+                {!a.on_device && (
+                  <p className="muted">Removed from the device; kept here.</p>
+                )}
+              </figure>
+            </div>
+          );
+        })}
+        {own.length > 0 && <h3>Highlighted in Parallax</h3>}
+        {own.map((h) => (
+          <figure key={h.id}>
+            <blockquote>{h.text}</blockquote>
+            {h.note && <figcaption>{h.note}</figcaption>}
+          </figure>
+        ))}
+      </div>
+      {message && (
+        <p className={`notice notice-${message.error ? "error" : "info"}`}>
+          {message.text}
+        </p>
+      )}
+      <div className="form-actions">
+        <button
+          className="secondary"
+          disabled={!total}
+          onClick={() => exportAs("markdown")}
+        >
+          Export Markdown…
+        </button>
+        <button
+          className="secondary"
+          disabled={!items?.length && !own.length}
+          onClick={() => exportAs("json")}
+        >
+          Export JSON…
+        </button>
+        <span className="spacer" />
+        <button className="primary" onClick={onClose} autoFocus>
+          Done
+        </button>
+      </div>
+    </Dialog>
   );
 }

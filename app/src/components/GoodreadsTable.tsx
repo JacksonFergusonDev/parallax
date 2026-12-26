@@ -166,6 +166,7 @@ export function GoodreadsTable({ books, filter, onFilter }: Props) {
                         <Library
                           size={16}
                           className="gr-in-library"
+                          role="img"
                           aria-label="In your library"
                         />
                       )}
@@ -175,15 +176,16 @@ export function GoodreadsTable({ books, filter, onFilter }: Props) {
                     {b.authors[0]}
                   </td>
                   <td data-column="status">{statusLabel(b.shelf)}</td>
-                  <td
-                    data-column="rating"
-                    aria-label={b.rating ? `${b.rating} stars` : "Not rated"}
-                  >
-                    {b.rating ? (
-                      <span className="gr-stars">{"★".repeat(b.rating)}</span>
-                    ) : (
-                      <span className="muted">—</span>
-                    )}
+                  <td data-column="rating">
+                    <span className="sr-only">
+                      {b.rating ? `${b.rating} stars` : "Not rated"}
+                    </span>
+                    <span
+                      className={b.rating ? "gr-stars" : "muted"}
+                      aria-hidden="true"
+                    >
+                      {b.rating ? "★".repeat(b.rating) : "—"}
+                    </span>
                   </td>
                   <td data-column="date" className="muted">
                     {dateFmt(rowDate(b))}

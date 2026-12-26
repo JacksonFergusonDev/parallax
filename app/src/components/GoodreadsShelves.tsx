@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { goodreadsEdit, type Book, type GoodreadsEdit } from "../api";
+import { radioGroup } from "../a11y/roving";
 
 const STATUSES = [
   ["to_read", "Want to read"],
@@ -55,7 +56,12 @@ export function GoodreadsShelves({
   return (
     <section className="goodreads-shelves" aria-label="Goodreads">
       <h3>Goodreads</h3>
-      <div className="goodreads-choice" role="radiogroup" aria-label="Status">
+      <div
+        className="goodreads-choice"
+        role="radiogroup"
+        aria-label="Status"
+        ref={radioGroup}
+      >
         {STATUSES.map(([value, label]) => (
           <button
             key={value}
@@ -63,8 +69,10 @@ export function GoodreadsShelves({
             role="radio"
             className="secondary"
             aria-checked={match.shelf === value}
-            disabled={busy}
-            onClick={() => match.shelf !== value && apply({ shelf: value })}
+            aria-disabled={busy}
+            onClick={() =>
+              !busy && match.shelf !== value && apply({ shelf: value })
+            }
           >
             {label}
           </button>
@@ -110,7 +118,11 @@ export function GoodreadsShelves({
           onBlur={addShelf}
         />
       </div>
-      {error && <p className="notice notice-error wrap">{error}</p>}
+      {error && (
+        <p className="notice notice-error wrap" role="alert">
+          {error}
+        </p>
+      )}
     </section>
   );
 }

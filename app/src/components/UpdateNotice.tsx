@@ -1,6 +1,7 @@
 import { Download, X } from "lucide-react";
 import { openHelp, type UpdateInfo } from "../api";
 import type { UpdateStage } from "../updates";
+import { useAnnounce } from "../a11y/announce";
 
 interface Props {
   update: UpdateInfo;
@@ -43,13 +44,18 @@ export function UpdateNotice({
   onClose,
 }: Props) {
   const installing = stage.stage === "installing";
+  // The percentage changes too often to read out.
+  useAnnounce(installing ? "Downloading the update…" : null);
   return (
     <section
       className={`kobo-notice ${stage.stage === "failed" ? "warn" : ""}`}
       aria-label="Update available"
     >
       <Download className="kobo-notice-icon" aria-hidden="true" />
-      <div className="kobo-notice-text" aria-live="polite">
+      <div
+        className="kobo-notice-text"
+        aria-live={installing ? "off" : "polite"}
+      >
         <p className="kobo-notice-title">
           Parallax {update.version}{" "}
           {update.ready ? "is ready to install" : "is available"}
