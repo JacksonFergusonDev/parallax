@@ -1,16 +1,18 @@
 import { useState } from "react";
 import type { Book } from "../api";
 import { GoodreadsView } from "./GoodreadsView";
+import { HighlightsView } from "./HighlightsView";
 import { ReadingView } from "./ReadingView";
 
-export type ReadingSource = "kobo" | "goodreads";
+export type ReadingSource = "kobo" | "goodreads" | "highlights";
 
 const KEY = "parallax.readingSource";
 
 /** The source Reading last showed, from this window's storage. */
 export function savedReadingSource(): ReadingSource {
   try {
-    return localStorage.getItem(KEY) === "goodreads" ? "goodreads" : "kobo";
+    const saved = localStorage.getItem(KEY);
+    return saved === "goodreads" || saved === "highlights" ? saved : "kobo";
   } catch {
     return "kobo";
   }
@@ -37,7 +39,8 @@ interface Props {
   onGoodreadsImport: () => void;
 }
 
-/** Reading: your Kobo's own stats, or what your Goodreads shelves say. */
+/** Reading: your Kobo's own stats, what your Goodreads shelves say, or every
+ * passage you've highlighted. */
 export function ReadingTab({
   active,
   source,
@@ -64,6 +67,7 @@ export function ReadingTab({
           [
             ["kobo", "Kobo"],
             ["goodreads", "Goodreads"],
+            ["highlights", "Highlights"],
           ] as const
         ).map(([s, label]) => (
           <button
@@ -88,6 +92,14 @@ export function ReadingTab({
       {shown.has("goodreads") && (
         <div className="reading-source-panel" hidden={source !== "goodreads"}>
           <GoodreadsView stamp={goodreadsStamp} onImport={onGoodreadsImport} />
+        </div>
+      )}
+      {shown.has("highlights") && (
+        <div className="reading-source-panel" hidden={source !== "highlights"}>
+          <HighlightsView
+            library={library}
+            active={active && source === "highlights"}
+          />
         </div>
       )}
     </div>

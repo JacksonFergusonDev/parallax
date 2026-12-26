@@ -1,11 +1,12 @@
 //! Exporting a book's highlights and notes.
 
-use parallax_library::{Annotation, Book};
+use parallax_library::{Annotation, Book, ReaderHighlight};
 use serde::Serialize;
 
 /// Readable notes: the book, then each chapter's highlights as quotes with
-/// their notes. Bookmarks (no text) are left out.
-pub fn markdown(book: &Book, items: &[Annotation]) -> String {
+/// their notes. Bookmarks (no text) are left out. `own`, the highlights made
+/// in Parallax, follow under their own heading.
+pub fn markdown(book: &Book, items: &[Annotation], own: &[ReaderHighlight]) -> String {
     let mut out = format!("# {}\n", book.title);
     if !book.authors.is_empty() {
         out.push_str(&format!("\n{}\n", book.authors.join(", ")));
@@ -36,6 +37,18 @@ pub fn markdown(book: &Book, items: &[Annotation]) -> String {
             out.push_str("\n*Removed from the Kobo.*\n");
         }
     }
+    if !own.is_empty() {
+        out.push_str("\n## Highlighted in Parallax\n");
+    }
+    for h in own {
+        out.push('\n');
+        for line in h.text.lines() {
+            out.push_str(&format!("> {line}\n"));
+        }
+        if let Some(note) = &h.note {
+            out.push_str(&format!("\n{note}\n"));
+        }
+    }
     out
 }
 
@@ -45,15 +58,18 @@ struct Export<'a> {
     authors: &'a [String],
     series: Option<&'a str>,
     annotations: &'a [Annotation],
+    #[serde(skip_serializing_if = "<[_]>::is_empty")]
+    parallax_highlights: &'a [ReaderHighlight],
 }
 
 /// Everything, for other tools.
-pub fn json(book: &Book, items: &[Annotation]) -> String {
+pub fn json(book: &Book, items: &[Annotation], own: &[ReaderHighlight]) -> String {
     serde_json::to_string_pretty(&Export {
         title: &book.title,
         authors: &book.authors,
         series: book.series.as_deref(),
         annotations: items,
+        parallax_highlights: own,
     })
     .unwrap_or_default()
 }
@@ -126,9 +142,29 @@ mod tests {
             a(Some("Book Two"), Some("Old one."), None, false),
         ];
         assert_eq!(
-            markdown(&book, &items),
+            markdown(&book, &items, &[]),
             "# Dune\n\nFrank Herbert\n\n> Front matter.\n\n## Book One\n\n> Fear is the mind-killer.\n> I will face my fear.\n\nLitany\n\n## Book Two\n\n> Old one.\n\n*Removed from the Kobo.*\n"
         );
-        assert!(json(&book, &items).contains("\"Litany\""));
+        assert!(json(&book, &items, &[]).contains("\"Litany\""));
+        assert!(!json(&book, &items, &[]).contains("parallax_highlights"));
+
+        let own = [ReaderHighlight {
+            id: 7,
+            cfi: "epubcfi(/6/4)".into(),
+            href: "c1.xhtml".into(),
+            fraction: 0.5,
+            text: "Made here.".into(),
+            note: Some("Mine".into()),
+            color: "yellow".into(),
+            created_at: String::new(),
+            updated_at: String::new(),
+        }];
+        assert_eq!(
+            markdown(&book, &[], &own),
+            "# Dune\n\nFrank Herbert\n\n## Highlighted in Parallax\n\n> Made here.\n\nMine\n"
+        );
+        let value: serde_json::Value = serde_json::from_str(&json(&book, &items, &own)).unwrap();
+        assert_eq!(value["annotations"].as_array().unwrap().len(), 4);
+        assert_eq!(value["parallax_highlights"][0]["text"], "Made here.");
     }
 }

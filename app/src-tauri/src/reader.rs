@@ -722,7 +722,7 @@ pub async fn reader_save_highlight(
 ) -> CmdResult<ReaderHighlight> {
     let book = book_id(webview.label())?;
     let library = state.library.clone();
-    tauri::async_runtime::spawn_blocking(move || {
+    let saved = tauri::async_runtime::spawn_blocking(move || {
         let lib = library.lock().unwrap_or_else(PoisonError::into_inner);
         let book = lib.book(book).map_err(err)?;
         let comic = book.format == Format::Cbz;
@@ -736,7 +736,11 @@ pub async fn reader_save_highlight(
         lib.save_reader_highlight(book.id, id, &draft).map_err(err)
     })
     .await
-    .map_err(err)?
+    .map_err(err)?;
+    if saved.is_ok() {
+        highlights_changed(webview.app_handle());
+    }
+    saved
 }
 
 #[tauri::command]
@@ -747,7 +751,7 @@ pub async fn reader_delete_highlight(
 ) -> CmdResult<()> {
     let book = book_id(webview.label())?;
     let library = state.library.clone();
-    tauri::async_runtime::spawn_blocking(move || {
+    let deleted = tauri::async_runtime::spawn_blocking(move || {
         library
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
@@ -755,7 +759,20 @@ pub async fn reader_delete_highlight(
             .map_err(err)
     })
     .await
-    .map_err(err)?
+    .map_err(err)?;
+    if deleted.is_ok() {
+        highlights_changed(webview.app_handle());
+    }
+    deleted
+}
+
+/// Tells the library window, which shows highlights and counts them.
+fn highlights_changed(app: &AppHandle) {
+    let _ = app.emit_to(
+        EventTarget::webview_window("main"),
+        "highlights-changed",
+        (),
+    );
 }
 
 #[cfg(test)]

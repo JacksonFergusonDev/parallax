@@ -25,6 +25,7 @@ import {
   coverSrc,
   comicTransferEstimate,
   onSettingChange,
+  onHighlightsChanged,
   onWatchFolderFound,
   checkKoboFirmware,
   type FirmwareUpdate,
@@ -362,6 +363,14 @@ export default function App() {
       .finally(() => setLoaded(true));
   }, []);
 
+  // A highlight made in a reader window changes the counts shown here.
+  useEffect(() => {
+    const unlisten = onHighlightsChanged(() => void refresh());
+    return () => {
+      void unlisten.then((stop) => stop());
+    };
+  }, [refresh]);
+
   // Poll for a connected Kobo without queuing work behind slow USB reads.
   useEffect(() => {
     let alive = true;
@@ -438,7 +447,9 @@ export default function App() {
           : checkKoboFirmware(mount).catch(() => null);
       firmwareAsked.current.add(mount);
       reconcileDevice(mount)
-        .then(async ({ series, grouped, positions, layout, places }) => {
+        .then(async (done) => {
+          const { series, grouped, positions, layout, places } = done;
+          if (done.annotations) void refresh();
           const parts = [];
           if (places.to_kobo)
             parts.push(
@@ -488,7 +499,7 @@ export default function App() {
       alive = false;
       activeKobo.current = null;
     };
-  }, [device, refreshOnDevice]);
+  }, [device, refresh, refreshOnDevice]);
 
   /** The connected Kobo, if books can be sent to it. */
   const writable =

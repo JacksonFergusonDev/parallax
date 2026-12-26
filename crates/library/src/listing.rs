@@ -14,7 +14,7 @@ pub struct ListedBook {
     pub cover: Option<PathBuf>,
     /// Progress last seen on a device; see [`Library::reading`].
     pub reading: Option<Reading>,
-    /// Highlights and notes; see [`Library::annotation_count`].
+    /// Highlights and notes; see [`Library::highlight_count`].
     pub annotations: usize,
 }
 
@@ -46,7 +46,7 @@ impl Library {
     /// number of queries however many there are.
     pub fn listed(&self, books: Vec<Book>) -> Result<Vec<ListedBook>> {
         let mut readings = self.latest_readings()?;
-        let annotations = self.annotation_counts()?;
+        let annotations = self.highlight_counts()?;
         Ok(books
             .into_iter()
             .map(|book| ListedBook {

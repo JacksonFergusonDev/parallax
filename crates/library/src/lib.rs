@@ -15,10 +15,12 @@
 
 mod authors;
 mod catalogue;
+mod cfi;
 mod color;
 mod comics;
 mod format;
 mod goodreads;
+mod highlights;
 mod listing;
 mod metadata_origins;
 #[cfg(any(test, feature = "test-support"))]
@@ -47,6 +49,9 @@ pub use color::{dominant_color, dominant_colors};
 pub use comics::COMICS_KIND;
 pub use format::{Direction, Format, Kind};
 pub use goodreads::{GoodreadsImport, GoodreadsImportRecord, GoodreadsRow, GoodreadsWrite};
+pub use highlights::{
+    Highlight, HighlightFilter, HighlightPlace, HighlightSort, Source, is_page, select_highlights,
+};
 pub use listing::ListedBook;
 pub use metadata_origins::{MetadataField, MetadataOrigin, MetadataOrigins, MetadataSources};
 #[cfg(any(test, feature = "test-support"))]

@@ -14,6 +14,7 @@ pub mod genres;
 pub mod goodreads;
 pub mod goodreads_insights;
 pub mod health;
+pub mod highlights;
 pub mod import;
 pub mod ingest;
 pub mod kindle;

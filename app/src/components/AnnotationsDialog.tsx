@@ -3,8 +3,10 @@ import { save } from "@tauri-apps/plugin-dialog";
 import {
   annotationsExport,
   annotationsList,
+  bookHighlights,
   type Annotation,
   type Book,
+  type ParallaxHighlight,
 } from "../api";
 
 interface Props {
@@ -29,9 +31,10 @@ function withHeadings(items: Annotation[]) {
 /** A file name without characters macOS or other systems reject. */
 const safeName = (s: string) => s.replace(/[/\\:*?"<>|]/g, "_").trim();
 
-/** A book's highlights and notes from the Kobo, with export. */
+/** A book's highlights and notes, from a device or Parallax, with export. */
 export function AnnotationsDialog({ book, onClose }: Props) {
   const [items, setItems] = useState<Annotation[] | null>(null);
+  const [own, setOwn] = useState<ParallaxHighlight[]>([]);
   const [message, setMessage] = useState<{
     error: boolean;
     text: string;
@@ -39,8 +42,12 @@ export function AnnotationsDialog({ book, onClose }: Props) {
 
   useEffect(() => {
     let alive = true;
-    annotationsList(book.id)
-      .then((a) => alive && setItems(a))
+    Promise.all([annotationsList(book.id), bookHighlights(book.id)])
+      .then(([a, mine]) => {
+        if (!alive) return;
+        setOwn(mine);
+        setItems(a);
+      })
       .catch((e) => alive && setMessage({ error: true, text: String(e) }));
     return () => {
       alive = false;
@@ -66,6 +73,7 @@ export function AnnotationsDialog({ book, onClose }: Props) {
 
   const shown = (items ?? []).filter((a) => a.text || a.note);
   const bookmarks = (items ?? []).length - shown.length;
+  const total = shown.length + own.length;
 
   return (
     <div className="modal-backdrop" onClick={onClose}>
@@ -76,7 +84,7 @@ export function AnnotationsDialog({ book, onClose }: Props) {
             <p className="muted">
               {book.title}
               {items &&
-                ` · ${shown.length} ${shown.length === 1 ? "highlight" : "highlights"}` +
+                ` · ${total} ${total === 1 ? "highlight" : "highlights"}` +
                   (bookmarks
                     ? ` · ${bookmarks} bookmarked ${bookmarks === 1 ? "page" : "pages"}`
                     : "")}
@@ -84,10 +92,10 @@ export function AnnotationsDialog({ book, onClose }: Props) {
           </div>
         </div>
         <div className="annotation-list">
-          {items?.length === 0 && (
+          {items?.length === 0 && own.length === 0 && (
             <p className="muted">
-              Nothing yet. Highlights made on your Kobo appear here after you
-              connect it.
+              Nothing yet. Highlights you make while reading here, or on a Kobo
+              or Kindle, appear here.
             </p>
           )}
           {withHeadings(shown).map(({ a, heading }) => {
@@ -98,12 +106,19 @@ export function AnnotationsDialog({ book, onClose }: Props) {
                   {a.text && <blockquote>{a.text}</blockquote>}
                   {a.note && <figcaption>{a.note}</figcaption>}
                   {!a.on_device && (
-                    <p className="muted">Removed from the Kobo; kept here.</p>
+                    <p className="muted">Removed from the device; kept here.</p>
                   )}
                 </figure>
               </div>
             );
           })}
+          {own.length > 0 && <h3>Highlighted in Parallax</h3>}
+          {own.map((h) => (
+            <figure key={h.id}>
+              <blockquote>{h.text}</blockquote>
+              {h.note && <figcaption>{h.note}</figcaption>}
+            </figure>
+          ))}
         </div>
         {message && (
           <p className={`notice notice-${message.error ? "error" : "info"}`}>
@@ -113,14 +128,14 @@ export function AnnotationsDialog({ book, onClose }: Props) {
         <div className="form-actions">
           <button
             className="secondary"
-            disabled={!shown.length}
+            disabled={!total}
             onClick={() => exportAs("markdown")}
           >
             Export Markdown…
           </button>
           <button
             className="secondary"
-            disabled={!items?.length}
+            disabled={!items?.length && !own.length}
             onClick={() => exportAs("json")}
           >
             Export JSON…

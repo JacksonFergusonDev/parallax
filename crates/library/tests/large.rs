@@ -6,7 +6,7 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 
 use parallax_epub::{Metadata, MetadataEdit};
-use parallax_library::{ImportOutcome, Library, Reading};
+use parallax_library::{Annotation, HighlightDraft, ImportOutcome, Library, Reading};
 use zip::ZipWriter;
 use zip::write::SimpleFileOptions;
 
@@ -122,12 +122,41 @@ fn a_list_carries_what_each_book_would_show_alone() {
         )
         .unwrap();
     }
+    // One copied from a device, one made in the reader: both count.
+    let copied = Annotation {
+        id: "a".to_owned(),
+        device_serial: "one".to_owned(),
+        kind: "highlight".to_owned(),
+        text: Some("A line".to_owned()),
+        note: None,
+        chapter: None,
+        position: 1.0,
+        created: None,
+        modified: None,
+        on_device: true,
+        reader_location: None,
+    };
+    lib.sync_annotations(ids[1], "one", &[copied]).unwrap();
+    let made = HighlightDraft {
+        cfi: "epubcfi(/6/4!/4/2,/1:0,/1:9)".to_owned(),
+        href: "c1.xhtml".to_owned(),
+        fraction: 0.25,
+        text: "Another line".to_owned(),
+        note: None,
+        color: "blue".to_owned(),
+    };
+    lib.save_reader_highlight(ids[1], None, &made).unwrap();
+    lib.save_reader_highlight(ids[2], None, &made).unwrap();
     let listed = lib.listed(lib.books().unwrap()).unwrap();
     assert_eq!(listed.len(), 3);
+    for (entry, count) in [(ids[0], 0), (ids[1], 2), (ids[2], 1)] {
+        let found = listed.iter().find(|e| e.book.id == entry).unwrap();
+        assert_eq!(found.annotations, count);
+    }
     for entry in listed {
         let id = entry.book.id;
         assert_eq!(entry.reading, lib.reading(id).unwrap());
-        assert_eq!(entry.annotations, lib.annotation_count(id).unwrap());
+        assert_eq!(entry.annotations, lib.highlight_count(id).unwrap());
         assert_eq!(entry.cover, lib.cover_file(id));
     }
 }

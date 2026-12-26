@@ -1,0 +1,146 @@
+/* The Highlights source in Reading, and its export dialog. */
+
+.reading-page.highlights {
+  max-width: 820px;
+  gap: var(--space-4);
+}
+
+.highlight-filters,
+.highlight-summary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2) var(--space-3);
+}
+
+.highlight-filters input[type="search"] {
+  flex: 1 1 240px;
+}
+
+.highlight-filters select {
+  max-width: 220px;
+  color: var(--fg);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-small);
+  padding: 0 var(--space-2);
+}
+
+.highlight-has-note {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.highlight-summary p {
+  flex: 1;
+}
+
+.highlights h3 {
+  font-size: var(--text-label);
+  font-weight: 600;
+  margin: var(--space-2) 0 0;
+}
+
+.highlight-author {
+  font-size: var(--text-small);
+}
+
+.highlight-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+section > .highlight-list {
+  margin-top: var(--space-2);
+}
+
+.highlight {
+  padding: var(--space-3) 0;
+  border-top: 1px solid var(--border);
+  overflow-wrap: anywhere;
+  /* Long lists only lay out what's near the screen. */
+  content-visibility: auto;
+  contain-intrinsic-size: auto 110px;
+}
+
+.highlight blockquote,
+.highlight-note {
+  margin: 0;
+  user-select: text;
+  -webkit-user-select: text;
+  white-space: pre-line;
+}
+
+.highlight blockquote {
+  padding-left: var(--space-3);
+  border-left: 3px solid var(--accent);
+}
+
+.highlight.removed blockquote {
+  border-left-color: var(--border);
+}
+
+.highlight-note {
+  margin-top: var(--space-2);
+  padding-left: calc(var(--space-3) + 3px);
+  font-weight: 500;
+}
+
+.highlight-foot {
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-3);
+  margin-top: var(--space-2);
+  padding-left: calc(var(--space-3) + 3px);
+  font-size: var(--text-small);
+}
+
+.highlight-foot p {
+  flex: 1;
+}
+
+.highlight-foot button {
+  min-height: var(--control-compact);
+}
+
+.highlights .more {
+  align-self: center;
+}
+
+.highlight-choices {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.highlight-choices legend {
+  padding: 0;
+  margin-bottom: var(--space-2);
+}
+
+.highlight-choices .export-check {
+  align-items: flex-start;
+}
+
+.highlight-format-hint {
+  display: block;
+}
+
+.highlight-done {
+  flex-shrink: 0;
+  overflow-wrap: anywhere;
+}
+
+.highlight-done p {
+  margin: 0;
+}
+
+.highlight-done ul {
+  margin: var(--space-1) 0 0;
+  padding-left: var(--space-4);
+}

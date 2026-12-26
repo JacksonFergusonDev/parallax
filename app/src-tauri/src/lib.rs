@@ -37,6 +37,7 @@ use tauri_plugin_opener::OpenerExt;
 mod about;
 #[cfg(feature = "e2e")]
 mod e2e;
+mod highlights;
 mod kindle;
 mod menu;
 mod reader;
@@ -218,7 +219,7 @@ struct LibraryBook {
     cover: Option<PathBuf>,
     /// Progress last seen on a device.
     reading: Option<Reading>,
-    /// Highlights and notes copied from devices.
+    /// Highlights and notes, from devices and Parallax.
     annotations: usize,
 }
 
@@ -226,7 +227,7 @@ fn with_cover(lib: &Library, book: Book) -> LibraryBook {
     LibraryBook {
         cover: lib.cover_file(book.id),
         reading: lib.reading(book.id).ok().flatten(),
-        annotations: lib.annotation_count(book.id).unwrap_or(0),
+        annotations: lib.highlight_count(book.id).unwrap_or(0),
         book,
     }
 }
@@ -858,12 +859,13 @@ fn annotations_export(
     let lib = state.library();
     let book = lib.book(id).map_err(err)?;
     let items = lib.annotations(id).map_err(err)?;
+    let own = lib.parallax_highlights(id).map_err(err)?;
     let text = match format.as_str() {
-        "json" => parallax_core::annotations::json(&book, &items),
-        _ => parallax_core::annotations::markdown(&book, &items),
+        "json" => parallax_core::annotations::json(&book, &items, &own),
+        _ => parallax_core::annotations::markdown(&book, &items, &own),
     };
     std::fs::write(&path, text).map_err(|e| format!("{}: {e}", path.display()))?;
-    Ok(items.len())
+    Ok(items.len() + own.len())
 }
 
 /// "Check library": every book's cover, metadata and EPUB structure.
@@ -2086,6 +2088,9 @@ pub fn run() {
             tune_up_save,
             annotations_list,
             annotations_export,
+            highlights::highlights_list,
+            highlights::highlights_export,
+            highlights::book_highlights,
             device_report,
             clean_images,
             merge_collections,

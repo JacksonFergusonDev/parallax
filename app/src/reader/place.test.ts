@@ -54,6 +54,15 @@ describe("findQuote", () => {
     expect(found("<p>un<em>der</em> the sea</p>", "der the")).toBeUndefined();
   });
 
+  it("finds a long highlight that begins or ends inside a word", () => {
+    const body = "<p>Nobody walked the old mill road any more.</p>";
+    expect(found(body, "alked the old mill ro")).toBe("alked the old mill ro");
+    // Whole words still come first, wherever they are.
+    const both = "<p>unwalked the old milled</p><p>walked the old mill</p>";
+    const range = findQuote(page(both), "walked the old mill", 0);
+    expect(range?.startContainer.textContent).toBe("walked the old mill");
+  });
+
   it("picks the occurrence nearest the known position", () => {
     const body = `<p>the tide turned</p><p>${"x ".repeat(50)}</p><p>the tide turned</p>`;
     const doc = page(body);
