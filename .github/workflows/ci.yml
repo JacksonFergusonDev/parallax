@@ -4,15 +4,22 @@ on:
   push:
     branches: [ "main" ]
   pull_request:
+  # Run every check on a branch, including the Intel Mac build that pull
+  # requests skip: gh workflow run ci.yml --ref <branch>
+  workflow_dispatch:
   # The release workflow runs every check again on the tagged commit.
   workflow_call:
 
 permissions:
   contents: read
 
-# Replace stale PR runs, and keep a separate run for each push to main.
+# Replace stale PR runs. Pushes to main queue: the run in progress finishes, and
+# of those waiting only the newest starts, which covers the commits before it.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.sha }}
+  group: >-
+    ${{ github.workflow }}-${{ github.event.pull_request.number
+    || (github.event_name == 'push' && github.ref == 'refs/heads/main' && 'main')
+    || github.sha }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
@@ -43,7 +50,7 @@ jobs:
           enable-cache: false
 
       - name: Install Rustfmt
-        uses: JacksonFergusonDev/ci-cd-release-infrastructure/.github/actions/rust-toolchain@86d0d83771e3fc895359f013879a7f62b3244dc7 # v1.5.0
+        uses: JacksonFergusonDev/ci-cd-release-infrastructure/.github/actions/rust-toolchain@f343ede6fbd788dc56732d08c01428561d82d012 # v1.6.0
         with:
           toolchain: 1.100.1
           components: rustfmt
@@ -144,11 +151,15 @@ jobs:
     name: Native
     uses: ./.github/workflows/native.yml # zizmor: ignore[self-repository] actionlint resolves the local workflow with this syntax.
     with:
+      # Intel runners are slow, so pull requests skip them. Pushes to main,
+      # releases and manual runs build for both architectures.
       targets: >-
-        [
+        ${{ github.event_name == 'pull_request' && '[
+          {"platform": "macOS arm64", "os": "macos-15", "target": "aarch64-apple-darwin"}
+        ]' || '[
           {"platform": "macOS arm64", "os": "macos-15", "target": "aarch64-apple-darwin"},
           {"platform": "macOS x64", "os": "macos-15-intel", "target": "x86_64-apple-darwin"}
-        ]
+        ]' }}
 
   native-portability:
     name: Native (Linux and Windows)
@@ -183,10 +194,14 @@ jobs:
           persist-credentials: false
 
       - name: Install native Rust toolchain
-        id: rust
-        uses: JacksonFergusonDev/ci-cd-release-infrastructure/.github/actions/rust-toolchain@86d0d83771e3fc895359f013879a7f62b3244dc7 # v1.5.0
+        uses: JacksonFergusonDev/ci-cd-release-infrastructure/.github/actions/rust-toolchain@f343ede6fbd788dc56732d08c01428561d82d012 # v1.6.0
         with:
           toolchain: 1.100.1-aarch64-apple-darwin
+
+      - name: Restore Rust dependencies
+        uses: JacksonFergusonDev/ci-cd-release-infrastructure/.github/actions/rust-cache@f343ede6fbd788dc56732d08c01428561d82d012 # v1.6.0
+        with:
+          key: aarch64-apple-darwin-webview
 
       - name: Install uv
         uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
@@ -214,14 +229,6 @@ jobs:
       - name: Build frontend for WKWebView
         run: pnpm --dir app build
 
-      - name: Restore full macOS Rust cache
-        id: rust-cache
-        uses: JacksonFergusonDev/ci-cd-release-infrastructure/.github/actions/macos-rust-cache@86d0d83771e3fc895359f013879a7f62b3244dc7 # v1.5.0
-        with:
-          target: aarch64-apple-darwin
-          rust-version: ${{ steps.rust.outputs.cachekey }}
-          seed-rust-cache: "true"
-
       - name: Build WKWebView test executables
         run: cargo build --locked -p parallax-app -p parallax-cli --features parallax-app/e2e
 
@@ -231,18 +238,6 @@ jobs:
           READER_E2E_NO_BUILD: "1"
           READER_E2E_SHARD: ${{ matrix.shard }}
         run: node --test scripts/reader-e2e.mjs
-
-      - name: Save full macOS Rust cache from main
-        # Pull request caches can't be shared and would evict main's cache,
-        # so the finish action saves only on the default branch.
-        uses: JacksonFergusonDev/ci-cd-release-infrastructure/.github/actions/macos-rust-cache-finish@86d0d83771e3fc895359f013879a7f62b3244dc7 # v1.5.0
-        with:
-          key: ${{ steps.rust-cache.outputs.key }}
-          cache-hit: ${{ steps.rust-cache.outputs.cache-hit }}
-          # The Cargo commands above. Output that none of them uses is deleted
-          # before saving, so the cache doesn't grow with every save.
-          prune-commands: |
-            cargo build --locked -p parallax-app -p parallax-cli --features parallax-app/e2e
 
   webview-linux:
     name: WebKitGTK integration
@@ -257,23 +252,18 @@ jobs:
           persist-credentials: false
 
       - name: Install Linux system libraries and Xvfb
-        # A stalled mirror can hang one download for minutes; fail fast instead.
         timeout-minutes: 5
-        run: |
-          # Drop a mirror connection that stalls for 20 s and retry the download.
-          echo 'Acquire::http::Timeout "20"; Acquire::Retries "5";' | sudo tee /etc/apt/apt.conf.d/80-ci-retries > /dev/null
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends \
-            libwebkit2gtk-4.1-dev libxdo-dev libayatana-appindicator3-dev librsvg2-dev \
-            xvfb dbus-x11
+        uses: JacksonFergusonDev/ci-cd-release-infrastructure/.github/actions/apt-install@f343ede6fbd788dc56732d08c01428561d82d012 # v1.6.0
+        with:
+          packages: libwebkit2gtk-4.1-dev libxdo-dev libayatana-appindicator3-dev librsvg2-dev xvfb dbus-x11
 
       - name: Install native Rust toolchain
-        uses: JacksonFergusonDev/ci-cd-release-infrastructure/.github/actions/rust-toolchain@86d0d83771e3fc895359f013879a7f62b3244dc7 # v1.5.0
+        uses: JacksonFergusonDev/ci-cd-release-infrastructure/.github/actions/rust-toolchain@f343ede6fbd788dc56732d08c01428561d82d012 # v1.6.0
         with:
           toolchain: 1.100.1-x86_64-unknown-linux-gnu
 
       - name: Restore Rust cache
-        uses: JacksonFergusonDev/ci-cd-release-infrastructure/.github/actions/rust-cache@86d0d83771e3fc895359f013879a7f62b3244dc7 # v1.5.0
+        uses: JacksonFergusonDev/ci-cd-release-infrastructure/.github/actions/rust-cache@f343ede6fbd788dc56732d08c01428561d82d012 # v1.6.0
         with:
           key: x86_64-unknown-linux-gnu-e2e
 
@@ -329,12 +319,12 @@ jobs:
           persist-credentials: false
 
       - name: Install native Rust toolchain
-        uses: JacksonFergusonDev/ci-cd-release-infrastructure/.github/actions/rust-toolchain@86d0d83771e3fc895359f013879a7f62b3244dc7 # v1.5.0
+        uses: JacksonFergusonDev/ci-cd-release-infrastructure/.github/actions/rust-toolchain@f343ede6fbd788dc56732d08c01428561d82d012 # v1.6.0
         with:
           toolchain: 1.100.1-x86_64-pc-windows-msvc
 
       - name: Restore Rust cache
-        uses: JacksonFergusonDev/ci-cd-release-infrastructure/.github/actions/rust-cache@86d0d83771e3fc895359f013879a7f62b3244dc7 # v1.5.0
+        uses: JacksonFergusonDev/ci-cd-release-infrastructure/.github/actions/rust-cache@f343ede6fbd788dc56732d08c01428561d82d012 # v1.6.0
         with:
           key: x86_64-pc-windows-msvc-e2e
 
@@ -382,4 +372,4 @@ jobs:
     needs: [native, native-portability, webview, webview-linux, webview-windows]
     permissions:
       actions: write
-    uses: JacksonFergusonDev/ci-cd-release-infrastructure/.github/workflows/prune-rust-caches.yml@86d0d83771e3fc895359f013879a7f62b3244dc7 # v1.5.0
+    uses: JacksonFergusonDev/ci-cd-release-infrastructure/.github/workflows/prune-rust-caches.yml@f343ede6fbd788dc56732d08c01428561d82d012 # v1.6.0
