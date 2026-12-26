@@ -15,7 +15,7 @@ The maintainer handoff: where things stand, what's open and what's next. Update 
 
 ## Current
 
-- 0.1.3 is released. Unreleased: cross-platform Linux and Windows desktop app and CLI support (builds, WebView E2E, and release pipeline), Kindle support, Export Library, PDF comics and Kobo place sync. macOS releases are signed ad hoc until there's a Developer ID, and Windows installers are unsigned.
+- 0.1.3 is released. Unreleased: cross-platform Linux and Windows desktop app and CLI support (builds, WebView E2E, and release pipeline), Kindle support, Export Library, PDF comics, Kobo place sync, searching inside books, every highlight in one place, large-library speed, limits on damaged and hostile files, and keyboard and screen reader support. macOS releases are signed ad hoc until there's a Developer ID, and Windows installers are unsigned.
 
 ## Unresolved
 
@@ -23,14 +23,17 @@ The maintainer handoff: where things stand, what's open and what's next. Update 
 - Physical-device verification on Linux and Windows is open for both Kobo (mount discovery, eject, database writes) and Kindle (USB drive, Linux udev and `gvfs`/`kio` MTP handling, Windows WPD MTP).
 - Every Kindle hardware check is open. A friend's Kindle is available for a first run. The riskiest parts are MTP on macOS (photo import service, other apps holding the device), thumbnails and APNX on the device, KRDS fields and positions on current firmware (highlight text assumes KF8 positions are byte offsets), and fixed-layout comics, which lack the RESC record KindleGen writes.
 - The Libra 2 passed reading-place sync in both directions on PR #59. Two disposable copies disappeared after eject, including an Orchard Journal reproduction whose outcome changed with the destination path. Isolate that variable and fix the stale reading address on remove and resend before signing off on kepubify 5. [Verification results and next checks](engineering/verification-2026-12-10.md)
-- Check VoiceOver and reader input, the real desktop cover-upscale review flow, and authenticated Metron lookups.
-- Real DRM-free Kindle files were checked against calibre. Combo MOBI and real KFX checks remain open. Remove the [vendored boko patch](vendor/boko/VENDORED.md) after upstream releases all four local fixes (boko#37, #39, #40 and the MOBI contents fix).
+- Check reader input, the real desktop cover-upscale review flow, and authenticated Metron lookups.
+- Run the [VoiceOver checklist](engineering/accessibility.md#voiceover-checklist) in the built app, and check there that Tab, Escape and the arrows behave as they do in the tests, which use jsdom.
+- Try these in the built app, as they've only run in tests and the browser mock: importing a PDF comic (it's now read in a child process), indexing a real library and opening search results, opening passages from Reading → Highlights, and trackpad scrolling in a library of more than 200 books with rows of different heights.
+- Real DRM-free Kindle files were checked against calibre. Combo MOBI and real KFX checks remain open. Remove the [vendored boko patch](vendor/boko/VENDORED.md) after upstream releases all four local fixes (boko#37, #39, #40 and the MOBI contents fix) and its checks for damaged files, which haven't been reported upstream yet.
 
 ## Next
 
 - Run the outstanding release hardware checks and collect reports from additional Kobo models.
 - Bring the user-facing pages in `docs/` onto the site. Add app screenshots to the site's landing page.
 - Run the Kindle hardware checks, then add tested models to `TESTED_MODELS` in `crates/device-kindle/src/models.rs`. Additional comic processing remains future work.
+- Possible follow-ups: slim the book list the library loads (33 MB at 25,000 books), move between books with the arrow keys, revisit tantivy if the [search index](engineering/decisions/library-text-search.md) proves too big or slow, and cover the [fuzzing gaps](engineering/fuzzing.md).
 
 ## Postponed
 

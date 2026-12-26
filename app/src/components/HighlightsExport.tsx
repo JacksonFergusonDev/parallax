@@ -1,10 +1,12 @@
-import { useEffect, useId, useState } from "react";
+import { useState } from "react";
 import { open, save } from "@tauri-apps/plugin-dialog";
 import {
   highlightsExport,
   type HighlightFormat,
   type HighlightsExported,
 } from "../api";
+import { useAnnounce } from "../a11y/announce";
+import { Dialog } from "./Dialog";
 
 interface Props {
   /** The highlights on show, when filters hide some; otherwise null. */
@@ -35,12 +37,12 @@ function Done({ done, path }: { done: HighlightsExported; path: string }) {
   const folder = done.folder;
   if (done.highlights === 0)
     return (
-      <p className="notice notice-info wrap highlight-done" role="status">
+      <p className="notice notice-info wrap highlight-done">
         No highlights found, so nothing was written.
       </p>
     );
   return (
-    <div className="notice notice-info wrap highlight-done" role="status">
+    <div className="notice notice-info wrap highlight-done">
       <p>
         Saved {count(done.highlights)} from {done.books}{" "}
         {done.books === 1 ? "book" : "books"} to {path}
@@ -79,13 +81,15 @@ export function HighlightsExport({ shown, shownBooks, total, onClose }: Props) {
     path: string;
   } | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const titleId = useId();
 
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => e.key === "Escape" && onClose();
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [onClose]);
+  // The files left alone are there to read; saying them all would take minutes.
+  useAnnounce(
+    done &&
+      (done.result.highlights
+        ? `Saved ${count(done.result.highlights)} to ${done.path}`
+        : "No highlights found, so nothing was written."),
+    { key: done },
+  );
 
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -120,74 +124,76 @@ export function HighlightsExport({ shown, shownBooks, total, onClose }: Props) {
   };
 
   return (
-    <div className="modal-backdrop" onClick={onClose}>
-      <form
-        className="modal export"
-        onSubmit={submit}
-        onClick={(e) => e.stopPropagation()}
-        aria-labelledby={titleId}
-      >
-        <h2 id={titleId}>Export highlights</h2>
-        {shown && (
-          <fieldset className="highlight-choices">
-            <legend className="export-label">What to export</legend>
-            <label className="export-check">
-              <input
-                type="radio"
-                name="scope"
-                checked={!everything}
-                onChange={() => setEverything(false)}
-              />
-              {format === "folder"
-                ? `The ${shownBooks === 1 ? "book" : `${shownBooks} books`} you're showing, with all ${shownBooks === 1 ? "its" : "their"} highlights`
-                : `What you're showing (${count(shown.length)})`}
-            </label>
-            <label className="export-check">
-              <input
-                type="radio"
-                name="scope"
-                checked={everything}
-                onChange={() => setEverything(true)}
-              />
-              Everything ({count(total)})
-            </label>
-          </fieldset>
-        )}
+    <Dialog
+      label="Export highlights"
+      className="export"
+      onClose={onClose}
+      onSubmit={submit}
+    >
+      <h2>Export highlights</h2>
+      {shown && (
         <fieldset className="highlight-choices">
-          <legend className="export-label">Save as</legend>
-          {FORMATS.map(([value, label, hint]) => (
-            <label key={value} className="export-check">
-              <input
-                type="radio"
-                name="format"
-                checked={format === value}
-                onChange={() => setFormat(value)}
-              />
-              <span>
-                {label}
-                <span className="hint highlight-format-hint">{hint}</span>
-              </span>
-            </label>
-          ))}
+          <legend className="export-label">What to export</legend>
+          <label className="export-check">
+            <input
+              type="radio"
+              name="scope"
+              checked={!everything}
+              onChange={() => setEverything(false)}
+            />
+            {format === "folder"
+              ? `The ${shownBooks === 1 ? "book" : `${shownBooks} books`} you're showing, with all ${shownBooks === 1 ? "its" : "their"} highlights`
+              : `What you're showing (${count(shown.length)})`}
+          </label>
+          <label className="export-check">
+            <input
+              type="radio"
+              name="scope"
+              checked={everything}
+              onChange={() => setEverything(true)}
+            />
+            Everything ({count(total)})
+          </label>
         </fieldset>
-        {format === "folder" && (
-          <p className="hint">
-            Export to the same folder again to bring it up to date. Files you've
-            changed are never overwritten: the new export goes beside them. Each
-            file holds all of its book's highlights.
-          </p>
-        )}
-        {done && <Done done={done.result} path={done.path} />}
-        {error && <p className="notice notice-error wrap">{error}</p>}
-        <div className="form-actions">
-          <button type="button" className="secondary" onClick={onClose}>
-            {done ? "Done" : "Cancel"}
-          </button>
-          <button type="submit" className="primary" disabled={busy}>
-            {format === "folder" ? "Choose folder…" : "Save…"}
-          </button>
-        </div>
-      </form>
-    </div>
+      )}
+      <fieldset className="highlight-choices">
+        <legend className="export-label">Save as</legend>
+        {FORMATS.map(([value, label, hint]) => (
+          <label key={value} className="export-check">
+            <input
+              type="radio"
+              name="format"
+              checked={format === value}
+              onChange={() => setFormat(value)}
+            />
+            <span>
+              {label}
+              <span className="hint highlight-format-hint">{hint}</span>
+            </span>
+          </label>
+        ))}
+      </fieldset>
+      {format === "folder" && (
+        <p className="hint">
+          Export to the same folder again to bring it up to date. Files you've
+          changed are never overwritten: the new export goes beside them. Each
+          file holds all of its book's highlights.
+        </p>
+      )}
+      {done && <Done done={done.result} path={done.path} />}
+      {error && (
+        <p className="notice notice-error wrap" role="alert">
+          {error}
+        </p>
+      )}
+      <div className="form-actions" data-hold-escape={busy ? "" : undefined}>
+        <button type="button" className="secondary" onClick={onClose}>
+          {done ? "Done" : "Cancel"}
+        </button>
+        <button type="submit" className="primary" disabled={busy}>
+          {format === "folder" ? "Choose folder…" : "Save…"}
+        </button>
+      </div>
+    </Dialog>
   );
 }

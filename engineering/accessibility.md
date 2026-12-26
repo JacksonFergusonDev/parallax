@@ -56,6 +56,8 @@ The automated checks don't run a screen reader. Before a release with interface 
 - [ ] Select a book, press ⌘I, edit a field, save, then press Escape: you end up back on the book.
 - [ ] Open Library tools and one tool: VoiceOver names each dialog, stays inside it and returns to where you were.
 - [ ] Send a book: you hear that it started and how it ended, without a running commentary.
+- [ ] Press ⇧⌘F and search inside your books: the number of passages is read once, and reading your books in the background doesn't interrupt. Down Arrow moves into the passages.
+- [ ] Reading → Highlights: each **Copy** and **Open passage** button says which highlight it's for, and **Export…** says when it's done.
 - [ ] On Kobo and Reading: the sidebar says which collection is current, and the charts say their numbers.
 - [ ] Settings: each tab is named, and each control reads with its label.
 - [ ] First-run setup: each step's title is read as you arrive.

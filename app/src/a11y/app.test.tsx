@@ -25,8 +25,29 @@ const tab = (name: RegExp) => async () =>
 const button = async (name: string | RegExp) => activate(await control(name));
 
 async function library() {
+  // A search from before would hide the books the others look for.
+  await find("");
   await tab(/^Library$/)();
   await activate(await control(/^Covers/));
+}
+
+async function highlights() {
+  await tab(/^Reading/)();
+  await button(/^Highlights$/);
+  await control(/^Export…$/);
+}
+
+/** Types in the library's search field. */
+async function find(words: string) {
+  const field = document.querySelector<HTMLInputElement>("input.search")!;
+  await act(async () => {
+    field.focus();
+    Object.getOwnPropertyDescriptor(
+      HTMLInputElement.prototype,
+      "value",
+    )!.set!.call(field, words);
+    field.dispatchEvent(new Event("input", { bubbles: true }));
+  });
 }
 
 /** Each view, and how to get there from the library. */
@@ -49,6 +70,14 @@ const VIEWS: [string, () => Promise<void>][] = [
       await tab(/^Reading/)();
       await button(/^Goodreads$/);
       await sleep(400);
+    },
+  ],
+  ["Reading, every highlight", highlights],
+  [
+    "Reading, highlights by book",
+    async () => {
+      await highlights();
+      await button(/^By book$/);
     },
   ],
 ];
@@ -136,6 +165,23 @@ const DIALOGS: [string, () => Promise<void>, RegExp][] = [
       await button(/^Highlights and notes/);
     },
     /^Highlights and notes/,
+  ],
+  [
+    "Search inside books",
+    async () => {
+      await find("the sea");
+      await press("Enter");
+      await waitFor(() => document.querySelector(".inside-passage"));
+    },
+    /^Search$/,
+  ],
+  [
+    "Export highlights",
+    async () => {
+      await highlights();
+      await button(/^Export…$/);
+    },
+    /^Export…$/,
   ],
   ["Review new books", () => button(/^Add books/), /^Add books/],
   [

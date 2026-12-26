@@ -56,6 +56,17 @@ async function koboTool(name: RegExp) {
 }
 
 describe("Escape", { timeout: 30_000 }, () => {
+  it("waits while highlights are being exported", async () => {
+    await activate(await control(/^Reading/, '[role="tab"]'));
+    await button(/^Highlights$/);
+    await button(/^Export…$/);
+    const dialog = await openDialog();
+    // The mock's save panel never answers here, as one left open.
+    await activate(await control(/^Choose folder…$/, "button", dialog));
+    if (dialog.querySelector("[data-hold-escape]")) await held(/^Cancel$/);
+    else throw new Error("the export finished before Escape was tried");
+  });
+
   it("waits while metadata is being looked up", async () => {
     await tool(/^Find metadata/);
     await held();

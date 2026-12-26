@@ -20,7 +20,10 @@ const showing = () => layers.filter((layer) => !inHiddenTab(layer.element?.()));
 
 function onKey(event: KeyboardEvent) {
   const top = showing().at(-1);
-  if (!top || event.key !== "Escape" || event.isComposing) return;
+  if (!top || event.key !== "Escape") return;
+  // An input method uses Escape to drop what it's composing. WebKit says so
+  // with the key code alone.
+  if (event.isComposing || event.keyCode === 229) return;
   event.preventDefault();
   event.stopPropagation();
   top.escape?.();

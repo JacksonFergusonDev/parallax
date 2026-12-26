@@ -6,6 +6,7 @@ import {
   useRef,
   useState,
   type FormEventHandler,
+  type KeyboardEventHandler,
   type ReactNode,
 } from "react";
 import { isTopLayer, pushLayer, type Layer } from "../a11y/layers";
@@ -21,6 +22,8 @@ interface Props {
   backdropCloses?: boolean;
   /** Renders the window as a form. */
   onSubmit?: FormEventHandler<HTMLFormElement>;
+  /** Keys of the dialog's own, besides Tab and Escape. */
+  onKeyDown?: KeyboardEventHandler;
   children: ReactNode;
 }
 
@@ -76,6 +79,7 @@ export function Dialog({
   onClose,
   backdropCloses = true,
   onSubmit,
+  onKeyDown,
   children,
 }: Props) {
   const box = useRef<HTMLElement>(null);
@@ -179,6 +183,7 @@ export function Dialog({
       className="modal-backdrop"
       // A form can't take the dialog role, so there the backdrop does.
       {...(onSubmit ? semantics : {})}
+      onKeyDown={onKeyDown}
       onClick={(event) => {
         if (backdropCloses && event.target === event.currentTarget) onClose?.();
       }}
