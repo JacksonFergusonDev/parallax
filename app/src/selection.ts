@@ -33,3 +33,7 @@ export function clickSelect<T>(
   }
   return prev.size === 1 && prev.has(id) ? new Set() : new Set([id]);
 }
+
+/** The selected item, if there's just the one. */
+export const only = <T>(selected: ReadonlySet<T>): T | null =>
+  selected.size === 1 ? [...selected][0] : null;

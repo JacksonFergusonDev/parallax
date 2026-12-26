@@ -229,6 +229,21 @@ fn with_cover(lib: &Library, book: Book) -> LibraryBook {
     }
 }
 
+/// [`with_cover`] for many books, without a few queries for each.
+fn with_covers(lib: &Library, books: Vec<Book>) -> CmdResult<Vec<LibraryBook>> {
+    Ok(lib
+        .listed(books)
+        .map_err(err)?
+        .into_iter()
+        .map(|b| LibraryBook {
+            book: b.book,
+            cover: b.cover,
+            reading: b.reading,
+            annotations: b.annotations,
+        })
+        .collect())
+}
+
 #[derive(Serialize)]
 struct ImportResult {
     path: PathBuf,
@@ -258,15 +273,13 @@ async fn list_devices(state: State<'_, AppState>) -> CmdResult<Vec<DeviceInfo>> 
     .map_err(err)
 }
 
-#[tauri::command]
+// Off the main thread: a large library takes long enough to read that the
+// window would otherwise stop responding.
+#[tauri::command(async)]
 fn library_list(state: State<AppState>) -> CmdResult<Vec<LibraryBook>> {
     let lib = state.library();
-    Ok(lib
-        .books()
-        .map_err(err)?
-        .into_iter()
-        .map(|b| with_cover(&lib, b))
-        .collect())
+    let books = lib.books().map_err(err)?;
+    with_covers(&lib, books)
 }
 
 #[tauri::command]
@@ -423,7 +436,7 @@ async fn goodreads_import(
 }
 
 /// Which library books are on your saved Goodreads shelves, by library id.
-#[tauri::command]
+#[tauri::command(async)]
 fn goodreads_matches(
     state: State<AppState>,
 ) -> CmdResult<std::collections::HashMap<i64, parallax_core::goodreads::LibraryMatch>> {
@@ -1182,7 +1195,7 @@ async fn enhance_propose(
 fn enhance_apply(state: State<AppState>, accepted: Vec<Accepted>) -> CmdResult<Vec<LibraryBook>> {
     let mut lib = state.library();
     let books = parallax_core::enhance::apply(&mut lib, &accepted).map_err(err)?;
-    Ok(books.into_iter().map(|b| with_cover(&lib, b)).collect())
+    with_covers(&lib, books)
 }
 
 /// Puts broken links and cover pages right in these books; returns them.
@@ -1194,7 +1207,7 @@ async fn library_repair(state: State<'_, AppState>, ids: Vec<i64>) -> CmdResult<
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         let books = parallax_core::tune_up::repair(&mut lib, &ids).map_err(err)?;
-        Ok(books.into_iter().map(|b| with_cover(&lib, b)).collect())
+        with_covers(&lib, books)
     })
     .await
     .map_err(err)?
@@ -1235,7 +1248,7 @@ fn tune_up_save(
     let mut lib = state.library();
     let books = parallax_core::tune_up::save_found(&mut lib, &accepted, snapshot.unwrap_or(false))
         .map_err(err)?;
-    Ok(books.into_iter().map(|b| with_cover(&lib, b)).collect())
+    with_covers(&lib, books)
 }
 
 #[tauri::command]
@@ -2170,6 +2183,63 @@ mod tests {
             assert_eq!((width - 320.0 - 40.0 - 15.0 + 18.0) % 166.0, 0.0);
         }
         assert_eq!(first_window_size(800.0, 600.0).0, 800.0);
+    }
+
+    /// `library_list` itself, asked over IPC: its queries mustn't grow with
+    /// the library, as a few for each book did.
+    #[test]
+    fn listing_the_library_takes_the_same_queries_however_many_books() {
+        use std::sync::{Arc, Mutex};
+
+        use tauri::ipc::{CallbackFn, InvokeBody};
+        use tauri::test::{INVOKE_KEY, get_ipc_response, mock_builder};
+        use tauri::webview::InvokeRequest;
+        use tauri::{WebviewUrl, WebviewWindowBuilder};
+
+        let run = |books: usize| {
+            let dir = tempfile::tempdir().unwrap();
+            let library = parallax_library::Library::open(dir.path()).unwrap();
+            library.add_placeholder_books(books).unwrap();
+            let library = Arc::new(Mutex::new(library));
+            let app = mock_builder()
+                .manage(super::AppState {
+                    library: Arc::clone(&library),
+                    backup_root: dir.path().to_path_buf(),
+                    upscaler: Arc::new(super::Upscaler::new(None, dir.path().join("previews"))),
+                    kindles: Arc::default(),
+                })
+                .invoke_handler(tauri::generate_handler![super::library_list])
+                .build(tauri::generate_context!(test = true))
+                .unwrap();
+            let window = WebviewWindowBuilder::new(&app, "main", WebviewUrl::default())
+                .build()
+                .unwrap();
+            let count = library.lock().unwrap().count_queries().unwrap();
+            let listed = get_ipc_response(
+                &window,
+                InvokeRequest {
+                    cmd: "library_list".into(),
+                    callback: CallbackFn(0),
+                    error: CallbackFn(1),
+                    url: if cfg!(windows) {
+                        "http://tauri.localhost"
+                    } else {
+                        "tauri://localhost"
+                    }
+                    .parse()
+                    .unwrap(),
+                    body: InvokeBody::default(),
+                    headers: tauri::http::HeaderMap::default(),
+                    invoke_key: INVOKE_KEY.to_string(),
+                },
+            )
+            .unwrap()
+            .deserialize::<Vec<serde_json::Value>>()
+            .unwrap();
+            assert_eq!(listed.len(), books);
+            count.statements()
+        };
+        assert_eq!(run(30), run(1));
     }
 
     #[test]

@@ -124,6 +124,18 @@ dev-optimized: sync maybe-upscale-model
 fuzz seconds="60" *packages="-p parallax-device-kindle -p parallax-epub -p parallax-comic -p parallax-convert -p parallax-core":
     PARALLAX_FUZZ_SECONDS={{ seconds }} PARALLAX_FUZZ_ITERS="${PARALLAX_FUZZ_ITERS:-1000000000}" cargo test --locked --no-fail-fast {{ packages }} --test fuzz -- --ignored long --test-threads=1 --nocapture
 
+# Time the library, on demand, with synthetic libraries (book counts optional)
+bench-library *sizes:
+    cargo run --locked --release -p parallax-core --example large_library -- {{ sizes }}
+
+# Time the library window in the browser mock with WebKit (book counts optional)
+bench-ui *args: sync
+    node scripts/bench-ui.mjs {{ args }}
+
+# Compare library speed with another commit: `prepare`, then `run` on an idle machine
+bench-compare *args:
+    node scripts/bench-compare.mjs {{ args }}
+
 # Run tests that mount FAT32 disk images (macOS only)
 test-fat:
     cargo test --locked -p parallax-device-kobo -- --ignored

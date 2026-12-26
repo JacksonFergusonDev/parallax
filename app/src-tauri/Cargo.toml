@@ -50,6 +50,8 @@ webview2-com = "0.39"
 windows-core = "0.62"
 
 [dev-dependencies]
+tempfile.workspace = true
+parallax-library = { workspace = true, features = ["test-support"] }
 tauri = { version = "2", features = ["protocol-asset", "test"] }
 
 # The workspace forbids unsafe code. Windows WebView2 subframe navigation

@@ -561,6 +561,16 @@ function read<T>(
   );
 }
 
+/** For commands that run off the main thread, whose replies can overtake a
+ * later change's: never answers with what was asked for before one. */
+function readCurrent<T>(command: string, tags: string[]): Promise<T> {
+  return readCache.getCurrent(
+    [command, {}],
+    () => invoke<T>(command, {}),
+    tags,
+  );
+}
+
 async function write<T>(
   command: string,
   args: Record<string, unknown>,
@@ -608,7 +618,7 @@ export async function listDevices(): Promise<DeviceInfo[]> {
   return devices;
 }
 
-export const listBooks = () => read<Book[]>("library_list", {}, ["library"]);
+export const listBooks = () => readCurrent<Book[]>("library_list", ["library"]);
 export const importBooks = (
   paths: string[],
   comicFolder?: boolean,
@@ -784,7 +794,7 @@ export interface GoodreadsMatch {
 }
 /** Library book ids on your saved Goodreads shelves. */
 export const goodreadsMatches = () =>
-  read<Record<string, GoodreadsMatch>>("goodreads_matches", {}, [
+  readCurrent<Record<string, GoodreadsMatch>>("goodreads_matches", [
     "library",
     "goodreads",
   ]);

@@ -57,7 +57,7 @@ pub struct Reading {
     pub seen_at: String,
 }
 
-fn reading_from_row(r: &rusqlite::Row) -> rusqlite::Result<Reading> {
+pub(crate) fn reading_from_row(r: &rusqlite::Row) -> rusqlite::Result<Reading> {
     Ok(Reading {
         device_serial: r.get(0)?,
         status: r.get(1)?,

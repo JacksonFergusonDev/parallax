@@ -141,6 +141,9 @@ impl Library {
         let settings = self.all_settings()?;
         let safety = self.snapshot("restore", Some(file))?;
 
+        // Restoring replaces rows without firing the duplicate index's
+        // triggers. Forgotten first, in case a later step fails.
+        self.similar.take();
         self.conn.restore(MAIN_DB, &path, None::<fn(Progress)>)?;
         schema::migrate(&self.conn)?;
         self.conn.execute("DELETE FROM settings", [])?;
