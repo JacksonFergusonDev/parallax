@@ -9,7 +9,8 @@ use parallax_epub::positions::{
     kobo_span_text, reader_anchor_for_kobo_bookmark,
 };
 use parallax_epub::{
-    BookFile, Cover, Epub, MetadataEdit, has_drm, inspect, is_clutter, repairs, strip_kobo_markup,
+    BookFile, Cover, Epub, MetadataEdit, each_section, has_drm, inspect, is_clutter, repairs,
+    section_text, strip_kobo_markup,
 };
 use parallax_testkit::{
     Entry, Limits, build_zip, fixture, fuzz_targets, mutate_zip, read_zip, run,
@@ -192,6 +193,24 @@ fn places(path: &Path, good: &Path) {
     let _ = kobo_span_text(path, chapter, "kobo.1.1:3");
 }
 
+/// The words search indexes. A result is found by its block's number when its
+/// section is read back alone, so both readings must agree.
+fn words(path: &Path, _good: &Path) {
+    let mut sections = Vec::new();
+    if each_section(path, |section| sections.push(section)).is_err() {
+        return;
+    }
+    for section in sections.iter().take(64) {
+        // The whole-book limits may have cut the first reading short.
+        let alone = section_text(path, &section.href).unwrap_or_default();
+        assert!(
+            alone.starts_with(&section.blocks),
+            "{} reads differently alone",
+            section.href
+        );
+    }
+}
+
 fn reading(limits: Limits) {
     epubs("epub-read", limits, read);
 }
@@ -204,8 +223,13 @@ fn positions(limits: Limits) {
     epubs("epub-positions", limits, places);
 }
 
+fn searching(limits: Limits) {
+    epubs("epub-text", limits, words);
+}
+
 fuzz_targets! {
     epub_read: 400 => reading;
     epub_write: 300 => writing;
     epub_positions: 300 => positions;
+    epub_text: 400 => searching;
 }
