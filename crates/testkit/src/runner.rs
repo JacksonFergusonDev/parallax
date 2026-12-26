@@ -1,5 +1,6 @@
 //! Runs a target over mutated inputs and reports how it fails.
 
+use std::cell::Cell;
 use std::collections::BTreeMap;
 use std::panic::{self, AssertUnwindSafe};
 use std::path::{Path, PathBuf};
@@ -77,6 +78,13 @@ static PANICKED: Mutex<Option<String>> = Mutex::new(None);
 /// allocation belongs to the input that's running.
 static RUNNING: Mutex<()> = Mutex::new(());
 
+thread_local! {
+    /// Set on a thread that calls `run`. It never runs a target, so its panics
+    /// are the harness's own reports, which can arrive during another
+    /// target's turn.
+    static REPORTS: Cell<bool> = const { Cell::new(false) };
+}
+
 /// Locks `mutex`, whether or not a panic once happened while it was held.
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
@@ -94,7 +102,9 @@ fn record_panics() {
                 .or_else(|| info.payload().downcast_ref::<String>().cloned())
                 .unwrap_or_default();
             let at = info.location().map_or_default(ToString::to_string);
-            lock(&PANICKED).get_or_insert_with(|| format!("panic at {at}: {message:.200}"));
+            if !REPORTS.get() {
+                lock(&PANICKED).get_or_insert_with(|| format!("panic at {at}: {message:.200}"));
+            }
             // The fuzzed code's own panics are reported at the end instead.
             if std::thread::current().name() != Some("fuzz-worker") {
                 default(info);
@@ -142,6 +152,7 @@ pub fn run(
     target: impl Fn(&[u8]) + Send + Sync + 'static,
 ) {
     record_panics();
+    REPORTS.set(true);
     let dir = output_dir();
     std::fs::create_dir_all(&dir).expect("creating target/fuzz");
     let last = dir.join(format!("{name}-{}.last", std::process::id()));
@@ -249,6 +260,17 @@ mod tests {
     fn a_panic_on_another_thread_fails_the_input() {
         one("testkit-thread", |_| {
             let _ = std::thread::spawn(|| panic!("on another thread")).join();
+        });
+    }
+
+    #[test]
+    fn another_targets_report_is_not_this_ones_failure() {
+        one("testkit-report", |_| {
+            let _ = std::thread::spawn(|| {
+                REPORTS.set(true);
+                panic!("another target failed");
+            })
+            .join();
         });
     }
 }
