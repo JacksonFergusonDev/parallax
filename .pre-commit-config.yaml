@@ -2,6 +2,7 @@ default_install_hook_types:
   - pre-commit
   - commit-msg
   - pre-push
+  - post-checkout
 
 default_stages:
   - pre-commit
@@ -82,6 +83,34 @@ repos:
         pass_filenames: false
         stages: [pre-push]
 
+  # Shared worktree Cargo cache, turn-taking for heavy checks, and workflow
+  # policy checks from ci-cd-release-infrastructure.
+  - repo: https://github.com/JacksonFergusonDev/ci-cd-release-infrastructure
+    rev: v1.6.0
+    hooks:
+      - id: worktree-target
+      - id: one-at-a-time
+        alias: cargo-clippy
+        name: cargo clippy
+        args: [bash, -c, 'PATH="/opt/homebrew/opt/rustup/bin:$PATH" cargo clippy --locked --workspace --all-targets -- -D warnings']
+        # A Rust test checks app/src/genres.ts against the genre list.
+        exclude: &not_rust ^(app/(?!src-tauri/|src/genres\.ts$)|site/|docs/|engineering/|\.github/|\.claude/|scripts/[^/]+\.py$|scripts/tests/[^/]+\.py$|[^/]+\.md$)
+        stages: [pre-push]
+      - id: one-at-a-time
+        alias: cargo-test
+        name: cargo test
+        args: [bash, -c, 'PATH="/opt/homebrew/opt/rustup/bin:$PATH" cargo test --locked --workspace --no-fail-fast']
+        exclude: *not_rust
+        stages: [pre-push]
+      - id: one-at-a-time
+        alias: vitest
+        name: vitest
+        args: [pnpm, --dir, app, test]
+        files: ^(app/|CHANGELOG\.md$)
+        stages: [pre-push]
+      - id: check-rust-cache
+      - id: check-version-pins
+
   # Project-wide checks use the same commands as CI. A release always changes
   # CHANGELOG.md, even if the manifests already have the requested version.
   - repo: local
@@ -95,22 +124,6 @@ repos:
         always_run: true
         stages: [pre-push]
 
-      - id: cargo-clippy
-        name: cargo clippy
-        entry: bash -c 'PATH="/opt/homebrew/opt/rustup/bin:$PATH" cargo clippy --locked --workspace --all-targets -- -D warnings'
-        language: system
-        pass_filenames: false
-        always_run: true
-        stages: [pre-push]
-
-      - id: cargo-test
-        name: cargo test
-        entry: bash -c 'PATH="/opt/homebrew/opt/rustup/bin:$PATH" cargo test --locked --workspace --no-fail-fast'
-        language: system
-        pass_filenames: false
-        always_run: true
-        stages: [pre-push]
-
       - id: eslint
         name: eslint
         entry: pnpm --dir app lint
@@ -118,14 +131,6 @@ repos:
         files: ^(app/|CHANGELOG\.md$)
         exclude: ^app/src-tauri/
         pass_filenames: false
-        stages: [pre-push]
-
-      - id: vitest
-        name: vitest
-        entry: pnpm --dir app test
-        language: system
-        pass_filenames: false
-        always_run: true
         stages: [pre-push]
 
       - id: site-check
@@ -222,10 +227,3 @@ repos:
     rev: v1.7.12
     hooks:
       - id: actionlint
-
-  # Route Rust caches through the shared actions and pin actions to versions
-  - repo: https://github.com/JacksonFergusonDev/ci-cd-release-infrastructure
-    rev: v1.2.0
-    hooks:
-      - id: check-rust-cache
-      - id: check-version-pins

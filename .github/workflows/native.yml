@@ -30,8 +30,7 @@ jobs:
           persist-credentials: false
 
       - name: Install native Rust toolchain
-        id: rust
-        uses: JacksonFergusonDev/ci-cd-release-infrastructure/.github/actions/rust-toolchain@86d0d83771e3fc895359f013879a7f62b3244dc7 # v1.5.0
+        uses: JacksonFergusonDev/ci-cd-release-infrastructure/.github/actions/rust-toolchain@f343ede6fbd788dc56732d08c01428561d82d012 # v1.6.0
         with:
           toolchain: 1.100.1-${{ matrix.target }}
           components: clippy
@@ -43,22 +42,20 @@ jobs:
           rustc -vV
           test "$(rustc -vV | awk '/^host: / {print $2}' | tr -d '\r')" = "$EXPECTED_TARGET"
 
-      - name: Restore Rust dependencies for portability
-        if: runner.os != 'macOS'
-        uses: JacksonFergusonDev/ci-cd-release-infrastructure/.github/actions/rust-cache@86d0d83771e3fc895359f013879a7f62b3244dc7 # v1.5.0
+      # Dependencies only, on every target. GitHub keeps 10 GB of caches per
+      # repository, and a whole macOS target directory saved on each push to
+      # main evicted the others.
+      - name: Restore Rust dependencies
+        uses: JacksonFergusonDev/ci-cd-release-infrastructure/.github/actions/rust-cache@f343ede6fbd788dc56732d08c01428561d82d012 # v1.6.0
         with:
           key: ${{ matrix.target }}
 
       - name: Install Linux system libraries
         if: runner.os == 'Linux'
-        # A stalled mirror can hang one download for minutes; fail fast instead.
         timeout-minutes: 5
-        run: |
-          # Drop a mirror connection that stalls for 20 s and retry the download.
-          echo 'Acquire::http::Timeout "20"; Acquire::Retries "5";' | sudo tee /etc/apt/apt.conf.d/80-ci-retries > /dev/null
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends \
-            libwebkit2gtk-4.1-dev libxdo-dev libayatana-appindicator3-dev librsvg2-dev
+        uses: JacksonFergusonDev/ci-cd-release-infrastructure/.github/actions/apt-install@f343ede6fbd788dc56732d08c01428561d82d012 # v1.6.0
+        with:
+          packages: libwebkit2gtk-4.1-dev libxdo-dev libayatana-appindicator3-dev librsvg2-dev
 
       - name: Install uv
         uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
@@ -67,15 +64,6 @@ jobs:
 
       - name: Fetch native kepubify
         uses: ./.github/actions/fetch-kepubify # zizmor: ignore[self-repository] actionlint resolves the local action with this syntax.
-
-      - name: Restore full macOS Rust cache
-        id: rust-cache
-        if: runner.os == 'macOS'
-        uses: JacksonFergusonDev/ci-cd-release-infrastructure/.github/actions/macos-rust-cache@86d0d83771e3fc895359f013879a7f62b3244dc7 # v1.5.0
-        with:
-          target: ${{ matrix.target }}
-          rust-version: ${{ steps.rust.outputs.cachekey }}
-          seed-rust-cache: "true"
 
       - name: Lint Rust workspace
         run: cargo clippy --locked --workspace --all-targets -- -D warnings
@@ -87,18 +75,3 @@ jobs:
         # Keep workspace-wide feature resolution from the test step so Cargo
         # can reuse the libraries it already compiled.
         run: cargo build --locked --workspace --bins
-
-      - name: Save full macOS Rust cache from main
-        # Pull request caches can't be shared and would evict main's cache,
-        # so the finish action saves only on the default branch.
-        if: runner.os == 'macOS'
-        uses: JacksonFergusonDev/ci-cd-release-infrastructure/.github/actions/macos-rust-cache-finish@86d0d83771e3fc895359f013879a7f62b3244dc7 # v1.5.0
-        with:
-          key: ${{ steps.rust-cache.outputs.key }}
-          cache-hit: ${{ steps.rust-cache.outputs.cache-hit }}
-          # The Cargo commands above. Output that none of them uses is deleted
-          # before saving, so the cache doesn't grow with every save.
-          prune-commands: |
-            cargo clippy --locked --workspace --all-targets -- -D warnings
-            cargo test --locked --workspace --no-run
-            cargo build --locked --workspace --bins

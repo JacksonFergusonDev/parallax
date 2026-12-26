@@ -5,6 +5,8 @@ set quiet
 # Homebrew installs rustup as keg-only. Use the system PATH elsewhere.
 export PATH := if os() == "macos" { "/opt/homebrew/opt/rustup/bin:" + env_var("PATH") } else { env_var("PATH") }
 
+infra := "https://raw.githubusercontent.com/JacksonFergusonDev/ci-cd-release-infrastructure/f343ede6fbd788dc56732d08c01428561d82d012"
+in_turn := "uv run --no-project " + infra + "/scripts/one_at_a_time.py"
 script_python := "uv run --directory scripts --no-project python"
 script_tools := "uv run --directory scripts --locked"
 upscale_config := if os() + "-" + arch() == "macos-aarch64" { "--config src-tauri/tauri.upscale.conf.json" } else { "" }
@@ -42,9 +44,9 @@ fmt-check: sync fmt-check-scripts
     pnpm --dir app format:check
 
 # Run Rust, frontend, and Python linters
-lint: sync lint-scripts
+lint: build-cache sync lint-scripts
     printf "\n{{ blue }}=== Running Linters ==={{ nc }}\n"
-    cargo clippy --locked --workspace --all-targets -- -D warnings
+    {{ in_turn }} cargo clippy --locked --workspace --all-targets -- -D warnings
     pnpm --dir app lint
 
 # Check TypeScript and Python types
@@ -53,10 +55,10 @@ typecheck: sync typecheck-scripts
     pnpm --dir app typecheck
 
 # Run the development script, Rust workspace, and frontend tests
-test: sync test-scripts
+test: build-cache sync test-scripts
     printf "\n{{ blue }}=== Running Tests ==={{ nc }}\n"
-    cargo test --locked --workspace
-    pnpm --dir app test
+    {{ in_turn }} cargo test --locked --workspace
+    {{ in_turn }} pnpm --dir app test
 
 # Check Python scripts without setting up Rust or the frontend
 check-scripts: fmt-check-scripts lint-scripts typecheck-scripts test-scripts
@@ -93,7 +95,13 @@ site: sync
 
 # Release VERSION (e.g. 1.2.3 or minor/patch): check main is clean and current, bump, commit, tag and push both (--dry-run, --no-push)
 release version *flags:
-    uv run https://raw.githubusercontent.com/JacksonFergusonDev/ci-cd-release-infrastructure/9191e6cfc82f70ee77878546e7600bfb52978efc/scripts/tauri_release.py release --name Parallax {{ version }} {{ flags }}
+    uv run {{ infra }}/scripts/tauri_release.py release --name Parallax {{ version }} {{ flags }}
+
+# --all-files keeps prek from stashing unstaged edits while the hook runs.
+# Copy compiled third-party crates into an empty target/ (after `cargo clean`), and prune old builds
+[private]
+build-cache:
+    prek run --all-files --hook-stage pre-push worktree-target
 
 # Run the local CI suite on demand
 ci: fmt-check lint typecheck test check-site
@@ -112,11 +120,11 @@ maybe-upscale-model:
     if [ "{{ os() }}-{{ arch() }}" = "macos-aarch64" ]; then {{ script_python }} build_upscale_model.py; fi
 
 # Run the desktop app with hot reload
-dev: sync maybe-upscale-model
+dev: build-cache sync maybe-upscale-model
     {{ script_python }} dev.py
 
 # Build and run the app as a release behaves, without hot reload
-dev-optimized: sync maybe-upscale-model
+dev-optimized: build-cache sync maybe-upscale-model
     pnpm --dir app tauri build --no-bundle {{ upscale_config }}
     {{ app_binary }}
 
@@ -146,5 +154,5 @@ test-reader: sync
     node --test scripts/reader-e2e.mjs
 
 # Build the app bundle for this platform (target/release/bundle/)
-build: sync maybe-upscale-model
+build: build-cache sync maybe-upscale-model
     pnpm --dir app tauri build --bundles {{ bundle_targets }} {{ upscale_config }}
