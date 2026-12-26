@@ -15,6 +15,10 @@ const MAX_HUFF_DEPTH: usize = 32;
 /// decompress to at most tens of KB; this ceiling is far above that.
 const MAX_DECOMPRESSED_RECORD: usize = 16 * 1024 * 1024;
 
+/// Upper bound for a book's whole phrase dictionary. Real ones are under a
+/// megabyte; entries can all point at the same long phrase.
+const MAX_DICTIONARY: usize = 32 * 1024 * 1024;
+
 /// Total decompressed bytes allowed across every text record of one book,
 /// proportional to the compressed input size. Real HUFF/CDIC ratios are well
 /// under 10x; 64x plus a fixed floor leaves generous headroom while stopping
@@ -60,6 +64,7 @@ pub struct HuffCdicReader {
     maxcode: Vec<u32>,
     /// Dictionary entries from CDIC records
     dictionary: Vec<DictEntry>,
+    dictionary_len: usize,
 }
 
 impl HuffCdicReader {
@@ -70,6 +75,7 @@ impl HuffCdicReader {
             mincode: Vec::with_capacity(33),
             maxcode: Vec::with_capacity(33),
             dictionary: Vec::new(),
+            dictionary_len: 0,
         };
 
         reader.load_huff(huff)?;
@@ -208,6 +214,13 @@ impl HuffCdicReader {
             let slice_start = 16 + off + 2;
             let slice_end = std::cmp::min(slice_start + slice_len, cdic.len());
             let slice = cdic[slice_start..slice_end].to_vec();
+            self.dictionary_len += slice.len();
+            if self.dictionary_len > MAX_DICTIONARY {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    "CDIC dictionary exceeds size limit",
+                ));
+            }
 
             if is_leaf {
                 self.dictionary.push(DictEntry::Leaf(slice));
@@ -322,6 +335,14 @@ impl HuffCdicReader {
                     let mut unpacked = Vec::new();
                     self.unpack_into(&slice_copy, &mut unpacked, depth + 1, budget)?;
                     output.extend_from_slice(&unpacked);
+                    // Kept for next time, so it counts towards the dictionary.
+                    self.dictionary_len += unpacked.len();
+                    if self.dictionary_len > MAX_DICTIONARY {
+                        return Err(io::Error::new(
+                            io::ErrorKind::InvalidData,
+                            "CDIC dictionary exceeds size limit",
+                        ));
+                    }
                     self.dictionary[r] = DictEntry::Unpacked(unpacked);
                 }
                 DictEntry::Unpacked(slice) => {
@@ -365,6 +386,7 @@ mod tests {
             mincode: Vec::new(),
             maxcode: Vec::new(),
             dictionary: Vec::new(),
+            dictionary_len: 0,
         };
         let mut cdic = Vec::new();
         cdic.extend_from_slice(b"CDIC\x00\x00\x00\x10");
@@ -450,6 +472,7 @@ mod tests {
             mincode: Vec::new(),
             maxcode: Vec::new(),
             dictionary: Vec::new(),
+            dictionary_len: 0,
         };
         assert!(reader.load_huff(&huff).is_ok());
         assert_eq!(reader.dict1.len(), 256);
@@ -476,6 +499,7 @@ mod tests {
             mincode: Vec::new(),
             maxcode: Vec::new(),
             dictionary: Vec::new(),
+            dictionary_len: 0,
         };
         let err = reader.load_huff(&huff).unwrap_err();
         assert_eq!(err.kind(), io::ErrorKind::InvalidData);
@@ -497,6 +521,7 @@ mod tests {
             mincode: Vec::new(),
             maxcode: Vec::new(),
             dictionary: Vec::new(),
+            dictionary_len: 0,
         };
         // JPEG SOI marker — not HUFF
         assert!(reader.load_huff(b"\xFF\xD8\xFF\xE0JFIF").is_err());
@@ -510,6 +535,7 @@ mod tests {
             mincode: Vec::new(),
             maxcode: Vec::new(),
             dictionary: Vec::new(),
+            dictionary_len: 0,
         };
         assert!(reader.load_cdic(&cdic).is_ok());
         assert_eq!(reader.dictionary.len(), 4);
@@ -526,6 +552,7 @@ mod tests {
             mincode: Vec::new(),
             maxcode: Vec::new(),
             dictionary: Vec::new(),
+            dictionary_len: 0,
         };
         let err = reader.load_cdic(jpeg).unwrap_err();
         assert_eq!(err.kind(), io::ErrorKind::InvalidData);

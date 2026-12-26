@@ -13,6 +13,7 @@ use std::sync::Arc;
 use hayro::hayro_interpret::InterpreterSettings;
 use hayro::hayro_syntax::Pdf;
 use hayro::hayro_syntax::content::ops::TypedInstruction;
+use hayro::hayro_syntax::object::{Array, Dict};
 use hayro::hayro_syntax::page::Page;
 use hayro::vello_cpu::color::palette::css::WHITE;
 use hayro::{PixmapSettings, RenderCache, RenderSettings};
@@ -24,6 +25,7 @@ use crate::comicinfo::ComicInfo;
 use crate::convert::Converted;
 use crate::entries::{MAX_ENTRIES, MAX_PAGE_BYTES, SkipReason, Skipped};
 use crate::error::{Error, Result, io};
+use crate::pdf_child;
 
 /// Longest side of a page drawn from vector content, in pixels: enough for
 /// a Kobo Elipsa or Kindle Scribe screen.
@@ -57,8 +59,17 @@ struct Out {
 
 /// Writes every page of the PDF at `src` into a new CBZ at `dest`, with a
 /// ComicInfo.xml holding the PDF's title and author when it has them.
-/// `dest` appears only once it is complete.
+/// `dest` appears only once it is complete. The app and the CLI do this in a
+/// child process (see [`crate::run_child_if_asked`]).
 pub fn pdf_to_cbz(src: &Path, dest: &Path) -> Result<Converted> {
+    match pdf_child::host() {
+        Some(child) => child.convert(src, dest),
+        None => convert_here(src, dest, &|| {}),
+    }
+}
+
+/// [`pdf_to_cbz`] in this process, calling `batch_done` as pages are read.
+pub(crate) fn convert_here(src: &Path, dest: &Path, batch_done: &dyn Fn()) -> Result<Converted> {
     let data: Arc<Vec<u8>> = Arc::new(fs::read(src).map_err(io(src))?);
     let pdf = open(src, &data)?;
     let count = pdf.pages().len();
@@ -106,6 +117,7 @@ pub fn pdf_to_cbz(src: &Path, dest: &Path) -> Result<Converted> {
                 },
             )
             .collect();
+        batch_done();
         for (index, out) in pages {
             let name = format!("{:0width$}", index + 1);
             match out {
@@ -159,11 +171,14 @@ fn page_image(page: &Page<'_>) -> Option<Out> {
             ext: "jpg",
         });
     }
-    // A malformed page must not take the whole import down with it.
-    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| draw(page)))
-        .ok()
-        .flatten()
-        .map(|data| Out { data, ext: "jpg" })
+    // Builds that unwind (debug ones) skip a page that panics. Release builds
+    // abort instead, which only ends the child process the PDF is read in.
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        if too_costly(page) { None } else { draw(page) }
+    }))
+    .ok()
+    .flatten()
+    .map(|data| Out { data, ext: "jpg" })
 }
 
 /// The JPEG bytes of a page that draws exactly one image and nothing else,
@@ -228,8 +243,10 @@ fn draw(page: &Page<'_>) -> Option<Vec<u8>> {
         return None;
     }
     let long = pw.max(ph);
-    let scale =
-        (largest_image_side(page).unwrap_or(DRAWN_LONG_SIDE) / long).clamp(1.0, MAX_SIDE / long);
+    // At least the page's own size, unless that is past the largest drawn.
+    let scale = (largest_image_side(page).unwrap_or(DRAWN_LONG_SIDE) / long)
+        .max(1.0)
+        .min(MAX_SIDE / long);
     let cache = RenderCache::new();
     let pixmap = hayro::render(
         page,
@@ -260,6 +277,112 @@ fn draw(page: &Page<'_>) -> Option<Vec<u8>> {
         .encode_image(&image)
         .ok()?;
     Some(out.into_inner())
+}
+
+/// Most dashes one page may be drawn with. Each takes memory, and a short
+/// line can be asked for billions of them.
+const MAX_DASHES: f64 = 10_000_000.0;
+/// Widest fax-encoded image, far past any scanner's; its decoder allocates
+/// by the width it's told.
+const MAX_FAX_WIDTH: usize = 100_000;
+
+/// Whether drawing `page` would take memory out of all proportion, as far as
+/// its own instructions show. What is hidden deeper in the file is left to
+/// the limits on the child process.
+fn too_costly(page: &Page<'_>) -> bool {
+    let (mut dashes, mut path) = (0.0, 0.0);
+    // Dashes per unit of length, and the states saved above this one.
+    let (mut density, mut saved) = (0.0, Vec::new());
+    let (mut at, mut start) = ((0.0, 0.0), (0.0, 0.0));
+    let apart = |a: (f64, f64), b: (f64, f64)| (a.0 - b.0).hypot(a.1 - b.1);
+    let mut ops = page.typed_operations();
+    while let Some(op) = ops.next() {
+        match op {
+            TypedInstruction::SaveState(_) => saved.push(density),
+            TypedInstruction::RestoreState(_) => density = saved.pop().unwrap_or(density),
+            TypedInstruction::DashPattern(d) => {
+                let lengths: Vec<f64> = d.0.iter::<f32>().take(64).map(f64::from).collect();
+                let period: f64 = lengths.iter().sum();
+                density = if period > 0.0 {
+                    lengths.len().max(2) as f64 / period
+                } else {
+                    0.0
+                };
+            }
+            TypedInstruction::MoveTo(m) => {
+                at = (m.0.as_f64(), m.1.as_f64());
+                start = at;
+            }
+            TypedInstruction::LineTo(l) => {
+                let to = (l.0.as_f64(), l.1.as_f64());
+                path += apart(at, to);
+                at = to;
+            }
+            // A curve is no longer than the line through its control points.
+            TypedInstruction::CubicTo(c) => {
+                let (a, b) = ((c.0.as_f64(), c.1.as_f64()), (c.2.as_f64(), c.3.as_f64()));
+                let to = (c.4.as_f64(), c.5.as_f64());
+                path += apart(at, a) + apart(a, b) + apart(b, to);
+                at = to;
+            }
+            TypedInstruction::CubicStartTo(c) => {
+                let (a, to) = ((c.0.as_f64(), c.1.as_f64()), (c.2.as_f64(), c.3.as_f64()));
+                path += apart(at, a) + apart(a, to);
+                at = to;
+            }
+            TypedInstruction::CubicEndTo(c) => {
+                let (a, to) = ((c.0.as_f64(), c.1.as_f64()), (c.2.as_f64(), c.3.as_f64()));
+                path += apart(at, a) + apart(a, to);
+                at = to;
+            }
+            TypedInstruction::RectPath(r) => {
+                path += 2.0 * (r.2.as_f64().abs() + r.3.as_f64().abs());
+            }
+            TypedInstruction::ClosePath(_) => {
+                path += apart(at, start);
+                at = start;
+            }
+            TypedInstruction::StrokePath(_)
+            | TypedInstruction::CloseAndStrokePath(_)
+            | TypedInstruction::FillAndStrokeEvenOdd(_)
+            | TypedInstruction::FillAndStrokeNonZero(_)
+            | TypedInstruction::CloseFillAndStrokeEvenOdd(_)
+            | TypedInstruction::CloseFillAndStrokeNonZero(_) => {
+                dashes += path * density;
+                path = 0.0;
+                if dashes > MAX_DASHES {
+                    return true;
+                }
+            }
+            TypedInstruction::FillPathNonZero(_)
+            | TypedInstruction::FillPathEvenOdd(_)
+            | TypedInstruction::FillPathNonZeroCompatibility(_)
+            | TypedInstruction::EndPath(_) => path = 0.0,
+            TypedInstruction::XObject(x)
+                if page
+                    .resources()
+                    .get_x_object(x.0)
+                    .is_some_and(|image| fax_too_wide(image.dict())) =>
+            {
+                return true;
+            }
+            _ => {}
+        }
+    }
+    false
+}
+
+fn fax_too_wide(dict: &Dict<'_>) -> bool {
+    let wide = |parms: &Dict<'_>| {
+        parms
+            .get::<usize>(b"Columns")
+            .is_some_and(|columns| columns > MAX_FAX_WIDTH)
+    };
+    dict.get::<Dict<'_>>(b"DecodeParms")
+        .is_some_and(|p| wide(&p))
+        || dict
+            .get::<Array<'_>>(b"DecodeParms")
+            .is_some_and(|all| all.iter::<Dict<'_>>().take(8).any(|p| wide(&p)))
 }
 
 /// The longer side, in pixels, of the largest image the page draws.

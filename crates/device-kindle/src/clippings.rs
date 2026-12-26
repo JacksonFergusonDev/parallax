@@ -57,7 +57,8 @@ fn parse_entry(entry: &str) -> Option<Clipping> {
     let mut location = None;
     let mut added = None;
     for part in details.trim_start_matches('-').split('|').map(str::trim) {
-        let lower = part.to_lowercase();
+        // ASCII only, so that positions in `lower` are positions in `part`.
+        let lower = part.to_ascii_lowercase();
         if let Some(at) = lower.find("added on") {
             added = Some(part[at + "added on".len()..].trim().to_owned());
         } else if let Some(at) = lower.find("page") {
@@ -168,5 +169,15 @@ broken entry without details\r
     fn title_without_author() {
         assert_eq!(split_title("Notes"), ("Notes".into(), None));
         assert_eq!(split_title("()"), ("()".into(), None));
+    }
+
+    #[test]
+    fn details_that_change_length_in_lowercase_are_read() {
+        // "\u{130}" is two bytes and lowercases to three.
+        let c = parse(
+            "Book\n- \u{130}\u{130}\u{130}\u{130} page \u{e9} | \u{130} added on \u{e9}\n\nText",
+        );
+        assert_eq!(c[0].page.as_deref(), Some("\u{e9}"));
+        assert_eq!(c[0].added.as_deref(), Some("\u{e9}"));
     }
 }

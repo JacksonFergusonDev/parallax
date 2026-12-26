@@ -13,7 +13,7 @@
 //! duplicates.
 
 use std::collections::HashMap;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 
 use parallax_convert::Converter;
 use parallax_epub::{Epub, Identifier, Metadata, has_drm, strip_kobo_markup};
@@ -214,19 +214,22 @@ pub fn read_library(root: &Path) -> Result<Vec<CalibreBook>, Error> {
     let mut books = Vec::new();
     for row in rows {
         let (id, uuid, title, index, path, has_cover) = row?;
-        let dir = root.join(&path);
+        // The database may be someone else's: its paths mustn't lead out of
+        // the library and pull in other files from this computer.
+        let dir = inside(&path).then(|| root.join(&path));
         let series = series.remove(&id).and_then(|s| s.into_iter().next());
         let book_formats = formats
             .remove(&id)
             .unwrap_or_default()
             .into_iter()
-            .map(|(format, name)| {
-                let file = dir.join(format!("{name}.{}", format.to_lowercase()));
-                (format.to_uppercase(), file)
+            .filter_map(|(format, name)| {
+                let file = format!("{name}.{}", format.to_lowercase());
+                let file = dir.as_ref().filter(|_| inside(&file))?.join(file);
+                Some((format.to_uppercase(), file))
             })
             .filter(|(_, file)| file.is_file())
             .collect();
-        let cover = dir.join("cover.jpg");
+        let cover = dir.map(|dir| dir.join("cover.jpg"));
         books.push(CalibreBook {
             id,
             uuid,
@@ -240,10 +243,17 @@ pub fn read_library(root: &Path) -> Result<Vec<CalibreBook>, Error> {
             language: languages.remove(&id).and_then(|l| l.into_iter().next()),
             description: comments.remove(&id).and_then(|c| c.into_iter().next()),
             formats: book_formats,
-            cover: (has_cover.unwrap_or(false) && cover.is_file()).then_some(cover),
+            cover: cover.filter(|cover| has_cover.unwrap_or(false) && cover.is_file()),
         });
     }
     Ok(books)
+}
+
+/// Whether a relative path stays under the folder it is joined to.
+fn inside(path: &str) -> bool {
+    Path::new(path)
+        .components()
+        .all(|part| matches!(part, Component::Normal(_)))
 }
 
 /// `book id → values` from a two-column query.

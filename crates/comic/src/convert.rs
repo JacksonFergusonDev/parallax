@@ -18,6 +18,9 @@ use crate::error::{Error, Result, damaged, io};
 
 /// Cap each 7z header and decoder dictionary at 256 MiB.
 const MAX_DECODER_MEMORY_KB: usize = 256 * 1024;
+/// The most a CB7 may unpack to in all. Files that are left out still have to
+/// be unpacked to get past them.
+const MAX_UNPACKED_BYTES: u64 = 16 * 1024 * 1024 * 1024;
 
 /// What a conversion kept and left out.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -32,6 +35,10 @@ pub struct Converted {
 /// ComicInfo.xml comes along; other files are left out and listed. `dest`
 /// appears only once it is complete.
 pub fn convert_to_cbz(src: &Path, dest: &Path) -> Result<Converted> {
+    sevenz_to_cbz(src, dest, MAX_UNPACKED_BYTES)
+}
+
+fn sevenz_to_cbz(src: &Path, dest: &Path, most_unpacked: u64) -> Result<Converted> {
     match sniff(src)? {
         Format::SevenZip => {}
         Format::Rar => return Err(Error::UnsupportedRar(src.to_path_buf())),
@@ -51,6 +58,21 @@ pub fn convert_to_cbz(src: &Path, dest: &Path) -> Result<Converted> {
         return Err(Error::TooManyEntries {
             path: src.to_path_buf(),
             limit: MAX_ENTRIES,
+        });
+    }
+
+    // Checked before anything is unpacked. The reader unpacks no more of an
+    // entry than its declared size.
+    let unpacked = reader
+        .archive()
+        .files
+        .iter()
+        .map(ArchiveEntry::size)
+        .fold(0, u64::saturating_add);
+    if unpacked > most_unpacked {
+        return Err(Error::Damaged {
+            path: src.to_path_buf(),
+            message: format!("its files unpack to more than {} GiB", most_unpacked >> 30),
         });
     }
 
@@ -187,5 +209,23 @@ fn sevenz_error(path: &Path, e: &sevenz_rust2::Error) -> Error {
             path: path.to_path_buf(),
             message: other.to_string(),
         },
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn files_that_are_left_out_count_towards_the_unpacked_limit() {
+        let src =
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures/comics/sample.cb7");
+        let dir = tempfile::tempdir().unwrap();
+        let dest = dir.path().join("out.cbz");
+        // The three pages are 211 bytes and everything is 349.
+        let error = sevenz_to_cbz(&src, &dest, 300).unwrap_err();
+        assert!(error.to_string().contains("unpack to more"), "{error}");
+        assert!(!dest.exists());
+        assert_eq!(sevenz_to_cbz(&src, &dest, 349).unwrap().pages, 3);
     }
 }

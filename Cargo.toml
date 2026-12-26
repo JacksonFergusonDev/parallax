@@ -84,6 +84,7 @@ image = { version = "0.25", default-features = false, features = ["jpeg", "png",
 rayon = "1"
 uuid = { version = "1", features = ["v4"] }
 parallax-convert = { path = "crates/convert" }
+parallax-testkit = { path = "crates/testkit" }
 parallax-comic = { path = "crates/comic" }
 parallax-core = { path = "crates/core" }
 parallax-covers = { path = "crates/covers" }

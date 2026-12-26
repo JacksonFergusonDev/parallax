@@ -162,3 +162,27 @@ fn rejects_files_that_arent_pdfs() {
     }
     assert_eq!(leftover.trim(), "x.pdf");
 }
+
+#[test]
+fn a_page_larger_than_the_drawing_limit_is_drawn_smaller() {
+    let dir = tempfile::tempdir().unwrap();
+    let src = dir.path().join("Poster.pdf");
+    let data = pdf(
+        &[
+            b"<< /Type /Catalog /Pages 2 0 R >>".to_vec(),
+            b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_vec(),
+            b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 14400 7200] /Contents 4 0 R >>".to_vec(),
+            stream("", b"0 0 0 rg 0 0 7000 7000 re f"),
+        ],
+        None,
+    );
+    std::fs::write(&src, data).unwrap();
+    let dest = dir.path().join("Poster.cbz");
+    assert_eq!(pdf_to_cbz(&src, &dest).unwrap().pages, 1);
+    let size = Cbz::open(&dest)
+        .unwrap()
+        .page_dimensions(0)
+        .unwrap()
+        .unwrap();
+    assert_eq!(size, (6000, 3000));
+}

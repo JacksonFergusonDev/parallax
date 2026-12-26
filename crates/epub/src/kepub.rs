@@ -19,14 +19,15 @@
 //! markup is harmless to other readers, and a valid book matters more than a
 //! clean one.
 
+use std::collections::HashSet;
 use std::fs::File;
-use std::io::{BufWriter, Read, Write};
+use std::io::{BufWriter, Write};
 use std::path::Path;
 
 use zip::CompressionMethod;
 use zip::write::SimpleFileOptions;
 
-use crate::{Error, Result, io_err, open_zip, opf, read_entry, resolve_href};
+use crate::{Error, Result, io_err, open_zip, opf, read_entry, read_limited, resolve_href};
 
 /// What [`strip_kobo_markup`] did.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -52,13 +53,13 @@ pub fn strip_kobo_markup(src: &Path, dest: &Path) -> Result<StripReport> {
     let opf_path = opf::rootfile_path(&container)?;
     let opf_text = read_entry(&mut zip, &opf_path)?;
     let (new_opf, dropped_items) = strip_opf(&opf_text)?;
-    let dropped: Vec<String> = dropped_items
+    let dropped: HashSet<String> = dropped_items
         .iter()
         .map(|href| resolve_href(&opf_path, href))
         .collect();
     // Content documents by media type: names alone can lie (calibre's MOBI
     // conversions produce `.html_split_000`).
-    let documents: Vec<String> = content_docs(&opf_text)
+    let documents: HashSet<String> = content_docs(&opf_text)
         .iter()
         .map(|href| resolve_href(&opf_path, href))
         .collect();
@@ -90,11 +91,11 @@ pub fn strip_kobo_markup(src: &Path, dest: &Path) -> Result<StripReport> {
             continue;
         }
         if documents.contains(&name) || is_content_doc(&name) {
-            let mut bytes = Vec::new();
-            zip.by_index(i)?
-                .read_to_end(&mut bytes)
-                .map_err(|e| Error::Invalid(format!("{name}: {e}")))?;
-            if let Ok(text) = std::str::from_utf8(&bytes) {
+            // Too large to rewrite, a document is copied as it is.
+            let bytes = read_limited(&mut zip.by_index(i)?, &name);
+            if let Ok(bytes) = &bytes
+                && let Ok(text) = std::str::from_utf8(bytes)
+            {
                 match strip_document(text) {
                     Some(cleaned) if cleaned != text => {
                         report.cleaned += 1;
@@ -129,7 +130,7 @@ pub fn has_drm(path: &Path) -> Result<bool> {
     let Ok(encryption) = read_entry(&mut zip, "META-INF/encryption.xml") else {
         return Ok(false);
     };
-    let doc = roxmltree::Document::parse(&encryption)
+    let doc = crate::xml::parse(&encryption)
         .map_err(|e| Error::Invalid(format!("META-INF/encryption.xml: {e}")))?;
     Ok(doc
         .descendants()
@@ -147,7 +148,7 @@ fn is_content_doc(name: &str) -> bool {
 
 /// Manifest hrefs of XHTML and HTML documents.
 fn content_docs(opf: &str) -> Vec<String> {
-    let Ok(doc) = roxmltree::Document::parse(opf) else {
+    let Ok(doc) = crate::xml::parse_package(opf) else {
         return Vec::new();
     };
     doc.descendants()
@@ -189,24 +190,21 @@ const KOBO_STYLE_IDS: [&str; 3] = ["kobostylehacks", "koboSpanStyle", "kepubify-
 /// Removes manifest items (and their spine entries) for Kobo-only files.
 /// Returns the new OPF text and the removed hrefs.
 fn strip_opf(text: &str) -> Result<(String, Vec<String>)> {
-    let doc = roxmltree::Document::parse(text).map_err(|e| Error::Invalid(e.to_string()))?;
+    let doc = crate::xml::parse_package(text).map_err(Error::Invalid)?;
     let mut cuts = Vec::new();
-    let mut ids = Vec::new();
+    let mut ids = HashSet::new();
     let mut hrefs = Vec::new();
     for item in doc.descendants().filter(|n| n.has_tag_name("item")) {
         let id = item.attribute("id").unwrap_or_default();
         let href = item.attribute("href").unwrap_or_default();
         if GENERATED.contains(&id) || is_kobo_only(href) {
             cuts.push(with_line(text, item.range()));
-            ids.push(id.to_owned());
+            ids.insert(id.to_owned());
             hrefs.push(href.to_owned());
         }
     }
     for itemref in doc.descendants().filter(|n| n.has_tag_name("itemref")) {
-        if itemref
-            .attribute("idref")
-            .is_some_and(|r| ids.iter().any(|id| id == r))
-        {
+        if itemref.attribute("idref").is_some_and(|r| ids.contains(r)) {
             cuts.push(with_line(text, itemref.range()));
         }
     }
@@ -217,14 +215,7 @@ fn strip_opf(text: &str) -> Result<(String, Vec<String>)> {
 fn strip_document(text: &str) -> Option<String> {
     let source = text.trim_start_matches('\u{feff}');
     let offset = text.len() - source.len();
-    let doc = roxmltree::Document::parse_with_options(
-        source,
-        roxmltree::ParsingOptions {
-            allow_dtd: true,
-            ..Default::default()
-        },
-    )
-    .ok()?;
+    let doc = crate::xml::parse_with_dtd(source).ok()?;
     let mut cuts = Vec::new();
     for node in doc.descendants().filter(roxmltree::Node::is_comment) {
         if node.text() == Some(" kobo-style ") {
@@ -281,14 +272,26 @@ fn start_tag_len(element: &str) -> Option<usize> {
 /// Widens a removal to its whole line when the element is alone on it, so no
 /// blank lines are left behind.
 fn with_line(text: &str, range: std::ops::Range<usize>) -> std::ops::Range<usize> {
-    let line_start = text[..range.start].rfind('\n').map_or(0, |i| i + 1);
-    let line_end = text[range.end..]
-        .find('\n')
-        .map_or(text.len(), |i| range.end + i + 1);
-    if text[line_start..range.start].trim().is_empty()
-        && text[range.end..line_end].trim().is_empty()
-    {
-        line_start..line_end
+    // Only the blank space next to the element is looked at, so a long file
+    // on one line costs no more than any other.
+    let blank = |c: &char| c.is_whitespace() && *c != '\n';
+    let before: usize = text[..range.start]
+        .chars()
+        .rev()
+        .take_while(blank)
+        .map(char::len_utf8)
+        .sum();
+    let after: usize = text[range.end..]
+        .chars()
+        .take_while(blank)
+        .map(char::len_utf8)
+        .sum();
+    let line_start = range.start - before;
+    let line_end = range.end + after;
+    let starts_line = line_start == 0 || text[..line_start].ends_with('\n');
+    let ends_line = line_end == text.len() || text[line_end..].starts_with('\n');
+    if starts_line && ends_line {
+        line_start..(line_end + 1).min(text.len())
     } else {
         range
     }

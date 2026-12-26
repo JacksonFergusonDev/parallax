@@ -10,6 +10,9 @@ use sevenz_rust2::{ArchiveEntry, ArchiveReader, EntryDecision, Password};
 const MAX_ENTRIES: usize = 10_000;
 const MAX_BOOK_BYTES: u64 = 1024 * 1024 * 1024;
 const MAX_BUNDLE_BYTES: u64 = 8 * MAX_BOOK_BYTES;
+/// The most a 7z file may unpack to in all. Files that aren't books still have
+/// to be unpacked to get past them.
+const MAX_UNPACKED_BYTES: u64 = 32 * MAX_BOOK_BYTES;
 /// Cap each 7z header and decoder dictionary at 256 MiB.
 const MAX_DECODER_MEMORY_KB: usize = 256 * 1024;
 
@@ -63,7 +66,7 @@ pub(super) fn visit(
     };
     match format {
         Format::Zip => visit_zip(source, &mut staging),
-        Format::SevenZip => visit_7z(source, &mut staging),
+        Format::SevenZip => visit_7z(source, &mut staging, MAX_UNPACKED_BYTES),
         Format::Rar => Err(io::Error::other(
             "RAR archives aren't supported. Extract the archive and import the folder or files instead.",
         )),
@@ -110,12 +113,27 @@ fn visit_zip(
 fn visit_7z(
     source: BufReader<File>,
     staging: &mut Staging<impl FnMut(&str), impl FnMut(&str, &Path)>,
+    most_unpacked: u64,
 ) -> io::Result<()> {
     let mut reader =
         ArchiveReader::new_with_memory_limit(source, Password::empty(), MAX_DECODER_MEMORY_KB)
             .map_err(sevenz_io_error)?;
     reader.set_thread_count(1);
     check_entry_count(reader.archive().files.len())?;
+    // Checked before anything is unpacked. The reader unpacks no more of an
+    // entry than its declared size.
+    let unpacked = reader
+        .archive()
+        .files
+        .iter()
+        .map(ArchiveEntry::size)
+        .fold(0, u64::saturating_add);
+    if unpacked > most_unpacked {
+        return Err(io::Error::other(format!(
+            "The files in this archive unpack to more than {} GiB.",
+            most_unpacked >> 30
+        )));
+    }
 
     let mut failure: Option<io::Error> = None;
     let read_result = reader.for_each_entries_with_decision(|entry, data| {
@@ -235,4 +253,29 @@ fn check_expansion(name: &str, book_bytes: u64, total_bytes: u64) -> io::Result<
         ));
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn files_that_are_not_books_count_towards_the_unpacked_limit() {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../tests/fixtures/book-archives/books.7z");
+        let visit = |limit| {
+            let source = BufReader::new(File::open(&path).unwrap());
+            let mut staging = Staging {
+                on_book: &mut |_: &str| {},
+                import: |_: &str, _: &Path| {},
+                books: 0,
+                bytes: 0,
+            };
+            visit_7z(source, &mut staging, limit).map(|()| staging.books)
+        };
+        // The two books are 3,814 bytes and the notes beside them 10.
+        let error = visit(3820).unwrap_err().to_string();
+        assert!(error.contains("unpack to more"), "{error}");
+        assert_eq!(visit(3824).unwrap(), 2);
+    }
 }
