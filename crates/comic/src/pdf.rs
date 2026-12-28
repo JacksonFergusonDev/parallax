@@ -5,6 +5,7 @@
 //! the reader and device sending work on it as on any other comic.
 
 use std::borrow::Cow;
+use std::collections::HashSet;
 use std::fs;
 use std::io::{BufWriter, Cursor, Read, Write};
 use std::path::Path;
@@ -12,8 +13,9 @@ use std::sync::Arc;
 
 use hayro::hayro_interpret::InterpreterSettings;
 use hayro::hayro_syntax::Pdf;
+use hayro::hayro_syntax::content::TypedIter;
 use hayro::hayro_syntax::content::ops::TypedInstruction;
-use hayro::hayro_syntax::object::{Array, Dict};
+use hayro::hayro_syntax::object::{Array, Dict, Name, ObjRef, Stream};
 use hayro::hayro_syntax::page::Page;
 use hayro::vello_cpu::color::palette::css::WHITE;
 use hayro::{PixmapSettings, RenderCache, RenderSettings};
@@ -285,91 +287,336 @@ const MAX_DASHES: f64 = 10_000_000.0;
 /// Widest fax-encoded image, far past any scanner's; its decoder allocates
 /// by the width it's told.
 const MAX_FAX_WIDTH: usize = 100_000;
+/// Deepest nesting of Form XObjects, ExtGState soft masks and tiling patterns
+/// inspected before rejecting a page.
+const MAX_RECURSION_DEPTH: usize = 32;
+/// Most nested Form XObject or tiling-pattern streams inspected on one page,
+/// bounding exponential DAGs (`F1 -> 2x F2 -> 4x F3 ...`).
+const MAX_INSPECTED_STREAMS: usize = 256;
 
-/// Whether drawing `page` would take memory out of all proportion, as far as
-/// its own instructions show. What is hidden deeper in the file is left to
-/// the limits on the child process.
+/// Whether drawing `page` would take memory or time out of all proportion,
+/// inspecting page instructions as well as referenced Form XObjects,
+/// `ExtGState` dash patterns / soft masks, and tiling patterns.
 fn too_costly(page: &Page<'_>) -> bool {
-    let (mut dashes, mut path) = (0.0, 0.0);
-    // Dashes per unit of length, and the states saved above this one.
-    let (mut density, mut saved) = (0.0, Vec::new());
-    let (mut at, mut start) = ((0.0, 0.0), (0.0, 0.0));
-    let apart = |a: (f64, f64), b: (f64, f64)| (a.0 - b.0).hypot(a.1 - b.1);
-    let mut ops = page.typed_operations();
-    while let Some(op) = ops.next() {
-        match op {
-            TypedInstruction::SaveState(_) => saved.push(density),
-            TypedInstruction::RestoreState(_) => density = saved.pop().unwrap_or(density),
-            TypedInstruction::DashPattern(d) => {
-                let lengths: Vec<f64> = d.0.iter::<f32>().take(64).map(f64::from).collect();
-                let period: f64 = lengths.iter().sum();
-                density = if period > 0.0 {
-                    lengths.len().max(2) as f64 / period
-                } else {
-                    0.0
-                };
-            }
-            TypedInstruction::MoveTo(m) => {
-                at = (m.0.as_f64(), m.1.as_f64());
-                start = at;
-            }
-            TypedInstruction::LineTo(l) => {
-                let to = (l.0.as_f64(), l.1.as_f64());
-                path += apart(at, to);
-                at = to;
-            }
-            // A curve is no longer than the line through its control points.
-            TypedInstruction::CubicTo(c) => {
-                let (a, b) = ((c.0.as_f64(), c.1.as_f64()), (c.2.as_f64(), c.3.as_f64()));
-                let to = (c.4.as_f64(), c.5.as_f64());
-                path += apart(at, a) + apart(a, b) + apart(b, to);
-                at = to;
-            }
-            TypedInstruction::CubicStartTo(c) => {
-                let (a, to) = ((c.0.as_f64(), c.1.as_f64()), (c.2.as_f64(), c.3.as_f64()));
-                path += apart(at, a) + apart(a, to);
-                at = to;
-            }
-            TypedInstruction::CubicEndTo(c) => {
-                let (a, to) = ((c.0.as_f64(), c.1.as_f64()), (c.2.as_f64(), c.3.as_f64()));
-                path += apart(at, a) + apart(a, to);
-                at = to;
-            }
-            TypedInstruction::RectPath(r) => {
-                path += 2.0 * (r.2.as_f64().abs() + r.3.as_f64().abs());
-            }
-            TypedInstruction::ClosePath(_) => {
-                path += apart(at, start);
-                at = start;
-            }
-            TypedInstruction::StrokePath(_)
-            | TypedInstruction::CloseAndStrokePath(_)
-            | TypedInstruction::FillAndStrokeEvenOdd(_)
-            | TypedInstruction::FillAndStrokeNonZero(_)
-            | TypedInstruction::CloseFillAndStrokeEvenOdd(_)
-            | TypedInstruction::CloseFillAndStrokeNonZero(_) => {
-                dashes += path * density;
-                path = 0.0;
-                if dashes > MAX_DASHES {
-                    return true;
+    let (pw, ph) = page.render_dimensions();
+    let mut inspector = CostInspector {
+        dashes: 0.0,
+        inspected_streams: 0,
+        active: HashSet::new(),
+        page_dims: (f64::from(pw).abs().max(1.0), f64::from(ph).abs().max(1.0)),
+    };
+    let resources = page_resources_dict(page);
+    inspector.inspect_ops(
+        page.typed_operations(),
+        resources.as_ref(),
+        resources.as_ref(),
+        0.0,
+        1.0,
+        0,
+    )
+}
+
+struct CostInspector {
+    dashes: f64,
+    inspected_streams: usize,
+    active: HashSet<ObjRef>,
+    page_dims: (f64, f64),
+}
+
+impl CostInspector {
+    fn inspect_ops(
+        &mut self,
+        mut ops: TypedIter<'_>,
+        own_resources: Option<&Dict<'_>>,
+        resources: Option<&Dict<'_>>,
+        initial_density: f64,
+        dash_multiplier: f64,
+        depth: usize,
+    ) -> bool {
+        if depth > MAX_RECURSION_DEPTH {
+            return true;
+        }
+        // Inspect any tiling patterns defined directly on these resources
+        // (not inherited ones, which were already inspected on the parent) so
+        // hostile `/PatternType 1` streams are caught regardless of how a
+        // colour-space operator activates them.
+        if let Some(res) = own_resources
+            && self.inspect_resource_patterns(res, dash_multiplier, depth)
+        {
+            return true;
+        }
+
+        let mut path = 0.0;
+        let (mut density, mut saved) = (initial_density, Vec::new());
+        let (mut at, mut start) = ((0.0, 0.0), (0.0, 0.0));
+        let apart = |a: (f64, f64), b: (f64, f64)| (a.0 - b.0).hypot(a.1 - b.1);
+
+        while let Some(op) = ops.next() {
+            match op {
+                TypedInstruction::SaveState(_) => saved.push(density),
+                TypedInstruction::RestoreState(_) => density = saved.pop().unwrap_or(density),
+                TypedInstruction::DashPattern(d) => {
+                    density = dash_density(d.0);
                 }
+                TypedInstruction::SetGraphicsState(gs) => {
+                    if let Some(ext) = resources
+                        .and_then(|res| res.get::<Dict<'_>>(b"ExtGState"))
+                        .and_then(|states| states.get::<Dict<'_>>(gs.0.as_ref()))
+                    {
+                        if let Some(d_entry) = ext.get::<Array<'_>>(b"D")
+                            && let Some(dash_array) = d_entry.iter::<Array<'_>>().next()
+                        {
+                            density = dash_density(&dash_array);
+                        }
+                        if let Some(smask) = ext.get::<Dict<'_>>(b"SMask") {
+                            let group_ref = smask.get_ref(b"G");
+                            if group_ref.is_some_and(|r| self.active.contains(&r)) {
+                                return true;
+                            }
+                            if let Some(group) = smask.get::<Stream<'_>>(b"G")
+                                && self.inspect_form(
+                                    &group,
+                                    group_ref,
+                                    resources,
+                                    density,
+                                    dash_multiplier,
+                                    depth + 1,
+                                )
+                            {
+                                return true;
+                            }
+                        }
+                    }
+                }
+                TypedInstruction::MoveTo(m) => {
+                    at = (m.0.as_f64(), m.1.as_f64());
+                    start = at;
+                }
+                TypedInstruction::LineTo(l) => {
+                    let to = (l.0.as_f64(), l.1.as_f64());
+                    path += apart(at, to);
+                    at = to;
+                }
+                // A curve is no longer than the line through its control points.
+                TypedInstruction::CubicTo(c) => {
+                    let (a, b) = ((c.0.as_f64(), c.1.as_f64()), (c.2.as_f64(), c.3.as_f64()));
+                    let to = (c.4.as_f64(), c.5.as_f64());
+                    path += apart(at, a) + apart(a, b) + apart(b, to);
+                    at = to;
+                }
+                TypedInstruction::CubicStartTo(c) => {
+                    let (a, to) = ((c.0.as_f64(), c.1.as_f64()), (c.2.as_f64(), c.3.as_f64()));
+                    path += apart(at, a) + apart(a, to);
+                    at = to;
+                }
+                TypedInstruction::CubicEndTo(c) => {
+                    let (a, to) = ((c.0.as_f64(), c.1.as_f64()), (c.2.as_f64(), c.3.as_f64()));
+                    path += apart(at, a) + apart(a, to);
+                    at = to;
+                }
+                TypedInstruction::RectPath(r) => {
+                    path += 2.0 * (r.2.as_f64().abs() + r.3.as_f64().abs());
+                }
+                TypedInstruction::ClosePath(_) => {
+                    path += apart(at, start);
+                    at = start;
+                }
+                TypedInstruction::StrokePath(_)
+                | TypedInstruction::CloseAndStrokePath(_)
+                | TypedInstruction::FillAndStrokeEvenOdd(_)
+                | TypedInstruction::FillAndStrokeNonZero(_)
+                | TypedInstruction::CloseFillAndStrokeEvenOdd(_)
+                | TypedInstruction::CloseFillAndStrokeNonZero(_) => {
+                    self.dashes += path * density * dash_multiplier;
+                    path = 0.0;
+                    if !self.dashes.is_finite() || self.dashes > MAX_DASHES {
+                        return true;
+                    }
+                }
+                TypedInstruction::FillPathNonZero(_)
+                | TypedInstruction::FillPathEvenOdd(_)
+                | TypedInstruction::FillPathNonZeroCompatibility(_)
+                | TypedInstruction::EndPath(_) => path = 0.0,
+                TypedInstruction::XObject(x) => {
+                    if let Some(xobjects) =
+                        resources.and_then(|res| res.get::<Dict<'_>>(b"XObject"))
+                    {
+                        let obj_ref = xobjects.get_ref(x.0.as_ref());
+                        if obj_ref.is_some_and(|r| self.active.contains(&r)) {
+                            return true;
+                        }
+                        if let Some(stream) = xobjects.get::<Stream<'_>>(x.0.as_ref()) {
+                            let subtype = stream.dict().get::<Name<'_>>(b"Subtype");
+                            match subtype.as_deref() {
+                                Some(b"Form") => {
+                                    if self.inspect_form(
+                                        &stream,
+                                        obj_ref,
+                                        resources,
+                                        density,
+                                        dash_multiplier,
+                                        depth + 1,
+                                    ) {
+                                        return true;
+                                    }
+                                }
+                                _ => {
+                                    if fax_too_wide(stream.dict()) {
+                                        return true;
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                _ => {}
             }
-            TypedInstruction::FillPathNonZero(_)
-            | TypedInstruction::FillPathEvenOdd(_)
-            | TypedInstruction::FillPathNonZeroCompatibility(_)
-            | TypedInstruction::EndPath(_) => path = 0.0,
-            TypedInstruction::XObject(x)
-                if page
-                    .resources()
-                    .get_x_object(x.0)
-                    .is_some_and(|image| fax_too_wide(image.dict())) =>
+        }
+        false
+    }
+
+    fn inspect_form(
+        &mut self,
+        stream: &Stream<'_>,
+        obj_ref: Option<ObjRef>,
+        parent_resources: Option<&Dict<'_>>,
+        density: f64,
+        dash_multiplier: f64,
+        depth: usize,
+    ) -> bool {
+        if depth > MAX_RECURSION_DEPTH {
+            return true;
+        }
+        self.inspected_streams += 1;
+        if self.inspected_streams > MAX_INSPECTED_STREAMS {
+            return true;
+        }
+        let obj_ref = obj_ref.or_else(|| stream.dict().obj_id().map(ObjRef::from));
+        if let Some(r) = obj_ref
+            && !self.active.insert(r)
+        {
+            // Self-referential or cyclic Form XObject graph.
+            return true;
+        }
+        let child_resources = stream.dict().get::<Dict<'_>>(b"Resources");
+        let effective_resources = child_resources.as_ref().or(parent_resources);
+        let costly = match stream.decoded() {
+            Ok(data) => self.inspect_ops(
+                TypedIter::new(&data),
+                child_resources.as_ref(),
+                effective_resources,
+                density,
+                dash_multiplier,
+                depth,
+            ),
+            Err(_) => false,
+        };
+        if let Some(r) = obj_ref {
+            self.active.remove(&r);
+        }
+        costly
+    }
+
+    fn inspect_resource_patterns(
+        &mut self,
+        resources: &Dict<'_>,
+        dash_multiplier: f64,
+        depth: usize,
+    ) -> bool {
+        let Some(patterns) = resources.get::<Dict<'_>>(b"Pattern") else {
+            return false;
+        };
+        for name in patterns.keys().take(64) {
+            let obj_ref = patterns.get_ref(name.as_ref());
+            if obj_ref.is_some_and(|r| self.active.contains(&r)) {
+                return true;
+            }
+            let Some(stream) = patterns.get::<Stream<'_>>(name.as_ref()) else {
+                continue;
+            };
+            if stream.dict().get::<i32>(b"PatternType") != Some(1) {
+                continue;
+            }
+            if depth >= MAX_RECURSION_DEPTH {
+                return true;
+            }
+            self.inspected_streams += 1;
+            if self.inspected_streams > MAX_INSPECTED_STREAMS {
+                return true;
+            }
+            if let Some(r) = obj_ref
+                && !self.active.insert(r)
             {
                 return true;
             }
-            _ => {}
+            let tile_factor = tiling_multiplier(stream.dict(), self.page_dims);
+            let child_resources = stream.dict().get::<Dict<'_>>(b"Resources");
+            let effective_resources = child_resources.as_ref().or(Some(resources));
+            let costly = match stream.decoded() {
+                Ok(data) => self.inspect_ops(
+                    TypedIter::new(&data),
+                    child_resources.as_ref(),
+                    effective_resources,
+                    0.0,
+                    dash_multiplier * tile_factor,
+                    depth + 1,
+                ),
+                Err(_) => false,
+            };
+            if let Some(r) = obj_ref {
+                self.active.remove(&r);
+            }
+            if costly {
+                return true;
+            }
         }
+        false
     }
-    false
+}
+
+fn dash_density(array: &Array<'_>) -> f64 {
+    let lengths: Vec<f64> = array
+        .iter::<f32>()
+        .take(64)
+        .map(f64::from)
+        .filter(|v| v.is_finite() && *v >= 0.0)
+        .collect();
+    let period: f64 = lengths.iter().sum();
+    if period > 0.0 {
+        lengths.len().max(2) as f64 / period
+    } else {
+        0.0
+    }
+}
+
+/// Estimates how many times a tiling pattern repeats across the page.
+fn tiling_multiplier(dict: &Dict<'_>, (pw, ph): (f64, f64)) -> f64 {
+    let x_step = dict.get::<f64>(b"XStep").map_or(0.0, f64::abs);
+    let y_step = dict.get::<f64>(b"YStep").map_or(0.0, f64::abs);
+    if !x_step.is_finite() || !y_step.is_finite() || x_step <= 0.0 || y_step <= 0.0 {
+        return 1.0;
+    }
+    let cols = (pw / x_step).max(1.0);
+    let rows = (ph / y_step).max(1.0);
+    let total = cols * rows;
+    if total.is_finite() {
+        total
+    } else {
+        MAX_DASHES + 1.0
+    }
+}
+
+/// Resolves a page's `/Resources` dictionary, walking `/Parent` nodes if
+/// resources are inherited.
+fn page_resources_dict<'a>(page: &Page<'a>) -> Option<Dict<'a>> {
+    let mut current = page.raw().clone();
+    for _ in 0..MAX_RECURSION_DEPTH {
+        if let Some(resources) = current.get::<Dict<'a>>(b"Resources") {
+            return Some(resources);
+        }
+        current = current.get::<Dict<'a>>(b"Parent")?;
+    }
+    None
 }
 
 fn fax_too_wide(dict: &Dict<'_>) -> bool {

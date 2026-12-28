@@ -323,6 +323,21 @@ export function DeviceView({
       ),
     [visible],
   );
+  const onShiftSelect = useCallback(
+    (from: DeviceBook, to: DeviceBook) => {
+      if (anchor.current === null) anchor.current = from.id;
+      setSelected((prev) =>
+        clickSelect(
+          prev,
+          to.id,
+          visible.map((b) => b.id),
+          anchor,
+          { shiftKey: true, metaKey: false, ctrlKey: false },
+        ),
+      );
+    },
+    [visible],
+  );
 
   useAnnounce(notice?.text, { urgent: notice?.kind === "error", key: notice });
 
@@ -791,6 +806,7 @@ export function DeviceView({
                 keyOf={deviceBookId}
                 size={books?.length ?? 0}
                 keep={only(selected)}
+                onShiftSelect={onShiftSelect}
                 render={(b) => {
                   const lib = libraryByContentId.get(b.id);
                   return (
@@ -826,6 +842,7 @@ export function DeviceView({
                   keyOf={deviceBookId}
                   size={books?.length ?? 0}
                   keep={only(selected)}
+                  onShiftSelect={onShiftSelect}
                   render={(b) => {
                     const lib = libraryByContentId.get(b.id);
                     const src = deviceCoverSrc(b, lib);

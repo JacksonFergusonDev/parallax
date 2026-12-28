@@ -129,7 +129,7 @@ dev-optimized: build-cache sync maybe-upscale-model
     {{ app_binary }}
 
 # Fuzz the file parsers, SECONDS per format (engineering/fuzzing.md)
-fuzz seconds="60" *packages="-p parallax-device-kindle -p parallax-epub -p parallax-comic -p parallax-convert -p parallax-core":
+fuzz seconds="60" *packages="-p parallax-device-kindle -p parallax-epub -p parallax-comic -p parallax-convert -p parallax-core -p parallax-dictionary":
     PARALLAX_FUZZ_SECONDS={{ seconds }} PARALLAX_FUZZ_ITERS="${PARALLAX_FUZZ_ITERS:-1000000000}" cargo test --locked --no-fail-fast {{ packages }} --test fuzz -- --ignored long --test-threads=1 --nocapture
 
 # Time the library, on demand, with synthetic libraries (book counts optional)

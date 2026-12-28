@@ -1017,6 +1017,19 @@ The pages and cover on your Kobo stay as they are, so comic page settings and co
       setSelected((prev) => clickSelect(prev, id, selectionOrder, anchor, e)),
     [selectionOrder],
   );
+  const onShiftSelect = useCallback(
+    (from: Book, to: Book) => {
+      if (anchor.current === null) anchor.current = from.id;
+      setSelected((prev) =>
+        clickSelect(prev, to.id, selectionOrder, anchor, {
+          shiftKey: true,
+          metaKey: false,
+          ctrlKey: false,
+        }),
+      );
+    },
+    [selectionOrder],
+  );
 
   const chooseFiles = useCallback(async () => {
     const picked = await open({
@@ -1979,6 +1992,7 @@ The pages and cover on your Kobo stay as they are, so comic page settings and co
                     keyOf={bookId}
                     size={books.length}
                     keep={only(selected)}
+                    onShiftSelect={onShiftSelect}
                     render={renderCard}
                   />
                 ) : mode === "grid" ? (
@@ -1987,6 +2001,7 @@ The pages and cover on your Kobo stay as they are, so comic page settings and co
                     keyOf={bookId}
                     size={books.length}
                     keep={only(selected)}
+                    onShiftSelect={onShiftSelect}
                     render={renderCard}
                   />
                 ) : (
@@ -2010,6 +2025,7 @@ The pages and cover on your Kobo stay as they are, so comic page settings and co
                       keyOf={bookId}
                       size={books.length}
                       keep={only(selected)}
+                      onShiftSelect={onShiftSelect}
                       heading={
                         bySeries
                           ? ({ name, members }) => (

@@ -25,8 +25,8 @@ use parallax_device_kobo::{
 };
 use parallax_epub::MetadataEdit;
 use parallax_library::{
-    Book, CUSTOM_COVER_MAX_HEIGHT, CoverQuality, ImportOutcome, Library, Reading, Rule, Snapshot,
-    SnapshotRestore,
+    Book, BookDetail, CUSTOM_COVER_MAX_HEIGHT, CoverQuality, ImportOutcome, Library,
+    ListedBookSummary, Reading, Rule, Snapshot, SnapshotRestore,
 };
 use parallax_upscale::{CoreMl, Model};
 use serde::{Deserialize, Serialize};
@@ -279,10 +279,13 @@ async fn list_devices(state: State<'_, AppState>) -> CmdResult<Vec<DeviceInfo>> 
 // Off the main thread: a large library takes long enough to read that the
 // window would otherwise stop responding.
 #[tauri::command(async)]
-fn library_list(state: State<AppState>) -> CmdResult<Vec<LibraryBook>> {
-    let lib = state.library();
-    let books = lib.books().map_err(err)?;
-    with_covers(&lib, books)
+fn library_list(state: State<AppState>) -> CmdResult<Vec<ListedBookSummary>> {
+    state.library().list_summaries().map_err(err)
+}
+
+#[tauri::command]
+fn library_book_detail(state: State<AppState>, id: i64) -> CmdResult<BookDetail> {
+    state.library().book_detail(id).map_err(err)
 }
 
 #[tauri::command]
@@ -2048,6 +2051,7 @@ pub fn run() {
             kindle::kindle_email_settings_set,
             kindle::kindle_email_send,
             library_list,
+            library_book_detail,
             library_import,
             library_review,
             library_update,

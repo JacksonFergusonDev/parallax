@@ -323,3 +323,65 @@ fn a_database_cannot_reach_files_outside_its_library() {
         );
     }
 }
+
+#[test]
+fn rejects_hostile_views_and_recursive_cte_dos_in_calibre_db() {
+    let dir = tempfile::tempdir().unwrap();
+    let calibre = Calibre::new(dir.path().join("library"));
+    // Replace `comments` with a view that would loop forever if queried.
+    calibre
+        .conn
+        .execute_batch(
+            "DROP TABLE comments;
+             CREATE VIEW comments AS
+             WITH RECURSIVE bomb(n) AS (
+               SELECT 1 UNION ALL SELECT n + 1 FROM bomb
+             )
+             SELECT n AS id, n AS book, 'x' AS text FROM bomb;",
+        )
+        .unwrap();
+
+    let err = read_library(&calibre.root).unwrap_err();
+    assert!(
+        err.to_string().contains("comments") || err.to_string().contains("view"),
+        "expected view rejection, got: {err}"
+    );
+}
+
+#[test]
+fn rejects_virtual_table_masquerading_as_calibre_table() {
+    let dir = tempfile::tempdir().unwrap();
+    let calibre = Calibre::new(dir.path().join("library"));
+    calibre
+        .conn
+        .execute_batch(
+            "DROP TABLE comments;
+             CREATE VIRTUAL TABLE comments USING fts5(book, text);",
+        )
+        .unwrap();
+
+    let err = read_library(&calibre.root).unwrap_err();
+    assert!(
+        err.to_string().contains("comments") || err.to_string().contains("virtual"),
+        "expected virtual table rejection, got: {err}"
+    );
+}
+
+#[test]
+fn ignores_triggers_in_calibre_db_and_reads_safely() {
+    let dir = tempfile::tempdir().unwrap();
+    let calibre = Calibre::new(dir.path().join("library"));
+    calibre.book(1, "Safe Book", "Ann Author", &["EPUB"], false);
+    calibre
+        .conn
+        .execute_batch(
+            "CREATE TRIGGER hostile_trigger AFTER INSERT ON books BEGIN
+               SELECT RAISE(ABORT, 'should never run');
+             END;",
+        )
+        .unwrap();
+
+    let books = read_library(&calibre.root).unwrap();
+    assert_eq!(books.len(), 1);
+    assert_eq!(books[0].title, "Safe Book");
+}

@@ -14,12 +14,41 @@
 
 use std::collections::HashMap;
 use std::path::{Component, Path, PathBuf};
+use std::time::{Duration, Instant};
 
 use parallax_convert::Converter;
 use parallax_epub::{Epub, Identifier, Metadata, has_drm, strip_kobo_markup};
 use parallax_library::{ImportOutcome, Library};
+use rusqlite::config::DbConfig;
 use rusqlite::{Connection, OpenFlags};
 use serde::Serialize;
+
+/// Tables Parallax reads from calibre's `metadata.db`. Every one must be a
+/// real base table, never a view or virtual table.
+const REQUIRED_TABLES: &[&str] = &[
+    "books",
+    "authors",
+    "books_authors_link",
+    "tags",
+    "books_tags_link",
+    "series",
+    "books_series_link",
+    "publishers",
+    "books_publishers_link",
+    "languages",
+    "books_languages_link",
+    "comments",
+    "identifiers",
+    "data",
+];
+
+/// SQLite VM instructions between progress-handler checks while reading an
+/// untrusted calibre database.
+const PROGRESS_STEP_OPS: i32 = 10_000;
+/// Maximum progress ticks (~100M VM ops) allowed across one calibre read.
+const MAX_PROGRESS_TICKS: u64 = 10_000;
+/// Maximum wall-clock duration allowed for reading one calibre database.
+const MAX_READ_DURATION: Duration = Duration::from_secs(30);
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
@@ -27,6 +56,8 @@ pub enum Error {
     NotALibrary(PathBuf),
     #[error("couldn't read calibre's database: {0}")]
     Database(#[from] rusqlite::Error),
+    #[error("calibre's database uses an unsupported table definition: {0}")]
+    UnsafeDatabase(String),
 }
 
 /// A book as calibre's database describes it.
@@ -132,16 +163,26 @@ fn default_library_with(
 
 /// Every book in the calibre library at `root`, by calibre id.
 pub fn read_library(root: &Path) -> Result<Vec<CalibreBook>, Error> {
+    read_library_with_limits(root, MAX_PROGRESS_TICKS, MAX_READ_DURATION)
+}
+
+fn read_library_with_limits(
+    root: &Path,
+    max_ticks: u64,
+    max_duration: Duration,
+) -> Result<Vec<CalibreBook>, Error> {
     let db_path = root.join("metadata.db");
     if !db_path.is_file() {
         return Err(Error::NotALibrary(root.to_owned()));
     }
     // Immutable: no locks, no journal files, nothing written next to it.
     let uri = parallax_device::sqlite_file_uri(&db_path, "mode=ro&immutable=1");
-    let conn = Connection::open_with_flags(
+    let mut conn = Connection::open_with_flags(
         uri,
         OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_URI,
     )?;
+    harden_connection(&mut conn, max_ticks, max_duration)?;
+    verify_real_tables(&conn)?;
 
     let mut authors = grouped(
         &conn,
@@ -254,6 +295,106 @@ fn inside(path: &str) -> bool {
     Path::new(path)
         .components()
         .all(|part| matches!(part, Component::Normal(_)))
+}
+
+/// Hardens an untrusted SQLite connection before any query runs: disables
+/// trusted schema, enables defensive mode, turns off triggers and views, and
+/// installs a bounded progress handler so hostile queries cannot hang.
+fn harden_connection(
+    conn: &mut Connection,
+    max_ticks: u64,
+    max_duration: Duration,
+) -> rusqlite::Result<()> {
+    conn.set_db_config(DbConfig::SQLITE_DBCONFIG_TRUSTED_SCHEMA, false)?;
+    conn.set_db_config(DbConfig::SQLITE_DBCONFIG_DEFENSIVE, true)?;
+    conn.set_db_config(DbConfig::SQLITE_DBCONFIG_ENABLE_TRIGGER, false)?;
+    conn.set_db_config(DbConfig::SQLITE_DBCONFIG_ENABLE_VIEW, false)?;
+    let started = Instant::now();
+    let mut ticks = 0u64;
+    conn.progress_handler(
+        PROGRESS_STEP_OPS,
+        Some(move || {
+            ticks = ticks.saturating_add(1);
+            ticks > max_ticks || started.elapsed() > max_duration
+        }),
+    )?;
+    Ok(())
+}
+
+/// Verifies every table Parallax queries is a real base table (not a view,
+/// virtual table or shadow table) before reading from it.
+fn verify_real_tables(conn: &Connection) -> Result<(), Error> {
+    let mut master_types: HashMap<String, (String, Option<String>)> = HashMap::new();
+    {
+        let mut stmt = conn
+            .prepare("SELECT lower(name), type, sql FROM sqlite_master WHERE name IS NOT NULL")?;
+        let rows = stmt.query_map([], |r| {
+            Ok((
+                r.get::<_, String>(0)?,
+                r.get::<_, String>(1)?,
+                r.get::<_, Option<String>>(2)?,
+            ))
+        })?;
+        for row in rows {
+            let (name, kind, sql) = row?;
+            master_types.insert(name, (kind, sql));
+        }
+    }
+
+    let mut pragma_types: HashMap<String, String> = HashMap::new();
+    {
+        let mut stmt =
+            conn.prepare("SELECT lower(name), type FROM pragma_table_list WHERE schema = 'main'")?;
+        let rows = stmt.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?;
+        for row in rows {
+            let (name, kind) = row?;
+            pragma_types.insert(name, kind);
+        }
+    }
+
+    for &table in REQUIRED_TABLES {
+        let Some((master_kind, sql)) = master_types.get(table) else {
+            return Err(Error::UnsafeDatabase(format!("missing table `{table}`")));
+        };
+        if master_kind != "table" {
+            return Err(Error::UnsafeDatabase(format!(
+                "`{table}` is a {master_kind}, not a table"
+            )));
+        }
+        if sql.as_deref().is_some_and(is_virtual_table_sql) {
+            return Err(Error::UnsafeDatabase(format!(
+                "`{table}` is a virtual table"
+            )));
+        }
+        if pragma_types.get(table).map(String::as_str) != Some("table") {
+            let actual = pragma_types.get(table).map_or("unknown", String::as_str);
+            return Err(Error::UnsafeDatabase(format!(
+                "`{table}` has table_list type `{actual}`"
+            )));
+        }
+    }
+    Ok(())
+}
+
+/// Detects `CREATE VIRTUAL TABLE` declarations even with leading whitespace or
+/// SQL comments.
+fn is_virtual_table_sql(sql: &str) -> bool {
+    let mut rest = sql;
+    loop {
+        rest = rest.trim_start();
+        if let Some(after) = rest.strip_prefix("--") {
+            rest = after.split_once('\n').map_or("", |(_, tail)| tail);
+        } else if let Some(after) = rest.strip_prefix("/*") {
+            rest = after.split_once("*/").map_or("", |(_, tail)| tail);
+        } else {
+            break;
+        }
+    }
+    let tokens: Vec<&str> = rest.split_whitespace().take(3).collect();
+    tokens.len() >= 3
+        && tokens[0].eq_ignore_ascii_case("create")
+        && tokens[1].eq_ignore_ascii_case("virtual")
+        && tokens[2].eq_ignore_ascii_case("table")
 }
 
 /// `book id → values` from a two-column query.
@@ -557,5 +698,34 @@ mod tests {
             Some(default_lib)
         );
         assert_eq!(default_library_with(false, env_from(&vars)), None);
+    }
+
+    #[test]
+    fn detects_virtual_table_sql_with_comments_and_whitespace() {
+        assert!(is_virtual_table_sql(
+            "CREATE VIRTUAL TABLE books USING fts5(x)"
+        ));
+        assert!(is_virtual_table_sql(
+            "/* comment */ -- line\n  create   virtual\ttable t using fts5(a)"
+        ));
+        assert!(!is_virtual_table_sql("CREATE TABLE books (id INT)"));
+    }
+
+    #[test]
+    fn progress_handler_interrupts_expensive_queries() {
+        let mut conn = Connection::open_in_memory().unwrap();
+        harden_connection(&mut conn, 1, Duration::from_secs(30)).unwrap();
+        let err = conn
+            .query_row(
+                "WITH RECURSIVE c(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM c) SELECT count(*) FROM c",
+                [],
+                |r| r.get::<_, i64>(0),
+            )
+            .unwrap_err();
+        assert_eq!(
+            err.sqlite_error_code(),
+            Some(rusqlite::ErrorCode::OperationInterrupted),
+            "expected SQLITE_INTERRUPT, got: {err}"
+        );
     }
 }

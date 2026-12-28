@@ -556,7 +556,31 @@ export function installMockBackend(label = "main") {
         case "list_devices":
           return Date.now() >= koboFrom ? [device] : [];
         case "library_list":
-          return books;
+          return books.map((book) => {
+            const summary: Book = { ...book };
+            delete summary.contributors;
+            delete summary.language;
+            delete summary.publisher;
+            delete summary.published;
+            delete summary.description;
+            delete summary.identifiers;
+            delete summary.words;
+            return summary;
+          });
+        case "library_book_detail": {
+          const book = books.find((b) => b.id === a.id);
+          if (!book) throw `no book with id ${String(a.id)}`;
+          return {
+            contributors: book.contributors ?? null,
+            language: book.language ?? null,
+            publisher: book.publisher ?? null,
+            published: book.published ?? null,
+            description: book.description ?? null,
+            identifiers: book.identifiers ?? [],
+            metadata_origins: book.metadata_origins,
+            words: book.words ?? null,
+          };
+        }
         case "books_on_device":
           return books.flatMap((book) => {
             const sentAt = onDevice.get(book.id);
@@ -1743,7 +1767,7 @@ export function installMockBackend(label = "main") {
               publisher: b.publisher ?? acc.details?.publisher ?? null,
               identifiers: acc.record
                 ? [
-                    ...b.identifiers,
+                    ...(b.identifiers ?? []),
                     {
                       scheme: `${acc.record.catalog}-url`,
                       value: acc.record.url,

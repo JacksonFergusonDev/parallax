@@ -1,7 +1,7 @@
 // The book grid and list bodies. In a library or device of more than a couple
 // of hundred books only the rows near what's on screen are rendered (see
-// useWindowing), so thousands stay quick. Smaller ones render exactly as they
-// would without it.
+// useWindowing), so thousands stay quick. All sizes share one roving Tab stop
+// with arrow, Home and End movement between books.
 
 import { type Key, type ReactNode } from "react";
 import { useWindowing } from "../useWindowing";
@@ -42,6 +42,8 @@ interface GridProps<T> {
   render: (item: T) => ReactNode;
   /** An item to keep drawn when it's off screen. */
   keep?: Key | null;
+  /** Extends selection when Shift+Arrow/Home/End moves focus. */
+  onShiftSelect?: (from: T, to: T) => void;
 }
 
 /** A grid of covers. */
@@ -51,11 +53,12 @@ export function BookGrid<T>({
   render,
   size,
   keep,
+  onShiftSelect,
 }: GridProps<T>) {
-  const { windowed, parts, start, onFocus, total } = useWindowing(
+  const { windowed, parts, start, onFocus, onKeyDown, total } = useWindowing(
     [items],
     keyOf,
-    { size, keep },
+    { size, keep, navigation: "grid", onShiftSelect },
   );
   const part = parts.find((p) => p.kind === "section");
   return (
@@ -63,11 +66,12 @@ export function BookGrid<T>({
       className="grid"
       ref={start}
       onFocus={(e) => onFocus(e, 0)}
+      onKeyDown={(e) => onKeyDown(e, 0)}
+      data-window-section={0}
+      data-window-rows=""
       {...(windowed && {
         role: "group",
         "aria-label": bookCount(total),
-        "data-window-section": 0,
-        "data-window-rows": "",
       })}
     >
       {part
@@ -88,6 +92,7 @@ interface ShelvesProps<T> {
   render: (item: T) => ReactNode;
   size: number;
   keep?: Key | null;
+  onShiftSelect?: (from: T, to: T) => void;
 }
 
 /** Covers grouped on series shelves. */
@@ -97,15 +102,22 @@ export function BookShelves<T>({
   render,
   size,
   keep,
+  onShiftSelect,
 }: ShelvesProps<T>) {
-  const { windowed, parts, start, onFocus } = useWindowing(
+  const { parts, start, onFocus, onKeyDown } = useWindowing(
     groups.map((g) => g.members),
     keyOf,
-    { size, keep, headings: groups.map((g) => g.name ?? "") },
+    {
+      size,
+      keep,
+      headings: groups.map((g) => g.name ?? ""),
+      navigation: "grid",
+      onShiftSelect,
+    },
   );
   return (
     <>
-      {windowed && <div ref={start} aria-hidden="true" />}
+      <div ref={start} aria-hidden="true" />
       {parts.map((part) => {
         if (part.kind === "space") return space(part);
         const { name, members } = groups[part.section];
@@ -114,6 +126,7 @@ export function BookShelves<T>({
             className="series-shelf"
             key={name ?? ""}
             onFocus={(e) => onFocus(e, part.section)}
+            onKeyDown={(e) => onKeyDown(e, part.section)}
             data-window-section={part.section}
             data-window-shelf=""
           >
@@ -139,6 +152,7 @@ interface RowsProps<T> {
   heading?: (group: Shelf<T>) => ReactNode;
   size: number;
   keep?: Key | null;
+  onShiftSelect?: (from: T, to: T) => void;
 }
 
 /** The body of a list, in one row group or several. */
@@ -149,11 +163,18 @@ export function BookRows<T>({
   heading,
   size,
   keep,
+  onShiftSelect,
 }: RowsProps<T>) {
-  const { windowed, parts, start, onFocus, total } = useWindowing(
+  const { windowed, parts, start, onFocus, onKeyDown, total } = useWindowing(
     groups.map((g) => g.members),
     keyOf,
-    { size, keep, headings: heading && groups.map((g) => g.name ?? "") },
+    {
+      size,
+      keep,
+      headings: heading && groups.map((g) => g.name ?? ""),
+      navigation: "list",
+      onShiftSelect,
+    },
   );
   /** A windowed list says how many books it has, as most aren't there. */
   const label = ({ name, members }: Shelf<T>) =>
@@ -162,7 +183,7 @@ export function BookRows<T>({
       : bookCount(total);
   return (
     <>
-      {windowed && <div ref={start} aria-hidden="true" />}
+      <div ref={start} aria-hidden="true" />
       {parts.map((part) => {
         if (part.kind === "space") return space(part);
         const group = groups[part.section];
@@ -170,6 +191,7 @@ export function BookRows<T>({
           <div
             key={group.name ?? ""}
             onFocus={(e) => onFocus(e, part.section)}
+            onKeyDown={(e) => onKeyDown(e, part.section)}
             {...(windowed && { role: "group", "aria-label": label(group) })}
             data-window-section={part.section}
             data-window-rows=""

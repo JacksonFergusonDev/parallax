@@ -52,7 +52,7 @@ pub use goodreads::{GoodreadsImport, GoodreadsImportRecord, GoodreadsRow, Goodre
 pub use highlights::{
     Highlight, HighlightFilter, HighlightPlace, HighlightSort, Source, is_page, select_highlights,
 };
-pub use listing::ListedBook;
+pub use listing::{BookDetail, BookSummary, ListedBook, ListedBookSummary};
 pub use metadata_origins::{MetadataField, MetadataOrigin, MetadataOrigins, MetadataSources};
 #[cfg(any(test, feature = "test-support"))]
 pub use query_count::QueryCount;

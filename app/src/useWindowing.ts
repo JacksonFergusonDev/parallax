@@ -5,8 +5,10 @@ import {
   useState,
   type FocusEvent,
   type Key,
+  type KeyboardEvent,
 } from "react";
 import { flushSync } from "react-dom";
+import { gridColumns, isNavKey, nextBookPos } from "./a11y/bookNav";
 import { ListHeights } from "./rowHeights";
 import {
   firstItems,
@@ -45,12 +47,17 @@ interface Frame {
 interface Drawn {
   element: Element;
   section: number;
+  index: number;
   row: number;
 }
 
 function readFrame(rows: Element, section: Element): Frame {
   const grid = getComputedStyle(rows);
-  const columns = grid.gridTemplateColumns?.split(" ").filter(Boolean).length;
+  const raw = grid.gridTemplateColumns?.trim();
+  const columns =
+    raw && raw !== "none" && !raw.includes("repeat(")
+      ? raw.split(/\s+/).filter(Boolean).length
+      : 0;
   const outer = getComputedStyle(section);
   const marginTop = parseFloat(outer.marginTop) || 0;
   const shelves = section.hasAttribute("data-window-shelf");
@@ -65,20 +72,28 @@ function readFrame(rows: Element, section: Element): Frame {
   };
 }
 
-/** The drawn items of each section, with the row each is in. */
+/** Sections belonging to this windowed/navigable list. */
+function sectionElements(marker: HTMLElement): Element[] {
+  if (marker.hasAttribute("data-window-section")) return [marker];
+  const parent = marker.parentElement;
+  return parent ? [...parent.querySelectorAll("[data-window-section]")] : [];
+}
+
+/** The drawn items of each section, with the index and row each is in. */
 function drawnRows(
-  scroller: Element,
+  marker: HTMLElement,
   parts: SectionPart[],
   columns: number,
+  itemSelector: string,
 ): Drawn[] {
   const drawn: Drawn[] = [];
-  for (const element of scroller.querySelectorAll("[data-window-section]")) {
+  for (const element of sectionElements(marker)) {
     const section = Number(element.getAttribute("data-window-section"));
     const part = parts.find(
       (p) => p.kind === "section" && p.section === section,
     );
     if (part?.kind !== "section") continue;
-    const items = element.querySelectorAll(ITEMS);
+    const items = element.querySelectorAll(itemSelector);
     let at = 0;
     for (const run of part.rows) {
       if (run.kind !== "items") continue;
@@ -86,6 +101,7 @@ function drawnRows(
         drawn.push({
           element: items[at++],
           section,
+          index,
           row: Math.floor(index / columns),
         });
       }
@@ -94,27 +110,68 @@ function drawnRows(
   return drawn;
 }
 
+/** Maps a rendered item element within a section back to its index in that section. */
+function itemIndexInSection(
+  sectionElement: Element,
+  item: Element,
+  part: SectionPart | undefined,
+  itemSelector: string,
+): number {
+  if (part?.kind !== "section") return -1;
+  const rendered = [...sectionElement.querySelectorAll(itemSelector)];
+  let position = rendered.indexOf(item);
+  if (position < 0) return -1;
+  for (const run of part.rows) {
+    if (run.kind !== "items") continue;
+    if (position < run.to - run.from) return run.from + position;
+    position -= run.to - run.from;
+  }
+  return -1;
+}
+
 const sameParts = (a: SectionPart[], b: SectionPart[]) =>
   JSON.stringify(a) === JSON.stringify(b);
 
-export interface WindowOptions {
-  /** How many books there are before searching and filtering. */
+export interface WindowOptions<T = unknown> {
+  /** How many items there are before searching and filtering. */
   size: number;
   /** An item to keep drawn off screen besides the focused one. */
   keep?: Key | null;
+  /** Extra keys to keep drawn off screen (e.g. expanded table rows). */
+  extraPins?: readonly Key[];
   /** A name for each section, if each has a heading. */
   headings?: readonly string[];
+  /** Ancestor selector for the scrolling element; defaults to `.scroll`. */
+  scrollerSelector?: string;
+  /** Selector for rendered items within a section; defaults to book cards and rows. */
+  itemSelector?: string;
+  /** Extra height to add to an item's measured box (e.g. a detail row under a table row). */
+  extraHeight?: (element: Element) => number;
+  /** Enables roving tabindex and arrow/Home/End navigation across items. */
+  navigation?: "grid" | "list";
+  /** Optional handler when Shift+Arrow/Home/End extends selection across books. */
+  onShiftSelect?: (from: T, to: T) => void;
 }
 
 /**
  * The parts of a long list to render. `start` goes on the element where the
- * first section begins, inside the `.scroll` element that scrolls it. Each
+ * first section begins, inside the scrolling element that scrolls it. Each
  * section's element carries its number in `data-window-section`.
  */
 export function useWindowing<T>(
   sections: readonly (readonly T[])[],
   keyOf: (item: T) => Key,
-  { size, keep = null, headings }: WindowOptions,
+  {
+    size,
+    keep = null,
+    extraPins,
+    headings,
+    scrollerSelector = ".scroll",
+    itemSelector = ITEMS,
+    extraHeight,
+    navigation,
+    onShiftSelect,
+  }: WindowOptions<T>,
 ) {
   const total = sections.reduce((sum, items) => sum + items.length, 0);
   const windowed = size > WINDOW_AFTER;
@@ -125,12 +182,25 @@ export function useWindowing<T>(
     view: WindowView;
   } | null>(null);
   const [focused, setFocused] = useState<Key | null>(null);
+  /** The roving tab stop key when `navigation` is enabled. */
+  const activeKey = useRef<Key | null>(null);
+  /** Target item waiting to receive DOM focus once rendered. */
+  const pendingFocus = useRef<{
+    key: Key;
+    section: number;
+    index: number;
+  } | null>(null);
 
   const counts = sections.map((items) => items.length);
   const pins: Pin[] = [];
   if (windowed) {
-    for (const key of new Set([focused, keep])) {
-      if (key === null) continue;
+    const pinnedKeys = new Set<Key>();
+    if (focused !== null) pinnedKeys.add(focused);
+    if (keep !== null) pinnedKeys.add(keep);
+    if (extraPins) {
+      for (const k of extraPins) pinnedKeys.add(k);
+    }
+    for (const key of pinnedKeys) {
       for (let section = 0; section < sections.length; section++) {
         const index = sections[section].findIndex((x) => keyOf(x) === key);
         if (index >= 0) {
@@ -169,6 +239,13 @@ export function useWindowing<T>(
     pins,
     parts,
     metricsFor,
+    measured,
+    scrollerSelector,
+    itemSelector,
+    extraHeight,
+    navigation,
+    onShiftSelect,
+    windowed,
   };
   const latest = useRef(current);
   /** What to hold in place over the next render: the end of the list, or a
@@ -178,18 +255,60 @@ export function useWindowing<T>(
   /** Set while the coming render is one this hook asked for. */
   const ours = useRef(false);
 
+  /** Syncs roving tabindex across rendered items and lands any pending focus. */
+  const syncRoving = useCallback(() => {
+    const { navigation, sections, keyOf, parts, itemSelector, windowed } =
+      latest.current;
+    const marker = start.current;
+    if (!navigation || !marker) return;
+    const drawn = drawnRows(marker, parts, 1, itemSelector);
+    if (drawn.length === 0) return;
+
+    const pending = pendingFocus.current;
+    let targetEl: HTMLElement | null = null;
+    let stopEl: HTMLElement | null = null;
+    for (const item of drawn) {
+      const el = item.element as HTMLElement;
+      const key = keyOf(sections[item.section][item.index]);
+      if (pending && key === pending.key) targetEl = el;
+      if (activeKey.current !== null && key === activeKey.current) stopEl = el;
+    }
+    const chosen = targetEl ?? stopEl ?? (drawn[0].element as HTMLElement);
+    for (const item of drawn) {
+      const el = item.element as HTMLElement;
+      const want = el === chosen ? 0 : -1;
+      if (el.tabIndex !== want) el.tabIndex = want;
+    }
+    if (targetEl && pending) {
+      pendingFocus.current = null;
+      targetEl.focus({ preventScroll: windowed });
+      if (!windowed) targetEl.scrollIntoView?.({ block: "nearest" });
+    }
+  }, []);
+
   /** Measures what's drawn and renders again if the layout changed. */
   const update = useCallback(
     (immediately: boolean) => {
       const marker = start.current;
-      const scroller = marker?.closest<HTMLElement>(".scroll");
+      const {
+        sections,
+        keyOf,
+        headings,
+        counts,
+        pins,
+        parts,
+        metricsFor,
+        scrollerSelector,
+        itemSelector,
+        extraHeight,
+      } = latest.current;
+      const scroller = marker?.closest<HTMLElement>(scrollerSelector);
       // A hidden tab measures as nothing: keep what it showed.
       if (!marker || !scroller || scroller.clientHeight === 0) return;
-      const { sections, keyOf, headings, counts, pins, parts, metricsFor } =
-        latest.current;
-      const first = scroller.querySelector(
-        "[data-window-section] .card, [data-window-section] .list-row",
+      const firstSection = sectionElements(marker).find((el) =>
+        el.querySelector(itemSelector),
       );
+      const first = firstSection?.querySelector(itemSelector);
       const rowsElement = first?.closest("[data-window-rows]");
       const sectionElement = first?.closest("[data-window-section]");
       if (!rowsElement || !sectionElement) return;
@@ -198,25 +317,25 @@ export function useWindowing<T>(
       const relaid = caches.relay(layout);
 
       // Fractional heights: rounded ones drift by pixels over hundreds of rows.
-      const drawn = drawnRows(scroller, parts, frame.columns);
+      const drawn = drawnRows(marker, parts, frame.columns, itemSelector);
       const viewTop = scroller.getBoundingClientRect().top;
       let held: (Drawn & { top: number }) | null = null;
       const heights = new Map<Key, number>();
       for (const item of drawn) {
         const rect = item.element.getBoundingClientRect();
-        if (!rect.height) continue;
+        const extra = extraHeight ? extraHeight(item.element) : 0;
+        const totalHeight = rect.height + extra;
+        if (!totalHeight) continue;
         const key = keyOf(sections[item.section][item.row * frame.columns]);
-        heights.set(key, Math.max(rect.height, heights.get(key) ?? 0));
+        heights.set(key, Math.max(totalHeight, heights.get(key) ?? 0));
         const top = rect.top - viewTop;
-        if (!held && top + rect.height > 0 && top < scroller.clientHeight)
+        if (!held && top + totalHeight > 0 && top < scroller.clientHeight)
           held = { ...item, top };
       }
       if (!heights.size) return;
       for (const [key, height] of heights) caches.rows.set(key, height);
       if (headings) {
-        for (const element of scroller.querySelectorAll(
-          "[data-window-section]",
-        )) {
+        for (const element of sectionElements(marker)) {
           const height = element
             .querySelector(HEADING)
             ?.getBoundingClientRect().height;
@@ -229,10 +348,14 @@ export function useWindowing<T>(
       const metrics = metricsFor(frame);
       // Where the first section's top edge is, in the scroller's content.
       const origin =
-        marker.getBoundingClientRect().top -
-        viewTop +
-        scroller.scrollTop +
-        (marker.hasAttribute("data-window-section") ? 0 : metrics.marginTop);
+        marker === scroller
+          ? 0
+          : marker.getBoundingClientRect().top -
+            viewTop +
+            scroller.scrollTop +
+            (marker.hasAttribute("data-window-section")
+              ? 0
+              : metrics.marginTop);
       // Where the view will be once the row on screen is held where it is:
       // corrected heights above it move everything, the view included.
       if (relaid) held = null;
@@ -269,13 +392,13 @@ export function useWindowing<T>(
     [caches],
   );
 
-  // After every render: first hold the row in place, then measure again, as
-  // the items, width or selection may have moved rows.
+  // After every render: first hold the row in place, then sync roving tabindex
+  // and measure again, as the items, width or selection may have moved rows.
   useLayoutEffect(() => {
     latest.current = current;
     const held = anchor.current;
     anchor.current = null;
-    const scroller = start.current?.closest<HTMLElement>(".scroll");
+    const scroller = start.current?.closest<HTMLElement>(scrollerSelector);
     if (held === "end" && scroller) {
       const end = scroller.scrollHeight - scroller.clientHeight;
       if (Math.abs(end - scroller.scrollTop) >= 0.5) scroller.scrollTop = end;
@@ -285,10 +408,11 @@ export function useWindowing<T>(
     }
     if (!ours.current) passes.current = 0;
     ours.current = false;
+    syncRoving();
     if (windowed) update(false);
   });
   useLayoutEffect(() => {
-    const scroller = start.current?.closest<HTMLElement>(".scroll");
+    const scroller = start.current?.closest<HTMLElement>(scrollerSelector);
     if (!windowed || !scroller) return;
     // The rows are held in place here, not by the browser as well.
     scroller.style.overflowAnchor = "none";
@@ -309,32 +433,130 @@ export function useWindowing<T>(
       scroller.removeEventListener("scroll", onScroll);
       resized?.disconnect();
     };
-  }, [windowed, update]);
+  }, [windowed, update, scrollerSelector]);
 
-  /** Keeps the focused item rendered, so scrolling away keeps focus. */
+  /** Keeps the focused item rendered, and updates the roving tab stop. */
   const onFocus = (e: FocusEvent, section: number) => {
-    if (!windowed) return;
-    const item = (e.target as Element).closest(ITEMS);
+    const item = (e.target as Element).closest(itemSelector);
     if (!item) return;
-    const rendered = [...e.currentTarget.querySelectorAll(ITEMS)];
-    let position = rendered.indexOf(item);
     const part = latest.current.parts.find(
       (p) => p.kind === "section" && p.section === section,
     );
-    if (position < 0 || part?.kind !== "section") return;
-    for (const run of part.rows) {
-      if (run.kind !== "items") continue;
-      if (position < run.to - run.from) {
-        setFocused(keyOf(sections[section][run.from + position]));
-        return;
-      }
-      position -= run.to - run.from;
+    const index = itemIndexInSection(e.currentTarget, item, part, itemSelector);
+    if (index < 0) return;
+    const key = keyOf(sections[section][index]);
+    if (navigation) {
+      activeKey.current = key;
+      syncRoving();
     }
+    if (windowed) setFocused(key);
+  };
+
+  /** Moves focus with arrow, Home and End keys across grid, shelves or list. */
+  const onKeyDown = (e: KeyboardEvent, section: number) => {
+    if (!navigation || !isNavKey(e.key)) return;
+    if (e.metaKey || e.ctrlKey || e.altKey) return;
+    const item = (e.target as Element).closest(itemSelector);
+    if (!item) return;
+    const part = latest.current.parts.find(
+      (p) => p.kind === "section" && p.section === section,
+    );
+    const index = itemIndexInSection(e.currentTarget, item, part, itemSelector);
+    if (index < 0) return;
+
+    const cols =
+      navigation === "list"
+        ? 1
+        : gridColumns(
+            e.currentTarget.matches("[data-window-rows]")
+              ? e.currentTarget
+              : e.currentTarget.querySelector("[data-window-rows]"),
+            itemSelector,
+          );
+    const next = nextBookPos(
+      counts,
+      { section, index },
+      cols,
+      navigation,
+      e.key,
+    );
+    if (!next) return;
+    e.preventDefault();
+    e.stopPropagation();
+
+    const fromItem = sections[section][index];
+    const toItem = sections[next.section][next.index];
+    const targetKey = keyOf(toItem);
+    activeKey.current = targetKey;
+
+    if (e.shiftKey && onShiftSelect) {
+      onShiftSelect(fromItem, toItem);
+    }
+
+    if (next.section === section && next.index === index) return;
+
+    const marker = start.current;
+    if (!marker) return;
+    // Scroll the target row into view when windowed so the viewport follows
+    // focus across off-screen jumps (e.g. Home, End, or fast vertical arrows).
+    if (windowed && measured) {
+      const scroller = marker.closest<HTMLElement>(scrollerSelector);
+      if (scroller && scroller.clientHeight > 0) {
+        const metrics = metricsFor(measured.frame);
+        const viewTop = scroller.getBoundingClientRect().top;
+        const origin =
+          marker === scroller
+            ? 0
+            : marker.getBoundingClientRect().top -
+              viewTop +
+              scroller.scrollTop +
+              (marker.hasAttribute("data-window-section")
+                ? 0
+                : metrics.marginTop);
+        const targetRow = Math.floor(next.index / measured.frame.columns);
+        const y = origin + rowTop(counts, metrics, next.section, targetRow);
+        const h = metrics.rowHeight(next.section, targetRow);
+        const maxScroll = Math.max(
+          0,
+          scroller.scrollHeight - scroller.clientHeight,
+        );
+        if (y < scroller.scrollTop) {
+          scroller.scrollTop = Math.max(0, y);
+        } else if (y + h > scroller.scrollTop + scroller.clientHeight) {
+          scroller.scrollTop = Math.min(
+            maxScroll,
+            y + h - scroller.clientHeight,
+          );
+        }
+      }
+    }
+
+    const drawn = drawnRows(marker, latest.current.parts, 1, itemSelector);
+    const existing = drawn.find(
+      (d) => d.section === next.section && d.index === next.index,
+    );
+    if (existing) {
+      const el = existing.element as HTMLElement;
+      syncRoving();
+      el.focus({ preventScroll: windowed });
+      if (!windowed) el.scrollIntoView?.({ block: "nearest" });
+      if (windowed) setFocused(targetKey);
+      return;
+    }
+
+    // Target is not mounted yet in a windowed list: pin and flush synchronously
+    // so DOM focus moves immediately without dropping to document.body.
+    pendingFocus.current = {
+      key: targetKey,
+      section: next.section,
+      index: next.index,
+    };
+    flushSync(() => setFocused(targetKey));
   };
 
   const setStart = useCallback((element: HTMLElement | null) => {
     if (element) start.current = element;
   }, []);
 
-  return { windowed, parts, start: setStart, onFocus, total };
+  return { windowed, parts, start: setStart, onFocus, onKeyDown, total };
 }

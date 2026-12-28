@@ -10,6 +10,7 @@ What every view should do, how the checks cover it, and what still needs a perso
 | Menu button | Return or Space opens at the first item, Up Arrow at the last. Arrows, Home and End move. Escape and Tab close it and return to the button. | [`DropMenu`](../app/src/components/DropMenu.tsx) |
 | Segmented choice (`radiogroup`) | One tab stop. Arrows, Home and End move and choose. | [`radioGroup`](../app/src/a11y/roving.ts) as the group's `ref` |
 | Tabs (`tablist`) | One tab stop. Left, Right, Home and End move and choose. | [`tabList`](../app/src/a11y/roving.ts) as the list's `ref` |
+| Book grids, shelves and lists | One tab stop per collection (roving `tabindex`). In cover grids and series shelves, all four arrow keys move in 2D using the rendered column count, wrapping across shelves; in list view, Up and Down move row by row; Home and End jump to the first and last book. `Shift` with arrows, Home or End extends selection. Windowed collections scroll the target into view and land focus without dropping it. | [`bookNav.ts`](../app/src/a11y/bookNav.ts), [`BookWindow`](../app/src/components/BookWindow.tsx) |
 | Filters and view switches | Ordinary buttons with `aria-pressed`, each a tab stop. | |
 | Other floating layers | Escape closes only the topmost. | [`pushLayer`](../app/src/a11y/layers.ts) |
 | Book details | ⌘I (Ctrl+I) moves to the panel. In a field, Escape first leaves the field for the panel. Escape then closes the panel and returns to the book, also after Save has let the focus go. | |
@@ -45,7 +46,6 @@ jsdom computes no layout, so these checks can't judge contrast, focus visibility
 
 ## Known limits
 
-- Every cover in the grid and row in the lists is its own tab stop. There is no arrow-key movement between books.
 - Some explanations appear only as hover tooltips.
 - A book's accessible name is its title and author, which doesn't contain the badges drawn on its card as written. Voice Control users can say the title.
 

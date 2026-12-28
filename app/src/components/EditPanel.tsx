@@ -193,6 +193,21 @@ export function EditPanel({
   onClose,
 }: Props) {
   const [form, setForm] = useState<EditForm>(() => toForm(book));
+  const [prevContributors, setPrevContributors] = useState(book.contributors);
+  if (prevContributors !== book.contributors) {
+    setPrevContributors(book.contributors);
+    if (
+      !form.contributorsKnown &&
+      form.contributors.length === 0 &&
+      book.contributors != null
+    ) {
+      setForm((f) => ({
+        ...f,
+        contributors: book.contributors ?? [],
+        contributorsKnown: true,
+      }));
+    }
+  }
   const [changingKind, setChangingKind] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -590,7 +605,7 @@ export function EditPanel({
         </div>
       </form>
       {book.description && <Description html={book.description} />}
-      {book.identifiers.map(({ scheme, value }) => {
+      {(book.identifiers ?? []).map(({ scheme, value }) => {
         const catalog =
           scheme === "mangainfo-url"
             ? "mangainfo"

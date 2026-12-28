@@ -17,6 +17,7 @@
     "allow-kindle-email-settings-set",
     "allow-kindle-email-send",
     "allow-library-list",
+    "allow-library-book-detail",
     "allow-library-import",
     "allow-goodreads-plan",
     "allow-goodreads-import",

@@ -163,13 +163,22 @@ fn pdf_seed() -> Vec<u8> {
             &image(image::ImageFormat::Jpeg),
         ),
         stream("", b"q 24 0 0 36 0 0 cm /Im0 Do Q"),
-        b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 20 30] /Resources << /XObject << /Fax 9 0 R >> >> /Contents 7 0 R >>".to_vec(),
-        stream("", b"0.2 0.4 0.8 rg 2 2 16 26 re f 4 w [3 2] 0 d 3 3 m 17 27 l S q 16 0 0 16 2 2 cm /Fax Do Q"),
+        b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 20 30] /Resources << /XObject << /Fax 9 0 R /Form 10 0 R >> /ExtGState << /GS 11 0 R >> /Pattern << /Pat 12 0 R >> >> /Contents 7 0 R >>".to_vec(),
+        stream("", b"0.2 0.4 0.8 rg 2 2 16 26 re f 4 w /GS gs 3 3 m 17 27 l S q 16 0 0 16 2 2 cm /Fax Do Q /Form Do"),
         b"<< /Title (The Long Road) /Author <FEFF004100720074> >>".to_vec(),
         // Sixteen white lines, fax encoded.
         stream(
             "/Type /XObject /Subtype /Image /Width 16 /Height 16 /ColorSpace /DeviceGray /BitsPerComponent 1 /Filter /CCITTFaxDecode /DecodeParms << /K -1 /Columns 16 /Rows 16 >>",
             &[0xff, 0xff],
+        ),
+        stream(
+            "/Type /XObject /Subtype /Form /BBox [0 0 20 30]",
+            b"[2 1] 0 d 1 1 m 19 29 l S",
+        ),
+        b"<< /Type /ExtGState /D [[3 2] 0] >>".to_vec(),
+        stream(
+            "/Type /Pattern /PatternType 1 /PaintType 1 /TilingType 1 /BBox [0 0 10 10] /XStep 10 /YStep 10",
+            b"0 0 5 5 re f",
         ),
     ];
     let mut out = b"%PDF-1.4\n".to_vec();
