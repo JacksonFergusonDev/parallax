@@ -51,6 +51,60 @@ interface Drawn {
   row: number;
 }
 
+/** Reference count of active windowing hooks per scrolling element so multiple
+ * instances sharing a scroller do not clobber `overflowAnchor`. */
+const anchorLocks = new WeakMap<HTMLElement, number>();
+
+function acquireAnchorLock(scroller: HTMLElement) {
+  const count = anchorLocks.get(scroller) ?? 0;
+  if (count === 0) scroller.style.overflowAnchor = "none";
+  anchorLocks.set(scroller, count + 1);
+}
+
+function releaseAnchorLock(scroller: HTMLElement) {
+  const count = (anchorLocks.get(scroller) ?? 1) - 1;
+  if (count <= 0) {
+    anchorLocks.delete(scroller);
+    scroller.style.overflowAnchor = "";
+  } else {
+    anchorLocks.set(scroller, count);
+  }
+}
+
+/** Scrolls `scroller` just enough so `target` is inside its visible box. */
+function scrollElementIntoScroller(
+  scroller: HTMLElement | null,
+  target: HTMLElement,
+) {
+  if (!scroller || scroller.clientHeight <= 0) {
+    target.scrollIntoView?.({ block: "nearest" });
+    return;
+  }
+  const scrollerRect = scroller.getBoundingClientRect();
+  const targetRect = target.getBoundingClientRect();
+  if (targetRect.height <= 0 || scrollerRect.height <= 0) {
+    target.scrollIntoView?.({ block: "nearest" });
+    return;
+  }
+  const scrollerBottom = scrollerRect.top + scrollerRect.height;
+  const targetBottom = targetRect.top + targetRect.height;
+  if (targetRect.top < scrollerRect.top) {
+    scroller.scrollTop = Math.max(
+      0,
+      scroller.scrollTop - (scrollerRect.top - targetRect.top),
+    );
+  } else if (targetBottom > scrollerBottom) {
+    const maxScroll = Math.max(
+      0,
+      scroller.scrollHeight - scroller.clientHeight,
+    );
+    scroller.scrollTop = Math.min(
+      maxScroll,
+      scroller.scrollTop + (targetBottom - scrollerBottom),
+    );
+  }
+}
+
 function readFrame(rows: Element, section: Element): Frame {
   const grid = getComputedStyle(rows);
   const raw = grid.gridTemplateColumns?.trim();
@@ -61,13 +115,22 @@ function readFrame(rows: Element, section: Element): Frame {
   const outer = getComputedStyle(section);
   const marginTop = parseFloat(outer.marginTop) || 0;
   const shelves = section.hasAttribute("data-window-shelf");
+  const outerPadTop = shelves
+    ? (parseFloat(outer.paddingTop) || 0) +
+      (parseFloat(outer.borderTopWidth) || 0)
+    : 0;
+  const outerPadBottom = shelves
+    ? (parseFloat(outer.paddingBottom) || 0) +
+      (parseFloat(outer.borderBottomWidth) || 0)
+    : 0;
   return {
     columns: grid.display === "grid" && columns ? columns : 1,
     rowGap: parseFloat(grid.rowGap) || 0,
-    padding: parseFloat(grid.paddingTop) || 0,
+    padding: (parseFloat(grid.paddingTop) || 0) + outerPadTop,
     marginTop: shelves ? marginTop : 0,
     sectionGap: shelves
-      ? Math.max(marginTop, parseFloat(outer.marginBottom) || 0)
+      ? Math.max(marginTop, parseFloat(outer.marginBottom) || 0) +
+        outerPadBottom
       : 0,
   };
 }
@@ -149,8 +212,10 @@ export interface WindowOptions<T = unknown> {
   extraHeight?: (element: Element) => number;
   /** Enables roving tabindex and arrow/Home/End navigation across items. */
   navigation?: "grid" | "list";
-  /** Optional handler when Shift+Arrow/Home/End extends selection across books. */
+  /** Optional handler when Shift+Arrow/Home/End extends or shrinks selection. */
   onShiftSelect?: (from: T, to: T) => void;
+  /** Optional handler when plain (unmodified) Arrow/Home/End moves focus. */
+  onNavigate?: (to: T) => void;
 }
 
 /**
@@ -171,6 +236,7 @@ export function useWindowing<T>(
     extraHeight,
     navigation,
     onShiftSelect,
+    onNavigate,
   }: WindowOptions<T>,
 ) {
   const total = sections.reduce((sum, items) => sum + items.length, 0);
@@ -245,6 +311,7 @@ export function useWindowing<T>(
     extraHeight,
     navigation,
     onShiftSelect,
+    onNavigate,
     windowed,
   };
   const latest = useRef(current);
@@ -281,8 +348,12 @@ export function useWindowing<T>(
     }
     if (targetEl && pending) {
       pendingFocus.current = null;
+      const scroller = marker.closest<HTMLElement>(
+        latest.current.scrollerSelector,
+      );
       targetEl.focus({ preventScroll: windowed });
-      if (!windowed) targetEl.scrollIntoView?.({ block: "nearest" });
+      if (windowed) scrollElementIntoScroller(scroller, targetEl);
+      else targetEl.scrollIntoView?.({ block: "nearest" });
     }
   }, []);
 
@@ -359,9 +430,16 @@ export function useWindowing<T>(
       // Where the view will be once the row on screen is held where it is:
       // corrected heights above it move everything, the view included.
       if (relaid) held = null;
-      // Someone at the end stays there, however tall the rows there turn out.
+      // Someone at the end stays there, however tall the rows there turn out,
+      // provided this list actually reaches the bottom of the scroller.
+      const lastSection = sectionElements(marker).at(-1);
+      const lastRect = lastSection?.getBoundingClientRect();
+      const nearScrollerBottom =
+        !lastRect ||
+        lastRect.top + lastRect.height >= viewTop + scroller.clientHeight - 2;
       const atEnd =
         !relaid &&
+        nearScrollerBottom &&
         scroller.scrollTop > 0 &&
         scroller.scrollHeight > scroller.clientHeight &&
         scroller.scrollHeight - scroller.clientHeight - scroller.scrollTop <= 1;
@@ -415,7 +493,7 @@ export function useWindowing<T>(
     const scroller = start.current?.closest<HTMLElement>(scrollerSelector);
     if (!windowed || !scroller) return;
     // The rows are held in place here, not by the browser as well.
-    scroller.style.overflowAnchor = "none";
+    acquireAnchorLock(scroller);
     const measureAfresh = (immediately: boolean) => {
       passes.current = 0;
       update(immediately);
@@ -429,7 +507,7 @@ export function useWindowing<T>(
         : new ResizeObserver(() => measureAfresh(false));
     resized?.observe(scroller);
     return () => {
-      scroller.style.overflowAnchor = "";
+      releaseAnchorLock(scroller);
       scroller.removeEventListener("scroll", onScroll);
       resized?.disconnect();
     };
@@ -456,8 +534,10 @@ export function useWindowing<T>(
   const onKeyDown = (e: KeyboardEvent, section: number) => {
     if (!navigation || !isNavKey(e.key)) return;
     if (e.metaKey || e.ctrlKey || e.altKey) return;
-    const item = (e.target as Element).closest(itemSelector);
-    if (!item) return;
+    const target = e.target as Element;
+    if (target.closest("input, textarea, select, [contenteditable]")) return;
+    const item = target.closest(itemSelector);
+    if (!item || target !== item) return;
     const part = latest.current.parts.find(
       (p) => p.kind === "section" && p.section === section,
     );
@@ -489,45 +569,42 @@ export function useWindowing<T>(
     const targetKey = keyOf(toItem);
     activeKey.current = targetKey;
 
-    if (e.shiftKey && onShiftSelect) {
-      onShiftSelect(fromItem, toItem);
+    if (e.shiftKey) {
+      onShiftSelect?.(fromItem, toItem);
+    } else {
+      onNavigate?.(toItem);
     }
 
     if (next.section === section && next.index === index) return;
 
     const marker = start.current;
     if (!marker) return;
+    const scroller = marker.closest<HTMLElement>(scrollerSelector);
     // Scroll the target row into view when windowed so the viewport follows
     // focus across off-screen jumps (e.g. Home, End, or fast vertical arrows).
-    if (windowed && measured) {
-      const scroller = marker.closest<HTMLElement>(scrollerSelector);
-      if (scroller && scroller.clientHeight > 0) {
-        const metrics = metricsFor(measured.frame);
-        const viewTop = scroller.getBoundingClientRect().top;
-        const origin =
-          marker === scroller
-            ? 0
-            : marker.getBoundingClientRect().top -
-              viewTop +
-              scroller.scrollTop +
-              (marker.hasAttribute("data-window-section")
-                ? 0
-                : metrics.marginTop);
-        const targetRow = Math.floor(next.index / measured.frame.columns);
-        const y = origin + rowTop(counts, metrics, next.section, targetRow);
-        const h = metrics.rowHeight(next.section, targetRow);
-        const maxScroll = Math.max(
-          0,
-          scroller.scrollHeight - scroller.clientHeight,
-        );
-        if (y < scroller.scrollTop) {
-          scroller.scrollTop = Math.max(0, y);
-        } else if (y + h > scroller.scrollTop + scroller.clientHeight) {
-          scroller.scrollTop = Math.min(
-            maxScroll,
-            y + h - scroller.clientHeight,
-          );
-        }
+    if (windowed && measured && scroller && scroller.clientHeight > 0) {
+      const metrics = metricsFor(measured.frame);
+      const viewTop = scroller.getBoundingClientRect().top;
+      const origin =
+        marker === scroller
+          ? 0
+          : marker.getBoundingClientRect().top -
+            viewTop +
+            scroller.scrollTop +
+            (marker.hasAttribute("data-window-section")
+              ? 0
+              : metrics.marginTop);
+      const targetRow = Math.floor(next.index / measured.frame.columns);
+      const y = origin + rowTop(counts, metrics, next.section, targetRow);
+      const h = metrics.rowHeight(next.section, targetRow);
+      const maxScroll = Math.max(
+        0,
+        scroller.scrollHeight - scroller.clientHeight,
+      );
+      if (y < scroller.scrollTop) {
+        scroller.scrollTop = Math.max(0, y);
+      } else if (y + h > scroller.scrollTop + scroller.clientHeight) {
+        scroller.scrollTop = Math.min(maxScroll, y + h - scroller.clientHeight);
       }
     }
 
@@ -539,7 +616,8 @@ export function useWindowing<T>(
       const el = existing.element as HTMLElement;
       syncRoving();
       el.focus({ preventScroll: windowed });
-      if (!windowed) el.scrollIntoView?.({ block: "nearest" });
+      if (windowed) scrollElementIntoScroller(scroller, el);
+      else el.scrollIntoView?.({ block: "nearest" });
       if (windowed) setFocused(targetKey);
       return;
     }

@@ -205,9 +205,26 @@ describe("2D arrow-key navigation between books", () => {
     await pressKey("Home");
     expect(document.activeElement).toBe(cards()[0]);
 
-    // Shift+ArrowRight extends selection cleanly.
+    // Shift+ArrowRight extends selection, and Shift+ArrowLeft shrinks it back.
     await pressKey("ArrowRight", { shiftKey: true });
     expect(document.activeElement).toBe(cards()[1]);
+    expect(view.textContent).toContain("2 selected");
+    await pressKey("ArrowRight", { shiftKey: true });
+    expect(document.activeElement).toBe(cards()[2]);
+    expect(view.textContent).toContain("3 selected");
+    await pressKey("ArrowLeft", { shiftKey: true });
+    expect(document.activeElement).toBe(cards()[1]);
+    expect(view.textContent).toContain("2 selected");
+
+    // Escape clears selection and anchor; moving with plain arrows then Shift+Arrow
+    // starts a fresh range from the newly focused book.
+    await pressKey("Escape");
+    expect(view.textContent).not.toContain("selected");
+    await pressKey("ArrowRight");
+    await pressKey("ArrowRight");
+    expect(document.activeElement).toBe(cards()[3]);
+    await pressKey("ArrowRight", { shiftKey: true });
+    expect(document.activeElement).toBe(cards()[4]);
     expect(view.textContent).toContain("2 selected");
 
     // ⌘I jumps to details for a single selected book and Escape returns focus to the book.

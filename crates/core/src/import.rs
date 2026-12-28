@@ -38,6 +38,14 @@ pub struct DeviceImportOutcome {
     pub result: Result<DeviceImport, String>,
 }
 
+#[derive(Debug, thiserror::Error)]
+pub enum Error {
+    #[error(transparent)]
+    Device(#[from] parallax_device_kobo::Error),
+    #[error(transparent)]
+    Library(#[from] parallax_library::Error),
+}
+
 /// Imports `content_ids` (all books when `None`) from `device` into
 /// `library`. `on_progress(index, total, title)` is called before each book.
 pub fn import_from_device(
@@ -45,7 +53,7 @@ pub fn import_from_device(
     device: &KoboDevice,
     content_ids: Option<&[String]>,
     mut on_progress: impl FnMut(usize, usize, &str),
-) -> parallax_device_kobo::Result<Vec<DeviceImportOutcome>> {
+) -> Result<Vec<DeviceImportOutcome>, Error> {
     let books: Vec<DeviceBook> = device
         .open_db()?
         .books()?
@@ -60,8 +68,10 @@ pub fn import_from_device(
         .filter_map(|b| Some((b.content_id.as_str(), b.library_book?)))
         .collect();
     let mut existing_content_ids: HashSet<String> = library
-        .device_copies(&serial)
-        .map_or_default(|copies| copies.into_iter().map(|c| c.content_id).collect());
+        .device_copies(&serial)?
+        .into_iter()
+        .map(|c| c.content_id)
+        .collect();
     let total = books.len();
     // Only adds books, so worth doing without a snapshot if one can't be made.
     if total > 0 {

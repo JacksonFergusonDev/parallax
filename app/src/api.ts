@@ -579,10 +579,14 @@ function read<T>(
 
 /** For commands that run off the main thread, whose replies can overtake a
  * later change's: never answers with what was asked for before one. */
-function readCurrent<T>(command: string, tags: string[]): Promise<T> {
+function readCurrent<T>(
+  command: string,
+  tags: string[],
+  args: Record<string, unknown> = {},
+): Promise<T> {
   return readCache.getCurrent(
-    [command, {}],
-    () => invoke<T>(command, {}),
+    [command, args],
+    () => invoke<T>(command, args),
     tags,
   );
 }
@@ -636,9 +640,11 @@ export async function listDevices(): Promise<DeviceInfo[]> {
 
 export const listBooks = () => readCurrent<Book[]>("library_list", ["library"]);
 export const bookDetail = (id: number) =>
-  read<BookDetail>("library_book_detail", { id }, ["library"]);
+  readCurrent<BookDetail>("library_book_detail", ["library"], { id });
 export const peekBookDetail = (id: number) =>
   readCache.peek<BookDetail>(["library_book_detail", { id }]);
+export const putBookDetail = (id: number, detail: BookDetail) =>
+  readCache.put(["library_book_detail", { id }], detail, ["library"]);
 export const importBooks = (
   paths: string[],
   comicFolder?: boolean,

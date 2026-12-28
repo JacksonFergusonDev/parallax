@@ -336,3 +336,105 @@ fn benign_form_extgstate_and_pattern_still_render() {
     assert_eq!(converted.pages, 2);
     assert!(converted.skipped.is_empty());
 }
+
+#[test]
+fn skips_non_dashed_micro_tiling_pattern_bomb() {
+    let dir = tempfile::tempdir().unwrap();
+    let src = dir.path().join("non-dashed-pattern.pdf");
+    let data = pdf_with_hostile_second_page(
+        "/Pattern << /P1 7 0 R >>",
+        b"/Pattern cs /P1 scn 0 0 100 100 re f",
+        &[stream(
+            "/Type /Pattern /PatternType 1 /PaintType 1 /TilingType 1 /BBox [0 0 1 1] /XStep 0.01 /YStep 0.01",
+            b"0 0 0.5 0.5 re f",
+        )],
+    );
+    std::fs::write(&src, data).unwrap();
+    let dest = dir.path().join("out.cbz");
+    let converted = pdf_to_cbz(&src, &dest).unwrap();
+    assert_eq!(converted.pages, 1);
+    assert_eq!(converted.skipped.len(), 1);
+    assert_eq!(converted.skipped[0].name, "page 2");
+}
+
+#[test]
+fn skips_tiling_pattern_bomb_hidden_after_64_dummies() {
+    let dir = tempfile::tempdir().unwrap();
+    let src = dir.path().join("hidden-pattern.pdf");
+    let mut entries = String::new();
+    for i in 0..70 {
+        entries.push_str(&format!("/D{i} 7 0 R "));
+    }
+    entries.push_str("/Bomb 8 0 R");
+    let data = pdf_with_hostile_second_page(
+        &format!("/Pattern << {entries} >>"),
+        b"/Pattern cs /Bomb scn 0 0 100 100 re f",
+        &[
+            b"<< /PatternType 2 >>".to_vec(),
+            stream(
+                "/Type /Pattern /PatternType 1 /PaintType 1 /TilingType 1 /BBox [0 0 1 1] /XStep 0.01 /YStep 0.01",
+                b"0 0 0.5 0.5 re f",
+            ),
+        ],
+    );
+    std::fs::write(&src, data).unwrap();
+    let dest = dir.path().join("out.cbz");
+    let converted = pdf_to_cbz(&src, &dest).unwrap();
+    assert_eq!(converted.pages, 1);
+    assert_eq!(converted.skipped.len(), 1);
+    assert_eq!(converted.skipped[0].name, "page 2");
+}
+
+#[test]
+fn skips_oversized_dash_array_and_oversized_image_smask() {
+    let dir = tempfile::tempdir().unwrap();
+    // Overly long dash array (>64 entries).
+    let long_dash = format!("[{}] 0 d 0 0 m 10 0 l S", "1 ".repeat(70));
+    let src1 = dir.path().join("long-dash.pdf");
+    let data1 = pdf_with_hostile_second_page("", long_dash.as_bytes(), &[]);
+    std::fs::write(&src1, data1).unwrap();
+    let converted1 = pdf_to_cbz(&src1, &dir.path().join("out1.cbz")).unwrap();
+    assert_eq!(converted1.pages, 1);
+    assert_eq!(converted1.skipped.len(), 1);
+
+    // Oversized image SMask.
+    let src2 = dir.path().join("huge-smask.pdf");
+    let data2 = pdf_with_hostile_second_page(
+        "/XObject << /Im0 7 0 R >>",
+        b"100 0 0 100 0 0 cm /Im0 Do",
+        &[
+            stream(
+                "/Type /XObject /Subtype /Image /Width 16 /Height 16 /ColorSpace /DeviceRGB /BitsPerComponent 8 /SMask 8 0 R",
+                &[0u8; 16],
+            ),
+            stream(
+                "/Type /XObject /Subtype /Image /Width 200000 /Height 16 /ColorSpace /DeviceGray /BitsPerComponent 8",
+                &[0u8; 16],
+            ),
+        ],
+    );
+    std::fs::write(&src2, data2).unwrap();
+    let converted2 = pdf_to_cbz(&src2, &dir.path().join("out2.cbz")).unwrap();
+    assert_eq!(converted2.pages, 1);
+    assert_eq!(converted2.skipped.len(), 1);
+}
+
+#[test]
+fn benign_repeated_form_xobject_over_260_times_still_renders() {
+    let dir = tempfile::tempdir().unwrap();
+    let src = dir.path().join("repeated-icon.pdf");
+    let calls = "/Icon Do\n".repeat(280);
+    let data = pdf_with_hostile_second_page(
+        "/XObject << /Icon 7 0 R >>",
+        calls.as_bytes(),
+        &[stream(
+            "/Type /XObject /Subtype /Form /BBox [0 0 10 10]",
+            b"0.1 0.5 0.2 rg 0 0 5 5 re f",
+        )],
+    );
+    std::fs::write(&src, data).unwrap();
+    let dest = dir.path().join("out.cbz");
+    let converted = pdf_to_cbz(&src, &dest).unwrap();
+    assert_eq!(converted.pages, 2);
+    assert!(converted.skipped.is_empty());
+}

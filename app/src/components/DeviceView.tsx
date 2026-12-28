@@ -218,6 +218,11 @@ export function DeviceView({
   const name = brand(device);
   const hasLayout = useHasLayout();
   const anchor = useRef<string | null>(null);
+  const rangeBase = useRef<ReadonlySet<string> | null>(null);
+  const clearSelectionAnchor = useCallback(() => {
+    anchor.current = null;
+    rangeBase.current = null;
+  }, []);
   const request = useRef({ generation: 0 });
   const { mode, setMode, sort, setSort } = useViewState<DeviceKey>(
     "device",
@@ -319,13 +324,17 @@ export function DeviceView({
           visible.map((b) => b.id),
           anchor,
           e,
+          rangeBase,
         ),
       ),
     [visible],
   );
   const onShiftSelect = useCallback(
     (from: DeviceBook, to: DeviceBook) => {
-      if (anchor.current === null) anchor.current = from.id;
+      if (anchor.current === null) {
+        anchor.current = from.id;
+        rangeBase.current = null;
+      }
       setSelected((prev) =>
         clickSelect(
           prev,
@@ -333,11 +342,15 @@ export function DeviceView({
           visible.map((b) => b.id),
           anchor,
           { shiftKey: true, metaKey: false, ctrlKey: false },
+          rangeBase,
         ),
       );
     },
     [visible],
   );
+  const onNavigate = useCallback(() => {
+    clearSelectionAnchor();
+  }, [clearSelectionAnchor]);
 
   useAnnounce(notice?.text, { urgent: notice?.kind === "error", key: notice });
 
@@ -685,6 +698,7 @@ export function DeviceView({
                 onClick={() => {
                   setShelf(c.name);
                   setSelected(new Set());
+                  clearSelectionAnchor();
                 }}
               >
                 <span className="shelf-name">{c.name}</span>
@@ -807,6 +821,7 @@ export function DeviceView({
                 size={books?.length ?? 0}
                 keep={only(selected)}
                 onShiftSelect={onShiftSelect}
+                onNavigate={onNavigate}
                 render={(b) => {
                   const lib = libraryByContentId.get(b.id);
                   return (
@@ -843,6 +858,7 @@ export function DeviceView({
                   size={books?.length ?? 0}
                   keep={only(selected)}
                   onShiftSelect={onShiftSelect}
+                  onNavigate={onNavigate}
                   render={(b) => {
                     const lib = libraryByContentId.get(b.id);
                     const src = deviceCoverSrc(b, lib);

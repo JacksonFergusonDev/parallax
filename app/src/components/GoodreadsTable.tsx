@@ -135,12 +135,13 @@ export function GoodreadsTable({ books, filter, onFilter }: Props) {
       )}
       <table
         className="gr-table"
+        aria-rowcount={windowed ? rows.length + 1 : undefined}
         aria-label={
           windowed ? `Goodreads books, ${num(rows.length)} shown` : undefined
         }
       >
         <thead>
-          <tr>
+          <tr aria-rowindex={windowed ? 1 : undefined}>
             {COLUMNS.map(([key, label]) => (
               <th
                 key={key}
@@ -185,11 +186,15 @@ export function GoodreadsTable({ books, filter, onFilter }: Props) {
                 </tr>,
               ];
             }
-            return shown.slice(part.from, part.to).map((b) => {
+            return shown.slice(part.from, part.to).map((b, idx) => {
               const expanded = open.has(b.goodreads_id);
               return (
                 <Fragment key={b.goodreads_id}>
-                  <tr data-window-item="" className={expanded ? "open" : ""}>
+                  <tr
+                    data-window-item=""
+                    aria-rowindex={windowed ? part.from + idx + 2 : undefined}
+                    className={expanded ? "open" : ""}
+                  >
                     <td data-column="title">
                       <button
                         className="gr-expand"

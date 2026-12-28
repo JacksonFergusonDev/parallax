@@ -49,12 +49,18 @@ describe("windowed lists at 1,000+ items", () => {
     });
     vi.spyOn(Element.prototype, "clientHeight", "get").mockImplementation(
       function (this: Element) {
-        return this.matches(".scroll, .duplicate-cards, .check-body") ? 600 : 0;
+        return this.matches(
+          ".scroll, .duplicate-cards, .check-body, .check-books, .author-fixes",
+        )
+          ? 600
+          : 0;
       },
     );
     vi.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(
       function (this: Element) {
-        const scroller = this.closest(".scroll, .duplicate-cards, .check-body");
+        const scroller = this.closest(
+          ".scroll, .duplicate-cards, .check-body, .check-books, .author-fixes",
+        );
         const top = !scroller || scroller === this ? 0 : -scroller.scrollTop;
         const height = this.matches(".duplicate-cards [data-window-item]")
           ? 240
@@ -121,6 +127,10 @@ describe("windowed lists at 1,000+ items", () => {
     expect(host.querySelector("table")?.getAttribute("aria-label")).toContain(
       "1,200",
     );
+    expect(host.querySelector("table")?.getAttribute("aria-rowcount")).toBe(
+      "1201",
+    );
+    expect(rendered[0].getAttribute("aria-rowindex")).toBe("2");
     expect(await violations(host)).toEqual([]);
   });
 
@@ -157,6 +167,8 @@ describe("windowed lists at 1,000+ items", () => {
     expect(
       host.querySelector(".duplicate-cards")?.getAttribute("aria-label"),
     ).toContain("1,000");
+    expect(rendered[0].getAttribute("aria-setsize")).toBe("1000");
+    expect(rendered[0].getAttribute("aria-posinset")).toBe("1");
     expect(await violations(host)).toEqual([]);
   });
 
@@ -215,16 +227,25 @@ describe("windowed lists at 1,000+ items", () => {
     expect(otherItems.length).toBeGreaterThan(0);
     expect(otherItems.length).toBeLessThan(120);
 
-    // Covers to improve fix panel is windowed.
+    // Covers to improve fix panel is windowed in its own scroll container
+    // without disturbing .check-body's CheckGroupList windowing.
+    const checkBody = host.querySelector<HTMLElement>(".check-body")!;
+    expect(checkBody.style.overflowAnchor).toBe("none");
     const coversCard = [
       ...host.querySelectorAll<HTMLButtonElement>(".tool-card"),
     ].find((b) => b.textContent?.includes("Covers to improve"))!;
     await act(async () => coversCard.click());
-    const coverItems = host.querySelectorAll(
-      ".check-books li[data-window-item]",
-    );
+    const coverList = host.querySelector<HTMLElement>(".check-books")!;
+    const coverItems = coverList.querySelectorAll("li[data-window-item]");
     expect(coverItems.length).toBeGreaterThan(0);
     expect(coverItems.length).toBeLessThan(120);
+    expect(coverItems[0].getAttribute("aria-setsize")).toBe(String(count));
+    expect(coverList.style.overflowAnchor).toBe("none");
+    expect(checkBody.style.overflowAnchor).toBe("none");
+
+    // Closing the fix panel keeps CheckGroupList's overflowAnchor intact.
+    await act(async () => coversCard.click());
+    expect(checkBody.style.overflowAnchor).toBe("none");
 
     // No author fix panel is windowed.
     const authorCard = [
@@ -236,6 +257,7 @@ describe("windowed lists at 1,000+ items", () => {
     );
     expect(authorItems.length).toBeGreaterThan(0);
     expect(authorItems.length).toBeLessThan(120);
+    expect(authorItems[0].getAttribute("aria-setsize")).toBe(String(count));
     expect(await violations(host)).toEqual([]);
   });
 });

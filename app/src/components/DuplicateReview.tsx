@@ -213,12 +213,14 @@ function GroupReview({
               />,
             ];
           }
-          return group.members.slice(part.from, part.to).map((m) => {
+          return group.members.slice(part.from, part.to).map((m, idx) => {
             const removing = chosen.has(m.id);
             return (
               <li
                 key={m.id}
                 data-window-item=""
+                aria-setsize={windowed ? group.members.length : undefined}
+                aria-posinset={windowed ? part.from + idx + 1 : undefined}
                 className={removing ? "removing" : ""}
               >
                 <div className="cover">

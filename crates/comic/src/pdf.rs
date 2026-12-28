@@ -5,7 +5,7 @@
 //! the reader and device sending work on it as on any other comic.
 
 use std::borrow::Cow;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::io::{BufWriter, Cursor, Read, Write};
 use std::path::Path;
@@ -284,25 +284,34 @@ fn draw(page: &Page<'_>) -> Option<Vec<u8>> {
 /// Most dashes one page may be drawn with. Each takes memory, and a short
 /// line can be asked for billions of them.
 const MAX_DASHES: f64 = 10_000_000.0;
-/// Widest fax-encoded image, far past any scanner's; its decoder allocates
-/// by the width it's told.
-const MAX_FAX_WIDTH: usize = 100_000;
+/// Most entries accepted in a single dash pattern array (`/D` or `d`).
+const MAX_DASH_ARRAY_LEN: usize = 64;
+/// Most tiling pattern repetitions allowed across one page, even with no
+/// dashed strokes inside the pattern.
+const MAX_TILES: f64 = 1_000_000.0;
+/// Widest or tallest image dimension accepted before drawing. Also bounds
+/// fax-encoded images whose decoders allocate by declared width.
+const MAX_IMAGE_SIDE: usize = 100_000;
+/// Most total pixels accepted for a single embedded image XObject.
+const MAX_IMAGE_PIXELS: u64 = 250_000_000;
 /// Deepest nesting of Form XObjects, ExtGState soft masks and tiling patterns
 /// inspected before rejecting a page.
 const MAX_RECURSION_DEPTH: usize = 32;
-/// Most nested Form XObject or tiling-pattern streams inspected on one page,
-/// bounding exponential DAGs (`F1 -> 2x F2 -> 4x F3 ...`).
+/// Most unique nested Form XObject, soft-mask or tiling-pattern streams
+/// inspected on one page, bounding exponential DAGs and large resource tables.
 const MAX_INSPECTED_STREAMS: usize = 256;
 
 /// Whether drawing `page` would take memory or time out of all proportion,
 /// inspecting page instructions as well as referenced Form XObjects,
-/// `ExtGState` dash patterns / soft masks, and tiling patterns.
+/// `ExtGState` dash patterns / soft masks, Image XObjects / SMasks, and
+/// tiling patterns.
 fn too_costly(page: &Page<'_>) -> bool {
     let (pw, ph) = page.render_dimensions();
     let mut inspector = CostInspector {
         dashes: 0.0,
         inspected_streams: 0,
         active: HashSet::new(),
+        form_cache: HashMap::new(),
         page_dims: (f64::from(pw).abs().max(1.0), f64::from(ph).abs().max(1.0)),
     };
     let resources = page_resources_dict(page);
@@ -320,6 +329,10 @@ struct CostInspector {
     dashes: f64,
     inspected_streams: usize,
     active: HashSet<ObjRef>,
+    /// Memoized clean Form XObject dash totals (at `dash_multiplier = 1.0`),
+    /// keyed by `(ObjRef, initial_density.to_bits())` so benign repeated icons
+    /// do not trip `MAX_INSPECTED_STREAMS`.
+    form_cache: HashMap<(ObjRef, u64), f64>,
     page_dims: (f64, f64),
 }
 
@@ -356,7 +369,10 @@ impl CostInspector {
                 TypedInstruction::SaveState(_) => saved.push(density),
                 TypedInstruction::RestoreState(_) => density = saved.pop().unwrap_or(density),
                 TypedInstruction::DashPattern(d) => {
-                    density = dash_density(d.0);
+                    let Some(parsed) = dash_density(d.0) else {
+                        return true;
+                    };
+                    density = parsed;
                 }
                 TypedInstruction::SetGraphicsState(gs) => {
                     if let Some(ext) = resources
@@ -366,7 +382,10 @@ impl CostInspector {
                         if let Some(d_entry) = ext.get::<Array<'_>>(b"D")
                             && let Some(dash_array) = d_entry.iter::<Array<'_>>().next()
                         {
-                            density = dash_density(&dash_array);
+                            let Some(parsed) = dash_density(&dash_array) else {
+                                return true;
+                            };
+                            density = parsed;
                         }
                         if let Some(smask) = ext.get::<Dict<'_>>(b"SMask") {
                             let group_ref = smask.get_ref(b"G");
@@ -461,7 +480,7 @@ impl CostInspector {
                                     }
                                 }
                                 _ => {
-                                    if fax_too_wide(stream.dict()) {
+                                    if self.inspect_image(&stream, obj_ref, depth + 1) {
                                         return true;
                                     }
                                 }
@@ -473,6 +492,39 @@ impl CostInspector {
             }
         }
         false
+    }
+
+    fn inspect_image(
+        &mut self,
+        stream: &Stream<'_>,
+        obj_ref: Option<ObjRef>,
+        depth: usize,
+    ) -> bool {
+        if depth > MAX_RECURSION_DEPTH {
+            return true;
+        }
+        let dict = stream.dict();
+        if fax_too_wide(dict) || image_too_large(dict) {
+            return true;
+        }
+        let obj_ref = obj_ref.or_else(|| dict.obj_id().map(ObjRef::from));
+        if let Some(r) = obj_ref
+            && !self.active.insert(r)
+        {
+            return true;
+        }
+        let smask_ref = dict.get_ref(b"SMask");
+        let costly = if smask_ref.is_some_and(|r| self.active.contains(&r)) {
+            true
+        } else if let Some(smask) = dict.get::<Stream<'_>>(b"SMask") {
+            self.inspect_image(&smask, smask_ref, depth + 1)
+        } else {
+            false
+        };
+        if let Some(r) = obj_ref {
+            self.active.remove(&r);
+        }
+        costly
     }
 
     fn inspect_form(
@@ -487,19 +539,27 @@ impl CostInspector {
         if depth > MAX_RECURSION_DEPTH {
             return true;
         }
+        let obj_ref = obj_ref.or_else(|| stream.dict().obj_id().map(ObjRef::from));
+        if let Some(r) = obj_ref {
+            if self.active.contains(&r) {
+                // Self-referential or cyclic Form XObject graph.
+                return true;
+            }
+            if let Some(&unit_dashes) = self.form_cache.get(&(r, density.to_bits())) {
+                self.dashes += unit_dashes * dash_multiplier;
+                return !self.dashes.is_finite() || self.dashes > MAX_DASHES;
+            }
+        }
         self.inspected_streams += 1;
         if self.inspected_streams > MAX_INSPECTED_STREAMS {
             return true;
         }
-        let obj_ref = obj_ref.or_else(|| stream.dict().obj_id().map(ObjRef::from));
-        if let Some(r) = obj_ref
-            && !self.active.insert(r)
-        {
-            // Self-referential or cyclic Form XObject graph.
-            return true;
+        if let Some(r) = obj_ref {
+            self.active.insert(r);
         }
         let child_resources = stream.dict().get::<Dict<'_>>(b"Resources");
         let effective_resources = child_resources.as_ref().or(parent_resources);
+        let dashes_before = self.dashes;
         let costly = match stream.decoded() {
             Ok(data) => self.inspect_ops(
                 TypedIter::new(&data),
@@ -513,6 +573,12 @@ impl CostInspector {
         };
         if let Some(r) = obj_ref {
             self.active.remove(&r);
+            if !costly && dash_multiplier > 0.0 && dash_multiplier.is_finite() {
+                let unit_dashes = (self.dashes - dashes_before) / dash_multiplier;
+                if unit_dashes.is_finite() {
+                    self.form_cache.insert((r, density.to_bits()), unit_dashes);
+                }
+            }
         }
         costly
     }
@@ -526,9 +592,15 @@ impl CostInspector {
         let Some(patterns) = resources.get::<Dict<'_>>(b"Pattern") else {
             return false;
         };
-        for name in patterns.keys().take(64) {
+        for name in patterns.keys() {
             let obj_ref = patterns.get_ref(name.as_ref());
             if obj_ref.is_some_and(|r| self.active.contains(&r)) {
+                return true;
+            }
+            // Count every pattern dictionary entry against the stream budget so
+            // a bomb cannot hide behind dozens of dummy entries.
+            self.inspected_streams += 1;
+            if self.inspected_streams > MAX_INSPECTED_STREAMS {
                 return true;
             }
             let Some(stream) = patterns.get::<Stream<'_>>(name.as_ref()) else {
@@ -540,8 +612,10 @@ impl CostInspector {
             if depth >= MAX_RECURSION_DEPTH {
                 return true;
             }
-            self.inspected_streams += 1;
-            if self.inspected_streams > MAX_INSPECTED_STREAMS {
+            let tile_factor = tiling_multiplier(stream.dict(), self.page_dims);
+            let combined_tiles = dash_multiplier * tile_factor;
+            if !tile_factor.is_finite() || !combined_tiles.is_finite() || combined_tiles > MAX_TILES
+            {
                 return true;
             }
             if let Some(r) = obj_ref
@@ -549,7 +623,6 @@ impl CostInspector {
             {
                 return true;
             }
-            let tile_factor = tiling_multiplier(stream.dict(), self.page_dims);
             let child_resources = stream.dict().get::<Dict<'_>>(b"Resources");
             let effective_resources = child_resources.as_ref().or(Some(resources));
             let costly = match stream.decoded() {
@@ -558,7 +631,7 @@ impl CostInspector {
                     child_resources.as_ref(),
                     effective_resources,
                     0.0,
-                    dash_multiplier * tile_factor,
+                    combined_tiles,
                     depth + 1,
                 ),
                 Err(_) => false,
@@ -574,35 +647,57 @@ impl CostInspector {
     }
 }
 
-fn dash_density(array: &Array<'_>) -> f64 {
-    let lengths: Vec<f64> = array
-        .iter::<f32>()
-        .take(64)
-        .map(f64::from)
-        .filter(|v| v.is_finite() && *v >= 0.0)
-        .collect();
+/// Parses a PDF dash array into dashes per unit length, returning `None` if
+/// the array is excessively long or contains non-finite / negative lengths.
+fn dash_density(array: &Array<'_>) -> Option<f64> {
+    let mut lengths = Vec::new();
+    for value in array.iter::<f64>() {
+        if lengths.len() >= MAX_DASH_ARRAY_LEN || !value.is_finite() || value < 0.0 {
+            return None;
+        }
+        lengths.push(value);
+    }
     let period: f64 = lengths.iter().sum();
     if period > 0.0 {
-        lengths.len().max(2) as f64 / period
+        Some(lengths.len().max(2) as f64 / period)
     } else {
-        0.0
+        Some(0.0)
     }
 }
 
-/// Estimates how many times a tiling pattern repeats across the page.
+/// Estimates how many times a tiling pattern repeats across the page, taking
+/// into account any `/Matrix` scaling on the pattern dictionary.
 fn tiling_multiplier(dict: &Dict<'_>, (pw, ph): (f64, f64)) -> f64 {
     let x_step = dict.get::<f64>(b"XStep").map_or(0.0, f64::abs);
     let y_step = dict.get::<f64>(b"YStep").map_or(0.0, f64::abs);
     if !x_step.is_finite() || !y_step.is_finite() || x_step <= 0.0 || y_step <= 0.0 {
         return 1.0;
     }
-    let cols = (pw / x_step).max(1.0);
-    let rows = (ph / y_step).max(1.0);
+    let (scale_x, scale_y) = dict
+        .get::<Array<'_>>(b"Matrix")
+        .and_then(|matrix| {
+            let values: Vec<f64> = matrix.iter::<f64>().take(6).collect();
+            if values.len() == 6 && values.iter().all(|v| v.is_finite()) {
+                let sx = values[0].hypot(values[1]);
+                let sy = values[2].hypot(values[3]);
+                (sx > 0.0 && sy > 0.0).then_some((sx, sy))
+            } else {
+                None
+            }
+        })
+        .unwrap_or((1.0, 1.0));
+    let eff_x = x_step * scale_x;
+    let eff_y = y_step * scale_y;
+    if eff_x <= 0.0 || eff_y <= 0.0 {
+        return f64::INFINITY;
+    }
+    let cols = (pw / eff_x).max(1.0);
+    let rows = (ph / eff_y).max(1.0);
     let total = cols * rows;
     if total.is_finite() {
         total
     } else {
-        MAX_DASHES + 1.0
+        f64::INFINITY
     }
 }
 
@@ -619,11 +714,25 @@ fn page_resources_dict<'a>(page: &Page<'a>) -> Option<Dict<'a>> {
     None
 }
 
+fn image_too_large(dict: &Dict<'_>) -> bool {
+    let width = dict.get::<usize>(b"Width");
+    let height = dict.get::<usize>(b"Height");
+    if width.is_some_and(|w| w > MAX_IMAGE_SIDE) || height.is_some_and(|h| h > MAX_IMAGE_SIDE) {
+        return true;
+    }
+    if let (Some(w), Some(h)) = (width, height)
+        && (w as u64).saturating_mul(h as u64) > MAX_IMAGE_PIXELS
+    {
+        return true;
+    }
+    false
+}
+
 fn fax_too_wide(dict: &Dict<'_>) -> bool {
     let wide = |parms: &Dict<'_>| {
         parms
             .get::<usize>(b"Columns")
-            .is_some_and(|columns| columns > MAX_FAX_WIDTH)
+            .is_some_and(|columns| columns > MAX_IMAGE_SIDE)
     };
     dict.get::<Dict<'_>>(b"DecodeParms")
         .is_some_and(|p| wide(&p))

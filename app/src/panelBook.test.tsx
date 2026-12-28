@@ -135,4 +135,54 @@ describe("usePanelBook", () => {
     await select(book(2));
     expect(seen).toBeNull();
   });
+
+  it("keeps saved details intact when a slim library_list refresh follows", async () => {
+    await select(book(1));
+    await answer(1, size(800));
+    const saved = {
+      ...book(1, "Saved"),
+      contributors: [{ name: "Translator", role: "trl" }],
+      language: "fr",
+      publisher: "Updated Press",
+      published: "2024-01-01",
+      description: "<p>Updated</p>",
+      identifiers: [{ scheme: "isbn", value: "9781111111111" }],
+      words: 60_000,
+    } as Book;
+    await select(saved);
+    await answer(1, size(800));
+    expect(seen?.book.description).toBe("<p>Updated</p>");
+    expect(seen?.book.contributors).toEqual([
+      { name: "Translator", role: "trl" },
+    ]);
+
+    // Subsequent library_list refresh replaces the book with a slim summary.
+    await select(book(1, "Saved"));
+    expect(seen?.book.description).toBe("<p>Updated</p>");
+    expect(seen?.book.publisher).toBe("Updated Press");
+    expect(seen?.book.contributors).toEqual([
+      { name: "Translator", role: "trl" },
+    ]);
+  });
+
+  it("lets explicit null on a full book override previously cached detail", async () => {
+    await select(book(1));
+    await answer(1, size(800));
+    expect(seen?.book.description).toBe("<p>Description for 1</p>");
+
+    const cleared = {
+      ...book(1),
+      contributors: [],
+      language: null,
+      publisher: null,
+      published: null,
+      description: null,
+      identifiers: [],
+      words: null,
+    } as Book;
+    await select(cleared);
+    expect(seen?.book.description).toBeNull();
+    expect(seen?.book.publisher).toBeNull();
+    expect(seen?.book.words).toBeNull();
+  });
 });

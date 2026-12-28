@@ -385,3 +385,22 @@ fn ignores_triggers_in_calibre_db_and_reads_safely() {
     assert_eq!(books.len(), 1);
     assert_eq!(books[0].title, "Safe Book");
 }
+
+#[test]
+fn allows_trigger_sharing_a_table_name() {
+    let dir = tempfile::tempdir().unwrap();
+    let calibre = Calibre::new(dir.path().join("library"));
+    calibre.book(1, "Shared Name", "Ann Author", &["EPUB"], false);
+    // SQLite allows triggers to share a name with tables in sqlite_master.
+    calibre
+        .conn
+        .execute_batch(
+            "CREATE TRIGGER tags AFTER INSERT ON tags BEGIN SELECT 1; END;
+             CREATE TRIGGER books AFTER INSERT ON books BEGIN SELECT 1; END;",
+        )
+        .unwrap();
+
+    let books = read_library(&calibre.root).unwrap();
+    assert_eq!(books.len(), 1);
+    assert_eq!(books[0].title, "Shared Name");
+}

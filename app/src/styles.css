@@ -2598,6 +2598,9 @@ button.tool-card.wide {
   list-style: none;
   margin: 0;
   padding: 0;
+  max-height: min(42vh, 360px);
+  overflow: auto;
+  overscroll-behavior: contain;
 }
 .check-books li {
   display: grid;
@@ -3277,6 +3280,7 @@ button.tool-card.wide {
 
 .gr-table {
   width: 100%;
+  table-layout: fixed;
   border-collapse: collapse;
   font-size: var(--text-small);
 }
@@ -3317,6 +3321,24 @@ button.tool-card.wide {
 
 .gr-table th[data-column="title"] {
   width: 34%;
+}
+.gr-table th[data-column="author"] {
+  width: 20%;
+}
+.gr-table th[data-column="status"] {
+  width: 11%;
+}
+.gr-table th[data-column="rating"] {
+  width: 11%;
+}
+.gr-table th[data-column="date"] {
+  width: 12%;
+}
+.gr-table th[data-column="pages"] {
+  width: 6%;
+}
+.gr-table th[data-column="year"] {
+  width: 6%;
 }
 
 .gr-expand {

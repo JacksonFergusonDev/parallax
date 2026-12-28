@@ -45,7 +45,7 @@ function CheckBookList({
     findingKey,
     {
       size: listed.length,
-      scrollerSelector: ".check-body",
+      scrollerSelector: ".check-books",
       itemSelector: "[data-window-item]",
     },
   );
@@ -71,10 +71,15 @@ function CheckBookList({
             />,
           ];
         }
-        return listed.slice(part.from, part.to).map((f) => {
+        return listed.slice(part.from, part.to).map((f, idx) => {
           const repaired = f.repairs ? describeRepairs(f.repairs) : "";
           return (
-            <li key={`${f.check}:${f.book_ids[0]}`} data-window-item="">
+            <li
+              key={`${findingKey(f)}:${part.from + idx}`}
+              data-window-item=""
+              aria-setsize={windowed ? listed.length : undefined}
+              aria-posinset={windowed ? part.from + idx + 1 : undefined}
+            >
               <button className="link" onClick={() => onShow(f.book_ids[0])}>
                 {title(f.book_ids[0])}
               </button>
@@ -172,7 +177,14 @@ function CheckGroupList({
                 return g.findings
                   .slice(rowPart.from, rowPart.to)
                   .map((f, idx) => (
-                    <li key={rowPart.from + idx} data-window-item="">
+                    <li
+                      key={`${findingKey(f)}:${rowPart.from + idx}`}
+                      data-window-item=""
+                      aria-setsize={windowed ? g.findings.length : undefined}
+                      aria-posinset={
+                        windowed ? rowPart.from + idx + 1 : undefined
+                      }
+                    >
                       {f.book_ids.length === 1 ? (
                         <button
                           className="link"

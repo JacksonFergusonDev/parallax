@@ -20,6 +20,7 @@ use parallax_convert::Converter;
 use parallax_epub::{Epub, Identifier, Metadata, has_drm, strip_kobo_markup};
 use parallax_library::{ImportOutcome, Library};
 use rusqlite::config::DbConfig;
+use rusqlite::limits::Limit;
 use rusqlite::{Connection, OpenFlags};
 use serde::Serialize;
 
@@ -45,10 +46,13 @@ const REQUIRED_TABLES: &[&str] = &[
 /// SQLite VM instructions between progress-handler checks while reading an
 /// untrusted calibre database.
 const PROGRESS_STEP_OPS: i32 = 10_000;
-/// Maximum progress ticks (~100M VM ops) allowed across one calibre read.
-const MAX_PROGRESS_TICKS: u64 = 10_000;
+/// Maximum progress ticks (~1B VM ops) allowed across one calibre read,
+/// generous enough for 100,000-book libraries while still bounding hostile DBs.
+const MAX_PROGRESS_TICKS: u64 = 100_000;
 /// Maximum wall-clock duration allowed for reading one calibre database.
 const MAX_READ_DURATION: Duration = Duration::from_secs(30);
+/// Maximum length (in bytes) of any SQLite string or blob read from calibre.
+const MAX_SQLITE_LENGTH: i32 = 32 * 1024 * 1024;
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
@@ -309,6 +313,7 @@ fn harden_connection(
     conn.set_db_config(DbConfig::SQLITE_DBCONFIG_DEFENSIVE, true)?;
     conn.set_db_config(DbConfig::SQLITE_DBCONFIG_ENABLE_TRIGGER, false)?;
     conn.set_db_config(DbConfig::SQLITE_DBCONFIG_ENABLE_VIEW, false)?;
+    conn.set_limit(Limit::SQLITE_LIMIT_LENGTH, MAX_SQLITE_LENGTH)?;
     let started = Instant::now();
     let mut ticks = 0u64;
     conn.progress_handler(
@@ -326,8 +331,12 @@ fn harden_connection(
 fn verify_real_tables(conn: &Connection) -> Result<(), Error> {
     let mut master_types: HashMap<String, (String, Option<String>)> = HashMap::new();
     {
-        let mut stmt = conn
-            .prepare("SELECT lower(name), type, sql FROM sqlite_master WHERE name IS NOT NULL")?;
+        // Filter to tables and views so an index or trigger sharing a table's
+        // name cannot overwrite the table entry.
+        let mut stmt = conn.prepare(
+            "SELECT lower(name), type, sql FROM sqlite_master
+             WHERE name IS NOT NULL AND type IN ('table', 'view')",
+        )?;
         let rows = stmt.query_map([], |r| {
             Ok((
                 r.get::<_, String>(0)?,
@@ -376,22 +385,33 @@ fn verify_real_tables(conn: &Connection) -> Result<(), Error> {
     Ok(())
 }
 
-/// Detects `CREATE VIRTUAL TABLE` declarations even with leading whitespace or
-/// SQL comments.
+/// Detects `CREATE VIRTUAL TABLE` declarations even with leading or inline
+/// whitespace and SQL comments between tokens.
 fn is_virtual_table_sql(sql: &str) -> bool {
     let mut rest = sql;
-    loop {
-        rest = rest.trim_start();
-        if let Some(after) = rest.strip_prefix("--") {
-            rest = after.split_once('\n').map_or("", |(_, tail)| tail);
-        } else if let Some(after) = rest.strip_prefix("/*") {
-            rest = after.split_once("*/").map_or("", |(_, tail)| tail);
-        } else {
+    let mut tokens = Vec::with_capacity(3);
+    while tokens.len() < 3 {
+        // Skip whitespace and SQL comments before each token.
+        loop {
+            rest = rest.trim_start();
+            if let Some(after) = rest.strip_prefix("--") {
+                rest = after.split_once('\n').map_or("", |(_, tail)| tail);
+            } else if let Some(after) = rest.strip_prefix("/*") {
+                rest = after.split_once("*/").map_or("", |(_, tail)| tail);
+            } else {
+                break;
+            }
+        }
+        let end = rest
+            .find(|c: char| !c.is_ascii_alphanumeric() && c != '_')
+            .unwrap_or(rest.len());
+        if end == 0 {
             break;
         }
+        tokens.push(&rest[..end]);
+        rest = &rest[end..];
     }
-    let tokens: Vec<&str> = rest.split_whitespace().take(3).collect();
-    tokens.len() >= 3
+    tokens.len() == 3
         && tokens[0].eq_ignore_ascii_case("create")
         && tokens[1].eq_ignore_ascii_case("virtual")
         && tokens[2].eq_ignore_ascii_case("table")
@@ -708,7 +728,20 @@ mod tests {
         assert!(is_virtual_table_sql(
             "/* comment */ -- line\n  create   virtual\ttable t using fts5(a)"
         ));
+        assert!(is_virtual_table_sql(
+            "CREATE /* inline */ VIRTUAL -- line\n TABLE books USING fts5(x)"
+        ));
         assert!(!is_virtual_table_sql("CREATE TABLE books (id INT)"));
+    }
+
+    #[test]
+    fn harden_connection_caps_sqlite_length_limit() {
+        let mut conn = Connection::open_in_memory().unwrap();
+        harden_connection(&mut conn, MAX_PROGRESS_TICKS, MAX_READ_DURATION).unwrap();
+        assert_eq!(
+            conn.limit(Limit::SQLITE_LIMIT_LENGTH).unwrap(),
+            MAX_SQLITE_LENGTH
+        );
     }
 
     #[test]

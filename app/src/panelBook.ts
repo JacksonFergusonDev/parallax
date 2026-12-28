@@ -3,6 +3,7 @@ import {
   bookDetail,
   coverInfo,
   peekBookDetail,
+  putBookDetail,
   type Book,
   type BookDetail,
   type CoverInfo,
@@ -26,19 +27,38 @@ function hasDetail(book: Book): boolean {
   );
 }
 
+function extractDetail(book: Book): BookDetail {
+  return {
+    contributors: book.contributors ?? null,
+    language: book.language ?? null,
+    publisher: book.publisher ?? null,
+    published: book.published ?? null,
+    description: book.description ?? null,
+    identifiers: book.identifiers ?? [],
+    metadata_origins: book.metadata_origins,
+    words: book.words ?? null,
+  };
+}
+
 function mergeDetail(book: Book, detail: BookDetail | null): Book {
-  if (!detail) return book;
+  if (!detail || hasDetail(book)) return book;
   return {
     ...detail,
     ...book,
-    contributors: book.contributors ?? detail.contributors,
-    language: book.language ?? detail.language,
-    publisher: book.publisher ?? detail.publisher,
-    published: book.published ?? detail.published,
-    description: book.description ?? detail.description,
-    identifiers: book.identifiers ?? detail.identifiers,
-    metadata_origins: book.metadata_origins ?? detail.metadata_origins,
-    words: book.words ?? detail.words,
+    contributors:
+      book.contributors !== undefined ? book.contributors : detail.contributors,
+    language: book.language !== undefined ? book.language : detail.language,
+    publisher: book.publisher !== undefined ? book.publisher : detail.publisher,
+    published: book.published !== undefined ? book.published : detail.published,
+    description:
+      book.description !== undefined ? book.description : detail.description,
+    identifiers:
+      book.identifiers !== undefined ? book.identifiers : detail.identifiers,
+    metadata_origins:
+      book.metadata_origins !== undefined
+        ? book.metadata_origins
+        : detail.metadata_origins,
+    words: book.words !== undefined ? book.words : detail.words,
   };
 }
 
@@ -61,14 +81,12 @@ export function usePanelBook(book: Book | null): PanelBook | null {
   useEffect(() => {
     if (!book) return;
     let alive = true;
-    const cachedDetail = hasDetail(book)
-      ? null
-      : (peekBookDetail(book.id) ?? null);
-    const loadDetail = hasDetail(book)
-      ? Promise.resolve(null)
-      : cachedDetail
-        ? Promise.resolve(cachedDetail)
-        : bookDetail(book.id).catch(() => null);
+    const inlineDetail = hasDetail(book) ? extractDetail(book) : null;
+    if (inlineDetail) putBookDetail(book.id, inlineDetail);
+    const cachedDetail = inlineDetail ?? peekBookDetail(book.id) ?? null;
+    const loadDetail = cachedDetail
+      ? Promise.resolve(cachedDetail)
+      : bookDetail(book.id).catch(() => null);
     const loadCover = coverInfo(book.id).catch(() => null);
 
     const timer = setTimeout(
@@ -76,7 +94,11 @@ export function usePanelBook(book: Book | null): PanelBook | null {
         alive &&
         setShown((s) =>
           s?.book.id === book.id
-            ? s
+            ? {
+                ...s,
+                book,
+                detail: cachedDetail ?? s.detail,
+              }
             : { book, detail: cachedDetail, cover: null },
         ),
       MAX_WAIT_MS,
@@ -96,7 +118,11 @@ export function usePanelBook(book: Book | null): PanelBook | null {
   // Edits to the open book show at once; only its detail fields and cover size
   // are supplied by the panel fetch. While switching to another book, keep the
   // previous one on screen until the next one's details and cover arrive.
-  return shown.book.id === book.id
-    ? { book: mergeDetail(book, shown.detail), cover: shown.cover }
-    : { book: mergeDetail(shown.book, shown.detail), cover: shown.cover };
+  if (shown.book.id === book.id) {
+    const detail = hasDetail(book)
+      ? extractDetail(book)
+      : (shown.detail ?? peekBookDetail(book.id) ?? null);
+    return { book: mergeDetail(book, detail), cover: shown.cover };
+  }
+  return { book: mergeDetail(shown.book, shown.detail), cover: shown.cover };
 }

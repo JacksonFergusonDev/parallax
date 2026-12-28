@@ -196,14 +196,10 @@ export function EditPanel({
   const [prevContributors, setPrevContributors] = useState(book.contributors);
   if (prevContributors !== book.contributors) {
     setPrevContributors(book.contributors);
-    if (
-      !form.contributorsKnown &&
-      form.contributors.length === 0 &&
-      book.contributors != null
-    ) {
+    if (!form.contributorsKnown && book.contributors != null) {
       setForm((f) => ({
         ...f,
-        contributors: book.contributors ?? [],
+        contributors: [...(book.contributors ?? []), ...f.contributors],
         contributorsKnown: true,
       }));
     }
@@ -472,6 +468,7 @@ export function EditPanel({
           <button
             type="button"
             className="link"
+            disabled={book.contributors === undefined}
             onClick={() =>
               setForm((form) => ({
                 ...form,

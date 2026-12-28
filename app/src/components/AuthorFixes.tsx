@@ -35,7 +35,7 @@ export function AuthorFixes({ books, mount, onShow, onSaved }: Props) {
   const sections = useMemo(() => [groups], [groups]);
   const { windowed, parts, start, onFocus } = useWindowing(sections, groupKey, {
     size: groups.length,
-    scrollerSelector: ".check-body",
+    scrollerSelector: ".author-fixes",
     itemSelector: "[data-window-item]",
   });
   const sectionPart = parts.find((p) => p.kind === "section");
@@ -163,12 +163,17 @@ export function AuthorFixes({ books, mount, onShow, onSaved }: Props) {
               />,
             ];
           }
-          return groups.slice(part.from, part.to).map((group) => {
+          return groups.slice(part.from, part.to).map((group, idx) => {
             const ids = group.books.map((b) => b.id);
             const from = suggestion(ids);
             const current = value(group.key, ids);
             return (
-              <li key={group.key} data-window-item="">
+              <li
+                key={group.key}
+                data-window-item=""
+                aria-setsize={windowed ? groups.length : undefined}
+                aria-posinset={windowed ? part.from + idx + 1 : undefined}
+              >
                 <div className="author-fix-book">
                   {group.books.length === 1 ? (
                     <button className="link" onClick={() => onShow(ids[0])}>

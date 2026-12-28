@@ -283,7 +283,7 @@ fn library_list(state: State<AppState>) -> CmdResult<Vec<ListedBookSummary>> {
     state.library().list_summaries().map_err(err)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn library_book_detail(state: State<AppState>, id: i64) -> CmdResult<BookDetail> {
     state.library().book_detail(id).map_err(err)
 }

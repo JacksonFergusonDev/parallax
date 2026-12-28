@@ -42,8 +42,10 @@ interface GridProps<T> {
   render: (item: T) => ReactNode;
   /** An item to keep drawn when it's off screen. */
   keep?: Key | null;
-  /** Extends selection when Shift+Arrow/Home/End moves focus. */
+  /** Extends or shrinks selection when Shift+Arrow/Home/End moves focus. */
   onShiftSelect?: (from: T, to: T) => void;
+  /** Called when plain Arrow/Home/End moves focus without Shift. */
+  onNavigate?: (to: T) => void;
 }
 
 /** A grid of covers. */
@@ -54,11 +56,12 @@ export function BookGrid<T>({
   size,
   keep,
   onShiftSelect,
+  onNavigate,
 }: GridProps<T>) {
   const { windowed, parts, start, onFocus, onKeyDown, total } = useWindowing(
     [items],
     keyOf,
-    { size, keep, navigation: "grid", onShiftSelect },
+    { size, keep, navigation: "grid", onShiftSelect, onNavigate },
   );
   const part = parts.find((p) => p.kind === "section");
   return (
@@ -93,6 +96,7 @@ interface ShelvesProps<T> {
   size: number;
   keep?: Key | null;
   onShiftSelect?: (from: T, to: T) => void;
+  onNavigate?: (to: T) => void;
 }
 
 /** Covers grouped on series shelves. */
@@ -103,6 +107,7 @@ export function BookShelves<T>({
   size,
   keep,
   onShiftSelect,
+  onNavigate,
 }: ShelvesProps<T>) {
   const { parts, start, onFocus, onKeyDown } = useWindowing(
     groups.map((g) => g.members),
@@ -113,6 +118,7 @@ export function BookShelves<T>({
       headings: groups.map((g) => g.name ?? ""),
       navigation: "grid",
       onShiftSelect,
+      onNavigate,
     },
   );
   return (
@@ -153,6 +159,7 @@ interface RowsProps<T> {
   size: number;
   keep?: Key | null;
   onShiftSelect?: (from: T, to: T) => void;
+  onNavigate?: (to: T) => void;
 }
 
 /** The body of a list, in one row group or several. */
@@ -164,6 +171,7 @@ export function BookRows<T>({
   size,
   keep,
   onShiftSelect,
+  onNavigate,
 }: RowsProps<T>) {
   const { windowed, parts, start, onFocus, onKeyDown, total } = useWindowing(
     groups.map((g) => g.members),
@@ -174,6 +182,7 @@ export function BookRows<T>({
       headings: heading && groups.map((g) => g.name ?? ""),
       navigation: "list",
       onShiftSelect,
+      onNavigate,
     },
   );
   /** A windowed list says how many books it has, as most aren't there. */
