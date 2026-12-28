@@ -5,7 +5,7 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use parallax_comic::Cbz;
-use parallax_epub::{BookFile, Entry, has_drm};
+use parallax_epub::{BookFile, Entry, Epub, SectionExtent, has_drm};
 use parallax_library::{
     Book, DeviceReaderHighlight, Direction, Format, HighlightDraft, ReaderHighlight, ReaderPosition,
 };
@@ -351,6 +351,8 @@ impl HighlightInput {
 pub struct ReaderBook {
     title: String,
     entries: Vec<Entry>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    sections: Vec<SectionExtent>,
     #[serde(skip_serializing_if = "Option::is_none")]
     comic: Option<ComicBook>,
     position: Option<ReaderPosition>,
@@ -553,8 +555,8 @@ pub async fn reader_book(
         } = lib.book(id).map_err(err)?;
         let position = lib.reader_position(id).map_err(err)?;
         let settings = saved_settings(&lib);
+        let path = lib.book_file(id);
         if matches!(*file, ReaderFile::Pending) {
-            let path = lib.book_file(id);
             *file = ReaderFile::Open(match format {
                 Format::Epub => OpenBook::Epub(Box::new(
                     if repaired {
@@ -568,8 +570,14 @@ pub async fn reader_book(
             });
         }
         drop(lib);
-        let (entries, comic) = match &mut *file {
-            ReaderFile::Open(OpenBook::Epub(epub)) => (epub.entries().map_err(err)?, None),
+        let (entries, sections, comic) = match &mut *file {
+            ReaderFile::Open(OpenBook::Epub(epub)) => {
+                let entries = epub.entries().map_err(err)?;
+                let sections = Epub::open(&path)
+                    .and_then(|book| book.section_extents())
+                    .unwrap_or_default();
+                (entries, sections, None)
+            }
             ReaderFile::Open(OpenBook::Comic(cbz)) => {
                 let pages = (0..cbz.pages().len())
                     .map(|i| {
@@ -579,6 +587,7 @@ pub async fn reader_book(
                     })
                     .collect();
                 (
+                    Vec::new(),
                     Vec::new(),
                     Some(ComicBook {
                         direction,
@@ -594,6 +603,7 @@ pub async fn reader_book(
             ReaderBook {
                 title,
                 entries,
+                sections,
                 comic,
                 position,
                 place: None,
@@ -764,6 +774,18 @@ pub async fn reader_delete_highlight(
         highlights_changed(webview.app_handle());
     }
     deleted
+}
+
+/// Looks up a word or short phrase in the bundled offline English dictionary.
+#[tauri::command]
+pub async fn reader_define(
+    webview: Webview,
+    query: String,
+) -> CmdResult<Option<parallax_dictionary::LookupResult>> {
+    book_id(webview.label())?;
+    tauri::async_runtime::spawn_blocking(move || parallax_dictionary::lookup(&query))
+        .await
+        .map_err(err)
 }
 
 /// Tells the library window, which shows highlights and counts them.

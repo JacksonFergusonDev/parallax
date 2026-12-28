@@ -24,7 +24,7 @@ use serde::{Deserialize, Serialize};
 use zip::write::SimpleFileOptions;
 use zip::{CompressionMethod, ZipArchive, ZipWriter};
 
-pub use extent::Extent;
+pub use extent::{Extent, SectionExtent};
 pub use inspect::{Inspection, inspect, is_clutter};
 pub use kepub::{StripReport, has_drm, strip_kobo_markup};
 pub use opf::{Contributor, Identifier};

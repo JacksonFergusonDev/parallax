@@ -92,6 +92,7 @@ parallax-core = { path = "crates/core" }
 parallax-covers = { path = "crates/covers" }
 parallax-upscale = { path = "crates/upscale" }
 parallax-device = { path = "crates/device" }
+parallax-dictionary = { path = "crates/dictionary" }
 parallax-epub = { path = "crates/epub" }
 parallax-library = { path = "crates/library" }
 parallax-metadata = { path = "crates/metadata" }

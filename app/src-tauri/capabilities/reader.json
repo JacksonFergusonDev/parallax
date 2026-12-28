@@ -12,6 +12,7 @@
     "allow-reader-save-settings",
     "allow-reader-highlights",
     "allow-reader-save-highlight",
-    "allow-reader-delete-highlight"
+    "allow-reader-delete-highlight",
+    "allow-reader-define"
   ]
 }

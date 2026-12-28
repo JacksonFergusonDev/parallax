@@ -60,6 +60,9 @@ import {
 import { keyAction, percent, wheelPager, within } from "./paging";
 import { onPlace, placeHold, placeTarget } from "./place";
 import { chapterMarks, whereabouts } from "./progress";
+import { isDefinableSelection, setUpDictionary } from "./dictionary";
+import { setUpKeyboardHighlight } from "./keyboardHighlight";
+import { setUpLightbox } from "./lightbox";
 import { groupItem, searcher, statusText, stepMatch } from "./search";
 import { Speaker, nextRate, type SpeechSource } from "./speech";
 import "./reader.css";
@@ -78,6 +81,18 @@ function showMessage(text: string) {
   const message = element("message");
   message.textContent = text;
   message.hidden = false;
+}
+
+let announceTimer: number | null = null;
+function announce(text: string) {
+  const region = element("reader-announce");
+  if (!region) return;
+  region.textContent = "";
+  if (announceTimer !== null) window.clearTimeout(announceTimer);
+  announceTimer = window.setTimeout(() => {
+    announceTimer = null;
+    region.textContent = text;
+  }, 60);
 }
 
 const nextFrame = () => new Promise((done) => requestAnimationFrame(done));
@@ -331,6 +346,7 @@ function chapterTitles(view: View, book: Book) {
 function setUpFooter(
   view: View,
   book: Book,
+  sections: OpenedBook["sections"],
   go: (turn: () => Promise<unknown>) => void,
   moved: () => void,
 ) {
@@ -338,6 +354,7 @@ function setUpFooter(
   const slider = element<HTMLInputElement>("slider");
   const progress = element("progress");
   let sliding = false;
+  let lastSection: { index: number; fraction: number } | null = null;
 
   const history = view.history;
   const updateBack = () => (back.hidden = !history.canGoBack);
@@ -354,8 +371,9 @@ function setUpFooter(
 
   const marks = element("marks");
   const titles = chapterTitles(view, book);
+  const sectionFractions = view.getSectionFractions();
   marks.replaceChildren(
-    ...chapterMarks(titles.topLevel, view.getSectionFractions()).map((at) => {
+    ...chapterMarks(titles.topLevel, sectionFractions).map((at) => {
       const mark = document.createElement("span");
       mark.style.left = `${at * 100}%`;
       return mark;
@@ -373,18 +391,87 @@ function setUpFooter(
     go(() => view.goToFraction(fraction));
   });
 
+  const renderProgress = (
+    parts: { text: string; className?: string }[],
+    tooltip: string,
+  ) => {
+    const nodes: HTMLElement[] = [];
+    for (const [idx, part] of parts.entries()) {
+      if (idx > 0) {
+        const sep = document.createElement("span");
+        sep.className =
+          part.className === "progress-book"
+            ? "progress-sep progress-book-sep"
+            : "progress-sep";
+        sep.setAttribute("aria-hidden", "true");
+        sep.textContent = "·";
+        nodes.push(sep);
+      }
+      const span = document.createElement("span");
+      if (part.className) span.className = part.className;
+      span.textContent = part.text;
+      nodes.push(span);
+    }
+    progress.replaceChildren(...nodes);
+    progress.title = tooltip;
+  };
+
   return {
     titles,
     back: goBack,
     forward: goForward,
+    setSectionFraction(index: number, fraction: number) {
+      if (Number.isFinite(fraction)) lastSection = { index, fraction };
+    },
     show(location: Location) {
       element("chapter").textContent = location.tocItem?.label ?? "";
-      const { page, chapterLeft, bookLeft } = whereabouts(location);
-      progress.textContent = [page, chapterLeft, percent(location.fraction)]
+      const currentIndex = location.section?.current;
+      const currentHref =
+        typeof currentIndex === "number"
+          ? book.sections[currentIndex]?.id
+          : undefined;
+      const matchedSectionFraction =
+        lastSection && lastSection.index === currentIndex
+          ? lastSection.fraction
+          : undefined;
+      const info = whereabouts(
+        location,
+        sections?.length
+          ? {
+              sections,
+              chapterStarts: titles.topLevel,
+              sectionFractions,
+              sectionFraction: matchedSectionFraction,
+              currentHref,
+            }
+          : undefined,
+      );
+      const parts: { text: string; className?: string }[] = [];
+      if (info.page)
+        parts.push({ text: info.page, className: "progress-page" });
+      if (info.chapterLeft) {
+        parts.push({ text: info.chapterLeft, className: "progress-chapter" });
+      }
+      if (info.bookLeft) {
+        parts.push({ text: info.bookLeft, className: "progress-book" });
+      }
+      parts.push({
+        text: percent(location.fraction),
+        className: "progress-percent",
+      });
+      const tooltip = [info.chapterPages, info.bookLeft, info.bookPages]
         .filter(Boolean)
         .join(" · ");
-      progress.title = bookLeft ?? "";
-      slider.setAttribute("aria-valuetext", progress.textContent);
+      renderProgress(parts, tooltip);
+      const spoken = [
+        info.page,
+        info.chapterLeft,
+        info.bookLeft,
+        percent(location.fraction),
+      ]
+        .filter(Boolean)
+        .join(", ");
+      slider.setAttribute("aria-valuetext", spoken);
       if (!sliding)
         slider.value = String(
           Math.round(
@@ -484,6 +571,11 @@ async function setUpHighlights(
   go: (target: string) => void,
   readFrom: (range: Range) => void,
   showNotes: () => void,
+  defineSelection: (
+    text: string,
+    near: ReturnType<typeof boxInWindow>,
+    opener: HTMLElement | null,
+  ) => void,
 ) {
   let list: ReadHighlight[] = await loadHighlights().catch((error) => {
     console.error(error);
@@ -501,6 +593,7 @@ async function setUpHighlights(
   const chapterOf = (h: ReadHighlight) => titles.of(sectionOf(h.cfi));
 
   const marker = element("marker");
+  const defineButton = element("marker-define");
   const noteForm = element<HTMLFormElement>("note-form");
   const noteField = element<HTMLTextAreaElement>("note");
   const removeButton = element("marker-remove");
@@ -526,7 +619,7 @@ async function setUpHighlights(
     const holder = element("notes-list");
     if (!list.length) {
       status.textContent =
-        "Select text on the page to highlight it or add a note.";
+        "Select text on the page, or press H to highlight with the keyboard.";
       holder.replaceChildren();
       return;
     }
@@ -566,6 +659,9 @@ async function setUpHighlights(
         String(swatch.dataset.color === color),
       );
     removeButton.hidden = next.kind !== "existing";
+    const selectedText =
+      next.kind === "new" ? next.range.toString() : next.highlight.text;
+    defineButton.hidden = !isDefinableSelection(selectedText);
     noteForm.hidden = true;
     marker.hidden = false;
     place(near);
@@ -658,6 +754,16 @@ async function setUpHighlights(
       }
     });
   }
+  defineButton.addEventListener("click", () => {
+    if (!target) return;
+    const text =
+      target.kind === "new" ? target.range.toString() : target.highlight.text;
+    const near = lastNear ?? (target.range ? boxInWindow(target.range) : null);
+    closeMarker();
+    if (near && isDefinableSelection(text)) {
+      defineSelection(text, near, defineButton);
+    }
+  });
   element("marker-note").addEventListener("click", async () => {
     try {
       const h = await current();
@@ -714,6 +820,23 @@ async function setUpHighlights(
     renderList,
     close: closeMarker,
     isOpen: () => !marker.hidden,
+    /** Creates a highlight through the standard CFI/storage pipeline. */
+    createHighlight: create,
+    /** Creates a highlight and opens the note editor focused for typing. */
+    async createWithNote(range: Range, section: number, color: HighlightColor) {
+      try {
+        const near = boxInWindow(range);
+        const saved = await create(range, section, color);
+        openMarker({ kind: "existing", highlight: saved, range }, near);
+        removeButton.hidden = false;
+        noteField.value = saved.note ?? "";
+        noteForm.hidden = false;
+        place(near);
+        noteField.focus();
+      } catch (error) {
+        failed(error);
+      }
+    },
     /** Watches a page's frame for selections. */
     watch(doc: Document, section: number) {
       doc.addEventListener("pointerup", () =>
@@ -870,8 +993,16 @@ async function read(opened: OpenedBook) {
   element("book").append(view);
   await view.open(book);
 
-  // Made once the frames' listeners are ready; page turns close its toolbar.
+  // Made once the frames' listeners are ready; page turns close overlays.
   const marks: { current?: Awaited<ReturnType<typeof setUpHighlights>> } = {};
+  const dictionary = setUpDictionary({ announce });
+  const lightbox = setUpLightbox({
+    announce,
+    onFallbackFocus: focusReading,
+  });
+  const kbHighlight: {
+    current?: ReturnType<typeof setUpKeyboardHighlight>;
+  } = {};
   // After opening at a place, nothing is saved until the reader moves on.
   let outlined: string | null = null;
   const hold = placeHold(() => {
@@ -884,6 +1015,8 @@ async function read(opened: OpenedBook) {
   const turnWith = (turn: () => Promise<unknown>) => {
     hold.release();
     marks.current?.close();
+    dictionary.close();
+    kbHighlight.current?.close();
     within(turn(), TURN_TIMEOUT_MS).catch(console.error);
   };
   const go = (target: string) => turnWith(() => view.goTo(target));
@@ -896,15 +1029,41 @@ async function read(opened: OpenedBook) {
     if (name === "notes") marks.current?.renderList();
   });
   const finder = setUpSearch(view, panels, go);
-  const footer = setUpFooter(view, book, turnWith, hold.release);
+  const footer = setUpFooter(
+    view,
+    book,
+    opened.sections,
+    turnWith,
+    hold.release,
+  );
   const speech = setUpSpeech(view, book, appearance, hold.release);
 
   const closeAll = () => {
+    if (lightbox.isOpen()) {
+      lightbox.close();
+      return;
+    }
+    if (dictionary.isOpen()) {
+      dictionary.close();
+      return;
+    }
+    if (kbHighlight.current?.isOpen()) {
+      kbHighlight.current.cancel();
+      return;
+    }
     panels.close();
     marks.current?.close();
     footnotes.close();
   };
   const onKey = (event: KeyboardEvent) => {
+    if (lightbox.isOpen()) return;
+    if (dictionary.isOpen() && event.key === "Escape") {
+      event.preventDefault();
+      dictionary.close();
+      return;
+    }
+    if (kbHighlight.current?.handleKey(event)) return;
+
     const actions = {
       left: () => turnWith(() => view.goLeft()),
       right: () => turnWith(() => view.goRight()),
@@ -918,6 +1077,12 @@ async function read(opened: OpenedBook) {
       findPrevious: () => finder.step(-1),
       back: footer.back,
       forward: footer.forward,
+      highlight: () => {
+        panels.close();
+        marks.current?.close();
+        dictionary.close();
+        kbHighlight.current?.start();
+      },
     };
     const target = event.target as HTMLElement | null;
     const typing = !!target?.closest?.("input, textarea, select");
@@ -939,6 +1104,7 @@ async function read(opened: OpenedBook) {
   );
   // Scrolling the text scrolls it; only pages turn on a scroll gesture.
   const onWheel = (event: WheelEvent) => {
+    if (lightbox.isOpen()) return;
     if (!appearance.scrolled()) pageWheel(event);
   };
   const onFrame = (doc: Document) => {
@@ -955,8 +1121,35 @@ async function read(opened: OpenedBook) {
     go,
     speech.readFrom,
     () => panels.open("notes"),
+    (text, near, opener) => dictionary.open(text, near, opener),
   );
   marks.current = highlights;
+
+  kbHighlight.current = setUpKeyboardHighlight({
+    getPage: () => {
+      const contents = view.renderer.getContents?.() ?? [];
+      return (
+        contents.find((c) => c.index === view.renderer.primaryIndex) ??
+        contents[0] ??
+        null
+      );
+    },
+    onSave: async (range, section, color) => {
+      await highlights.createHighlight(range, section, color);
+    },
+    onSaveWithNote: async (range, section, color) => {
+      await highlights.createWithNote(range, section, color);
+    },
+    onDefine: (text, near, opener) => dictionary.open(text, near, opener),
+    announce,
+    onExitFocus: focusReading,
+  });
+
+  element("start-keyboard-highlight").addEventListener("click", () => {
+    const btn = element("start-keyboard-highlight");
+    panels.close();
+    kbHighlight.current?.start(btn);
+  });
 
   window.addEventListener("keydown", onKey);
   // Menu bar commands, sent by the app to the reader in front.
@@ -1004,9 +1197,11 @@ async function read(opened: OpenedBook) {
     doc.addEventListener("click", () => {
       panels.close();
       footnotes.close();
+      dictionary.pageClicked();
       highlights.pageClicked(doc);
     });
     highlights.watch(doc, index);
+    lightbox.watch(doc);
   });
   // No opening the web from a book. Cancelling stops the engine doing so.
   view.addEventListener("external-link", (event) => event.preventDefault());
@@ -1053,7 +1248,15 @@ async function read(opened: OpenedBook) {
     remember(location);
   });
   view.renderer.addEventListener("relocate", (event) => {
-    const { reason } = (event as CustomEvent<{ reason: string }>).detail;
+    const { reason, index, fraction } = (
+      event as CustomEvent<{
+        reason: string;
+        index?: number;
+        fraction?: number;
+      }>
+    ).detail;
+    if (typeof index === "number" && typeof fraction === "number")
+      footer.setSectionFraction(index, fraction);
     // A swipe, or scrolling by hand; turns made here are released already.
     if (reason !== "snap" && !(reason === "scroll" && touched)) return;
     if (hold.release() && view.lastLocation) remember(view.lastLocation);

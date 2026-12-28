@@ -8,6 +8,7 @@
 use std::collections::HashMap;
 
 use roxmltree::Document;
+use serde::Serialize;
 
 use crate::{Epub, Error, Result, has_drm, open_zip, read_entry, resolve_href};
 
@@ -33,9 +34,46 @@ pub struct Extent {
     pub pages_estimated: bool,
 }
 
+/// Reading extent of one spine document, in reading order.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct SectionExtent {
+    /// Zip entry path relative to the archive root, matching foliate's section id.
+    pub href: String,
+    /// Words in the document's body (with CJK character pairs).
+    pub words: u64,
+    /// True when the section is an image-led or fixed-layout page.
+    pub is_image_page: bool,
+    /// False when the spine itemref sets `linear="no"` (such as endnotes).
+    pub linear: bool,
+}
+
 impl Epub {
     /// Measures the book, reading every document in its spine.
     pub fn extent(&self) -> Result<Extent> {
+        let (sections, listed) = self.measure_spine()?;
+        let mut words = 0;
+        let mut image_pages = 0;
+        for section in &sections {
+            words += section.words;
+            image_pages += u64::from(section.is_image_page);
+        }
+
+        let estimate = (words + WORDS_PER_PAGE / 2) / WORDS_PER_PAGE + image_pages;
+        Ok(Extent {
+            words,
+            pages: listed.or((words > 0 || image_pages > 0).then_some(estimate.max(1))),
+            pages_estimated: listed.is_none(),
+        })
+    }
+
+    /// Measures each spine document individually, in reading order, for
+    /// chapter and whole-book remaining reading-time and page estimates.
+    pub fn section_extents(&self) -> Result<Vec<SectionExtent>> {
+        let (sections, _) = self.measure_spine()?;
+        Ok(sections)
+    }
+
+    fn measure_spine(&self) -> Result<(Vec<SectionExtent>, Option<u64>)> {
         if has_drm(&self.path)? {
             return Err(Error::Invalid("encrypted content".to_owned()));
         }
@@ -51,18 +89,34 @@ impl Epub {
             Some(text)
         };
 
-        let (mut words, mut image_pages) = (0, 0);
         // A chapter counts each time it's listed, but is only read once: a
         // spine can list one thousands of times.
         let mut scanned = HashMap::new();
-        for href in &parts.spine {
-            let doc = scanned
-                .entry(href.as_str())
-                .or_insert_with(|| read(href).map(|text| scan(&text)));
-            if let Some(doc) = doc {
-                words += doc.words;
-                image_pages += u64::from(doc.has_image && doc.words < MAX_IMAGE_PAGE_WORDS);
+        let mut sections = Vec::with_capacity(parts.spine.len());
+        for item in &parts.spine {
+            let resolved = resolve_href(&self.opf_path, &item.href);
+            if item.is_image_item {
+                sections.push(SectionExtent {
+                    href: resolved,
+                    words: 0,
+                    is_image_page: true,
+                    linear: item.linear,
+                });
+                continue;
             }
+            let doc = scanned
+                .entry(item.href.as_str())
+                .or_insert_with(|| read(&item.href).map(|text| scan(&text)));
+            let (words, is_image_page) = match doc {
+                Some(doc) => (doc.words, doc.has_image && doc.words < MAX_IMAGE_PAGE_WORDS),
+                None => (0, false),
+            };
+            sections.push(SectionExtent {
+                href: resolved,
+                words,
+                is_image_page,
+                linear: item.linear,
+            });
         }
         let listed = parts
             .navigation
@@ -72,19 +126,20 @@ impl Epub {
             .max()
             .filter(|n| *n >= MIN_PAGE_LIST);
 
-        let estimate = (words + WORDS_PER_PAGE / 2) / WORDS_PER_PAGE + image_pages;
-        Ok(Extent {
-            words,
-            pages: listed.or((words > 0 || image_pages > 0).then_some(estimate.max(1))),
-            pages_estimated: listed.is_none(),
-        })
+        Ok((sections, listed))
     }
+}
+
+struct SpinePart {
+    href: String,
+    linear: bool,
+    is_image_item: bool,
 }
 
 /// The hrefs that matter for measuring a book.
 struct Parts {
     /// Content documents in reading order.
-    spine: Vec<String>,
+    spine: Vec<SpinePart>,
     /// The EPUB3 navigation document and EPUB2 NCX, which can list pages.
     navigation: Vec<String>,
 }
@@ -104,14 +159,23 @@ impl Parts {
         let spine = doc
             .descendants()
             .filter(|n| n.has_tag_name("itemref"))
-            .filter_map(|r| r.attribute("idref"))
-            .filter_map(|id| by_id.get(id))
-            .filter(|i| {
-                i.attribute("media-type")
-                    .is_some_and(|t| t.contains("html"))
+            .filter_map(|r| {
+                let id = r.attribute("idref")?;
+                let item = by_id.get(id)?;
+                let media_type = item.attribute("media-type")?;
+                let is_html = media_type.contains("html");
+                let is_image_item = !is_html && media_type.starts_with("image/");
+                if !is_html && !is_image_item {
+                    return None;
+                }
+                let href = item.attribute("href")?.to_owned();
+                let linear = r.attribute("linear") != Some("no");
+                Some(SpinePart {
+                    href,
+                    linear,
+                    is_image_item,
+                })
             })
-            .filter_map(|i| i.attribute("href"))
-            .map(str::to_owned)
             .collect();
         let navigation = items
             .iter()
@@ -266,5 +330,75 @@ mod tests {
         let nav = r#"<nav epub:type="toc"><ol><li>Chapter</li></ol></nav>
             <nav epub:type="page-list" hidden=""><ol><li><a>1</a></li><li id="p2"><a>2</a></li></ol></nav>"#;
         assert_eq!(listed_pages(nav), 2);
+    }
+
+    #[test]
+    fn section_extents_measure_each_spine_section_including_images_and_nonlinear() {
+        use std::fs::File;
+        use std::io::Write;
+        use zip::ZipWriter;
+        use zip::write::SimpleFileOptions;
+
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("book.epub");
+        let mut zip = ZipWriter::new(File::create(&path).unwrap());
+        let opts = SimpleFileOptions::default();
+
+        zip.start_file("META-INF/container.xml", opts).unwrap();
+        zip.write_all(
+            br#"<?xml version="1.0"?><container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container"><rootfiles><rootfile full-path="OEBPS/content.opf" media-type="application/oebps-package+xml"/></rootfiles></container>"#,
+        )
+        .unwrap();
+
+        zip.start_file("OEBPS/content.opf", opts).unwrap();
+        zip.write_all(
+            br#"<?xml version="1.0"?><package xmlns="http://www.idpf.org/2007/opf" version="3.0"><metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:title>T</dc:title></metadata><manifest><item id="c1" href="ch1.xhtml" media-type="application/xhtml+xml"/><item id="blank" href="blank.xhtml" media-type="application/xhtml+xml"/><item id="pic" href="map.xhtml" media-type="application/xhtml+xml"/><item id="notes" href="notes.xhtml" media-type="application/xhtml+xml"/></manifest><spine><itemref idref="c1"/><itemref idref="blank"/><itemref idref="pic"/><itemref idref="notes" linear="no"/></spine></package>"#,
+        )
+        .unwrap();
+
+        zip.start_file("OEBPS/ch1.xhtml", opts).unwrap();
+        zip.write_all(b"<html><body><p>One two three four five.</p></body></html>")
+            .unwrap();
+        zip.start_file("OEBPS/blank.xhtml", opts).unwrap();
+        zip.write_all(b"<html><body></body></html>").unwrap();
+        zip.start_file("OEBPS/map.xhtml", opts).unwrap();
+        zip.write_all(b"<html><body><img src='m.png'/><p>Map caption</p></body></html>")
+            .unwrap();
+        zip.start_file("OEBPS/notes.xhtml", opts).unwrap();
+        zip.write_all(b"<html><body><p>Endnote one two.</p></body></html>")
+            .unwrap();
+        zip.finish().unwrap();
+
+        let epub = Epub::open(&path).unwrap();
+        let sections = epub.section_extents().unwrap();
+        assert_eq!(
+            sections,
+            vec![
+                SectionExtent {
+                    href: "OEBPS/ch1.xhtml".to_owned(),
+                    words: 5,
+                    is_image_page: false,
+                    linear: true,
+                },
+                SectionExtent {
+                    href: "OEBPS/blank.xhtml".to_owned(),
+                    words: 0,
+                    is_image_page: false,
+                    linear: true,
+                },
+                SectionExtent {
+                    href: "OEBPS/map.xhtml".to_owned(),
+                    words: 2,
+                    is_image_page: true,
+                    linear: true,
+                },
+                SectionExtent {
+                    href: "OEBPS/notes.xhtml".to_owned(),
+                    words: 3,
+                    is_image_page: false,
+                    linear: false,
+                },
+            ]
+        );
     }
 }

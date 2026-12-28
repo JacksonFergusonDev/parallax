@@ -2149,6 +2149,7 @@ pub fn run() {
             reader::reader_highlights,
             reader::reader_save_highlight,
             reader::reader_delete_highlight,
+            reader::reader_define,
             search::search_books,
             search::search_activity,
             search::search_pause,
@@ -2314,6 +2315,7 @@ mod tests {
                 "allow-reader-highlights",
                 "allow-reader-save-highlight",
                 "allow-reader-delete-highlight",
+                "allow-reader-define",
             ]
         );
     }
