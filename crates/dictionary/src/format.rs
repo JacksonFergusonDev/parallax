@@ -66,7 +66,11 @@ impl Index {
     pub(crate) fn decode(compressed: &[u8]) -> Result<Self, String> {
         let raw = zstd::stream::decode_all(compressed)
             .map_err(|error| format!("failed to decompress dictionary index: {error}"))?;
-        let mut cursor = Cursor::new(&raw);
+        Self::decode_raw(&raw)
+    }
+
+    pub(crate) fn decode_raw(raw: &[u8]) -> Result<Self, String> {
+        let mut cursor = Cursor::new(raw);
 
         let magic = cursor.read_bytes(4)?;
         if magic != MAGIC {
@@ -85,25 +89,37 @@ impl Index {
         let n_verbs = cursor.read_u32()?;
         let n_adjs = cursor.read_u32()?;
         let n_advs = cursor.read_u32()?;
-        let pos_ends = [
-            n_nouns,
-            n_nouns + n_verbs,
-            n_nouns + n_verbs + n_adjs,
-            n_nouns + n_verbs + n_adjs + n_advs,
-        ];
+        let end_verbs = n_nouns
+            .checked_add(n_verbs)
+            .ok_or_else(|| "synset count overflow".to_owned())?;
+        let end_adjs = end_verbs
+            .checked_add(n_adjs)
+            .ok_or_else(|| "synset count overflow".to_owned())?;
+        let end_advs = end_adjs
+            .checked_add(n_advs)
+            .ok_or_else(|| "synset count overflow".to_owned())?;
+        let pos_ends = [n_nouns, end_verbs, end_adjs, end_advs];
 
         let chunk_count = usize::from(cursor.read_u16()?);
         let mut chunks = Vec::with_capacity(chunk_count);
         for _ in 0..chunk_count {
             let shard = usize::from(cursor.read_u8()?);
-            let offset = cursor.read_u32()? as usize;
-            let len = cursor.read_u32()? as usize;
+            let offset = usize::try_from(cursor.read_u32()?)
+                .map_err(|_| "chunk offset overflow".to_owned())?;
+            let len = usize::try_from(cursor.read_u32()?)
+                .map_err(|_| "chunk length overflow".to_owned())?;
+            offset
+                .checked_add(len)
+                .ok_or_else(|| "chunk bounds overflow".to_owned())?;
             chunks.push(ChunkRef { shard, offset, len });
         }
 
-        let lemmas_len = cursor.read_u32()? as usize;
-        let senses_len = cursor.read_u32()? as usize;
-        let exc_len = cursor.read_u32()? as usize;
+        let lemmas_len =
+            usize::try_from(cursor.read_u32()?).map_err(|_| "lemmas length overflow".to_owned())?;
+        let senses_len =
+            usize::try_from(cursor.read_u32()?).map_err(|_| "senses length overflow".to_owned())?;
+        let exc_len = usize::try_from(cursor.read_u32()?)
+            .map_err(|_| "exceptions length overflow".to_owned())?;
 
         let lemmas_bytes = cursor.read_bytes(lemmas_len)?;
         let senses_bytes = cursor.read_bytes(senses_len)?;
@@ -118,25 +134,39 @@ impl Index {
             lemma_offsets.push(0);
             for (idx, byte) in lemmas_text.bytes().enumerate() {
                 if byte == b'\n' {
-                    lemma_offsets
-                        .push(u32::try_from(idx + 1).map_err(|_| "lemma table too large")?);
+                    let next = idx
+                        .checked_add(1)
+                        .and_then(|n| u32::try_from(n).ok())
+                        .ok_or_else(|| "lemma table too large".to_owned())?;
+                    lemma_offsets.push(next);
                 }
             }
-            lemma_offsets
-                .push(u32::try_from(lemmas_text.len() + 1).map_err(|_| "lemma table too large")?);
+            let sentinel = lemmas_text
+                .len()
+                .checked_add(1)
+                .and_then(|n| u32::try_from(n).ok())
+                .ok_or_else(|| "lemma table too large".to_owned())?;
+            lemma_offsets.push(sentinel);
         }
 
         let lemma_count = lemma_offsets.len().saturating_sub(1);
-        let mut sense_offsets = Vec::with_capacity(lemma_count + 1);
-        let mut synset_ids = Vec::with_capacity(lemma_count * 2);
+        let mut sense_offsets = Vec::with_capacity(lemma_count.saturating_add(1));
+        let mut synset_ids = Vec::with_capacity(
+            lemma_count
+                .checked_mul(2)
+                .unwrap_or(lemma_count)
+                .min(senses_bytes.len()),
+        );
         let mut sense_cursor = Cursor::new(senses_bytes);
         sense_offsets.push(0);
         for _ in 0..lemma_count {
-            let count = sense_cursor.read_varint()? as usize;
+            let count = usize::try_from(sense_cursor.read_varint()?)
+                .map_err(|_| "sense count overflow".to_owned())?;
             for _ in 0..count {
                 synset_ids.push(sense_cursor.read_varint()?);
             }
-            sense_offsets.push(u32::try_from(synset_ids.len()).map_err(|_| "too many senses")?);
+            sense_offsets
+                .push(u32::try_from(synset_ids.len()).map_err(|_| "too many senses".to_owned())?);
         }
 
         let exc_text = std::str::from_utf8(exc_bytes)
@@ -237,12 +267,13 @@ impl Index {
         matches
     }
 
-    /// Decompresses only the chunks needed for `synset_ids` and parses those
-    /// synset records.
+    /// Decompresses only the chunks needed for `synset_ids`, reusing any
+    /// chunks already decoded in `chunk_cache` during this lookup.
     pub(crate) fn load_synsets(
         &self,
         shards: &[&[u8]],
         synset_ids: &[u32],
+        chunk_cache: &mut HashMap<usize, String>,
     ) -> HashMap<u32, RawSynset> {
         let mut by_chunk: HashMap<usize, Vec<(u32, usize)>> = HashMap::new();
         for &sid in synset_ids {
@@ -257,19 +288,28 @@ impl Index {
 
         let mut loaded = HashMap::with_capacity(synset_ids.len());
         for (chunk_id, mut wanted) in by_chunk {
-            let Some(chunk) = self.chunks.get(chunk_id) else {
-                continue;
-            };
-            let Some(shard) = shards.get(chunk.shard) else {
-                continue;
-            };
-            let Some(slice) = shard.get(chunk.offset..chunk.offset + chunk.len) else {
-                continue;
-            };
-            let Ok(raw) = zstd::stream::decode_all(slice) else {
-                continue;
-            };
-            let Ok(text) = std::str::from_utf8(&raw) else {
+            if let std::collections::hash_map::Entry::Vacant(entry) = chunk_cache.entry(chunk_id) {
+                let Some(chunk) = self.chunks.get(chunk_id) else {
+                    continue;
+                };
+                let Some(shard) = shards.get(chunk.shard) else {
+                    continue;
+                };
+                let Some(end) = chunk.offset.checked_add(chunk.len) else {
+                    continue;
+                };
+                let Some(slice) = shard.get(chunk.offset..end) else {
+                    continue;
+                };
+                let Ok(raw) = zstd::stream::decode_all(slice) else {
+                    continue;
+                };
+                let Ok(text) = String::from_utf8(raw) else {
+                    continue;
+                };
+                entry.insert(text);
+            }
+            let Some(text) = chunk_cache.get(&chunk_id) else {
                 continue;
             };
             wanted.sort_unstable_by_key(|&(_, line)| line);
@@ -400,7 +440,11 @@ impl<'a> Cursor<'a> {
         let mut shift = 0u32;
         loop {
             let byte = self.read_u8()?;
-            value |= u32::from(byte & 0x7F)
+            let part = u32::from(byte & 0x7F);
+            if shift == 28 && part > 0x0F {
+                return Err("varint overflow".to_owned());
+            }
+            value |= part
                 .checked_shl(shift)
                 .ok_or_else(|| "varint overflow".to_owned())?;
             if byte & 0x80 == 0 {
@@ -411,5 +455,79 @@ impl<'a> Cursor<'a> {
                 return Err("varint too long".to_owned());
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn raw_header(
+        version: u8,
+        chunk_synsets: u16,
+        pos_counts: [u32; 4],
+        chunks: &[(u8, u32, u32)],
+        lemmas: &[u8],
+        senses: &[u8],
+        exc: &[u8],
+    ) -> Vec<u8> {
+        let mut buf = Vec::new();
+        buf.extend_from_slice(MAGIC);
+        buf.push(version);
+        buf.extend_from_slice(&chunk_synsets.to_le_bytes());
+        buf.push(1); // shard_count
+        for c in pos_counts {
+            buf.extend_from_slice(&c.to_le_bytes());
+        }
+        buf.extend_from_slice(&(u16::try_from(chunks.len()).unwrap()).to_le_bytes());
+        for &(shard, offset, len) in chunks {
+            buf.push(shard);
+            buf.extend_from_slice(&offset.to_le_bytes());
+            buf.extend_from_slice(&len.to_le_bytes());
+        }
+        buf.extend_from_slice(&(u32::try_from(lemmas.len()).unwrap()).to_le_bytes());
+        buf.extend_from_slice(&(u32::try_from(senses.len()).unwrap()).to_le_bytes());
+        buf.extend_from_slice(&(u32::try_from(exc.len()).unwrap()).to_le_bytes());
+        buf.extend_from_slice(lemmas);
+        buf.extend_from_slice(senses);
+        buf.extend_from_slice(exc);
+        buf
+    }
+
+    #[test]
+    fn rejects_malformed_truncated_and_overflowing_headers() {
+        assert!(Index::decode_raw(b"NOPE").is_err());
+        assert!(Index::decode_raw(b"PDIC").is_err());
+
+        let bad_ver = raw_header(99, 16, [0; 4], &[], b"", b"", b"");
+        assert!(Index::decode_raw(&bad_ver).is_err());
+
+        let zero_chunk = raw_header(VERSION, 0, [0; 4], &[], b"", b"", b"");
+        assert!(Index::decode_raw(&zero_chunk).is_err());
+
+        let overflow_pos = raw_header(VERSION, 16, [u32::MAX, 1, 0, 0], &[], b"", b"", b"");
+        assert!(Index::decode_raw(&overflow_pos).is_err());
+
+        // Varint overflow (5th byte > 0x0F).
+        let bad_varint = raw_header(
+            VERSION,
+            16,
+            [1, 0, 0, 0],
+            &[],
+            b"cat",
+            &[0x80, 0x80, 0x80, 0x80, 0x7F],
+            b"",
+        );
+        assert!(Index::decode_raw(&bad_varint).is_err());
+
+        // Truncated sense data for a declared lemma.
+        let truncated_senses = raw_header(VERSION, 16, [1, 0, 0, 0], &[], b"cat", b"", b"");
+        assert!(Index::decode_raw(&truncated_senses).is_err());
+
+        // Valid minimal index decodes cleanly.
+        let valid = raw_header(VERSION, 16, [1, 0, 0, 0], &[], b"cat", &[1, 0], b"");
+        let idx = Index::decode_raw(&valid).expect("minimal valid index");
+        assert_eq!(idx.lemma_count(), 1);
+        assert_eq!(idx.synsets_for("cat"), Some(&[0][..]));
     }
 }

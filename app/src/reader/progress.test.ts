@@ -143,6 +143,35 @@ describe("word-count reading time and remaining pages", () => {
     expect(onPic.bookLeft).toBe("~2 min left in book");
     expect(onPic.bookPages).toBe("4 pages left in book");
   });
+
+  it("handles duplicate spine hrefs accurately using index alignment", () => {
+    const repeated: SectionExtent[] = [
+      {
+        href: "interlude.xhtml",
+        words: 1000,
+        is_image_page: false,
+        linear: true,
+      },
+      { href: "ch1.xhtml", words: 2500, is_image_page: false, linear: true },
+      {
+        href: "interlude.xhtml",
+        words: 1000,
+        is_image_page: false,
+        linear: true,
+      },
+    ];
+    const second = whereabouts(
+      { cfi: "x", fraction: 0.8, section: { current: 2, total: 3 } },
+      {
+        sections: repeated,
+        chapterStarts: [0, 1, 2],
+        sectionFraction: 0,
+        currentHref: "interlude.xhtml",
+      },
+    );
+    expect(second.bookLeft).toBe("~4 min left in book");
+    expect(second.chapterLeft).toBe("~4 min left in chapter");
+  });
 });
 
 describe("chapter marks", () => {

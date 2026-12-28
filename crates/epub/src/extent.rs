@@ -50,7 +50,7 @@ pub struct SectionExtent {
 impl Epub {
     /// Measures the book, reading every document in its spine.
     pub fn extent(&self) -> Result<Extent> {
-        let (sections, listed) = self.measure_spine()?;
+        let (sections, listed) = self.measure_spine(true)?;
         let mut words = 0;
         let mut image_pages = 0;
         for section in &sections {
@@ -69,76 +69,106 @@ impl Epub {
     /// Measures each spine document individually, in reading order, for
     /// chapter and whole-book remaining reading-time and page estimates.
     pub fn section_extents(&self) -> Result<Vec<SectionExtent>> {
-        let (sections, _) = self.measure_spine()?;
+        let (sections, _) = self.measure_spine(false)?;
         Ok(sections)
     }
 
-    fn measure_spine(&self) -> Result<(Vec<SectionExtent>, Option<u64>)> {
+    fn measure_spine(&self, include_navigation: bool) -> Result<(Vec<SectionExtent>, Option<u64>)> {
         if has_drm(&self.path)? {
             return Err(Error::Invalid("encrypted content".to_owned()));
         }
-        let parts = Parts::of(&self.doc());
         let mut zip = open_zip(&self.path)?;
-        let mut left = MAX_TEXT;
-        let mut read = |href: &str| {
-            if left == 0 {
-                return None;
-            }
-            let text = read_entry(&mut zip, &resolve_href(&self.opf_path, href)).ok()?;
-            left = left.saturating_sub(text.len());
-            Some(text)
-        };
+        Ok(measure_from_opf(
+            &self.opf_path,
+            &self.doc(),
+            include_navigation,
+            |entry_name| read_entry(&mut zip, entry_name).ok(),
+        ))
+    }
+}
 
-        // A chapter counts each time it's listed, but is only read once: a
-        // spine can list one thousands of times.
-        let mut scanned = HashMap::new();
-        let mut sections = Vec::with_capacity(parts.spine.len());
-        for item in &parts.spine {
-            let resolved = resolve_href(&self.opf_path, &item.href);
-            if item.is_image_item {
-                sections.push(SectionExtent {
-                    href: resolved,
-                    words: 0,
-                    is_image_page: true,
-                    linear: item.linear,
-                });
-                continue;
-            }
-            let doc = scanned
-                .entry(item.href.as_str())
-                .or_insert_with(|| read(&item.href).map(|text| scan(&text)));
-            let (words, is_image_page) = match doc {
-                Some(doc) => (doc.words, doc.has_image && doc.words < MAX_IMAGE_PAGE_WORDS),
-                None => (0, false),
-            };
+/// Measures each spine section using an arbitrary entry reader (used by both
+/// [`Epub`] and [`crate::BookFile`] so an open reader avoids reopening the zip).
+pub(crate) fn measure_from_opf(
+    opf_path: &str,
+    doc: &Document,
+    include_navigation: bool,
+    mut fetch: impl FnMut(&str) -> Option<String>,
+) -> (Vec<SectionExtent>, Option<u64>) {
+    let parts = Parts::of(doc);
+    let mut left = MAX_TEXT;
+    let mut read = |href: &str| {
+        if left == 0 {
+            return None;
+        }
+        let text = fetch(&resolve_href(opf_path, href))?;
+        left = left.saturating_sub(text.len());
+        Some(text)
+    };
+
+    // A chapter counts each time it's listed, but is only read once: a
+    // spine can list one thousands of times.
+    let mut scanned = HashMap::new();
+    let mut sections = Vec::with_capacity(parts.spine.len());
+    for item in &parts.spine {
+        let resolved = resolve_href(opf_path, &item.href);
+        if item.is_image_item {
             sections.push(SectionExtent {
                 href: resolved,
-                words,
-                is_image_page,
+                words: 0,
+                is_image_page: true,
                 linear: item.linear,
             });
+            continue;
         }
-        let listed = parts
+        if !item.is_html {
+            sections.push(SectionExtent {
+                href: resolved,
+                words: 0,
+                is_image_page: false,
+                linear: item.linear,
+            });
+            continue;
+        }
+        let doc = scanned
+            .entry(item.href.as_str())
+            .or_insert_with(|| read(&item.href).map(|text| scan(&text)));
+        let (words, is_image_page) = match doc {
+            Some(doc) => (doc.words, doc.has_image && doc.words < MAX_IMAGE_PAGE_WORDS),
+            None => (0, false),
+        };
+        sections.push(SectionExtent {
+            href: resolved,
+            words,
+            is_image_page,
+            linear: item.linear,
+        });
+    }
+    let listed = if include_navigation {
+        parts
             .navigation
             .iter()
             .filter_map(|href| read(href))
             .map(|text| listed_pages(&text))
             .max()
-            .filter(|n| *n >= MIN_PAGE_LIST);
+            .filter(|n| *n >= MIN_PAGE_LIST)
+    } else {
+        None
+    };
 
-        Ok((sections, listed))
-    }
+    (sections, listed)
 }
 
 struct SpinePart {
     href: String,
     linear: bool,
+    is_html: bool,
     is_image_item: bool,
 }
 
 /// The hrefs that matter for measuring a book.
 struct Parts {
-    /// Content documents in reading order.
+    /// Content documents in reading order (1:1 with spine items that resolve to a manifest href).
     spine: Vec<SpinePart>,
     /// The EPUB3 navigation document and EPUB2 NCX, which can list pages.
     navigation: Vec<String>,
@@ -162,17 +192,15 @@ impl Parts {
             .filter_map(|r| {
                 let id = r.attribute("idref")?;
                 let item = by_id.get(id)?;
-                let media_type = item.attribute("media-type")?;
+                let href = item.attribute("href")?.to_owned();
+                let media_type = item.attribute("media-type").unwrap_or("");
                 let is_html = media_type.contains("html");
                 let is_image_item = !is_html && media_type.starts_with("image/");
-                if !is_html && !is_image_item {
-                    return None;
-                }
-                let href = item.attribute("href")?.to_owned();
                 let linear = r.attribute("linear") != Some("no");
                 Some(SpinePart {
                     href,
                     linear,
+                    is_html,
                     is_image_item,
                 })
             })

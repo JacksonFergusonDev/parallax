@@ -87,22 +87,29 @@ function estimateFromSections(
   const { sections } = extent;
   if (!sections.length) return null;
 
-  // Match by href first so non-HTML/skipped items never shift the index.
-  let idx = extent.currentHref
-    ? sections.findIndex((s) => s.href === extent.currentHref)
-    : -1;
-  if (idx < 0) {
-    const rawIndex = location.section?.current;
-    if (
-      typeof rawIndex === "number" &&
-      rawIndex >= 0 &&
-      rawIndex < sections.length
-    ) {
-      idx = rawIndex;
-    } else {
-      return null;
-    }
+  // Prefer the exact spine index when its href agrees, so duplicate spine
+  // hrefs never snap back to the first occurrence.
+  const rawIndex = location.section?.current;
+  let idx = -1;
+  if (
+    typeof rawIndex === "number" &&
+    rawIndex >= 0 &&
+    rawIndex < sections.length &&
+    (!extent.currentHref || sections[rawIndex].href === extent.currentHref)
+  ) {
+    idx = rawIndex;
+  } else if (extent.currentHref) {
+    idx = sections.findIndex((s) => s.href === extent.currentHref);
   }
+  if (
+    idx < 0 &&
+    typeof rawIndex === "number" &&
+    rawIndex >= 0 &&
+    rawIndex < sections.length
+  ) {
+    idx = rawIndex;
+  }
+  if (idx < 0) return null;
 
   const current = sections[idx];
   const inSection = resolveSectionFraction(location, idx, extent);

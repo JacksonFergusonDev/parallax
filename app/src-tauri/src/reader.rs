@@ -5,7 +5,7 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use parallax_comic::Cbz;
-use parallax_epub::{BookFile, Entry, Epub, SectionExtent, has_drm};
+use parallax_epub::{BookFile, Entry, SectionExtent, has_drm};
 use parallax_library::{
     Book, DeviceReaderHighlight, Direction, Format, HighlightDraft, ReaderHighlight, ReaderPosition,
 };
@@ -573,9 +573,7 @@ pub async fn reader_book(
         let (entries, sections, comic) = match &mut *file {
             ReaderFile::Open(OpenBook::Epub(epub)) => {
                 let entries = epub.entries().map_err(err)?;
-                let sections = Epub::open(&path)
-                    .and_then(|book| book.section_extents())
-                    .unwrap_or_default();
+                let sections = epub.section_extents().unwrap_or_default();
                 (entries, sections, None)
             }
             ReaderFile::Open(OpenBook::Comic(cbz)) => {
@@ -783,6 +781,9 @@ pub async fn reader_define(
     query: String,
 ) -> CmdResult<Option<parallax_dictionary::LookupResult>> {
     book_id(webview.label())?;
+    if query.is_empty() || query.len() > parallax_dictionary::MAX_QUERY_BYTES {
+        return Ok(None);
+    }
     tauri::async_runtime::spawn_blocking(move || parallax_dictionary::lookup(&query))
         .await
         .map_err(err)

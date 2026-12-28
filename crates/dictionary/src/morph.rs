@@ -1,12 +1,14 @@
 //! Query normalization and English morphological lemmatization.
 //!
 //! Combines WordNet's irregular exception tables with Princeton WordNet's
-//! inflectional detachment rules (plus doubled-consonant and possessive
-//! handling) so inflected words found in prose resolve cleanly.
+//! inflectional detachment rules (plus doubled-consonant, silent-e, and
+//! possessive handling) so inflected words found in prose resolve cleanly.
 
 use crate::format::{Index, PartOfSpeech};
 
-/// Maximum query length accepted from untrusted reader selections.
+/// Cheap byte-length guard checked before normalization or thread dispatch.
+pub const MAX_QUERY_BYTES: usize = 256;
+/// Maximum character count accepted from untrusted reader selections.
 const MAX_QUERY_CHARS: usize = 64;
 /// Maximum space-separated words in a dictionary lookup.
 const MAX_QUERY_WORDS: usize = 4;
@@ -16,12 +18,19 @@ const MAX_QUERY_WORDS: usize = 4;
 pub(crate) struct Candidate {
     pub(crate) lemma: String,
     pub(crate) pos: Option<PartOfSpeech>,
+    /// True when produced by WordNet's curated irregular exception tables.
+    pub(crate) from_exception: bool,
+    /// True when produced by English plural-noun detachment (e.g. `arms` -> `arm`).
+    pub(crate) from_noun_plural: bool,
 }
 
 /// Cleans punctuation, smart apostrophes, whitespace and possessives from a
 /// reader selection. Returns `None` if the query is empty or not a plausible
 /// dictionary term.
 pub(crate) fn normalize(raw: &str) -> Option<String> {
+    if raw.is_empty() || raw.len() > MAX_QUERY_BYTES {
+        return None;
+    }
     let trimmed = raw.trim();
     if trimmed.is_empty() || trimmed.chars().count() > MAX_QUERY_CHARS {
         return None;
@@ -91,28 +100,40 @@ pub(crate) fn spelling_variants(term: &str) -> Vec<String> {
 /// Generates morphological base-form candidates for `term` using WordNet's
 /// exception tables first and then English inflectional suffix rules.
 pub(crate) fn morph_candidates(index: &Index, term: &str) -> Vec<Candidate> {
+    morph_candidates_inner(index, term, true)
+}
+
+fn morph_candidates_inner(index: &Index, term: &str, allow_compounds: bool) -> Vec<Candidate> {
     let mut out = Vec::new();
-    let mut push = |lemma: String, pos: Option<PartOfSpeech>| {
-        if lemma == term || lemma.is_empty() {
-            return;
-        }
-        if !out
-            .iter()
-            .any(|c: &Candidate| c.lemma == lemma && c.pos == pos)
-        {
-            out.push(Candidate { lemma, pos });
-        }
-    };
+    let mut push =
+        |lemma: String, pos: Option<PartOfSpeech>, from_exception: bool, from_noun_plural: bool| {
+            if lemma == term || lemma.is_empty() {
+                return;
+            }
+            if let Some(existing) = out
+                .iter_mut()
+                .find(|c: &&mut Candidate| c.lemma == lemma && c.pos == pos)
+            {
+                existing.from_exception |= from_exception;
+                existing.from_noun_plural |= from_noun_plural;
+                return;
+            }
+            out.push(Candidate {
+                lemma,
+                pos,
+                from_exception,
+                from_noun_plural,
+            });
+        };
 
     // 1. Irregular exception tables (highest confidence).
     for (pos, base) in index.exceptions_for(term) {
-        push(base.to_owned(), Some(pos));
+        push(base.to_owned(), Some(pos), true, false);
     }
 
     // 2. Inflectional suffix rules, patterned after WordNet's `morph.c`.
     // Nouns
     for &(suffix, replacement) in &[
-        ("s", ""),
         ("ses", "s"),
         ("xes", "x"),
         ("zes", "z"),
@@ -122,25 +143,40 @@ pub(crate) fn morph_candidates(index: &Index, term: &str) -> Vec<Candidate> {
         ("ies", "y"),
         ("ves", "f"),
         ("ves", "fe"),
+        ("s", ""),
     ] {
+        // Avoid stripping the final 's' from words ending in "ss" ("glass" -> "glas").
+        if suffix == "s" && term.ends_with("ss") {
+            continue;
+        }
         if let Some(base) = replace_suffix(term, suffix, replacement) {
-            push(base, Some(PartOfSpeech::Noun));
+            push(base, Some(PartOfSpeech::Noun), false, true);
         }
     }
 
-    // Verbs
-    for &(suffix, replacement) in &[
-        ("s", ""),
-        ("ies", "y"),
-        ("es", "e"),
-        ("es", ""),
-        ("ed", "e"),
-        ("ed", ""),
-        ("ing", "e"),
-        ("ing", ""),
-    ] {
+    // Verbs: choose silent-e vs bare stem order based on stem orthography so
+    // "singing" tries "sing" before "singe", while "hoping"/"making" try
+    // "hope"/"make" before "hop"/"mak".
+    for &(suffix, replacement) in &[("ies", "y"), ("s", "")] {
+        if suffix == "s" && term.ends_with("ss") {
+            continue;
+        }
         if let Some(base) = replace_suffix(term, suffix, replacement) {
-            push(base, Some(PartOfSpeech::Verb));
+            push(base, Some(PartOfSpeech::Verb), false, false);
+        }
+    }
+    for suffix in ["es", "ed", "ing"] {
+        if let Some(stem) = term.strip_suffix(suffix) {
+            let order = if prefers_silent_e(stem) {
+                ["e", ""]
+            } else {
+                ["", "e"]
+            };
+            for replacement in order {
+                if let Some(base) = replace_suffix(term, suffix, replacement) {
+                    push(base, Some(PartOfSpeech::Verb), false, false);
+                }
+            }
         }
     }
     // Doubled final consonant in verbs: stopped -> stop, running -> run.
@@ -148,45 +184,89 @@ pub(crate) fn morph_candidates(index: &Index, term: &str) -> Vec<Candidate> {
         if let Some(stem) = term.strip_suffix(suffix)
             && let Some(undoubled) = undouble_final_consonant(stem)
         {
-            push(undoubled, Some(PartOfSpeech::Verb));
+            push(undoubled, Some(PartOfSpeech::Verb), false, false);
         }
     }
 
     // Adjectives (comparatives & superlatives)
-    for &(suffix, replacement) in &[
-        ("er", ""),
-        ("est", ""),
-        ("er", "e"),
-        ("est", "e"),
-        ("ier", "y"),
-        ("iest", "y"),
-    ] {
+    for &(suffix, replacement) in &[("ier", "y"), ("iest", "y")] {
         if let Some(base) = replace_suffix(term, suffix, replacement) {
-            push(base, Some(PartOfSpeech::Adjective));
+            push(base, Some(PartOfSpeech::Adjective), false, false);
         }
     }
     for suffix in ["er", "est"] {
-        if let Some(stem) = term.strip_suffix(suffix)
-            && let Some(undoubled) = undouble_final_consonant(stem)
-        {
-            push(undoubled, Some(PartOfSpeech::Adjective));
+        if let Some(stem) = term.strip_suffix(suffix) {
+            let order = if prefers_silent_e(stem) {
+                ["e", ""]
+            } else {
+                ["", "e"]
+            };
+            for replacement in order {
+                if let Some(base) = replace_suffix(term, suffix, replacement) {
+                    push(base, Some(PartOfSpeech::Adjective), false, false);
+                }
+            }
+            if let Some(undoubled) = undouble_final_consonant(stem) {
+                push(undoubled, Some(PartOfSpeech::Adjective), false, false);
+            }
         }
     }
 
-    // Multi-word compounds: lemmatize the final word (e.g. "high schools" -> "high school")
-    // or the first word (e.g. "passers by" -> "passer by", "mothers-in-law").
-    if let Some((prefix, last)) = term.rsplit_once(' ') {
-        for cand in morph_candidates(index, last) {
-            push(format!("{prefix} {}", cand.lemma), cand.pos);
-        }
-    }
-    if let Some((first, rest)) = term.split_once(' ') {
-        for cand in morph_candidates(index, first) {
-            push(format!("{} {rest}", cand.lemma), cand.pos);
+    // 3. Multi-word and hyphenated compounds: lemmatize either the head (first)
+    // word ("mothers-in-law" -> "mother-in-law", "passers-by" -> "passer-by")
+    // or the final word ("high schools" -> "high school").
+    if allow_compounds {
+        for sep in [' ', '-'] {
+            if let Some((prefix, last)) = term.rsplit_once(sep) {
+                for cand in morph_candidates_inner(index, last, false) {
+                    push(
+                        format!("{prefix}{sep}{}", cand.lemma),
+                        cand.pos,
+                        cand.from_exception,
+                        cand.from_noun_plural,
+                    );
+                }
+            }
+            if let Some((first, rest)) = term.split_once(sep) {
+                for cand in morph_candidates_inner(index, first, false) {
+                    push(
+                        format!("{}{sep}{rest}", cand.lemma),
+                        cand.pos,
+                        cand.from_exception,
+                        cand.from_noun_plural,
+                    );
+                }
+            }
         }
     }
 
     out
+}
+
+/// Whether a bare stem before `-ing`/`-ed`/`-es`/`-er`/`-est` looks like it
+/// dropped a silent final `e` (single vowel + single consonant, e.g. `mak` in
+/// `making`, `hop` in `hoping`, `car` in `caring`) rather than a cluster like
+/// `sing` in `singing` or a vowel digraph like `read` in `reading`.
+fn prefers_silent_e(stem: &str) -> bool {
+    let bytes = stem.as_bytes();
+    let len = bytes.len();
+    if len < 2 {
+        return false;
+    }
+    let last = bytes[len - 1];
+    let prev = bytes[len - 2];
+    let is_vowel = |b: u8| matches!(b, b'a' | b'e' | b'i' | b'o' | b'u');
+    if !last.is_ascii_alphabetic() || is_vowel(last) || matches!(last, b'w' | b'x' | b'y') {
+        return false;
+    }
+    if !is_vowel(prev) {
+        return false;
+    }
+    // Reject vowel digraphs ("read", "eat", "boat") where the bare stem is primary.
+    if len >= 3 && is_vowel(bytes[len - 3]) {
+        return false;
+    }
+    true
 }
 
 fn replace_suffix(word: &str, suffix: &str, replacement: &str) -> Option<String> {

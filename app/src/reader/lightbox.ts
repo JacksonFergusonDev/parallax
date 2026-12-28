@@ -7,6 +7,8 @@ export const MAX_ZOOM = 4;
 export const ZOOM_STEP = 1.25;
 export const PAN_STEP = 64;
 const MIN_ILLUSTRATION_PX = 48;
+const DRAG_THRESHOLD_PX = 5;
+const OPEN_CLICK_GUARD_MS = 300;
 
 export type ZoomMode = "fit" | "100" | "200" | "custom";
 
@@ -30,8 +32,8 @@ export interface Point {
 
 /** Only local archive blob URLs and inline image data URLs are allowed. */
 export function isSafeImageUrl(url: string): boolean {
-  const trimmed = url.trim();
-  return trimmed.startsWith("blob:") || trimmed.startsWith("data:image/");
+  const lower = url.trim().toLowerCase();
+  return lower.startsWith("blob:") || lower.startsWith("data:image/");
 }
 
 export function clampZoom(zoom: number): number {
@@ -57,7 +59,7 @@ export function clampPan(
   };
 }
 
-/** Computes the CSS scale factor needed to show an image at `targetPercent`
+/** Computes the CSS scale factor needed to show an image at `targetFactor`
  * (1.0 = 100%, 2.0 = 200%) relative to its fitted size in the viewport. */
 export function scaleForNaturalZoom(
   natural: Size,
@@ -134,6 +136,15 @@ export function extractImageInfo(
     if (!isSafeImageUrl(src)) return null;
     const width = Number(svgImage.getAttribute("width")) || 0;
     const height = Number(svgImage.getAttribute("height")) || 0;
+    if (
+      !allowSmall &&
+      width > 0 &&
+      height > 0 &&
+      width < MIN_ILLUSTRATION_PX &&
+      height < MIN_ILLUSTRATION_PX
+    ) {
+      return null;
+    }
     const caption = captionFor(svg);
     return {
       src,
@@ -154,6 +165,8 @@ export interface LightboxOptions {
   announce?: (message: string) => void;
   onFallbackFocus?: () => void;
 }
+
+const PREPARED_ATTR = "data-parallax-lightbox";
 
 export function setUpLightbox(options: LightboxOptions = {}) {
   const announce = options.announce ?? (() => {});
@@ -176,14 +189,46 @@ export function setUpLightbox(options: LightboxOptions = {}) {
   let pan: Point = { x: 0, y: 0 };
   let opener: HTMLElement | null = null;
   let current: LightboxImage | null = null;
-  let dragging = false;
-  let dragPointerId: number | null = null;
-  let dragStart: Point = { x: 0, y: 0 };
-  let panStart: Point = { x: 0, y: 0 };
+  let drag: {
+    id: number;
+    startX: number;
+    startY: number;
+    panX: number;
+    panY: number;
+  } | null = null;
+  let moved = false;
+  let suppressClick = false;
+  let justOpened = false;
+  let justOpenedTimer: number | null = null;
+  let inertSiblings: HTMLElement[] = [];
+
+  const setBackgroundInert = (inert: boolean) => {
+    if (inert) {
+      inertSiblings = [];
+      for (const child of document.body.children) {
+        const el = child as HTMLElement;
+        if (
+          el === overlay ||
+          el.id === "reader-announce" ||
+          el.id === "message" ||
+          el.inert
+        ) {
+          continue;
+        }
+        el.inert = true;
+        inertSiblings.push(el);
+      }
+    } else {
+      for (const el of inertSiblings) el.inert = false;
+      inertSiblings = [];
+    }
+  };
 
   const fittedSize = (): Size => ({
-    width: imgEl.offsetWidth || imgEl.naturalWidth || 1,
-    height: imgEl.offsetHeight || imgEl.naturalHeight || 1,
+    width:
+      imgEl.offsetWidth || imgEl.naturalWidth || current?.naturalWidth || 1,
+    height:
+      imgEl.offsetHeight || imgEl.naturalHeight || current?.naturalHeight || 1,
   });
 
   const viewportSize = (): Size => ({
@@ -198,8 +243,6 @@ export function setUpLightbox(options: LightboxOptions = {}) {
   });
 
   const effectivePercent = (): number => {
-    if (mode === "100") return 100;
-    if (mode === "200") return 200;
     const nat = naturalSize();
     const fit = fittedSize();
     if (nat.width > 0 && fit.width > 0) {
@@ -215,13 +258,22 @@ export function setUpLightbox(options: LightboxOptions = {}) {
       fittedSize().width * scale > viewportSize().width + 1 ||
       fittedSize().height * scale > viewportSize().height + 1;
     stage.classList.toggle("can-pan", canPan);
-    stage.classList.toggle("panning", dragging);
+    stage.classList.toggle("panning", moved && drag !== null);
 
     fitBtn.setAttribute("aria-pressed", String(mode === "fit"));
     actualBtn.setAttribute("aria-pressed", String(mode === "100"));
     doubleBtn.setAttribute("aria-pressed", String(mode === "200"));
-    zoomOutBtn.disabled = scale <= MIN_ZOOM + 0.001;
-    zoomInBtn.disabled = scale >= MAX_ZOOM - 0.001;
+
+    const disableOut = scale <= MIN_ZOOM + 0.001;
+    const disableIn = scale >= MAX_ZOOM - 0.001;
+    // Move focus before disabling the active zoom button so focus stays trapped.
+    if (disableOut && document.activeElement === zoomOutBtn) {
+      (disableIn ? fitBtn : zoomInBtn).focus();
+    } else if (disableIn && document.activeElement === zoomInBtn) {
+      (disableOut ? fitBtn : zoomOutBtn).focus();
+    }
+    zoomOutBtn.disabled = disableOut;
+    zoomInBtn.disabled = disableIn;
     zoomLabel.textContent = mode === "fit" ? "Fit" : `${effectivePercent()}%`;
   };
 
@@ -238,7 +290,7 @@ export function setUpLightbox(options: LightboxOptions = {}) {
     scale = scaleForNaturalZoom(naturalSize(), fittedSize(), factor);
     pan = { x: 0, y: 0 };
     renderTransform();
-    announce(`Zoom ${factor * 100} percent.`);
+    announce(`Zoom ${effectivePercent()} percent.`);
   };
 
   const stepZoom = (direction: 1 | -1) => {
@@ -267,14 +319,21 @@ export function setUpLightbox(options: LightboxOptions = {}) {
   const close = () => {
     if (overlay.hidden) return;
     overlay.hidden = true;
-    dragging = false;
-    dragPointerId = null;
+    setBackgroundInert(false);
+    if (justOpenedTimer !== null) {
+      window.clearTimeout(justOpenedTimer);
+      justOpenedTimer = null;
+    }
+    justOpened = false;
+    drag = null;
+    moved = false;
+    suppressClick = false;
     imgEl.removeAttribute("src");
     imgEl.style.transform = "";
     current = null;
     const back = opener;
     opener = null;
-    if (back && back.isConnected) {
+    if (back && back.isConnected && !back.closest("[hidden]")) {
       back.focus();
     } else {
       onFallbackFocus();
@@ -289,6 +348,16 @@ export function setUpLightbox(options: LightboxOptions = {}) {
     mode = "fit";
     scale = 1;
     pan = { x: 0, y: 0 };
+    drag = null;
+    moved = false;
+    suppressClick = false;
+    justOpened = true;
+    if (justOpenedTimer !== null) window.clearTimeout(justOpenedTimer);
+    justOpenedTimer = window.setTimeout(() => {
+      justOpened = false;
+      justOpenedTimer = null;
+    }, OPEN_CLICK_GUARD_MS);
+
     imgEl.alt = image.alt || image.caption || "Book illustration";
     imgEl.src = image.src;
     if (image.caption) {
@@ -299,6 +368,7 @@ export function setUpLightbox(options: LightboxOptions = {}) {
       captionEl.hidden = true;
     }
     overlay.hidden = false;
+    setBackgroundInert(true);
     renderTransform();
     closeBtn.focus();
     announce(
@@ -331,6 +401,7 @@ export function setUpLightbox(options: LightboxOptions = {}) {
   );
 
   stage.addEventListener("dblclick", (event) => {
+    if (justOpened) return;
     if (event.target === stage && mode === "fit") {
       close();
       return;
@@ -340,46 +411,84 @@ export function setUpLightbox(options: LightboxOptions = {}) {
   });
 
   stage.addEventListener("click", (event) => {
-    if (event.target === stage && !dragging) close();
+    if (justOpened || suppressClick || moved) {
+      suppressClick = false;
+      moved = false;
+      return;
+    }
+    if (event.target === stage) close();
   });
 
   stage.addEventListener("pointerdown", (event) => {
-    if (event.button !== 0 || !stage.classList.contains("can-pan")) return;
-    dragging = true;
-    dragPointerId = event.pointerId;
-    dragStart = { x: event.clientX, y: event.clientY };
-    panStart = { ...pan };
-    stage.setPointerCapture?.(event.pointerId);
-    stage.classList.add("panning");
+    moved = false;
+    suppressClick = false;
+    if (event.button !== 0) return;
+    // Clicking or pressing on the image itself must never close the lightbox.
+    if (event.target === imgEl) suppressClick = true;
+    if (!stage.classList.contains("can-pan")) return;
+    drag = {
+      id: event.pointerId,
+      startX: event.clientX,
+      startY: event.clientY,
+      panX: pan.x,
+      panY: pan.y,
+    };
     event.preventDefault();
   });
 
   stage.addEventListener("pointermove", (event) => {
-    if (!dragging || event.pointerId !== dragPointerId) return;
-    pan = {
-      x: panStart.x + (event.clientX - dragStart.x),
-      y: panStart.y + (event.clientY - dragStart.y),
-    };
+    if (!drag || event.pointerId !== drag.id) return;
+    const dx = event.clientX - drag.startX;
+    const dy = event.clientY - drag.startY;
+    if (!moved && Math.hypot(dx, dy) < DRAG_THRESHOLD_PX) return;
+    if (!moved) {
+      moved = true;
+      suppressClick = true;
+      try {
+        stage.setPointerCapture?.(drag.id);
+      } catch {
+        // Synthetic or already-ended pointers cannot be captured.
+      }
+      stage.classList.add("panning");
+    }
+    pan = { x: drag.panX + dx, y: drag.panY + dy };
     renderTransform();
   });
 
   const endDrag = (event: PointerEvent) => {
-    if (!dragging || event.pointerId !== dragPointerId) return;
-    dragging = false;
-    dragPointerId = null;
-    stage.releasePointerCapture?.(event.pointerId);
+    if (!drag || event.pointerId !== drag.id) return;
+    const id = drag.id;
+    drag = null;
+    if (moved) {
+      try {
+        stage.releasePointerCapture?.(id);
+      } catch {
+        // Ignore if capture was never active or already released.
+      }
+    }
     stage.classList.remove("panning");
   };
   stage.addEventListener("pointerup", endDrag);
   stage.addEventListener("pointercancel", endDrag);
+  stage.addEventListener("lostpointercapture", () => {
+    drag = null;
+    stage.classList.remove("panning");
+  });
 
   window.addEventListener("resize", () => {
-    if (!overlay.hidden) renderTransform();
+    if (!overlay.isConnected || overlay.hidden) return;
+    if (mode === "100") {
+      scale = scaleForNaturalZoom(naturalSize(), fittedSize(), 1);
+    } else if (mode === "200") {
+      scale = scaleForNaturalZoom(naturalSize(), fittedSize(), 2);
+    }
+    renderTransform();
   });
 
   // Capture keys while open so focus stays trapped and page turns never fire behind it.
   const onKeyDown = (event: KeyboardEvent) => {
-    if (overlay.hidden) return;
+    if (!overlay.isConnected || overlay.hidden) return;
+    if (event.isComposing || event.keyCode === 229) return;
 
     if (event.key === "Escape") {
       event.preventDefault();
@@ -465,9 +574,19 @@ export function setUpLightbox(options: LightboxOptions = {}) {
   const watch = (doc: Document) => {
     const prepare = () => {
       for (const node of doc.querySelectorAll<HTMLElement>("img, svg")) {
-        if (node.closest("a[href]")) continue;
-        const info = extractImageInfo(node);
-        if (!info) continue;
+        const info = node.closest("a[href]") ? null : extractImageInfo(node);
+        if (!info) {
+          // Clean up attributes if an image finished loading smaller than the threshold.
+          if (node.hasAttribute(PREPARED_ATTR)) {
+            node.removeAttribute(PREPARED_ATTR);
+            node.style.cursor = "";
+            node.removeAttribute("tabindex");
+            node.removeAttribute("role");
+            node.removeAttribute("aria-label");
+          }
+          continue;
+        }
+        node.setAttribute(PREPARED_ATTR, "");
         node.style.cursor = "zoom-in";
         if (!node.hasAttribute("tabindex")) node.setAttribute("tabindex", "0");
         if (!node.hasAttribute("role")) node.setAttribute("role", "button");
@@ -488,6 +607,10 @@ export function setUpLightbox(options: LightboxOptions = {}) {
       if (!img.complete) img.addEventListener("load", prepare, { once: true });
     }
 
+    const interactiveTarget = (target: Element | null): HTMLElement | null =>
+      (target?.closest("img, svg") as HTMLElement | null) ??
+      (target as HTMLElement | null);
+
     doc.addEventListener("click", (event) => {
       const sel = doc.getSelection();
       if (sel && !sel.isCollapsed && sel.toString().trim()) return;
@@ -496,7 +619,7 @@ export function setUpLightbox(options: LightboxOptions = {}) {
       if (!info) return;
       event.preventDefault();
       event.stopPropagation();
-      open(info, target as HTMLElement);
+      open(info, interactiveTarget(target));
     });
 
     doc.addEventListener("dblclick", (event) => {
@@ -505,7 +628,7 @@ export function setUpLightbox(options: LightboxOptions = {}) {
       if (!info) return;
       event.preventDefault();
       event.stopPropagation();
-      open(info, target as HTMLElement);
+      open(info, interactiveTarget(target));
     });
 
     doc.addEventListener("keydown", (event) => {
@@ -515,7 +638,7 @@ export function setUpLightbox(options: LightboxOptions = {}) {
       if (!info) return;
       event.preventDefault();
       event.stopPropagation();
-      open(info, target as HTMLElement);
+      open(info, interactiveTarget(target));
     });
   };
 

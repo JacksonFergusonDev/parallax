@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use serde::Serialize;
 use zip::ZipArchive;
 
-use crate::{Error, Repairs, Result, repairs};
+use crate::{Error, Repairs, Result, SectionExtent, extent, opf, repairs, xml};
 
 /// The most one file in a book may unpack to, so a zip bomb can't exhaust
 /// memory. Real entries are far smaller: the largest in a 95 MB book is 12 MB.
@@ -87,6 +87,29 @@ impl BookFile {
             return Err(Error::Invalid(format!("{name} is too large to read")));
         }
         Ok(data)
+    }
+
+    /// Measures each spine document directly from this already-opened archive,
+    /// respecting repaired documents without reopening the file.
+    pub fn section_extents(&mut self) -> Result<Vec<SectionExtent>> {
+        let container_bytes = self.read("META-INF/container.xml")?;
+        let container = String::from_utf8_lossy(&container_bytes);
+        let opf_path = opf::rootfile_path(&container)?;
+        let opf_bytes = self.read(&opf_path)?;
+        let opf_text = String::from_utf8_lossy(&opf_bytes)
+            .trim_start_matches('\u{feff}')
+            .to_owned();
+        let doc = xml::parse_package(&opf_text)
+            .map_err(|e| Error::Invalid(format!("{opf_path}: {e}")))?;
+        let (sections, _) = extent::measure_from_opf(&opf_path, &doc, false, |entry_name| {
+            let bytes = self.read(entry_name).ok()?;
+            Some(
+                String::from_utf8_lossy(&bytes)
+                    .trim_start_matches('\u{feff}')
+                    .to_owned(),
+            )
+        });
+        Ok(sections)
     }
 }
 

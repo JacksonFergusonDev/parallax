@@ -421,6 +421,18 @@ scenario("epub", "footer shows chapter and book reading-time and remaining-page 
         if (!/left in book/.test(initialBook)) throw new Error('missing book time: ' + initialBook);
         if (!/pages left in book/.test(initialTitle)) throw new Error('missing remaining pages tooltip: ' + initialTitle);
 
+        // Turn several pages forward inside chapter 1 and verify chapter time updates immediately (no 1-page lag).
+        for (let i = 0; i < 4; i++) {
+          const prevCfi = book.lastLocation?.cfi;
+          await book.next();
+          await waitFor(() => book.lastLocation?.cfi && book.lastLocation.cfi !== prevCfi, 'page turn ' + i);
+        }
+        const midChapter = document.querySelector('#progress .progress-chapter')?.textContent ?? '';
+        const midTitle = document.getElementById('progress')?.title ?? '';
+        if (midChapter === initialChapter && midTitle === initialTitle) {
+          throw new Error('chapter estimate did not update after turning pages: ' + midChapter + ' / ' + midTitle);
+        }
+
         await book.goTo(4);
         await waitFor(() => book.lastLocation?.section?.current === 4, 'chapter 5');
         const laterBook = document.querySelector('#progress .progress-book')?.textContent ?? '';
@@ -434,7 +446,7 @@ scenario("epub", "footer shows chapter and book reading-time and remaining-page 
   );
 });
 
-scenario("epub", "keyboard highlight mode selects, extends and saves a highlight without a pointer", async () => {
+scenario("epub", "keyboard highlight mode selects visible text on page 2+, extends and saves without a pointer", async () => {
   const beforeCount = query("SELECT id FROM reader_highlights WHERE book_id = ?", ids.Long).length;
   await read(
     ids.Long,
@@ -453,8 +465,18 @@ scenario("epub", "keyboard highlight mode selects, extends and saves a highlight
         const book = ${view};
         await book.goTo(0);
         await waitFor(() => book.lastLocation?.section?.current === 0, 'chapter 1');
+        // Turn forward two pages so page 1 ("Chapter 1", "Paragraph 1.1.") is off-screen.
+        for (let i = 0; i < 2; i++) {
+          const prevCfi = book.lastLocation?.cfi;
+          await book.next();
+          await waitFor(() => book.lastLocation?.cfi && book.lastLocation.cfi !== prevCfi, 'page turn ' + i);
+        }
         window.dispatchEvent(new KeyboardEvent('keydown', { key: 'h', bubbles: true }));
         await waitFor(() => !document.getElementById('kb-highlight').hidden, 'keyboard highlight bar');
+        const firstPreview = document.getElementById('kb-highlight-preview').textContent.trim();
+        if (firstPreview.includes('Chapter 1') || firstPreview.includes('Paragraph 1.1.')) {
+          throw new Error('keyboard highlight selected off-screen page 1 text: ' + firstPreview);
+        }
         window.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }));
         window.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', shiftKey: true, bubbles: true }));
         window.dispatchEvent(new KeyboardEvent('keydown', { key: '2', bubbles: true }));
@@ -474,10 +496,14 @@ scenario("epub", "keyboard highlight mode selects, extends and saves a highlight
   assert.equal(saved.length, beforeCount + 1, "keyboard highlight was not saved");
   assert.equal(saved[0].color, "green");
   assert.match(saved[0].cfi, /^epubcfi\(/);
+  assert.ok(
+    !saved[0].text.includes("Chapter 1") && !saved[0].text.includes("Paragraph 1.1."),
+    `saved off-screen page 1 text: ${saved[0].text}`,
+  );
   assert.ok(saved[0].text.length > 10, `unexpected keyboard highlight text: ${saved[0].text}`);
 });
 
-scenario("epub", "illustration lightbox opens, zooms, pans, and closes with Escape", async () => {
+scenario("epub", "illustration lightbox opens, zooms, drag-pans without closing, and closes with Escape", async () => {
   const id = await addIllustratedEpub("Illustrated Test");
   await read(
     id,
@@ -505,6 +531,20 @@ scenario("epub", "illustration lightbox opens, zooms, pans, and closes with Esca
         document.getElementById('lightbox-200').click();
         if (document.getElementById('lightbox-zoom-label').textContent.trim() !== '200%') {
           throw new Error('expected 200% zoom');
+        }
+        // Wait past the initial open click guard, then drag-pan the zoomed image and verify it stays open.
+        await new Promise((r) => setTimeout(r, 350));
+        const stage = document.getElementById('lightbox-stage');
+        const lbImg = document.getElementById('lightbox-image');
+        const rect = lbImg.getBoundingClientRect();
+        const cx = rect.left + rect.width / 2;
+        const cy = rect.top + rect.height / 2;
+        lbImg.dispatchEvent(new PointerEvent('pointerdown', { pointerId: 1, button: 0, clientX: cx, clientY: cy, bubbles: true }));
+        stage.dispatchEvent(new PointerEvent('pointermove', { pointerId: 1, button: 0, clientX: cx + 40, clientY: cy + 20, bubbles: true }));
+        stage.dispatchEvent(new PointerEvent('pointerup', { pointerId: 1, button: 0, clientX: cx + 40, clientY: cy + 20, bubbles: true }));
+        stage.dispatchEvent(new MouseEvent('click', { clientX: cx + 40, clientY: cy + 20, bubbles: true }));
+        if (document.getElementById('lightbox').hidden) {
+          throw new Error('dragging zoomed image closed the lightbox');
         }
         window.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }));
         window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));

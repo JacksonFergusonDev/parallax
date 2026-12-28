@@ -22,9 +22,11 @@ beforeEach(() => {
 });
 
 describe("lightbox pure helpers", () => {
-  it("allows only blob: and data:image/ URLs", () => {
+  it("allows only blob: and data:image/ URLs (case-insensitive scheme)", () => {
     expect(isSafeImageUrl("blob:tauri://localhost/abc")).toBe(true);
+    expect(isSafeImageUrl("BLOB:tauri://localhost/abc")).toBe(true);
     expect(isSafeImageUrl("data:image/png;base64,AAAA")).toBe(true);
+    expect(isSafeImageUrl("DATA:IMAGE/PNG;base64,AAAA")).toBe(true);
     expect(isSafeImageUrl("data:image/svg+xml;utf8,<svg/>")).toBe(true);
     expect(isSafeImageUrl("https://example.com/map.png")).toBe(false);
     expect(isSafeImageUrl("http://127.0.0.1:8931/beacon")).toBe(false);
@@ -160,6 +162,76 @@ describe("setUpLightbox", () => {
     expect(document.activeElement).toBe(opener);
   });
 
+  it("does not close when dragging or clicking a zoomed image, and keeps focus when zoom buttons disable", () => {
+    const lb = setUpLightbox();
+    lb.open({
+      src: "data:image/png;base64,AA",
+      alt: "Map",
+      caption: "",
+      naturalWidth: 1600,
+      naturalHeight: 1200,
+    });
+    const stage = element("lightbox-stage");
+    const img = element("lightbox-image");
+    Object.defineProperty(stage, "clientWidth", {
+      value: 600,
+      configurable: true,
+    });
+    Object.defineProperty(stage, "clientHeight", {
+      value: 400,
+      configurable: true,
+    });
+    Object.defineProperty(img, "offsetWidth", {
+      value: 500,
+      configurable: true,
+    });
+    Object.defineProperty(img, "offsetHeight", {
+      value: 375,
+      configurable: true,
+    });
+
+    // Zoom to 200% so image exceeds viewport and can pan.
+    element("lightbox-200").click();
+    expect(stage.classList.contains("can-pan")).toBe(true);
+
+    // Drag gesture followed by click targeting stage (as setPointerCapture produces).
+    stage.dispatchEvent(
+      new MouseEvent("pointerdown", {
+        button: 0,
+        clientX: 200,
+        clientY: 200,
+        bubbles: true,
+      }),
+    );
+    stage.dispatchEvent(
+      new MouseEvent("pointermove", {
+        button: 0,
+        clientX: 240,
+        clientY: 220,
+        bubbles: true,
+      }),
+    );
+    stage.dispatchEvent(
+      new MouseEvent("pointerup", {
+        button: 0,
+        clientX: 240,
+        clientY: 220,
+        bubbles: true,
+      }),
+    );
+    stage.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+    expect(lb.isOpen()).toBe(true);
+
+    // Focusing zoom-in and hitting max zoom moves focus instead of dropping it.
+    const zoomIn = element("lightbox-zoom-in") as HTMLButtonElement;
+    zoomIn.focus();
+    for (let i = 0; i < 10; i++) zoomIn.click();
+    expect(zoomIn.disabled).toBe(true);
+    expect(element("lightbox").contains(document.activeElement)).toBe(true);
+
+    lb.close();
+  });
+
   it("watches a book document for clicks and keyboard activation without hijacking links", () => {
     const bookDoc = document.implementation.createHTMLDocument("Chapter");
     bookDoc.body.innerHTML = `
@@ -187,5 +259,6 @@ describe("setUpLightbox", () => {
 
     pic.click();
     expect(lb.isOpen()).toBe(true);
+    lb.close();
   });
 });

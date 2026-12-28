@@ -113,6 +113,8 @@ describe("setUpDictionary", () => {
       expect(element("dictionary-word").textContent).toBe("jump");
     });
     expect(element("dictionary-meta").textContent).toBe('From "jumped"');
+    // No duplicate "From" label inside dictionary body.
+    expect(document.querySelector(".dictionary-lemma-note")).toBeNull();
     expect(document.querySelectorAll(".dictionary-senses li")).toHaveLength(3);
     expect(
       document.querySelector(".dictionary-example")?.textContent,
@@ -124,37 +126,58 @@ describe("setUpDictionary", () => {
     more.click();
     expect(document.querySelectorAll(".dictionary-senses li")).toHaveLength(4);
 
-    // Follow a synonym and navigate back.
+    // Follow a synonym and navigate back; focus stays inside #dictionary.
     const syn = document.querySelector<HTMLButtonElement>(
       ".dictionary-synonym",
     )!;
     expect(syn.textContent).toBe("leap");
+    syn.focus();
     syn.click();
     await vi.waitFor(() => {
       expect(element("dictionary-word").textContent).toBe("leap");
     });
     expect(element("dictionary-back").hidden).toBe(false);
+    expect(element("dictionary").contains(document.activeElement)).toBe(true);
 
+    element("dictionary-back").focus();
     element("dictionary-back").click();
     await vi.waitFor(() => {
       expect(element("dictionary-word").textContent).toBe("jump");
     });
+    expect(element("dictionary-back").hidden).toBe(true);
+    expect(element("dictionary").contains(document.activeElement)).toBe(true);
 
-    // Closing restores focus to opener when focus was inside the popover.
+    // ArrowDown scrolls the body; Escape closes and restores focus to opener.
+    expect(
+      dict.handleKey(new KeyboardEvent("keydown", { key: "ArrowDown" })),
+    ).toBe(true);
+    expect(
+      dict.handleKey(new KeyboardEvent("keydown", { key: "ArrowRight" })),
+    ).toBe(true);
     element("dictionary-close").focus();
     dict.close();
     expect(dict.isOpen()).toBe(false);
     expect(document.activeElement).toBe(opener);
   });
 
-  it("shows a helpful message when no definition is found and passes axe", async () => {
-    const dict = setUpDictionary({ lookup: async () => null });
-    dict.open("quuxblarg");
+  it("falls back cleanly when opener is hidden on close", async () => {
+    const onFallbackFocus = vi.fn();
+    const opener = document.createElement("button");
+    document.body.append(opener);
+    const dict = setUpDictionary({
+      lookup: async () => null,
+      onFallbackFocus,
+    });
+    dict.open("quuxblarg", null, opener);
     await vi.waitFor(() => {
       expect(element("dictionary-body").textContent).toContain(
         'No definition found for "quuxblarg".',
       );
     });
     expect(await violations(element("dictionary"))).toEqual([]);
+    opener.hidden = true;
+    element("dictionary-close").focus();
+    dict.close();
+    expect(onFallbackFocus).toHaveBeenCalledTimes(1);
   });
 });

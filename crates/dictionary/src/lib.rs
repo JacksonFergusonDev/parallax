@@ -9,13 +9,14 @@
 mod format;
 mod morph;
 
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::OnceLock;
 
 use serde::Serialize;
 
 use format::Index;
 pub use format::PartOfSpeech;
+pub use morph::MAX_QUERY_BYTES;
 
 const INDEX_ZST: &[u8] = include_bytes!("../data/index.zst");
 const SHARDS: [&[u8]; 2] = [
@@ -25,6 +26,8 @@ const SHARDS: [&[u8]; 2] = [
 
 /// Maximum synonyms shown per sense to keep reader popovers concise.
 const MAX_SYNONYMS: usize = 6;
+/// Maximum headwords returned for a single lookup (exact lemma plus key base forms).
+const MAX_ENTRIES: usize = 3;
 
 /// One meaning of a word.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -60,8 +63,8 @@ pub struct LookupResult {
     pub query: String,
     /// Normalized term that was matched.
     pub matched: String,
-    /// Matched entries, exact lemma first, followed by an inflected base form
-    /// when it contributes additional parts of speech.
+    /// Matched entries, exact lemma first, followed by inflected base forms
+    /// when irregular or contributing additional parts of speech.
     pub entries: Vec<DictionaryEntry>,
 }
 
@@ -100,11 +103,12 @@ pub fn lookup(query: &str) -> Option<LookupResult> {
     let mut entries = Vec::new();
     let mut covered_pos = HashSet::new();
     let mut seen_lemmas = HashSet::new();
+    let mut chunk_cache: HashMap<usize, String> = HashMap::new();
 
     // 1. Try exact spelling and hyphen/space variants.
     for variant in morph::spelling_variants(&matched) {
         if let Some(sids) = idx.synsets_for(&variant)
-            && let Some(entry) = build_entry(idx, &variant, sids, None)
+            && let Some(entry) = build_entry(idx, &variant, sids, None, &mut chunk_cache)
         {
             for group in &entry.groups {
                 covered_pos.insert(group.part_of_speech);
@@ -115,43 +119,61 @@ pub fn lookup(query: &str) -> Option<LookupResult> {
         }
     }
 
-    // 2. Try morphological lemmatization (exception tables + suffix rules).
-    // If an exact match already exists, only add an inflected base form when it
-    // provides a part of speech the exact lemma did not cover (for example,
-    // "running" has noun/adj entries directly and verb entries under "run").
+    // 2. Try morphological lemmatization (exception tables first, then suffix rules).
+    // Irregular exception bases are always included even when the surface form
+    // also exists as a separate lemma (for example "found" -> "find", "saw" ->
+    // "see", "better" -> "good"/"well", "axes" -> "axis"). Regular plural noun
+    // bases are also included for pluralia tantum like "arms" -> "arm" and
+    // "glasses" -> "glass".
+    let allow_plural_base = matched.ends_with('s')
+        && !matched.ends_with("ss")
+        && !matched.ends_with("us")
+        && !matched.ends_with("is")
+        && matched.len() >= 4;
+
     for variant in morph::spelling_variants(&matched) {
         for cand in morph::morph_candidates(idx, &variant) {
-            if seen_lemmas.contains(&cand.lemma) {
-                continue;
+            if entries.len() >= MAX_ENTRIES {
+                break;
             }
+            let include_even_if_pos_covered = cand.from_exception
+                || (cand.from_noun_plural && allow_plural_base && cand.lemma.len() >= 3);
             if let Some(pos) = cand.pos
                 && !entries.is_empty()
                 && covered_pos.contains(&pos)
+                && !include_even_if_pos_covered
             {
                 continue;
             }
-            let Some(sids) = idx.synsets_for(&cand.lemma) else {
+
+            let found = morph::spelling_variants(&cand.lemma)
+                .into_iter()
+                .find_map(|form| {
+                    if seen_lemmas.contains(&form) {
+                        return None;
+                    }
+                    idx.synsets_for(&form).map(|sids| (form, sids))
+                });
+            let Some((resolved_lemma, sids)) = found else {
                 continue;
             };
-            // Filter to the candidate's POS when restricted, or accept all if no
-            // exact match was found.
-            let filter_pos = if entries.is_empty() {
+
+            let filter_pos = if entries.is_empty() || include_even_if_pos_covered {
                 cand.pos
             } else {
                 cand.pos.filter(|p| !covered_pos.contains(p))
             };
-            if let Some(entry) = build_entry(idx, &cand.lemma, sids, filter_pos) {
+            if let Some(entry) =
+                build_entry(idx, &resolved_lemma, sids, filter_pos, &mut chunk_cache)
+            {
                 for group in &entry.groups {
                     covered_pos.insert(group.part_of_speech);
                 }
-                seen_lemmas.insert(cand.lemma);
+                seen_lemmas.insert(resolved_lemma);
                 entries.push(entry);
-                if entries.len() >= 2 {
-                    break;
-                }
             }
         }
-        if !entries.is_empty() && entries.len() >= 2 {
+        if entries.len() >= MAX_ENTRIES {
             break;
         }
     }
@@ -172,6 +194,7 @@ fn build_entry(
     lemma: &str,
     synset_ids: &[u32],
     only_pos: Option<PartOfSpeech>,
+    chunk_cache: &mut HashMap<usize, String>,
 ) -> Option<DictionaryEntry> {
     let filtered: Vec<u32> = synset_ids
         .iter()
@@ -182,7 +205,7 @@ fn build_entry(
         return None;
     }
 
-    let loaded = idx.load_synsets(&SHARDS, &filtered);
+    let loaded = idx.load_synsets(&SHARDS, &filtered, chunk_cache);
     let mut by_pos: BTreeMap<PartOfSpeech, Vec<Sense>> = BTreeMap::new();
     let mut display_lemma: Option<String> = None;
 
@@ -194,17 +217,16 @@ fn build_entry(
             continue;
         };
 
-        let mut synonyms = Vec::new();
+        let mut synonyms: Vec<String> = Vec::new();
+        let mut synonym_keys: Vec<String> = Vec::new();
         for word in &raw.words {
-            if word.eq_ignore_ascii_case(lemma) {
+            let word_lower = word.to_lowercase();
+            if word_lower == lemma {
                 if display_lemma.is_none() && word != lemma {
                     display_lemma = Some(word.clone());
                 }
-            } else if synonyms.len() < MAX_SYNONYMS
-                && !synonyms
-                    .iter()
-                    .any(|s: &String| s.eq_ignore_ascii_case(word))
-            {
+            } else if synonyms.len() < MAX_SYNONYMS && !synonym_keys.contains(&word_lower) {
+                synonym_keys.push(word_lower);
                 synonyms.push(word.clone());
             }
         }
@@ -238,6 +260,15 @@ fn build_entry(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn lemmas_of(query: &str) -> Vec<String> {
+        lookup(query)
+            .unwrap_or_else(|| panic!("expected result for {query:?}"))
+            .entries
+            .into_iter()
+            .map(|e| e.lemma)
+            .collect()
+    }
 
     #[test]
     fn embedded_dictionary_loads_full_wordnet() {
@@ -276,48 +307,43 @@ mod tests {
     }
 
     #[test]
-    fn resolves_irregular_inflections_from_exception_tables() {
-        let children = lookup("children").expect("children");
-        assert_eq!(children.entries[0].lemma, "child");
+    fn resolves_irregular_inflections_even_when_surface_form_is_also_a_lemma() {
+        assert_eq!(lemmas_of("children")[0], "child");
+        assert_eq!(lemmas_of("went")[0], "go");
+        assert_eq!(lemmas_of("mice")[0], "mouse");
+        assert_eq!(lemmas_of("bought")[0], "buy");
 
-        let went = lookup("went").expect("went");
-        assert_eq!(went.entries[0].lemma, "go");
-
-        let mice = lookup("mice").expect("mice");
-        assert_eq!(mice.entries[0].lemma, "mouse");
-
-        let bought = lookup("bought").expect("bought");
-        assert_eq!(bought.entries[0].lemma, "buy");
+        // High-frequency irregulars whose surface form is also an independent lemma.
+        assert!(lemmas_of("found").contains(&"find".to_owned()));
+        assert!(lemmas_of("saw").contains(&"see".to_owned()));
+        assert!(lemmas_of("fell").contains(&"fall".to_owned()));
+        assert!(lemmas_of("lay").contains(&"lie".to_owned()));
+        let better = lemmas_of("better");
+        assert!(better.contains(&"good".to_owned()), "better: {better:?}");
+        assert!(better.contains(&"well".to_owned()), "better: {better:?}");
+        assert!(lemmas_of("worse").contains(&"bad".to_owned()));
+        assert!(lemmas_of("axes").contains(&"axis".to_owned()));
+        assert!(lemmas_of("arms").contains(&"arm".to_owned()));
+        assert!(lemmas_of("glasses").contains(&"glass".to_owned()));
     }
 
     #[test]
-    fn resolves_regular_inflections_and_doubled_consonants() {
-        let walked = lookup("walked").expect("walked");
-        assert_eq!(walked.entries[0].lemma, "walk");
-
-        let clapped = lookup("clapped").expect("clapped");
-        assert_eq!(clapped.entries[0].lemma, "clap");
-
-        let stopped = lookup("stopped").expect("stopped");
-        assert!(stopped.entries.iter().any(|e| e.lemma == "stop"));
-
-        let making = lookup("making").expect("making");
-        assert!(making.entries.iter().any(|e| e.lemma == "make"));
-
-        let carried = lookup("carried").expect("carried");
-        assert_eq!(carried.entries[0].lemma, "carry");
-
-        let boxes = lookup("boxes").expect("boxes");
-        assert_eq!(boxes.entries[0].lemma, "box");
-
-        let wolves = lookup("wolves").expect("wolves");
-        assert_eq!(wolves.entries[0].lemma, "wolf");
-
-        let happier = lookup("happier").expect("happier");
-        assert_eq!(happier.entries[0].lemma, "happy");
-
-        let hottest = lookup("hottest").expect("hottest");
-        assert_eq!(hottest.entries[0].lemma, "hot");
+    fn resolves_regular_inflections_silent_e_and_doubled_consonants() {
+        assert_eq!(lemmas_of("walked")[0], "walk");
+        assert_eq!(lemmas_of("clapped")[0], "clap");
+        assert!(lemmas_of("stopped").contains(&"stop".to_owned()));
+        assert!(lemmas_of("making").contains(&"make".to_owned()));
+        assert_eq!(lemmas_of("hoping")[0], "hope");
+        assert!(
+            lemmas_of("singing").contains(&"sing".to_owned()),
+            "singing: {:?}",
+            lemmas_of("singing")
+        );
+        assert_eq!(lemmas_of("carried")[0], "carry");
+        assert_eq!(lemmas_of("boxes")[0], "box");
+        assert_eq!(lemmas_of("wolves")[0], "wolf");
+        assert_eq!(lemmas_of("happier")[0], "happy");
+        assert_eq!(lemmas_of("hottest")[0], "hot");
     }
 
     #[test]
@@ -337,26 +363,24 @@ mod tests {
 
     #[test]
     fn handles_punctuation_possessives_curly_apostrophes_and_compounds() {
-        let punctuated = lookup("“riverbank,”").expect("riverbank");
-        assert_eq!(punctuated.entries[0].lemma, "riverbank");
-
-        let possessive_straight = lookup("captain's").expect("captain's");
-        assert_eq!(possessive_straight.entries[0].lemma, "captain");
-
-        let possessive_curly = lookup("captain’s").expect("captain’s");
-        assert_eq!(possessive_curly.entries[0].lemma, "captain");
-
-        let plural_possessive = lookup("dogs’").expect("dogs’");
-        assert_eq!(plural_possessive.entries[0].lemma, "dog");
-
-        let compound_hyphen = lookup("well-known").expect("well-known");
-        assert_eq!(compound_hyphen.entries[0].lemma, "well-known");
-
-        let compound_space = lookup("ice cream").expect("ice cream");
-        assert_eq!(compound_space.entries[0].lemma, "ice cream");
-
-        let compound_hyphen_variant = lookup("ice-cream").expect("ice-cream");
-        assert_eq!(compound_hyphen_variant.entries[0].lemma, "ice cream");
+        assert_eq!(lemmas_of("“riverbank,”")[0], "riverbank");
+        assert_eq!(lemmas_of("captain's")[0], "captain");
+        assert_eq!(lemmas_of("captain’s")[0], "captain");
+        assert_eq!(lemmas_of("dogs’")[0], "dog");
+        assert_eq!(lemmas_of("well-known")[0], "well-known");
+        assert_eq!(lemmas_of("ice cream")[0], "ice cream");
+        assert_eq!(lemmas_of("ice-cream")[0], "ice cream");
+        assert!(
+            lemmas_of("mothers-in-law").contains(&"mother-in-law".to_owned()),
+            "mothers-in-law: {:?}",
+            lemmas_of("mothers-in-law")
+        );
+        assert!(
+            lemmas_of("passers-by").contains(&"passer-by".to_owned())
+                || lemmas_of("passers-by").contains(&"passer by".to_owned()),
+            "passers-by: {:?}",
+            lemmas_of("passers-by")
+        );
     }
 
     #[test]
@@ -367,6 +391,7 @@ mod tests {
         assert!(lookup("xyzzyplughnotaword").is_none());
         assert!(lookup("one two three four five words").is_none());
         assert!(lookup(&"a".repeat(100)).is_none());
+        assert!(lookup(&"a".repeat(MAX_QUERY_BYTES + 10)).is_none());
     }
 
     #[test]

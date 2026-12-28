@@ -71,12 +71,34 @@ interface TextSpan {
   end: number;
 }
 
+interface RectLike {
+  left: number;
+  top: number;
+  right: number;
+  bottom: number;
+  width: number;
+  height: number;
+}
+
+function makeSegmenter(
+  lang: string,
+  granularity: Granularity,
+): Intl.Segmenter | null {
+  if (typeof Intl === "undefined" || !("Segmenter" in Intl)) return null;
+  try {
+    return new Intl.Segmenter(lang || "en", { granularity });
+  } catch {
+    return new Intl.Segmenter("en", { granularity });
+  }
+}
+
 function segmentString(
   text: string,
   granularity: Granularity,
+  lang: string,
 ): { index: number; length: number; segment: string }[] {
-  if (typeof Intl !== "undefined" && "Segmenter" in Intl) {
-    const segmenter = new Intl.Segmenter("en", { granularity });
+  const segmenter = makeSegmenter(lang, granularity);
+  if (segmenter) {
     const out: { index: number; length: number; segment: string }[] = [];
     for (const part of segmenter.segment(text)) {
       if (granularity === "word" && !part.isWordLike) continue;
@@ -104,80 +126,111 @@ function segmentString(
   return out;
 }
 
-function isRectVisible(
-  rect: DOMRect,
-  viewport: { width: number; height: number },
-): boolean {
-  if (rect.width === 0 && rect.height === 0) return false;
+function rectsIntersect(a: RectLike, b: RectLike): boolean {
+  if (a.width <= 0 && a.height <= 0) return false;
   return (
-    rect.right > 0 &&
-    rect.left < viewport.width &&
-    rect.bottom > 0 &&
-    rect.top < viewport.height
+    a.right > b.left && a.left < b.right && a.bottom > b.top && a.top < b.bottom
   );
 }
 
+/** Resolves the visible reader viewport in host-window coordinates. */
+function visibleViewport(customViewport?: RectLike): RectLike | null {
+  if (customViewport && customViewport.width > 0 && customViewport.height > 0) {
+    return customViewport;
+  }
+  const book = document.getElementById("book");
+  const bookRect = book?.getBoundingClientRect?.();
+  if (bookRect && bookRect.width > 0 && bookRect.height > 0) {
+    return bookRect;
+  }
+  if (window.innerWidth > 0 && window.innerHeight > 0) {
+    return {
+      left: 0,
+      top: 0,
+      right: window.innerWidth,
+      bottom: window.innerHeight,
+      width: window.innerWidth,
+      height: window.innerHeight,
+    };
+  }
+  return null;
+}
+
+/** Projects a range inside a chapter iframe into host-window coordinates. */
+function rangeRectsInWindow(
+  range: Range,
+  frameOffset: { left: number; top: number },
+): RectLike[] {
+  const list = range.getClientRects?.();
+  const raw: RectLike[] =
+    list && list.length > 0
+      ? [...list]
+      : range.getBoundingClientRect
+        ? [range.getBoundingClientRect()]
+        : [];
+  return raw
+    .filter((r) => r.width > 0 || r.height > 0)
+    .map((r) => ({
+      left: r.left + frameOffset.left,
+      top: r.top + frameOffset.top,
+      right: r.right + frameOffset.left,
+      bottom: r.bottom + frameOffset.top,
+      width: r.width,
+      height: r.height,
+    }));
+}
+
 /** Collects selectable sentence or word units from `doc`, scoped to the
- * visible page viewport when layout geometry is available (falling back to the
- * whole body in layout-free test environments like jsdom). */
+ * visible page viewport in host-window coordinates (projecting through
+ * `frameElement`, since foliate expands chapter iframes to the whole chapter).
+ * Falls back to all units in layout-free test environments like jsdom. */
 export function collectUnits(
   doc: Document,
   granularity: Granularity,
+  viewportOverride?: RectLike,
 ): TextUnit[] {
   const body = doc.body;
   if (!body) return [];
 
-  const win = doc.defaultView;
-  const viewport =
-    win && win.innerWidth > 0 && win.innerHeight > 0
-      ? { width: win.innerWidth, height: win.innerHeight }
-      : null;
+  const lang = doc.documentElement?.lang?.trim() || "en";
 
-  const walker = doc.createTreeWalker(body, NodeFilter.SHOW_TEXT);
-  const allNodes: Text[] = [];
+  // Walk both text nodes and elements so `<br>` acts as a segment boundary.
+  const walker = doc.createTreeWalker(
+    body,
+    NodeFilter.SHOW_TEXT | NodeFilter.SHOW_ELEMENT,
+  );
+  const groups: Text[][] = [];
+  let lastBlock: Element | null = null;
+  let forceBreak = false;
+
   let node = walker.nextNode();
   while (node) {
-    const textNode = node as Text;
-    if (
-      textNode.data.trim().length > 0 &&
-      !isSkippedElement(textNode.parentElement)
-    ) {
-      allNodes.push(textNode);
+    if (node.nodeType === Node.ELEMENT_NODE) {
+      const el = node as Element;
+      if (el.tagName.toUpperCase() === "BR") {
+        forceBreak = true;
+      }
+    } else if (node.nodeType === Node.TEXT_NODE) {
+      const textNode = node as Text;
+      if (
+        textNode.data.trim().length > 0 &&
+        !isSkippedElement(textNode.parentElement)
+      ) {
+        const block = blockContainer(textNode, body);
+        if (forceBreak || block !== lastBlock || !groups.length) {
+          groups.push([textNode]);
+          lastBlock = block;
+          forceBreak = false;
+        } else {
+          groups[groups.length - 1].push(textNode);
+        }
+      }
     }
     node = walker.nextNode();
   }
-  if (!allNodes.length) return [];
+  if (!groups.length) return [];
 
-  // Prefer text nodes currently visible on screen (paginated column viewport).
-  let nodes = allNodes;
-  if (viewport) {
-    const visible: Text[] = [];
-    let anyMeasured = false;
-    for (const textNode of allNodes) {
-      const range = doc.createRange();
-      range.selectNodeContents(textNode);
-      const rect = range.getBoundingClientRect();
-      if (rect.width > 0 || rect.height > 0) anyMeasured = true;
-      if (isRectVisible(rect, viewport)) visible.push(textNode);
-    }
-    if (anyMeasured && visible.length) nodes = visible;
-  }
-
-  // Group contiguous text nodes by their enclosing block element so sentences
-  // never cross paragraph or heading boundaries.
-  const groups: Text[][] = [];
-  let lastBlock: Element | null = null;
-  for (const textNode of nodes) {
-    const block = blockContainer(textNode, body);
-    if (block !== lastBlock) {
-      groups.push([textNode]);
-      lastBlock = block;
-    } else {
-      groups[groups.length - 1].push(textNode);
-    }
-  }
-
-  const units: TextUnit[] = [];
+  const allUnits: TextUnit[] = [];
   for (const group of groups) {
     let combined = "";
     const spans: TextSpan[] = [];
@@ -206,7 +259,7 @@ export function collectUnits(
       return last ? { node: last.node, offset: last.node.data.length } : null;
     };
 
-    for (const seg of segmentString(combined, granularity)) {
+    for (const seg of segmentString(combined, granularity, lang)) {
       const trimmedStart =
         seg.index + (seg.segment.length - seg.segment.trimStart().length);
       const trimmedEnd =
@@ -217,7 +270,7 @@ export function collectUnits(
       const startPos = resolveOffset(trimmedStart, false);
       const endPos = resolveOffset(trimmedEnd, true);
       if (!startPos || !endPos) continue;
-      units.push({
+      allUnits.push({
         startNode: startPos.node,
         startOffset: startPos.offset,
         endNode: endPos.node,
@@ -230,7 +283,32 @@ export function collectUnits(
     }
   }
 
-  return units;
+  if (!allUnits.length) return [];
+
+  // Filter individual units against the visible reader viewport so paragraphs
+  // split across a paginated column break only offer visible units.
+  const viewport = visibleViewport(viewportOverride);
+  if (!viewport) return allUnits;
+
+  const frame = doc.defaultView?.frameElement;
+  const frameRect = frame?.getBoundingClientRect?.();
+  const frameOffset = frameRect
+    ? { left: frameRect.left, top: frameRect.top }
+    : { left: 0, top: 0 };
+
+  const visible: TextUnit[] = [];
+  let anyMeasured = false;
+  for (const unit of allUnits) {
+    const range = doc.createRange();
+    range.setStart(unit.startNode, unit.startOffset);
+    range.setEnd(unit.endNode, unit.endOffset);
+    const rects = rangeRectsInWindow(range, frameOffset);
+    if (rects.length > 0) anyMeasured = true;
+    if (rects.some((r) => rectsIntersect(r, viewport))) {
+      visible.push(unit);
+    }
+  }
+  return anyMeasured && visible.length ? visible : allUnits;
 }
 
 /** Builds a live DOM `Range` covering `units[min(anchor, focus)..=max(anchor, focus)]`. */
@@ -277,6 +355,8 @@ export interface KeyboardHighlightOptions {
   announce: (message: string) => void;
   /** Restores focus when exiting highlight mode. */
   onExitFocus: () => void;
+  /** Reports save errors cleanly to the user. */
+  onError?: (error: unknown) => void;
 }
 
 export function setUpKeyboardHighlight(options: KeyboardHighlightOptions) {
@@ -370,6 +450,7 @@ export function setUpKeyboardHighlight(options: KeyboardHighlightOptions) {
       if (
         back &&
         back.isConnected &&
+        !back.closest("[hidden]") &&
         back !== document.body &&
         back !== document.documentElement &&
         back.id !== "book"
@@ -396,18 +477,31 @@ export function setUpKeyboardHighlight(options: KeyboardHighlightOptions) {
       exit(true, true);
       return;
     }
-    // Keep cursor at the start of the previous selection.
+    // Keep cursor on the unit enclosing the start of the previous selection.
     let best = 0;
     if (before) {
+      const point = pageDoc.createRange();
+      point.setStart(before.startContainer, before.startOffset);
+      point.collapse(true);
+      let firstAfter: number | null = null;
       for (let i = 0; i < units.length; i++) {
         const probe = pageDoc.createRange();
         probe.setStart(units[i].startNode, units[i].startOffset);
         probe.setEnd(units[i].endNode, units[i].endOffset);
-        if (probe.compareBoundaryPoints(Range.START_TO_START, before) >= 0) {
+        const startsBeforeOrAt =
+          probe.compareBoundaryPoints(Range.START_TO_START, point) <= 0;
+        const endsAfter =
+          probe.compareBoundaryPoints(Range.END_TO_END, point) > 0;
+        if (startsBeforeOrAt && endsAfter) {
           best = i;
+          firstAfter = null;
           break;
         }
+        if (endsAfter && firstAfter === null) {
+          firstAfter = i;
+        }
       }
+      if (firstAfter !== null) best = firstAfter;
     }
     anchor = best;
     focus = best;
@@ -443,11 +537,17 @@ export function setUpKeyboardHighlight(options: KeyboardHighlightOptions) {
     const cloned = range.cloneRange();
     // Close keyboard highlight bar first; note mode will open the marker form.
     exit(!withNote, false);
-    if (withNote) {
-      await options.onSaveWithNote(cloned, savedSection, savedColor);
-    } else {
-      await options.onSave(cloned, savedSection, savedColor);
-      options.announce("Highlight saved.");
+    try {
+      if (withNote) {
+        await options.onSaveWithNote(cloned, savedSection, savedColor);
+      } else {
+        await options.onSave(cloned, savedSection, savedColor);
+        options.announce("Highlight saved.");
+      }
+    } catch (error) {
+      options.announce("That highlight could not be saved.");
+      options.onError?.(error);
+      options.onExitFocus();
     }
   };
 
@@ -503,6 +603,7 @@ export function setUpKeyboardHighlight(options: KeyboardHighlightOptions) {
   /** Handles keys while keyboard highlight mode is active. Returns true if consumed. */
   const handleKey = (event: KeyboardEvent): boolean => {
     if (!active) return false;
+    if (event.isComposing || event.keyCode === 229) return false;
     if (event.metaKey || event.ctrlKey || event.altKey) return false;
 
     const target = event.target as HTMLElement | null;
@@ -522,6 +623,15 @@ export function setUpKeyboardHighlight(options: KeyboardHighlightOptions) {
       case "ArrowUp":
         event.preventDefault();
         move(-1, event.shiftKey);
+        return true;
+      case "PageDown":
+      case "PageUp":
+        // Never turn pages while keyboard highlight mode is active.
+        event.preventDefault();
+        return true;
+      case " ":
+        if (onControl) return false;
+        event.preventDefault();
         return true;
       case "Enter":
         if (onControl) return false;

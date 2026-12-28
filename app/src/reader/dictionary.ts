@@ -12,6 +12,7 @@ import { focusInto } from "./panels";
 const MAX_DEFINE_CHARS = 48;
 const MAX_DEFINE_WORDS = 3;
 const INITIAL_SENSES_PER_POS = 3;
+const SCROLL_STEP_PX = 48;
 
 const POS_LABELS: Record<PartOfSpeech, string> = {
   noun: "Noun",
@@ -41,11 +42,13 @@ const element = (id: string) => document.getElementById(id) as HTMLElement;
 export interface DictionaryOptions {
   lookup?: (query: string) => Promise<DictionaryLookup | null>;
   announce?: (message: string) => void;
+  onFallbackFocus?: () => void;
 }
 
 export function setUpDictionary(options: DictionaryOptions = {}) {
   const lookup = options.lookup ?? defineWord;
   const announce = options.announce ?? (() => {});
+  const onFallbackFocus = options.onFallbackFocus ?? (() => {});
 
   const panel = element("dictionary");
   const wordHeading = element("dictionary-word");
@@ -60,6 +63,11 @@ export function setUpDictionary(options: DictionaryOptions = {}) {
   let opener: HTMLElement | null = null;
   let anchorBox: SelectionBox | null = null;
   let justOpened = false;
+
+  const restoreFocusInside = () => {
+    if (!backButton.hidden) backButton.focus();
+    else closeButton.focus();
+  };
 
   const place = () => {
     const viewport = {
@@ -81,16 +89,9 @@ export function setUpDictionary(options: DictionaryOptions = {}) {
     panel.style.top = `${top}px`;
   };
 
-  const renderEntry = (entry: DictionaryEntry, matched: string) => {
+  const renderEntry = (entry: DictionaryEntry) => {
     const section = document.createElement("div");
     section.className = "dictionary-entry";
-
-    if (entry.lemma !== matched) {
-      const sub = document.createElement("p");
-      sub.className = "dictionary-lemma-note";
-      sub.textContent = `${entry.displayLemma} (from "${matched}")`;
-      section.append(sub);
-    }
 
     for (const group of entry.groups) {
       const groupEl = document.createElement("div");
@@ -134,7 +135,7 @@ export function setUpDictionary(options: DictionaryOptions = {}) {
             btn.textContent = synonym;
             btn.addEventListener("click", () => {
               if (currentWord) history.push(currentWord);
-              void showWord(synonym);
+              void showWord(synonym, true);
             });
             synRow.append(btn);
           }
@@ -157,8 +158,10 @@ export function setUpDictionary(options: DictionaryOptions = {}) {
             ? "Show 1 more sense"
             : `Show ${rest.length} more senses`;
         more.addEventListener("click", () => {
+          const hadFocus = document.activeElement === more;
           for (const sense of rest) list.append(renderSense(sense));
           more.remove();
+          if (hadFocus) restoreFocusInside();
           place();
         });
         groupEl.append(more);
@@ -170,19 +173,30 @@ export function setUpDictionary(options: DictionaryOptions = {}) {
     return section;
   };
 
-  const showWord = async (raw: string) => {
+  const showWord = async (raw: string, keepFocusInside = false) => {
     const query = raw.trim();
     const id = ++requestId;
+    const focusWasInside =
+      keepFocusInside || panel.contains(document.activeElement);
     currentWord = query;
+    const hidingFocusedBack =
+      history.length === 0 && document.activeElement === backButton;
     backButton.hidden = history.length === 0;
     wordHeading.textContent = query;
     meta.textContent = "";
     meta.hidden = true;
     body.replaceChildren();
+    body.scrollTop = 0;
     const loading = document.createElement("p");
     loading.className = "dictionary-status";
     loading.textContent = "Looking up…";
     body.append(loading);
+    if (
+      hidingFocusedBack ||
+      (focusWasInside && !panel.contains(document.activeElement))
+    ) {
+      restoreFocusInside();
+    }
     place();
 
     try {
@@ -214,9 +228,12 @@ export function setUpDictionary(options: DictionaryOptions = {}) {
           divider.textContent = `Related form: ${entry.displayLemma}`;
           body.append(divider);
         }
-        body.append(renderEntry(entry, result.matched));
+        body.append(renderEntry(entry));
       }
 
+      if (focusWasInside && !panel.contains(document.activeElement)) {
+        restoreFocusInside();
+      }
       const firstDef = primary.groups[0]?.senses[0]?.definition ?? "";
       announce(
         firstDef
@@ -245,10 +262,21 @@ export function setUpDictionary(options: DictionaryOptions = {}) {
     history = [];
     currentWord = "";
     anchorBox = null;
-    if (hadFocus && opener && opener.isConnected) {
-      opener.focus();
-    }
+    const back = opener;
     opener = null;
+    if (hadFocus) {
+      if (
+        back &&
+        back.isConnected &&
+        !back.closest("[hidden]") &&
+        back !== document.body &&
+        back !== document.documentElement
+      ) {
+        back.focus();
+      } else {
+        onFallbackFocus();
+      }
+    }
   };
 
   const open = (
@@ -266,18 +294,62 @@ export function setUpDictionary(options: DictionaryOptions = {}) {
     void showWord(query);
   };
 
+  /** Handles keys while the dictionary popover is open so layers behind it
+   * never hijack Escape or scrolling. */
+  const handleKey = (event: KeyboardEvent): boolean => {
+    if (!panel.isConnected || panel.hidden) return false;
+    if (event.isComposing || event.keyCode === 229) return false;
+    if (event.metaKey || event.ctrlKey || event.altKey) return false;
+
+    switch (event.key) {
+      case "Escape":
+        event.preventDefault();
+        close();
+        return true;
+      case "ArrowDown":
+        event.preventDefault();
+        body.scrollTop += SCROLL_STEP_PX;
+        return true;
+      case "ArrowUp":
+        event.preventDefault();
+        body.scrollTop -= SCROLL_STEP_PX;
+        return true;
+      case "PageDown":
+        event.preventDefault();
+        body.scrollTop += Math.max(body.clientHeight * 0.8, SCROLL_STEP_PX);
+        return true;
+      case "PageUp":
+        event.preventDefault();
+        body.scrollTop -= Math.max(body.clientHeight * 0.8, SCROLL_STEP_PX);
+        return true;
+      case "ArrowLeft":
+      case "ArrowRight":
+        // Prevent background page turns or keyboard highlight movement while reading a definition.
+        event.preventDefault();
+        return true;
+      default:
+        return false;
+    }
+  };
+
   backButton.addEventListener("click", () => {
     const previous = history.pop();
-    if (previous) void showWord(previous);
+    if (previous) void showWord(previous, true);
   });
   closeButton.addEventListener("click", close);
+
+  window.addEventListener("resize", () => {
+    if (panel.isConnected && !panel.hidden) place();
+  });
 
   return {
     open,
     close,
     isOpen: () => !panel.hidden,
+    handleKey,
     pageClicked: () => {
       if (!justOpened && !panel.hidden) close();
     },
+    contains: (node: Node | null) => !!node && panel.contains(node),
   };
 }

@@ -39,8 +39,13 @@ button {
   cursor: pointer;
 }
 
-button:hover {
+button:not(:disabled):hover {
   background: var(--line);
+}
+
+button:disabled {
+  opacity: 0.4;
+  cursor: default;
 }
 
 button:focus-visible {
@@ -159,8 +164,9 @@ footer.bar {
   }
 }
 
-@media (max-width: 480px) {
-  #progress .progress-chapter-pages {
+@media (max-width: 460px) {
+  #progress .progress-chapter,
+  #progress .progress-chapter-sep {
     display: none;
   }
 }
@@ -861,9 +867,9 @@ button.primary:hover {
 }
 
 .dictionary-synonym {
-  min-height: auto;
-  min-width: auto;
-  padding: 2px var(--space-2);
+  min-height: var(--control-compact);
+  min-width: var(--control-compact);
+  padding: 2px var(--space-3);
   border: 1px solid var(--line);
   border-radius: 999px;
   font-size: var(--text-small);
