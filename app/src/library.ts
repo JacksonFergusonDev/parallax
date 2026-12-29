@@ -380,7 +380,7 @@ export function languageLabel(code: string): string {
 
 /** The book's ISBN, given as an identifier scheme or a prefix on the value. */
 export function isbnOf(b: Book): string | null {
-  for (const { scheme, value } of b.identifiers) {
+  for (const { scheme, value } of b.identifiers ?? []) {
     if (scheme?.toLowerCase() === "isbn") return value;
     const prefixed = !scheme && /^isbn:\s*(.+)/i.exec(value);
     if (prefixed) return prefixed[1];

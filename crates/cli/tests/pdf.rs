@@ -87,15 +87,25 @@ fn an_impossibly_wide_fax_image_is_not_decoded() {
     refused(&data, 1000, "has no pages");
 }
 
-/// The same dashes where the check before drawing doesn't look: the child
-/// runs into its memory limit instead.
+/// Billions of dashes hidden inside a Form XObject: caught before drawing.
 #[test]
-fn a_child_that_needs_too_much_memory_is_stopped() {
+fn a_form_xobject_dash_bomb_is_not_drawn() {
     let content = "[3 2] 0 d 3 3 m 100000000 20 l S";
     let form = format!(
         "<< /Type /XObject /Subtype /Form /BBox [0 0 60 90] /Length {} >>\nstream\n{content}\nendstream",
         content.len()
     );
     let data = pdf("/F Do", "/XObject << /F 5 0 R >>", &[form]);
-    refused(&data, 300, "needed too much memory");
+    refused(&data, 1000, "has no pages");
+}
+
+/// A legitimate drawing that still exceeds a tight child memory limit: the
+/// child process stops with a memory error.
+#[test]
+fn a_child_that_needs_too_much_memory_is_stopped() {
+    // Enough simple strokes to keep the renderer busy past one 20 ms check
+    // while holding a full-resolution pixmap above a 1 MB limit.
+    let content = "0 0 60 90 re f\n".repeat(4000);
+    let data = pdf(&content, "", &[]);
+    refused(&data, 1, "needed too much memory");
 }

@@ -14,7 +14,8 @@ How quick Parallax is with 1,000, 10,000 and 25,000 books, what was slow before 
 
 | Measure | 1,000 | 10,000 | 25,000 |
 | --- | ---: | ---: | ---: |
-| `library_list` payload | 1.3 MB | 13 MB | 33 MB |
+| `library_list` payload, before IPC slimming | 1.3 MB | 13.2 MB | 33.1 MB |
+| `library_list` payload, after IPC slimming | 0.5 MB | 5.5 MB | 13.9 MB |
 | Database queries to list the library, before | 2,001 | 20,001 | 50,001 |
 | Database queries to list the library, after | 3 | 3 | 3 |
 | Cards in the grid, before | 1,000 | 10,000 | 25,000 |
@@ -46,12 +47,24 @@ Some things got slower at 1,000 books:
 
 Editing 1,000 books one command at a time also took 2 or 3 ms longer in all at every size (79 to 82 ms in a library of 1,000).
 
-These did not change:
+These did not change in the December 25 pass:
 
 - Opening the library (`Library::open`): 9.7 ms at 25,000 books, before and after.
 - Finding duplicates across the library: 159 ms at 25,000 books.
 - Checking every file: about 1.45 s at 25,000 books.
-- The `library_list` payload: 33 MB at 25,000 books. It is a possible follow-up, under [Still open](#still-open).
+
+### Follow-up: IPC slimming and remaining lists (December 28, 2026)
+
+Measured on December 28, 2026 with `just bench-library` (release profile, single pass before and after on the same machine) and `just bench-ui` (Playwright WebKit 2370). Omitting detail-only fields (`description`, `identifiers`, `contributors`, `language`, `publisher`, `published`, `words`) from `library_list` and loading them on demand via `library_book_detail` when you select a book cuts the payload by 58% and halves listing time:
+
+| Measure | 1,000: before | 1,000: after | 10,000: before | 10,000: after | 25,000: before | 25,000: after |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| `library_list` (books, covers, reading, notes), ms | 7.4 | 4.3 | 85.7 | 43.6 | 219.1 | 110.3 |
+| `library_list` rows as JSON values, ms | 1.9 | 1.1 | 17.3 | 9.4 | 43.3 | 24.1 |
+| serialise the `library_list` payload, ms | 1.0 | 0.4 | 9.5 | 3.8 | 24.0 | 10.0 |
+| `library_list` payload size, MB | 1.3 | 0.5 | 13.2 | 5.5 | 33.1 | 13.9 |
+
+The browser mock timings (`just bench-ui`) stayed steady with the slim payload and roving keyboard navigation: at 25,000 books, first render of the grid took 234 ms (25 cards, 298 DOM elements), selecting a book took 20 ms, median scroll stayed at 24 ms (27 ms worst), and list view rendered 21 rows (683 DOM elements).
 
 ### Library and commands (ms unless stated)
 
@@ -116,14 +129,15 @@ These did not change:
 
 ### Library and commands
 
-- **Listing the library** ran two queries per book, and the highlight count had no index to use, so it read every highlight once per book. It now takes three queries in all (`crates/library/src/listing.rs`). It and the Goodreads matching also run off the main thread.
+- **Listing the library** ran two queries per book, and the highlight count had no index to use, so it read every highlight once per book. It now takes three queries in all (`crates/library/src/listing.rs`) and selects only the summary columns needed for grid cards, list rows, filtering, sorting and search, leaving descriptions, identifiers, contributors, publisher, language, publication date and word count out of `library_list` until `library_book_detail` loads them on demand when you select a book. Both `library_list` and Goodreads matching run off the main thread.
+- **Database index and Kobo import**: schema migration 23 adds an index on `annotations(book_id)` so single-book highlight queries no longer scan every annotation, and `import_from_device` (`crates/core/src/import.rs`) loads existing Kobo copy records once before iterating instead of once per book.
 - **Finding a book you already have**, asked once or twice for each file imported from calibre or a Kobo, read and parsed the whole library each time, so importing grew with the square of its size. It now uses an index held in memory that temporary triggers keep current (`crates/library/src/similar.rs`). The first lookup builds it.
 
 Opening the library, bulk edits, tidying, finding duplicates, matching Goodreads, the reading insights and the library check grow no faster than the library and were left alone.
 
 ### Interface
 
-Before, every book was in the page. A library or device with more than 200 books is now windowed (`app/src/windowing.ts`, `app/src/useWindowing.ts`), and three smaller costs went with it: with no Kobo connected, every render refiltered and re-sorted the whole library; the default order was sorted again after every filter change, stripping leading articles on each comparison; and each keystroke rebuilt every book's search text.
+Before, every book was in the page. Libraries and devices with more than 200 books, as well as the Goodreads books table (when expanded), duplicate review groups, and Check library lists (`GoodreadsTable`, `DuplicateReview`, `LibraryCheck` and `AuthorFixes`), are now windowed (`app/src/windowing.ts`, `app/src/useWindowing.ts`). Three smaller costs went with the first pass: with no Kobo connected, every render refiltered and re-sorted the whole library; the default order was sorted again after every filter change, stripping leading articles on each comparison; and each keystroke rebuilt every book's search text.
 
 ### How windowing works
 
@@ -135,8 +149,5 @@ It is written here rather than taken from a library because it has to work insid
 
 ## Still open
 
-- The library is sent to the interface as one JSON payload: 33 MB at 25,000 books, much of it descriptions. Leaving long fields out until a book is selected would cut it, but changes what every screen can assume about a book. Its transfer and parsing time in the app hasn't been measured.
-- Nothing here needs a database index now. One on `annotations(book_id)` would save a single book's highlight count from reading all highlights, which takes well under a millisecond.
-- Importing from a Kobo still reads that Kobo's copy records once per book.
-- The Goodreads table, duplicate review and library check lists aren't windowed or timed.
 - Blank rows during fast scrolling, which `content-visibility` once caused in WKWebView, haven't been checked for in the app.
+- IPC transfer and JSON parse time for the slimmed `library_list` payload (13.9 MB at 25,000 books) in WKWebView itself hasn't been timed separately from the browser mock.

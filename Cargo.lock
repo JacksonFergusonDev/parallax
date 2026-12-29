@@ -3864,6 +3864,7 @@ dependencies = [
 name = "parallax-dictionary"
 version = "0.2.0"
 dependencies = [
+ "parallax-testkit",
  "serde",
  "zstd",
 ]

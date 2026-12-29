@@ -10,5 +10,8 @@ license.workspace = true
 serde.workspace = true
 zstd.workspace = true
 
+[dev-dependencies]
+parallax-testkit.workspace = true
+
 [lints]
 workspace = true

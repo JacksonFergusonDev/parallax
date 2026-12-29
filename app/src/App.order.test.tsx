@@ -97,6 +97,16 @@ beforeEach(() => {
     if (command === "list_devices") return [];
     if (command === "setting_get") return null;
     if (command === "cover_info") return null;
+    if (command === "library_book_detail")
+      return {
+        contributors: [],
+        language: null,
+        publisher: null,
+        published: null,
+        description: null,
+        identifiers: [],
+        words: null,
+      };
     return new Promise(() => {});
   });
 });

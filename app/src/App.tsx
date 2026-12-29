@@ -344,6 +344,11 @@ export default function App() {
   const [reviewOffer, setReviewOffer] = useState<ReviewBatch | null>(null);
   const [bookOperation, runBookOperation] = useBookProgress();
   const anchor = useRef<number | null>(null);
+  const rangeBase = useRef<ReadonlySet<number> | null>(null);
+  const clearSelectionAnchor = useCallback(() => {
+    anchor.current = null;
+    rangeBase.current = null;
+  }, []);
 
   const refresh = useCallback(async () => {
     try {
@@ -965,6 +970,7 @@ The pages and cover on your Kobo stay as they are, so comic page settings and co
   useAnnounce(notice?.text, { urgent: notice?.kind === "error", key: notice });
   const changeFilter = (next: LibraryFilter) => {
     setFilter(next);
+    clearSelectionAnchor();
     // Remove and Send act on the selection, so it mustn't hold hidden books.
     const shown = new Set(
       filterLibrary(searched, next, facts).map((b) => b.id),
@@ -1014,9 +1020,33 @@ The pages and cover on your Kobo stay as they are, so comic page settings and co
 
   const onSelect = useCallback(
     (id: number, e: React.MouseEvent) =>
-      setSelected((prev) => clickSelect(prev, id, selectionOrder, anchor, e)),
+      setSelected((prev) =>
+        clickSelect(prev, id, selectionOrder, anchor, e, rangeBase),
+      ),
     [selectionOrder],
   );
+  const onShiftSelect = useCallback(
+    (from: Book, to: Book) => {
+      if (anchor.current === null) {
+        anchor.current = from.id;
+        rangeBase.current = null;
+      }
+      setSelected((prev) =>
+        clickSelect(
+          prev,
+          to.id,
+          selectionOrder,
+          anchor,
+          { shiftKey: true, metaKey: false, ctrlKey: false },
+          rangeBase,
+        ),
+      );
+    },
+    [selectionOrder],
+  );
+  const onNavigate = useCallback(() => {
+    clearSelectionAnchor();
+  }, [clearSelectionAnchor]);
 
   const chooseFiles = useCallback(async () => {
     const picked = await open({
@@ -1095,8 +1125,9 @@ The pages and cover on your Kobo stay as they are, so comic page settings and co
           )
         : null;
     setSelected(new Set());
+    clearSelectionAnchor();
     book?.focus();
-  }, []);
+  }, [clearSelectionAnchor]);
 
   useEffect(() => {
     // Setup has the window to itself, so its shortcuts would act unseen.
@@ -1979,6 +2010,8 @@ The pages and cover on your Kobo stay as they are, so comic page settings and co
                     keyOf={bookId}
                     size={books.length}
                     keep={only(selected)}
+                    onShiftSelect={onShiftSelect}
+                    onNavigate={onNavigate}
                     render={renderCard}
                   />
                 ) : mode === "grid" ? (
@@ -1987,6 +2020,8 @@ The pages and cover on your Kobo stay as they are, so comic page settings and co
                     keyOf={bookId}
                     size={books.length}
                     keep={only(selected)}
+                    onShiftSelect={onShiftSelect}
+                    onNavigate={onNavigate}
                     render={renderCard}
                   />
                 ) : (
@@ -2010,6 +2045,8 @@ The pages and cover on your Kobo stay as they are, so comic page settings and co
                       keyOf={bookId}
                       size={books.length}
                       keep={only(selected)}
+                      onShiftSelect={onShiftSelect}
+                      onNavigate={onNavigate}
                       heading={
                         bySeries
                           ? ({ name, members }) => (

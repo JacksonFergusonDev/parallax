@@ -12,6 +12,7 @@ const COMMANDS: &[&str] = &[
     "kindle_email_settings_set",
     "kindle_email_send",
     "library_list",
+    "library_book_detail",
     "library_import",
     "library_review",
     "library_update",

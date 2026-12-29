@@ -12,6 +12,9 @@ import {
 import { authorGroups, sameNames } from "../checks";
 import { fromForm, toForm } from "../library";
 import { plural } from "../importReview";
+import { useWindowing } from "../useWindowing";
+
+const groupKey = (g: ReturnType<typeof authorGroups>[number]) => g.key;
 
 interface Props {
   books: Book[];
@@ -29,6 +32,13 @@ interface Props {
  */
 export function AuthorFixes({ books, mount, onShow, onSaved }: Props) {
   const groups = useMemo(() => authorGroups(books), [books]);
+  const sections = useMemo(() => [groups], [groups]);
+  const { windowed, parts, start, onFocus } = useWindowing(sections, groupKey, {
+    size: groups.length,
+    scrollerSelector: ".author-fixes",
+    itemSelector: "[data-window-item]",
+  });
+  const sectionPart = parts.find((p) => p.kind === "section");
   const [found, setFound] = useState<Map<number, ProposedAuthors> | null>(null);
   const [typed, setTyped] = useState<Map<string, string>>(new Map());
   const [progress, setProgress] = useState<ImportProgress | null>(null);
@@ -129,65 +139,94 @@ export function AuthorFixes({ books, mount, onShow, onSaved }: Props) {
           {error}
         </p>
       )}
-      <ul className="author-fixes">
-        {groups.map((group) => {
-          const ids = group.books.map((b) => b.id);
-          const from = suggestion(ids);
-          const current = value(group.key, ids);
-          return (
-            <li key={group.key}>
-              <div className="author-fix-book">
-                {group.books.length === 1 ? (
-                  <button className="link" onClick={() => onShow(ids[0])}>
-                    {group.name}
-                  </button>
-                ) : (
-                  <strong>{group.name}</strong>
-                )}
-                {group.books.length > 1 && (
-                  <span className="muted">
-                    {group.books.map((b) => b.title).join(", ")}
-                  </span>
-                )}
-              </div>
-              <div className="author-fix-name">
-                <input
-                  aria-label={`Author of ${group.name}`}
-                  placeholder="Author's name"
-                  value={current}
-                  disabled={busy !== null}
-                  onChange={(e) =>
-                    setTyped((t) => new Map(t).set(group.key, e.target.value))
-                  }
-                />
-                {from && sameNames(current, from.names) ? (
-                  <span className="muted">
-                    Source: {from.sources.join(", ")}
-                  </span>
-                ) : from && !from.confident ? (
-                  <button
-                    className="link"
-                    disabled={busy !== null}
-                    onClick={() =>
-                      setTyped((t) =>
-                        new Map(t).set(group.key, from.names.join(", ")),
-                      )
-                    }
-                  >
-                    Maybe {from.names.join(", ")}? Use this
-                  </button>
-                ) : (
-                  found &&
-                  !from &&
-                  !current && (
+      <ul
+        className="author-fixes"
+        ref={start}
+        onFocus={(e) => onFocus(e, 0)}
+        data-window-section={0}
+        data-window-rows=""
+        aria-label={
+          windowed
+            ? `${groups.length.toLocaleString()} books or series`
+            : undefined
+        }
+      >
+        {(sectionPart?.rows ?? []).flatMap((part) => {
+          if (part.kind === "space") {
+            return [
+              <li
+                key={part.key}
+                aria-hidden="true"
+                data-window-space=""
+                className="window-space"
+                style={{ height: part.height }}
+              />,
+            ];
+          }
+          return groups.slice(part.from, part.to).map((group, idx) => {
+            const ids = group.books.map((b) => b.id);
+            const from = suggestion(ids);
+            const current = value(group.key, ids);
+            return (
+              <li
+                key={group.key}
+                data-window-item=""
+                aria-setsize={windowed ? groups.length : undefined}
+                aria-posinset={windowed ? part.from + idx + 1 : undefined}
+              >
+                <div className="author-fix-book">
+                  {group.books.length === 1 ? (
+                    <button className="link" onClick={() => onShow(ids[0])}>
+                      {group.name}
+                    </button>
+                  ) : (
+                    <strong>{group.name}</strong>
+                  )}
+                  {group.books.length > 1 && (
                     <span className="muted">
-                      Nothing found. Type the name if you know it.
+                      {group.books.map((b) => b.title).join(", ")}
                     </span>
-                  )
-                )}
-              </div>
-            </li>
-          );
+                  )}
+                </div>
+                <div className="author-fix-name">
+                  <input
+                    aria-label={`Author of ${group.name}`}
+                    placeholder="Author's name"
+                    value={current}
+                    disabled={busy !== null}
+                    onChange={(e) =>
+                      setTyped((t) => new Map(t).set(group.key, e.target.value))
+                    }
+                  />
+                  {from && sameNames(current, from.names) ? (
+                    <span className="muted">
+                      Source: {from.sources.join(", ")}
+                    </span>
+                  ) : from && !from.confident ? (
+                    <button
+                      className="link"
+                      disabled={busy !== null}
+                      onClick={() =>
+                        setTyped((t) =>
+                          new Map(t).set(group.key, from.names.join(", ")),
+                        )
+                      }
+                    >
+                      Maybe {from.names.join(", ")}? Use this
+                    </button>
+                  ) : (
+                    found &&
+                    !from &&
+                    !current && (
+                      <span className="muted">
+                        Nothing found. Type the name if you know it.
+                      </span>
+                    )
+                  )}
+                </div>
+              </li>
+            );
+          });
         })}
       </ul>
       <div className="check-fix">

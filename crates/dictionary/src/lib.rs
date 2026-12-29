@@ -76,6 +76,20 @@ pub struct DictionaryStats {
     pub exceptions: usize,
 }
 
+/// Decodes an untrusted raw dictionary index and exercises lookups against it.
+/// Exposed only for fuzz tests in `tests/fuzz.rs`.
+#[doc(hidden)]
+pub fn fuzz_decode_raw(raw: &[u8]) {
+    if let Ok(idx) = Index::decode_raw(raw) {
+        let mut cache = HashMap::new();
+        if let Some(sids) = idx.synsets_for("cat") {
+            let _ = idx.load_synsets(&[raw], sids, &mut cache);
+        }
+        let _ = idx.exceptions_for("running");
+        let _ = idx.pos_of(0);
+    }
+}
+
 static INDEX: OnceLock<Index> = OnceLock::new();
 
 fn index() -> &'static Index {

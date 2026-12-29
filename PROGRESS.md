@@ -33,7 +33,7 @@ The maintainer handoff: where things stand, what's open and what's next. Update 
 - Run the outstanding release hardware checks and collect reports from additional Kobo models.
 - Bring the user-facing pages in `docs/` onto the site. Add app screenshots to the site's landing page.
 - Run the Kindle hardware checks, then add tested models to `TESTED_MODELS` in `crates/device-kindle/src/models.rs`. Additional comic processing remains future work.
-- Possible follow-ups: slim the book list the library loads (33 MB at 25,000 books), move between books with the arrow keys, revisit tantivy if the [search index](engineering/decisions/library-text-search.md) proves too big or slow, and cover the [fuzzing gaps](engineering/fuzzing.md).
+- Possible follow-ups: revisit tantivy if the [search index](engineering/decisions/library-text-search.md) proves too big or slow, and check WKWebView fast scrolling and real-app IPC timing on large libraries.
 
 ## Postponed
 

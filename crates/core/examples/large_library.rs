@@ -307,24 +307,18 @@ fn bench(root: &Path, count: usize) {
     let books = time("books()", || library.books().unwrap());
     assert_eq!(books.len(), count);
     let rows = time("library_list (books, covers, reading, notes)", || {
-        library
-            .listed(library.books().unwrap())
-            .unwrap()
-            .into_iter()
-            .map(|b| (b.book, b.cover, b.reading, b.annotations))
-            .collect::<Vec<_>>()
+        library.list_summaries().unwrap()
     });
     // The JSON values the payload is made from, timed apart from the listing.
     let listed = time("library_list rows as JSON values", || {
-        rows.into_iter()
-            .map(|(book, cover, reading, annotations)| {
-                serde_json::json!({ "book": book, "cover": cover, "reading": reading, "annotations": annotations })
-            })
+        rows.iter()
+            .map(|row| serde_json::to_value(row).unwrap())
             .collect::<Vec<_>>()
     });
     let json = time("serialise the library_list payload", || {
-        serde_json::to_string(&listed).unwrap()
+        serde_json::to_string(&rows).unwrap()
     });
+    drop(listed);
     println!(
         "  {:<44} {:>10.1} MB",
         "library_list payload size",

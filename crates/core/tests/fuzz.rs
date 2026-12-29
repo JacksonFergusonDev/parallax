@@ -119,14 +119,35 @@ fn metadata_db() -> Vec<u8> {
     fs::read(path).expect("reading it back")
 }
 
+/// A calibre database with a hostile recursive view disguised as a table.
+fn hostile_view_db() -> Vec<u8> {
+    let dir = tempfile::tempdir().expect("a temporary folder");
+    let path = dir.path().join("metadata.db");
+    let conn = Connection::open(&path).expect("a new database");
+    conn.execute_batch(include_str!("../../../tests/fixtures/calibre/schema.sql"))
+        .expect("the schema");
+    conn.execute_batch(
+        "DROP TABLE comments;
+         CREATE VIEW comments AS
+         WITH RECURSIVE c(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM c)
+         SELECT n AS id, n AS book, 'x' AS text FROM c;",
+    )
+    .expect("hostile view");
+    drop(conn);
+    fs::read(path).expect("reading it back")
+}
+
 fn calibre_db(limits: Limits) {
-    let seed = metadata_db();
+    let seeds = vec![metadata_db(), hostile_view_db()];
     let dir = tempfile::tempdir().expect("a temporary folder");
     run(
         "calibre",
         limits,
-        std::slice::from_ref(&seed),
-        |rng| mutate_bytes(rng, &seed, &[]),
+        &seeds,
+        |rng| {
+            let seed = rng.pick(&seeds).clone();
+            mutate_bytes(rng, &seed, &seeds)
+        },
         move |input| {
             fs::write(dir.path().join("metadata.db"), input).expect("writing the input");
             if let Ok(books) = calibre::read_library(dir.path()) {

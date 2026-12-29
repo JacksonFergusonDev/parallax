@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import {
   libraryCheck,
   onCheckProgress,
@@ -17,12 +17,193 @@ import {
   otherFindings,
   type FixKey,
 } from "../checks";
+
+type FindingGroup = ReturnType<typeof groupFindings>[number];
 import { plural } from "../importReview";
+import { useWindowing } from "../useWindowing";
 import { AuthorFixes } from "./AuthorFixes";
 import { ReviewOnAdd } from "./ImportReview";
 import { ToolArt } from "./ToolArt";
 import { Dialog } from "./Dialog";
 import { useAnnounce } from "../a11y/announce";
+
+const findingKey = (f: Finding) =>
+  `${f.check}:${f.book_ids.join(",")}:${f.detail}`;
+
+function CheckBookList({
+  listed,
+  title,
+  onShow,
+}: {
+  listed: Finding[];
+  title: (id: number) => string;
+  onShow: (id: number) => void;
+}) {
+  const sections = useMemo(() => [listed], [listed]);
+  const { windowed, parts, start, onFocus } = useWindowing(
+    sections,
+    findingKey,
+    {
+      size: listed.length,
+      scrollerSelector: ".check-books",
+      itemSelector: "[data-window-item]",
+    },
+  );
+  const sectionPart = parts.find((p) => p.kind === "section");
+  return (
+    <ul
+      className="check-books"
+      ref={start}
+      onFocus={(e) => onFocus(e, 0)}
+      data-window-section={0}
+      data-window-rows=""
+      aria-label={windowed ? plural(listed.length, "book") : undefined}
+    >
+      {(sectionPart?.rows ?? []).flatMap((part) => {
+        if (part.kind === "space") {
+          return [
+            <li
+              key={part.key}
+              aria-hidden="true"
+              data-window-space=""
+              className="window-space"
+              style={{ height: part.height }}
+            />,
+          ];
+        }
+        return listed.slice(part.from, part.to).map((f, idx) => {
+          const repaired = f.repairs ? describeRepairs(f.repairs) : "";
+          return (
+            <li
+              key={`${findingKey(f)}:${part.from + idx}`}
+              data-window-item=""
+              aria-setsize={windowed ? listed.length : undefined}
+              aria-posinset={windowed ? part.from + idx + 1 : undefined}
+            >
+              <button className="link" onClick={() => onShow(f.book_ids[0])}>
+                {title(f.book_ids[0])}
+              </button>
+              <span className="muted">
+                {repaired
+                  ? `${repaired}.`
+                  : f.check === "no_cover"
+                    ? "No cover"
+                    : f.detail}
+              </span>
+            </li>
+          );
+        });
+      })}
+    </ul>
+  );
+}
+
+function CheckGroupList({
+  shown,
+  title,
+  onShow,
+}: {
+  shown: FindingGroup[];
+  title: (id: number) => string;
+  onShow: (id: number) => void;
+}) {
+  const sections = useMemo(() => shown.map((g) => g.findings), [shown]);
+  const headings = useMemo(() => shown.map((g) => g.kind), [shown]);
+  const total = useMemo(
+    () => shown.reduce((sum, g) => sum + g.findings.length, 0),
+    [shown],
+  );
+  const { windowed, parts, start, onFocus } = useWindowing(
+    sections,
+    findingKey,
+    {
+      size: total,
+      scrollerSelector: ".check-body",
+      itemSelector: "[data-window-item]",
+      headings,
+    },
+  );
+  return (
+    <div className="check-groups">
+      <h3 className="check-others">Other things to know</h3>
+      <div ref={start} aria-hidden="true" />
+      {parts.map((part) => {
+        if (part.kind === "space") {
+          return (
+            <div
+              key={part.key}
+              aria-hidden="true"
+              data-window-space=""
+              style={{ height: part.height }}
+            />
+          );
+        }
+        const g = shown[part.section];
+        return (
+          <section
+            key={g.kind}
+            className={g.info.note ? "note" : ""}
+            onFocus={(e) => onFocus(e, part.section)}
+            data-window-section={part.section}
+            data-window-shelf=""
+          >
+            <div data-window-header="">
+              <h4>
+                {g.info.label}{" "}
+                <span className="muted">{g.findings.length}</span>
+              </h4>
+              <p className="muted">{g.info.help}</p>
+            </div>
+            <ul
+              data-window-rows=""
+              aria-label={
+                windowed
+                  ? `${g.info.label}, ${plural(g.findings.length, "item")}`
+                  : undefined
+              }
+            >
+              {part.rows.flatMap((rowPart) => {
+                if (rowPart.kind === "space") {
+                  return [
+                    <li
+                      key={rowPart.key}
+                      aria-hidden="true"
+                      data-window-space=""
+                      className="window-space"
+                      style={{ height: rowPart.height }}
+                    />,
+                  ];
+                }
+                return g.findings
+                  .slice(rowPart.from, rowPart.to)
+                  .map((f, idx) => (
+                    <li
+                      key={`${findingKey(f)}:${rowPart.from + idx}`}
+                      data-window-item=""
+                      aria-setsize={windowed ? g.findings.length : undefined}
+                      aria-posinset={
+                        windowed ? rowPart.from + idx + 1 : undefined
+                      }
+                    >
+                      {f.book_ids.length === 1 ? (
+                        <button
+                          className="link"
+                          onClick={() => onShow(f.book_ids[0])}
+                        >
+                          {title(f.book_ids[0])}
+                        </button>
+                      ) : null}
+                      {f.detail && <span className="muted"> {f.detail}</span>}
+                    </li>
+                  ));
+              })}
+            </ul>
+          </section>
+        );
+      })}
+    </div>
+  );
+}
 
 interface Props {
   books: Map<number, Book>;
@@ -194,30 +375,7 @@ export function LibraryCheck({
               />
             ) : (
               <>
-                <ul className="check-books">
-                  {listed.map((f) => {
-                    const repaired = f.repairs
-                      ? describeRepairs(f.repairs)
-                      : "";
-                    return (
-                      <li key={`${f.check}:${f.book_ids[0]}`}>
-                        <button
-                          className="link"
-                          onClick={() => onShow(f.book_ids[0])}
-                        >
-                          {title(f.book_ids[0])}
-                        </button>
-                        <span className="muted">
-                          {repaired
-                            ? `${repaired}.`
-                            : f.check === "no_cover"
-                              ? "No cover"
-                              : f.detail}
-                        </span>
-                      </li>
-                    );
-                  })}
-                </ul>
+                <CheckBookList listed={listed} title={title} onShow={onShow} />
                 <div className="check-fix">
                   {fix.key === "covers" ? (
                     <button
@@ -248,33 +406,7 @@ export function LibraryCheck({
         )}
 
         {shown.length > 0 && (
-          <div className="check-groups">
-            <h3 className="check-others">Other things to know</h3>
-            {shown.map((g) => (
-              <section key={g.kind} className={g.info.note ? "note" : ""}>
-                <h4>
-                  {g.info.label}{" "}
-                  <span className="muted">{g.findings.length}</span>
-                </h4>
-                <p className="muted">{g.info.help}</p>
-                <ul>
-                  {g.findings.map((f, i) => (
-                    <li key={i}>
-                      {f.book_ids.length === 1 ? (
-                        <button
-                          className="link"
-                          onClick={() => onShow(f.book_ids[0])}
-                        >
-                          {title(f.book_ids[0])}
-                        </button>
-                      ) : null}
-                      {f.detail && <span className="muted"> {f.detail}</span>}
-                    </li>
-                  ))}
-                </ul>
-              </section>
-            ))}
-          </div>
+          <CheckGroupList shown={shown} title={title} onShow={onShow} />
         )}
       </div>
       <div className="form-actions">

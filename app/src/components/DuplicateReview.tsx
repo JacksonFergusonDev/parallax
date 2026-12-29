@@ -1,9 +1,12 @@
 import { GeneratedCover } from "./GeneratedCover";
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
 import type { DuplicateReason } from "../api";
 import { useBookProgress, type PrepareRemoval } from "../bookProgress";
+import { useWindowing } from "../useWindowing";
 import { BookProgressBar } from "./BookProgressBar";
 import { Dialog } from "./Dialog";
+
+const memberId = (m: ReviewMember) => m.id;
 
 /** One copy in a group, already described for display. */
 export interface ReviewMember {
@@ -151,6 +154,13 @@ function GroupReview({
   );
   const [busy, setBusy] = useState(false);
   const [changed, setChanged] = useState(false);
+  const sections = useMemo(() => [group.members], [group.members]);
+  const { windowed, parts, start, onFocus } = useWindowing(sections, memberId, {
+    size: group.members.length,
+    scrollerSelector: ".duplicate-cards",
+    itemSelector: "[data-window-item]",
+  });
+  const sectionPart = parts.find((p) => p.kind === "section");
   // At least one copy always stays.
   const keepsOne = chosen.size < group.members.length;
 
@@ -180,43 +190,71 @@ function GroupReview({
     <>
       <ul
         className="duplicate-cards"
+        ref={start}
+        onFocus={(e) => onFocus(e, 0)}
+        data-window-section={0}
+        data-window-rows=""
+        aria-label={
+          windowed
+            ? `${group.members.length.toLocaleString()} copies`
+            : undefined
+        }
         data-hold-escape={changed || busy ? "" : undefined}
       >
-        {group.members.map((m) => {
-          const removing = chosen.has(m.id);
-          return (
-            <li key={m.id} className={removing ? "removing" : ""}>
-              <div className="cover">
-                {m.cover ? (
-                  <img src={m.cover} alt="" draggable={false} />
+        {(sectionPart?.rows ?? []).flatMap((part) => {
+          if (part.kind === "space") {
+            return [
+              <li
+                key={part.key}
+                aria-hidden="true"
+                data-window-space=""
+                className="window-space"
+                style={{ height: part.height, gridColumn: "1 / -1" }}
+              />,
+            ];
+          }
+          return group.members.slice(part.from, part.to).map((m, idx) => {
+            const removing = chosen.has(m.id);
+            return (
+              <li
+                key={m.id}
+                data-window-item=""
+                aria-setsize={windowed ? group.members.length : undefined}
+                aria-posinset={windowed ? part.from + idx + 1 : undefined}
+                className={removing ? "removing" : ""}
+              >
+                <div className="cover">
+                  {m.cover ? (
+                    <img src={m.cover} alt="" draggable={false} />
+                  ) : (
+                    <GeneratedCover title={m.title} />
+                  )}
+                </div>
+                <div className="card-title" title={m.title}>
+                  {m.title}
+                </div>
+                <div className="card-author">{m.subtitle}</div>
+                <ul className="duplicate-facts">
+                  {m.facts.map((f) => (
+                    <li key={f}>{f}</li>
+                  ))}
+                </ul>
+                {m.locked ? (
+                  <p className="muted duplicate-locked">{m.locked}</p>
                 ) : (
-                  <GeneratedCover title={m.title} />
+                  <label className="duplicate-choice">
+                    <input
+                      type="checkbox"
+                      checked={removing}
+                      onChange={() => toggle(m.id)}
+                      disabled={busy}
+                    />
+                    Remove this copy
+                  </label>
                 )}
-              </div>
-              <div className="card-title" title={m.title}>
-                {m.title}
-              </div>
-              <div className="card-author">{m.subtitle}</div>
-              <ul className="duplicate-facts">
-                {m.facts.map((f) => (
-                  <li key={f}>{f}</li>
-                ))}
-              </ul>
-              {m.locked ? (
-                <p className="muted duplicate-locked">{m.locked}</p>
-              ) : (
-                <label className="duplicate-choice">
-                  <input
-                    type="checkbox"
-                    checked={removing}
-                    onChange={() => toggle(m.id)}
-                    disabled={busy}
-                  />
-                  Remove this copy
-                </label>
-              )}
-            </li>
-          );
+              </li>
+            );
+          });
         })}
       </ul>
       {!keepsOne && (
