@@ -48,6 +48,9 @@
     "externalBin": [
       "binaries/kepubify"
     ],
+    "resources": {
+      "licenses/WordNet-3.1.txt": "licenses/WordNet-3.1.txt"
+    },
     "linux": {
       "deb": {
         "files": {

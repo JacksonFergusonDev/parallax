@@ -58,6 +58,10 @@ describe("keyAction", () => {
     expect(keyAction(press(" "))).toBe("next");
     expect(keyAction(press(" ", { shiftKey: true }))).toBe("previous");
     expect(keyAction(press("Escape"))).toBe("close");
+    expect(keyAction(press("h"))).toBe("highlight");
+    expect(keyAction(press("H"))).toBe("highlight");
+    expect(keyAction(press("h", { shiftKey: true }))).toBeNull();
+    expect(keyAction(press("h", { typing: true }))).toBeNull();
   });
 
   it("maps macOS primary-modifier shortcuts and ignores Ctrl/Alt", () => {

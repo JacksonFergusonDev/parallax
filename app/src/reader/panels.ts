@@ -118,6 +118,6 @@ export function keptByControl(
   if (control) return control === keyboardFocus;
   return (
     (action === "next" || action === "previous") &&
-    !!target.closest("#toc, #notes, #search, #settings, #footnote")
+    !!target.closest("#toc, #notes, #search, #settings, #footnote, #dictionary")
   );
 }

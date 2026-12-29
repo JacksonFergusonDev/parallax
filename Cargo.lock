@@ -3692,6 +3692,7 @@ dependencies = [
  "parallax-device",
  "parallax-device-kindle",
  "parallax-device-kobo",
+ "parallax-dictionary",
  "parallax-epub",
  "parallax-library",
  "parallax-metadata",
@@ -3856,6 +3857,14 @@ dependencies = [
  "tempfile",
  "thiserror 2.0.21",
  "uuid",
+ "zstd",
+]
+
+[[package]]
+name = "parallax-dictionary"
+version = "0.2.0"
+dependencies = [
+ "serde",
  "zstd",
 ]
 

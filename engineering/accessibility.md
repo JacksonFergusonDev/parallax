@@ -14,6 +14,9 @@ What every view should do, how the checks cover it, and what still needs a perso
 | Other floating layers | Escape closes only the topmost. | [`pushLayer`](../app/src/a11y/layers.ts) |
 | Book details | ⌘I (Ctrl+I) moves to the panel. In a field, Escape first leaves the field for the panel. Escape then closes the panel and returns to the book, also after Save has let the focus go. | |
 | Reader panels and footnotes | Opened from the keyboard, focus moves in and returns to the button or link; opened with the mouse, it stays put. Going to a chapter, note, bookmark or search result puts focus on the page. Space presses a button reached by keyboard; a button left focused by a click doesn't take it, so Space turns the page. Up, Down and Page keys scroll an open panel instead of turning the page. | [`panels.ts`](../app/src/reader/panels.ts) |
+| Reader dictionary popover | Choose **Define** on a 1 to 3 word selection (or press `D` in keyboard highlight mode). Clickable synonyms look up related words with **Back** history. Escape closes it and restores focus. | [`dictionary.ts`](../app/src/reader/dictionary.ts) |
+| Reader keyboard highlighting | Press `H` (or **Highlight** in the Notes panel) to enter highlight mode on visible text. Arrows move by sentence or word, `Shift+Arrows` extend or shrink the selection, `S` switches between sentence and word units, `1` to `4` choose a colour, `D` defines a short selection, `N` saves and opens the note field, `Enter` saves, and `Escape` cancels and restores focus. Polite live-region announcements describe each change. | [`keyboardHighlight.ts`](../app/src/reader/keyboardHighlight.ts) |
+| Reader illustration lightbox | Press `Enter` or `Space` on a focused illustration (or click it) to open the modal viewer. Focus is trapped inside the dialog; `+`/`-`/`0`/`1`/`2` zoom, arrow keys pan when zoomed, and `Escape` closes and returns focus to the page. | [`lightbox.ts`](../app/src/reader/lightbox.ts) |
 | Comic pages | Arrows turn the page. When zoomed past 100%, they scroll the page first and turn once there's no further to go. | |
 
 ## Escape and unsaved work
@@ -42,7 +45,6 @@ jsdom computes no layout, so these checks can't judge contrast, focus visibility
 
 ## Known limits
 
-- Highlighting text in the reader needs a pointer selection.
 - Every cover in the grid and row in the lists is its own tab stop. There is no arrow-key movement between books.
 - Some explanations appear only as hover tooltips.
 - A book's accessible name is its title and author, which doesn't contain the badges drawn on its card as written. Voice Control users can say the title.
@@ -61,5 +63,5 @@ The automated checks don't run a screen reader. Before a release with interface 
 - [ ] On Kobo and Reading: the sidebar says which collection is current, and the charts say their numbers.
 - [ ] Settings: each tab is named, and each control reads with its label.
 - [ ] First-run setup: each step's title is read as you arrive.
-- [ ] Book reader: open Contents, Notes, Search and Appearance, then a footnote. Focus follows and comes back.
+- [ ] Book reader: open Contents, Notes, Search and Appearance, then a footnote. Press `H` to select and save a highlight with the keyboard, press `D` to define a word, and open an illustration in the lightbox. Focus follows and comes back.
 - [ ] Comic reader: turning a page reads the page number.
