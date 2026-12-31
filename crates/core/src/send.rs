@@ -2,14 +2,17 @@
 //! device. Each book succeeds or fails on its own so one bad file doesn't stop
 //! the rest.
 
+use std::fs::File;
+use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 
 use parallax_comic::prepare::{Prepared, safe_kobo_component};
 use parallax_convert::{Converter, KepubOptions};
 use parallax_device_kobo::{
-    BOOKS_DIR, DisplayMetadata, KoboDevice, device_file_name, replace_book_with_progress,
-    update_details,
+    Annotation, BOOKS_DIR, DisplayMetadata, KoboDevice, device_file_name,
+    replace_book_with_progress, update_details,
 };
+use parallax_epub::positions::{KoboSpanPoint, kobo_locations_match};
 use parallax_library::{Book, Format, Library};
 use serde::Serialize;
 
@@ -299,6 +302,7 @@ pub fn update_on_device(
                 .map_or_else(|_| format!("Book {id}"), |b| b.title)
         })
         .collect();
+    let bookmarks = device.open_db()?.bookmarked_chapters()?;
     let mut writer = device.open_writer(backup_root)?;
     let comic_target = std::cell::OnceCell::new();
     let outcomes = run_batch(&labels, on_progress, |i, stage| {
@@ -344,6 +348,16 @@ pub fn update_on_device(
             stage(&|index, total, file| Progress::Preparing { index, total, file });
             let upload = prepare_upload(library, device, converter, &book, &comic_target, stage)?;
             let bytes = upload.check_space(device)?;
+            let annotations = device
+                .open_db()
+                .and_then(|db| db.annotations(Some(&copy.content_id)))
+                .map_err(|e| e.to_string())?;
+            check_replacement_locations(
+                &device.mount().join(&copy.device_path),
+                upload.path(),
+                bookmarks.get(&copy.content_id).map(String::as_str),
+                &annotations,
+            )?;
             replace_book_with_progress(
                 &mut writer,
                 upload.path(),
@@ -377,6 +391,70 @@ pub fn update_on_device(
     });
     writer.close()?;
     Ok(outcomes)
+}
+
+fn check_replacement_locations(
+    old: &Path,
+    new: &Path,
+    bookmark: Option<&str>,
+    annotations: &[Annotation],
+) -> Result<(), String> {
+    if replacement_locations_match(old, new, bookmark, annotations)
+        || same_file_bytes(old, new).unwrap_or(false)
+    {
+        return Ok(());
+    }
+    Err("Parallax kept your existing Kobo copy because the update could move your reading position or annotations.".into())
+}
+
+fn replacement_locations_match(
+    old: &Path,
+    new: &Path,
+    bookmark: Option<&str>,
+    annotations: &[Annotation],
+) -> bool {
+    let mut locations = Vec::new();
+    if let Some(bookmark) = bookmark {
+        if let Some((chapter, fragment)) = bookmark.split_once('#') {
+            let Some(point) = KoboSpanPoint::from_fragment(fragment) else {
+                return false;
+            };
+            locations.push((chapter, Some(point)));
+        } else {
+            locations.push((bookmark, None));
+        }
+    }
+    for annotation in annotations {
+        let Some(range) = annotation.span_range.as_ref() else {
+            return false;
+        };
+        for (span, offset) in [
+            (range.start.as_str(), range.start_offset),
+            (range.end.as_str(), range.end_offset),
+        ] {
+            locations.push((range.chapter.as_str(), Some(KoboSpanPoint { span, offset })));
+        }
+    }
+    kobo_locations_match(old, new, &locations).unwrap_or(false)
+}
+
+/// An identical file preserves even addresses Parallax cannot interpret.
+fn same_file_bytes(old: &Path, new: &Path) -> io::Result<bool> {
+    let (mut old, mut new) = (File::open(old)?, File::open(new)?);
+    if old.metadata()?.len() != new.metadata()?.len() {
+        return Ok(false);
+    }
+    let (mut before, mut after) = ([0; 8192], [0; 8192]);
+    loop {
+        let count = old.read(&mut before)?;
+        if count == 0 {
+            return Ok(new.read(&mut after)? == 0);
+        }
+        new.read_exact(&mut after[..count])?;
+        if before[..count] != after[..count] {
+            return Ok(false);
+        }
+    }
 }
 
 enum Upload {
@@ -564,6 +642,18 @@ mod tests {
                 css: Some("p { margin: 0 }".to_owned()),
             }
         );
+    }
+
+    #[test]
+    fn identical_replacement_preserves_an_unsupported_bookmark() {
+        let old = tempfile::NamedTempFile::new().unwrap();
+        let new = tempfile::NamedTempFile::new().unwrap();
+        std::fs::write(old.path(), b"same bytes").unwrap();
+        std::fs::write(new.path(), b"same bytes").unwrap();
+        let bookmark = Some("chapter.xhtml#point(/1/2/1:7)");
+        assert!(check_replacement_locations(old.path(), new.path(), bookmark, &[]).is_ok());
+        std::fs::write(new.path(), b"new bytes!").unwrap();
+        assert!(check_replacement_locations(old.path(), new.path(), bookmark, &[]).is_err());
     }
 
     #[test]

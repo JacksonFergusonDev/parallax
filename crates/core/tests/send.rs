@@ -534,6 +534,10 @@ fn comic_sends_follow_three_kobo_screen_profiles() {
         )));
         let file = fs::File::open(mount.join(&info.device_path)).unwrap();
         let mut zip = zip::ZipArchive::new(file).unwrap();
+        assert!(
+            zip.file_names()
+                .all(|name| !name.unwrap().contains("kepubify-titlepage-dummy"))
+        );
         let mut png = Vec::new();
         zip.by_name("OEBPS/images/p00001.png")
             .unwrap()
@@ -910,6 +914,11 @@ fn puts_back_the_place_in_a_book_sent_again() {
 
 #[test]
 fn keeps_the_place_the_same_on_the_kobo_and_in_the_reader() {
+    sync_a_place_between_the_kobo_and_reader(false);
+    sync_a_place_between_the_kobo_and_reader(true);
+}
+
+fn sync_a_place_between_the_kobo_and_reader(use_v4_device_copy: bool) {
     use parallax_core::device::{sync_reader_places, sync_reading};
     use parallax_library::ReaderPosition;
     use rusqlite::Connection;
@@ -934,6 +943,10 @@ fn keeps_the_place_the_same_on_the_kobo_and_in_the_reader() {
         .unwrap()
         .content_id
         .clone();
+    if use_v4_device_copy {
+        let device_path = id.strip_prefix("file:///mnt/onboard/").unwrap();
+        fs::copy(fixture("minimal-v4.kepub.epub"), mount.join(device_path)).unwrap();
+    }
     let sql = |q: &str| Connection::open(&db).unwrap().execute(q, [&id]).unwrap();
     sql("INSERT INTO content (ContentID, ContentType, MimeType, ___UserID, Title, Accessibility, IsDownloaded, ReadStatus, ___PercentRead)
          VALUES (?1, 6, 'application/x-kobo-epub+zip', 'kepub_user', 'Parallax Test Book', -1, 'true', 0, 0)");
@@ -997,6 +1010,74 @@ fn keeps_the_place_the_same_on_the_kobo_and_in_the_reader() {
     sync_reading(&library, &kobo).unwrap();
     let again = sync_reader_places(&library, &kobo, &backups).unwrap();
     assert_eq!((again.to_reader, again.to_kobo), (0, 0));
+}
+
+#[test]
+fn leaves_kepubify_v4_copy_in_place_when_v5_moves_a_span() {
+    use parallax_convert::Converter;
+    use parallax_core::send::update_on_device;
+    use parallax_epub::positions::kobo_span_text;
+    use rusqlite::Connection;
+
+    let dir = tempfile::tempdir().unwrap();
+    let mount = dir.path().join("KOBOeReader");
+    fs::create_dir_all(mount.join(".kobo")).unwrap();
+    fs::write(mount.join(".kobo/version"), VERSION).unwrap();
+    empty_database(&mount);
+    let kobo = KoboDevice::open(&mount).unwrap();
+    let mut library = Library::open(dir.path().join("lib")).unwrap();
+    let source = fixture("span-renumber.epub");
+    let ImportOutcome::Added { book, .. } = library.import(&source).unwrap() else {
+        panic!();
+    };
+    let converter = Kepubify::locate().unwrap();
+    let sent = send_library_books(&library, &kobo, &converter, &[book.id], |_| {});
+    let sent = sent[0].result.as_ref().unwrap();
+    let installed = mount.join(&sent.device_path);
+    let legacy = fixture("span-renumber-v4.kepub.epub");
+    fs::copy(&legacy, &installed).unwrap();
+
+    let fresh = dir.path().join("fresh.kepub.epub");
+    converter.convert(&source, &fresh).unwrap();
+    let anchor = "kobo.1.3";
+    assert!(
+        kobo_span_text(&legacy, "c2.xhtml", anchor)
+            .unwrap()
+            .unwrap()
+            .trim_start()
+            .starts_with("Actual passage.")
+    );
+    assert_eq!(
+        kobo_span_text(&fresh, "c2.xhtml", anchor)
+            .unwrap()
+            .as_deref(),
+        Some("Second sentence.")
+    );
+
+    let db = Connection::open(kobo.db_path()).unwrap();
+    db.execute(
+        "INSERT INTO content (ContentID, ContentType, MimeType, ___UserID, Title, Accessibility, IsDownloaded, ReadStatus, ___PercentRead, ChapterIDBookmarked)
+         VALUES (?1, 6, 'application/x-kobo-epub+zip', 'kepub_user', 'A test book', -1, 'true', 1, 50, 'c2.xhtml#kobo.1.3')",
+        [&sent.content_id],
+    ).unwrap();
+    drop(db);
+    let outcome = update_on_device(
+        &library,
+        &kobo,
+        &converter,
+        &dir.path().join("backups"),
+        &[book.id],
+        |_| {},
+    )
+    .unwrap();
+    assert!(
+        outcome[0]
+            .result
+            .as_ref()
+            .unwrap_err()
+            .contains("kept your existing Kobo copy")
+    );
+    assert_eq!(fs::read(&installed).unwrap(), fs::read(&legacy).unwrap());
 }
 
 #[test]

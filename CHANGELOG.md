@@ -4,6 +4,7 @@ What changed in each release of Parallax, for people using it. The release workf
 
 ## Unreleased
 
+- Kobo conversion uses kepubify 5, which handles more malformed EPUBs and fixes some broken navigation. When an update would move a saved place or annotation on your Kobo, Parallax keeps the existing copy.
 - Open **Reading** with your Kobo connected to see time recorded by KOReader. It stays separate from the Kobo’s own reading stats and stays visible after you unplug. `parallax-cli kobo stats` shows it too.
 - **Move between books with the arrow keys.** Cover grids, series shelves, list views, and device views now take a single Tab stop. Use the arrow keys to move horizontally and vertically between books, Home and End to jump to the start or end, and Shift with those keys to extend or shrink your selection, even in libraries with thousands of books.
 - **Large libraries load with less memory and keep every long list responsive.** In [tests with 25,000 books](https://github.com/JacksonFergusonDev/parallax/blob/main/engineering/benchmarks/large-libraries.md), leaving descriptions and other detail-only fields out until you select a book cuts the library list from 33.1 MB to 13.9 MB and halves listing time. The Goodreads table, duplicate review, and Check library lists now draw only the rows near what's on screen.

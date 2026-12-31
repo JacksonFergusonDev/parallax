@@ -12,37 +12,37 @@ from pathlib import Path
 
 from download import download_verified
 
-VERSION = "v4.0.4"
+VERSION = "v5.0.0"
 ROOT = Path(__file__).resolve().parents[1]
 DESTINATION = ROOT / "app/src-tauri/binaries"
 UNIVERSAL = "universal-apple-darwin"
 MAC_TARGETS = ("aarch64-apple-darwin", "x86_64-apple-darwin")
 
-# Upstream publishes no checksums. These were recorded on first download.
+# SHA-256 digests from the upstream GitHub release assets.
 RELEASES = {
     "aarch64-apple-darwin": (
         "kepubify-darwin-arm64",
-        "6467d44439ee899113c7f710b509ef9e5ce65e8df711c85192b9ea5b683594b7",
+        "bd9e40cb074d84c3081b3548656eb7e17117e29e577dc805252e931aa9aae5e6",
     ),
     "x86_64-apple-darwin": (
         "kepubify-darwin-64bit",
-        "851afab0b83ecaf11f6965c901483eed3e74a6b41a3ab0a68f7321bc48bac4a3",
+        "c007999e56f5135bd01fbb40ba888a17b08c16db9b098c7a8bfa8a1275df392d",
     ),
     "aarch64-unknown-linux-gnu": (
         "kepubify-linux-arm64",
-        "5a15b8f6f6a96216c69330601bca29638cfee50f7bf48712795cff88ae2d03a3",
+        "6d6b44725f3161f3fa9f364c3c7cabd810a67e90420e18c84fe9f366c80d6782",
     ),
     "x86_64-unknown-linux-gnu": (
         "kepubify-linux-64bit",
-        "37d7628d26c5c906f607f24b36f781f306075e7073a6fe7820a751bb60431fc5",
+        "cb77fe364f780feea8de4586600f7160c7516586c21d9a80b1504c6630389069",
     ),
     "aarch64-pc-windows-msvc": (
         "kepubify-windows-arm64.exe",
-        "0111c0896c4a82b5ba431768e42870993c8fa44225b10d79691fadf013d13565",
+        "e53dc4e79813b64eb8b4d095a85944bcffe8c9bddb1c7913438bf11e6f8d3c66",
     ),
     "x86_64-pc-windows-msvc": (
         "kepubify-windows-64bit.exe",
-        "f3dee3ece063329661fef474262fe403812335bf1676eab35b672565bf195738",
+        "3b833ee3caceb42894cc7e44a132c29a416de180666b0e49ebf8bca42fe6995d",
     ),
 }
 
