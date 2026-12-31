@@ -4,8 +4,10 @@ use std::path::{Path, PathBuf};
 
 use parallax_convert::{Converter, Kepubify};
 use parallax_core::device_books::DeviceImport;
-use parallax_core::kobo::device::{books_on_device, sync_annotations, sync_reading};
+use parallax_core::kobo::annotations::sync_annotations;
+use parallax_core::kobo::catalog::books_on_device;
 use parallax_core::kobo::import::import_from_device;
+use parallax_core::kobo::reading::sync_reading;
 use parallax_device_kobo::KoboDevice;
 use parallax_library::Library;
 use rusqlite::Connection;

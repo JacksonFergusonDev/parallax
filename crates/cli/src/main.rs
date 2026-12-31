@@ -22,15 +22,17 @@ use parallax_core::duplicates::{Reason, device_duplicates, library_duplicates};
 use parallax_core::enhance;
 use parallax_core::health::check_library;
 use parallax_core::ingest::import_file;
+use parallax_core::kobo::annotations::sync_annotations;
+use parallax_core::kobo::catalog::remove_from_device;
 use parallax_core::kobo::collections::{self, CollectionChange, folder_groups, reconcile_series};
-use parallax_core::kobo::device::{
-    change_reading_status, health, merge_collections, remove_from_device, restore_positions,
-    sync_annotations, sync_reader_places, sync_reading,
-};
 use parallax_core::kobo::import::import_from_device;
+use parallax_core::kobo::reading::{
+    change_reading_status, restore_positions, sync_reader_places, sync_reading,
+};
 use parallax_core::kobo::rules;
 use parallax_core::kobo::send::{kepub_options, send_books, send_library_books, update_on_device};
 use parallax_core::kobo::stats::KoReaderStats;
+use parallax_core::kobo::upkeep::{health, merge_collections};
 use parallax_core::transfer::SendOutcome;
 use parallax_device::{DeviceBook, ReadStatus};
 use parallax_device_kobo::{

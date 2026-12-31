@@ -148,7 +148,7 @@ fn sends_library_books_with_edited_metadata() {
 
     library.remove(book.id).unwrap();
     let catalog =
-        parallax_core::kobo::device::device_catalog(&library, &kobo, &kobo.open_db().unwrap())
+        parallax_core::kobo::catalog::device_catalog(&library, &kobo, &kobo.open_db().unwrap())
             .unwrap();
     assert_eq!(catalog.len(), 1);
     assert_eq!(catalog[0].book.id, sent.content_id);
@@ -157,7 +157,7 @@ fn sends_library_books_with_edited_metadata() {
 
 #[test]
 fn updates_and_removes_books_on_device() {
-    use parallax_core::kobo::device::{
+    use parallax_core::kobo::catalog::{
         books_on_device, device_catalog, remove_from_device_with_progress,
     };
     use parallax_core::kobo::send::update_on_device;
@@ -268,10 +268,10 @@ fn updates_and_removes_books_on_device() {
 
 #[test]
 fn sends_into_collection_and_applies_series_after_import() {
+    use parallax_core::kobo::catalog::device_catalog;
     use parallax_core::kobo::collections::{
         CollectionChange, apply, pending_series, reconcile_series,
     };
-    use parallax_core::kobo::device::device_catalog;
     use rusqlite::Connection;
 
     let dir = tempfile::tempdir().unwrap();
@@ -612,8 +612,8 @@ fn comic_device_paths_do_not_change() {
 }
 
 fn send_update_comic_on(mount: &Path, root: &Path) {
+    use parallax_core::kobo::catalog::books_on_device;
     use parallax_core::kobo::collections::reconcile_series;
-    use parallax_core::kobo::device::books_on_device;
     use parallax_core::kobo::send::update_on_device;
     use parallax_core::settings::COMIC_SPREADS;
     use rusqlite::Connection;
@@ -727,7 +727,7 @@ fn sends_and_updates_a_comic_on_fat32() {
 
 #[test]
 fn comics_added_from_the_kobo_get_their_details_updated_in_place() {
-    use parallax_core::kobo::device::books_on_device;
+    use parallax_core::kobo::catalog::books_on_device;
     use parallax_core::kobo::send::update_on_device;
     use parallax_core::settings::COMIC_SPREADS;
     use rusqlite::Connection;
@@ -806,7 +806,7 @@ fn comics_added_from_the_kobo_get_their_details_updated_in_place() {
 
 #[test]
 fn a_guessed_screen_changing_does_not_mark_comics_out_of_date() {
-    use parallax_core::kobo::device::books_on_device;
+    use parallax_core::kobo::catalog::books_on_device;
 
     let dir = tempfile::tempdir().unwrap();
     let mount = dir.path().join("kobo");
@@ -885,7 +885,7 @@ fn covers_are_fitted_to_the_kobo_screen_in_colour() {
 
 #[test]
 fn puts_back_the_place_in_a_book_sent_again() {
-    use parallax_core::kobo::device::{restore_positions, sync_reading};
+    use parallax_core::kobo::reading::{restore_positions, sync_reading};
     use rusqlite::Connection;
 
     let dir = tempfile::tempdir().unwrap();
@@ -984,7 +984,7 @@ fn keeps_the_place_the_same_on_the_kobo_and_in_the_reader() {
 }
 
 fn sync_a_place_between_the_kobo_and_reader(use_v4_device_copy: bool) {
-    use parallax_core::kobo::device::{sync_reader_places, sync_reading};
+    use parallax_core::kobo::reading::{sync_reader_places, sync_reading};
     use parallax_library::ReaderPosition;
     use rusqlite::Connection;
 
@@ -1147,7 +1147,7 @@ fn leaves_kepubify_v4_copy_in_place_when_v5_moves_a_span() {
 
 #[test]
 fn reads_plain_epub_bookmarks_and_chapter_starts_from_the_kobo() {
-    use parallax_core::kobo::device::sync_reader_places;
+    use parallax_core::kobo::reading::sync_reader_places;
     use rusqlite::Connection;
 
     let dir = tempfile::tempdir().unwrap();
