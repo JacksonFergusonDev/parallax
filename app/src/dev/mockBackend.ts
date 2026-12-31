@@ -1150,7 +1150,10 @@ export function installMockBackend(label = "main") {
             pendingImport.add(id);
           }
           return {
-            filing_error: null,
+            // `?unfiled` sends books that then can't join their collections.
+            filing_error: params.has("unfiled")
+              ? "your Kobo's database is in use by another program. Quit calibre and any other program that opens it, then try again"
+              : null,
             outcomes: ids.map((id) => ({
               source: String(id),
               book_id: id,
