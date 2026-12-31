@@ -70,6 +70,8 @@ pub async fn send_books(
     let backups = state.backup_root.clone();
     let devices = state.devices.clone();
     blocking(move || {
+        // From before the wait for the device.
+        let _hold = library.hold_ids();
         devices.with(&mount, |connected| match connected {
             // A Kindle has no collections Parallax can reach, so `collection`
             // and grouping rules don't apply.
@@ -112,6 +114,8 @@ pub async fn update_books(
     let backups = state.backup_root.clone();
     let devices = state.devices.clone();
     blocking(move || {
+        // From before the wait for the device.
+        let _hold = library.hold_ids();
         devices.with(&mount, |connected| match connected {
             Connected::Kindle(kindle) => {
                 kindle::send(&library, &kindle, &ids, true, progress.as_ref())

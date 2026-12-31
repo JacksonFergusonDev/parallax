@@ -185,14 +185,15 @@ pub fn send_library_books(
     ids: &[i64],
     on_progress: impl FnMut(Progress),
 ) -> Vec<SendOutcome> {
-    let batch = library_books(library, ids);
+    let (batch, _hold) = library_books(library, ids);
     let serial = device.serial().to_owned();
     let existing = library
         .with(|library| library.device_copies(&serial))
         .unwrap_or_default();
-    run_batch(batch, on_progress, |label, id, stage| {
+    run_batch(batch, on_progress, |label, key, stage| {
+        let id = key.id;
         let result = (|| {
-            let source = library.with(|library| library.source(id))?;
+            let source = library.with(|library| library.source_of(&key))?;
             let storage = device.storage();
             if let Some(copy) = existing
                 .iter()
@@ -235,14 +236,15 @@ pub fn update_on_device(
     ids: &[i64],
     on_progress: impl FnMut(Progress),
 ) -> Vec<SendOutcome> {
-    let batch = library_books(library, ids);
+    let (batch, _hold) = library_books(library, ids);
     let serial = device.serial().to_owned();
     let copies = library
         .with(|library| library.device_copies(&serial))
         .unwrap_or_default();
-    run_batch(batch, on_progress, |label, id, stage| {
+    run_batch(batch, on_progress, |label, key, stage| {
+        let id = key.id;
         let result = (|| {
-            let source = library.with(|library| library.source(id))?;
+            let source = library.with(|library| library.source_of(&key))?;
             let copy = copies
                 .iter()
                 .find(|c| c.book_id == id)
@@ -273,10 +275,11 @@ pub fn remove_from_device(
     paths: &[String],
     mut progress: impl FnMut(usize, usize),
 ) -> Vec<RemoveOutcome> {
-    let copies = library
+    let (copies, _hold) = library
         .as_mut()
-        .and_then(|l| l.with(|l| l.device_copies(device.serial())).ok())
-        .unwrap_or_default();
+        .map(|l| l.with(|l| (l.device_copies(device.serial()), l.hold_ids())))
+        .unzip();
+    let copies = copies.and_then(Result::ok).unwrap_or_default();
     let total = paths.len();
     progress(0, total);
     paths
@@ -560,9 +563,11 @@ pub fn sync_annotations(
     let serial = device.serial().to_owned();
     // Held so that no book here goes, or gives its id to another, before its
     // annotations are saved.
-    let (copies, _hold) =
-        library.with(|library| (library.device_copies(&serial), library.hold_all_files()));
-    let copies = copies.unwrap_or_default();
+    let (copies, _hold) = library.with(|library| {
+        let copies = library.device_copies(&serial).unwrap_or_default();
+        let ids = copies.iter().map(|copy| copy.book_id).collect();
+        (copies, library.hold_files(ids))
+    });
     if copies.is_empty() {
         return Ok(0);
     }

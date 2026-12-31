@@ -579,6 +579,9 @@ mod snapshots {
         let file = lib.snapshot("remove", None).unwrap();
         let file = file.file_name().unwrap().to_string_lossy().into_owned();
         lib.remove(id).unwrap();
+        // An id is only reused once the library has been closed.
+        drop(lib);
+        let mut lib = Library::open(dir.path().join("lib")).unwrap();
         let reused = add(&mut lib, dir.path(), "A much longer title than the first");
         assert_eq!(reused, id);
 
@@ -804,11 +807,52 @@ fn no_copy_is_recorded_for_a_book_that_has_gone_or_its_ids_next_owner() {
     let version = lib.source(id).unwrap().version();
     lib.remove(id).unwrap();
     assert!(!lib.record_sent(&version, "KOBO", "a", "a", None).unwrap());
+    let root = lib.root().to_owned();
+    drop(lib);
+    let mut lib = Library::open(root).unwrap();
     let other = epub(dir.path(), "b.epub", "Emma", "Jane Austen", None, "b");
     let (other, _) = added(lib.import(&other).unwrap());
-    assert_eq!(other.id, id, "ids are reused");
+    assert_eq!(
+        other.id, id,
+        "ids are reused after opening the library again"
+    );
     assert!(!lib.record_sent(&version, "KOBO", "a", "a", None).unwrap());
     assert!(lib.device_copies("KOBO").unwrap().is_empty());
+}
+
+#[test]
+fn an_id_means_one_book_while_the_library_is_open() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut lib, id) = with_a_book(dir.path());
+    let key = lib.key(id);
+    let snapshot = lib.snapshot("test", None).unwrap();
+    let snapshot = snapshot.file_name().unwrap().to_string_lossy().into_owned();
+    lib.remove(id).unwrap();
+    let add = |lib: &mut Library, name: &str| {
+        let path = epub(dir.path(), name, name, "Jane Austen", None, name);
+        added(lib.import(&path).unwrap()).0.id
+    };
+    let emma = add(&mut lib, "Emma");
+    assert!(emma > id);
+    assert!(matches!(lib.source_of(&key), Err(Error::NotFound(gone)) if gone == id));
+
+    // Going back would give ids back, so it waits for whoever carries them;
+    // removing a book doesn't.
+    let hold = lib.hold_ids();
+    assert!(matches!(
+        lib.restore_snapshot(&snapshot),
+        Err(Error::CannotRestore(_))
+    ));
+    lib.remove(emma).unwrap();
+    drop(hold);
+    lib.restore_snapshot(&snapshot).unwrap();
+    assert_eq!(lib.source_of(&key).unwrap().book.title, "Dune");
+    // Nor are the ids of books the snapshot never knew given out again, or of
+    // ones another process added and this one removed.
+    let elsewhere = add(&mut Library::open(lib.root()).unwrap(), "Sanditon");
+    lib.remove(elsewhere).unwrap();
+    assert!(add(&mut lib, "Lady Susan") > elsewhere);
+    assert!(add(&mut lib, "Persuasion") > emma);
 }
 
 #[test]

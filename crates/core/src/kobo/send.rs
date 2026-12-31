@@ -125,7 +125,7 @@ pub fn send_library_books(
     ids: &[i64],
     on_progress: impl FnMut(Progress),
 ) -> Vec<SendOutcome> {
-    let batch = library_books(library, ids);
+    let (batch, _hold) = library_books(library, ids);
     let serial = device.version().serial.clone();
     // Copies already on this device, which may have a different file name if
     // the book was renamed since it was sent.
@@ -133,9 +133,10 @@ pub fn send_library_books(
         .with(|library| library.device_copies(&serial))
         .unwrap_or_default();
     let comic_target = std::cell::OnceCell::new();
-    run_batch(batch, on_progress, |label, id, stage| {
+    run_batch(batch, on_progress, |label, key, stage| {
+        let id = key.id;
         let result = (|| {
-            let source = library.with(|library| library.source(id))?;
+            let source = library.with(|library| library.source_of(&key))?;
             if let Some(copy) = existing
                 .iter()
                 .find(|c| c.book_id == id && device.mount().join(&c.device_path).is_file())
@@ -250,17 +251,18 @@ pub fn update_on_device(
     let copies = library
         .with(|library| library.device_copies(&serial))
         .unwrap_or_default();
-    let batch = library_books(library, ids);
+    let (batch, _hold) = library_books(library, ids);
     let bookmarks = device.open_db()?.bookmarked_chapters()?;
     let mut writer = device.open_writer(backup_root)?;
     let comic_target = std::cell::OnceCell::new();
-    let outcomes = run_batch(batch, on_progress, |label, id, stage| {
+    let outcomes = run_batch(batch, on_progress, |label, key, stage| {
+        let id = key.id;
         let result = (|| {
             let copy = copies
                 .iter()
                 .find(|c| c.book_id == id && device.mount().join(&c.device_path).is_file())
                 .ok_or(SendError::NotOnDevice(DeviceKind::Kobo))?;
-            let source = library.with(|library| library.source(id))?;
+            let source = library.with(|library| library.source_of(&key))?;
             let version = source.version();
             let book = &source.book;
             let meta = DisplayMetadata {

@@ -287,8 +287,9 @@ impl Library {
         tx.execute(
             "INSERT INTO books (title, authors, series, series_index, tags, language, publisher, description,
                                 identifiers, file_hash, file_size, original_name, has_cover, added_at, modified_at,
-                                contributors, published, words, pages, pages_estimated, format, kind, direction)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23)",
+                                contributors, published, words, pages, pages_estimated, format, kind, direction, id)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23,
+                     MAX(?24, (SELECT COALESCE(MAX(id), 0) FROM books)) + 1)",
             params![
                 d.title,
                 json(&d.authors),
@@ -313,9 +314,11 @@ impl Library {
                 d.format,
                 kind,
                 direction,
+                self.highest_id.get(),
             ],
         )?;
         let id = tx.last_insert_rowid();
+        self.spend_id(id);
         // A folder no book claims would otherwise mix its files with this one's.
         self.hold_book_dir(id, "", "")?;
         let dir = book_dir(&self.root, id);

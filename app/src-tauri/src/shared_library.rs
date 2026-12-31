@@ -23,7 +23,13 @@
 //!
 //! File holds aren't locks. They're taken with the library in hand, and whoever
 //! waits for one has let go of the library ([`SharedLibrary::lock_unread`]) and
-//! has no device's turn. So whoever has a hold can always finish.
+//! has no device's turn. So whoever has a hold can always finish, even one
+//! waiting for a turn.
+//!
+//! A command that carries books' ids from one step to a later one, or while it
+//! waits for a device, first takes [`SharedLibrary::hold_ids`]. Ids aren't
+//! reused while the app is open, except by going back to a snapshot, which
+//! waits for every hold.
 //!
 //! Nothing waits for the library or a device on the main thread, which draws
 //! every window, or on an async worker, of which there are few: commands that
@@ -31,7 +37,7 @@
 
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
-use parallax_library::{Library, LibraryHandle};
+use parallax_library::{FileHold, Library, LibraryHandle};
 
 use crate::blocking::blocking;
 use crate::error::CmdResult;
@@ -56,6 +62,8 @@ impl SharedLibrary {
     /// books, or with `None` of any book. They stay unread until the guard is
     /// dropped, so they can be moved.
     pub fn lock_unread(&self, ids: Option<&[i64]>) -> MutexGuard<'_, Library> {
+        // The ids mustn't become other books' while this waits.
+        let _hold = ids.map(|_| self.hold_ids());
         loop {
             let library = self.lock();
             let holds = library.file_holds();
@@ -65,6 +73,12 @@ impl SharedLibrary {
             drop(library);
             holds.wait(ids);
         }
+    }
+
+    /// Keeps every id meaning the same book until this is dropped; see
+    /// [`Library::hold_ids`].
+    pub fn hold_ids(&self) -> FileHold {
+        self.lock().hold_ids()
     }
 
     /// Runs `work` off the main thread, holding the library throughout, so for

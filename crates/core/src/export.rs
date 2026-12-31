@@ -472,10 +472,16 @@ pub fn export_books(
         }
     };
 
-    for (batch, ids) in ids.chunks(batch_size()).enumerate() {
+    // Which books these are, while earlier ones are written.
+    let (keys, _hold) = library.with(|library| {
+        let keys: Vec<_> = ids.iter().map(|&id| library.key(id)).collect();
+        (keys, library.hold_ids())
+    });
+    for (batch, keys) in keys.chunks(batch_size()).enumerate() {
         let mut jobs = Vec::new();
-        for (offset, &id) in ids.iter().enumerate() {
-            let source = match library.with(|library| library.source(id)) {
+        for (offset, key) in keys.iter().enumerate() {
+            let id = key.id;
+            let source = match library.with(|library| library.source_of(key)) {
                 Ok(source) => source,
                 Err(e) => {
                     outcomes.push(failed(id, e));

@@ -133,13 +133,12 @@ fn places_to_restore(
     let copies = library.device_copies(serial).unwrap_or_default();
     let mut pending = Vec::new();
     for copy in copies.iter().filter(|c| unopened.contains(&c.content_id)) {
-        // Reported by this device since it was sent: what it shows is
-        // current. Times are to the second, so a tie counts as reported.
+        // Reported by this device since it was sent: what it shows is current.
         let reported = library
             .reading_on(copy.book_id, serial)
             .ok()
             .flatten()
-            .is_some_and(|r| r.seen_at >= copy.sent_at);
+            .is_some_and(|r| seen_since(&r.seen_at, &copy.sent_at));
         if reported {
             continue;
         }
@@ -166,6 +165,14 @@ fn places_to_restore(
         ));
     }
     pending
+}
+
+/// Whether a report at `seen_at` came after a copy sent at `sent_at`. Reports are
+/// timed to the second and copies to the millisecond, or to the second if an
+/// older version sent them. As text, "05Z" comes after "05.123Z", so a report in
+/// the same second counts as a later one, as when both were to the second.
+fn seen_since(seen_at: &str, sent_at: &str) -> bool {
+    seen_at >= sent_at
 }
 
 /// What [`sync_reader_places`] moved, by direction.
@@ -199,9 +206,11 @@ pub fn sync_reader_places(
     let serial = device.version().serial.clone();
     // Held so that no book here goes, or gives its id to another, before its
     // place is saved.
-    let (copies, _hold) =
-        library.with(|library| (library.device_copies(&serial), library.hold_all_files()));
-    let copies = copies.unwrap_or_default();
+    let (copies, _hold) = library.with(|library| {
+        let copies = library.device_copies(&serial).unwrap_or_default();
+        let ids = copies.iter().map(|copy| copy.book_id).collect();
+        (copies, library.hold_files(ids))
+    });
     if copies.is_empty() {
         return Ok(PlacesSynced::default());
     }
@@ -324,4 +333,18 @@ pub fn change_reading_status(
         sync_reading(library, device)?;
     }
     changed
+}
+
+#[cfg(test)]
+mod tests {
+    use super::seen_since;
+
+    #[test]
+    fn a_report_in_the_second_a_copy_was_sent_counts_as_later() {
+        for sent in ["2026-11-01T10:00:05Z", "2026-11-01T10:00:05.123Z"] {
+            assert!(!seen_since("2026-11-01T10:00:04Z", sent), "{sent}");
+            assert!(seen_since("2026-11-01T10:00:05Z", sent), "{sent}");
+            assert!(seen_since("2026-11-01T10:00:06Z", sent), "{sent}");
+        }
+    }
 }

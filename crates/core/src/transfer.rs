@@ -4,7 +4,7 @@
 use std::fmt::Display;
 
 use parallax_device::DeviceKind;
-use parallax_library::LibraryHandle;
+use parallax_library::{BookKey, FileHold, LibraryHandle};
 use serde::Serialize;
 
 #[derive(Debug, Clone, Serialize)]
@@ -197,17 +197,23 @@ pub(crate) fn copy_progress(stage: &mut dyn FnMut(Stage<'_>)) -> impl FnMut(u64,
 
 /// Library books to send, each with its title for [`run_batch`]. The books
 /// themselves are read when their turns come, so an edit made while earlier
-/// ones were sent goes along, and one that has gone is reported.
-pub(crate) fn library_books(library: &mut impl LibraryHandle, ids: &[i64]) -> Vec<(String, i64)> {
+/// ones were sent goes along, and one that has gone is reported. Keep the hold
+/// until the batch is done: with it, an id can't become another book's.
+pub(crate) fn library_books(
+    library: &mut impl LibraryHandle,
+    ids: &[i64],
+) -> (Vec<(String, BookKey)>, FileHold) {
     library.with(|library| {
-        ids.iter()
+        let books = ids
+            .iter()
             .map(|&id| {
                 let label = library
                     .book(id)
                     .map_or_else(|_| format!("Book {id}"), |book| book.title);
-                (label, id)
+                (label, library.key(id))
             })
-            .collect()
+            .collect();
+        (books, library.hold_ids())
     })
 }
 

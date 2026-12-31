@@ -1,10 +1,14 @@
-//! Which books' files are being read outside the library's own steps.
+//! Work that needs books to stay as they are between the library's own steps.
 //!
 //! A book's file is written once, when it's added, and after that it only ever
 //! moves: into `removed/` with the book, and back. Moving it under work that is
-//! reading it would fail that work, or hand it another book's file, since ids
-//! are reused, and Windows won't move a file that's open. So work holds the
-//! files it reads, and moving them waits.
+//! reading it would fail that work, and Windows won't move a file that's open.
+//! So work holds the files it reads, and moving them waits.
+//!
+//! Going back to a snapshot can also give an id to another book, which nothing
+//! else here does (see `Library::spend_id`). So any hold, even one on no files at
+//! all, keeps snapshots from being restored, and whoever carries ids from one
+//! step to a later one takes a hold with them.
 //!
 //! Holds are only taken with the library in hand, and whoever waits for them
 //! lets go of the library first. So once they're found free with the library in
@@ -16,19 +20,20 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 
 #[derive(Debug, Default)]
 struct Held {
-    /// Holds on every book's files.
+    /// Holds of any kind.
+    holds: usize,
+    /// Those on every book's files.
     all: usize,
     books: HashMap<i64, usize>,
 }
 
 impl Held {
-    /// Whether any of `ids`, or with `None` any book, is held.
+    /// Whether files of any of `ids` are held, or with `None` anything is.
     fn any(&self, ids: Option<&[i64]>) -> bool {
-        self.all > 0
-            || match ids {
-                Some(ids) => ids.iter().any(|id| self.books.contains_key(id)),
-                None => !self.books.is_empty(),
-            }
+        match ids {
+            Some(ids) => self.all > 0 || ids.iter().any(|id| self.books.contains_key(id)),
+            None => self.holds > 0,
+        }
     }
 }
 
@@ -44,21 +49,27 @@ impl FileHolds {
         self.held.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// Holds one book's files, or with `None` every book's.
-    pub(crate) fn hold(self: &Arc<Self>, book: Option<i64>) -> FileHold {
+    /// Holds these books' files, or with `None` every book's.
+    pub(crate) fn hold(self: &Arc<Self>, books: Option<Vec<i64>>) -> FileHold {
         let mut held = self.lock();
-        match book {
-            Some(id) => *held.books.entry(id).or_default() += 1,
+        held.holds += 1;
+        match &books {
+            Some(ids) => {
+                for id in ids {
+                    *held.books.entry(*id).or_default() += 1;
+                }
+            }
             None => held.all += 1,
         }
         drop(held);
         FileHold {
             holds: self.clone(),
-            book,
+            books,
         }
     }
 
-    /// Whether files of any of these books, or of any book, are held.
+    /// Whether files of any of these books are held, or with `None` whether
+    /// anything is, so that no snapshot can be restored.
     pub fn any(&self, ids: Option<&[i64]>) -> bool {
         self.lock().any(ids)
     }
@@ -76,22 +87,26 @@ impl FileHolds {
     }
 }
 
-/// Keeps a book's files where they are until it's dropped.
+/// Keeps books' files where they are, and every id meaning the same book, until
+/// it's dropped.
 #[derive(Debug)]
 pub struct FileHold {
     holds: Arc<FileHolds>,
-    book: Option<i64>,
+    books: Option<Vec<i64>>,
 }
 
 impl Drop for FileHold {
     fn drop(&mut self) {
         let mut held = self.holds.lock();
-        match self.book {
-            Some(id) => {
-                if let Some(count) = held.books.get_mut(&id) {
-                    *count -= 1;
-                    if *count == 0 {
-                        held.books.remove(&id);
+        held.holds -= 1;
+        match &self.books {
+            Some(ids) => {
+                for id in ids {
+                    if let Some(count) = held.books.get_mut(id) {
+                        *count -= 1;
+                        if *count == 0 {
+                            held.books.remove(id);
+                        }
                     }
                 }
             }

@@ -51,6 +51,7 @@ pub async fn cover_set_url(
 ) -> CmdResult<LibraryBook> {
     let library = state.library.clone();
     blocking(move || {
+        let _hold = library.hold_ids();
         let image = parallax_covers::download(&url).map_err(err)?;
         store(&library, id, &image, false)
     })

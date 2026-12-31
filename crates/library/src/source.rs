@@ -35,6 +35,17 @@ pub struct BookVersion {
     read_at: String,
 }
 
+/// A book chosen for later. Its id alone would do within this process, which
+/// never reuses one while [`Library::hold_ids`] is held, but another, such as
+/// the CLI, could remove the book and add a second under its id meanwhile. The
+/// file tells them apart: it never changes, unlike a book's details.
+#[derive(Debug, Clone)]
+pub struct BookKey {
+    pub id: i64,
+    /// `None` if there was no such book.
+    hash: Option<String>,
+}
+
 impl BookSource {
     pub fn version(&self) -> BookVersion {
         self.version.clone()
@@ -149,8 +160,29 @@ impl Library {
             custom_cover_file,
             custom_cover,
             book,
-            _hold: self.holds.hold(Some(id)),
+            _hold: self.hold_files(vec![id]),
         })
+    }
+
+    /// Notes which book has this id now, for [`Library::source_of`].
+    pub fn key(&self, id: i64) -> BookKey {
+        let hash = self
+            .conn
+            .query_row("SELECT file_hash FROM books WHERE id = ?1", [id], |r| {
+                r.get(0)
+            })
+            .ok();
+        BookKey { id, hash }
+    }
+
+    /// [`Library::source`] of the book `key` was made for, as it is now, edits
+    /// included. If its id has gone to another book, it's as good as gone.
+    pub fn source_of(&self, key: &BookKey) -> Result<BookSource> {
+        let source = self.source(key.id)?;
+        if key.hash.as_ref() != Some(&source.version.hash) {
+            return Err(Error::NotFound(key.id));
+        }
+        Ok(source)
     }
 
     /// Records the copy of `version` now on a device. The copy counts as sent

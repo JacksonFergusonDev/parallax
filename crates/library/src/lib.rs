@@ -36,7 +36,7 @@ mod snapshots;
 mod source;
 mod stores;
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::fs;
 use std::io::{self, Read};
 use std::path::{Path, PathBuf};
@@ -67,7 +67,7 @@ pub use metadata_origins::{MetadataField, MetadataOrigin, MetadataOrigins, Metad
 pub use query_count::QueryCount;
 pub use rules::{Rule, RuleKind};
 pub use snapshots::{REMOVED_KEPT_DAYS, SNAPSHOTS_KEPT, Snapshot, SnapshotRestore, snapshots};
-pub use source::{BookSource, BookVersion};
+pub use source::{BookKey, BookSource, BookVersion};
 pub use stores::{
     Annotation, DeviceReaderHighlight, HighlightDraft, ReaderHighlight, ReaderPosition, Reading,
 };
@@ -256,6 +256,8 @@ pub struct Library {
     conn: Connection,
     similar: RefCell<Option<similar::SimilarIndex>>,
     holds: Arc<FileHolds>,
+    /// The highest id any book has had since the library was opened.
+    highest_id: Cell<i64>,
 }
 
 impl Library {
@@ -269,7 +271,13 @@ impl Library {
             conn,
             similar: RefCell::default(),
             holds: Arc::default(),
+            highest_id: Cell::default(),
         };
+        library.spend_id(library.conn.query_row(
+            "SELECT COALESCE(MAX(id), 0) FROM books",
+            [],
+            |r| r.get(0),
+        )?);
         library.tidy_staging();
         library.backfill_contributors();
         library.backfill_extents();
@@ -352,6 +360,25 @@ impl Library {
     /// Keeps every book's file where it is, for reading them by path.
     pub fn hold_all_files(&self) -> FileHold {
         self.holds.hold(None)
+    }
+
+    /// Keeps these books' files where they are, for reading them by path.
+    pub fn hold_files(&self, ids: Vec<i64>) -> FileHold {
+        self.holds.hold(Some(ids))
+    }
+
+    /// Keeps every id meaning the same book, for work that carries ids from one
+    /// step to a later one. Books can still be edited, added and removed.
+    pub fn hold_ids(&self) -> FileHold {
+        self.hold_files(Vec::new())
+    }
+
+    /// Notes that a book has had this id, so that it isn't given to another
+    /// while the library is open. `SQLite` would give a removed book's id to the
+    /// next one added, and work that had yet to reach the removed book would
+    /// take the new one for it.
+    fn spend_id(&self, id: i64) {
+        self.highest_id.set(self.highest_id.get().max(id));
     }
 
     pub fn books(&self) -> Result<Vec<Book>> {
@@ -561,6 +588,8 @@ impl Library {
         if self.holds.any(Some(&[id])) {
             return Err(Error::InUse(book.title));
         }
+        // Another process may have added it.
+        self.spend_id(id);
         let hash: String =
             self.conn
                 .query_row("SELECT file_hash FROM books WHERE id = ?1", [id], |r| {
@@ -598,7 +627,7 @@ impl Library {
             book: self.book_file(id),
             has_custom_cover: custom_cover.is_file(),
             custom_cover_size: image::image_dimensions(&custom_cover).ok(),
-            _hold: self.holds.hold(Some(id)),
+            _hold: self.hold_files(vec![id]),
         }
     }
 

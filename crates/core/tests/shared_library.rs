@@ -1,25 +1,35 @@
 //! Long work on a library that others are using. Each slow step is a converter
 //! or progress report that stops until the test lets it go on, so nothing here
-//! depends on timing: if the work held the library, the test would hang.
+//! depends on timing. Work that held the library would never get there, which
+//! [`finishes`] turns into a failure.
 
+use std::collections::BTreeMap;
 use std::fs;
+use std::panic::resume_unwind;
 use std::path::{Path, PathBuf};
-use std::sync::mpsc::{Receiver, Sender, channel};
+use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::thread;
+use std::time::Duration;
 
 use parallax_convert::Converter;
+use parallax_convert::amazon::EpubToAzw3;
 use parallax_core::export::{
     BookFormat, DEFAULT_TEMPLATE, Destination, ExportOptions, export_books,
 };
 use parallax_core::ingest::import_file;
+use parallax_core::kindle::{self, SendOptions};
 use parallax_core::kobo::catalog::books_on_device;
-use parallax_core::kobo::send::send_library_books;
+use parallax_core::kobo::send::{send_library_books, update_on_device};
 use parallax_core::transfer::{Progress, SendOutcome};
+use parallax_device::Transport;
+use parallax_device_kindle::KindleDevice;
+use parallax_device_kindle::storage::DriveStorage;
 use parallax_device_kobo::KoboDevice;
 use parallax_epub::Epub;
 use parallax_library::{Error, ImportOutcome, Library, LibraryHandle};
 
+const SERIAL: &str = "N000000000001";
 const VERSION: &str =
     "N000000000001,4.1.15,4.38.23697,4.1.15,4.1.15,00000000-0000-0000-0000-000000000388";
 
@@ -30,6 +40,20 @@ struct Shared(Arc<Mutex<Library>>);
 impl LibraryHandle for Shared {
     fn with<T>(&mut self, step: impl FnOnce(&mut Library) -> T) -> T {
         step(&mut self.0.lock().unwrap_or_else(PoisonError::into_inner))
+    }
+}
+
+/// Runs a test that would hang if something kept the library to itself.
+fn finishes(test: impl FnOnce() + Send + 'static) {
+    let (done, is_done) = channel();
+    let running = thread::spawn(move || {
+        test();
+        let _ = done.send(());
+    });
+    match is_done.recv_timeout(Duration::from_mins(1)) {
+        Err(RecvTimeoutError::Timeout) => panic!("still waiting after a minute"),
+        // Finished, or panicked and says why.
+        _ => running.join().unwrap_or_else(|panic| resume_unwind(panic)),
     }
 }
 
@@ -145,7 +169,7 @@ impl Setup {
     }
 
     fn copies(&self) -> usize {
-        self.library(|l| l.device_copies("N000000000001").unwrap().len())
+        self.library(|l| l.device_copies(SERIAL).unwrap().len())
     }
 }
 
@@ -164,120 +188,427 @@ fn retitle(library: &mut Library, id: i64, title: &str) {
 
 #[test]
 fn a_book_edited_while_it_is_sent_is_out_of_date_on_the_kobo() {
-    let setup = Setup::new();
-    let (gate, hold) = gate();
-    let sent = thread::scope(|s| {
-        let sending = s.spawn(|| setup.send(&Slow(gate), |_| {}));
-        hold.reached.recv().unwrap();
-        // Half way through, the library can be read and changed.
-        setup.library(|library| retitle(library, setup.id, "Changed meanwhile"));
-        hold.go_on.send(()).unwrap();
-        sending.join().unwrap()
+    finishes(|| {
+        let setup = Setup::new();
+        let (gate, hold) = gate();
+        let sent = thread::scope(|s| {
+            let sending = s.spawn(|| setup.send(&Slow(gate), |_| {}));
+            hold.reached.recv().unwrap();
+            // Half way through, the library can be read and changed.
+            setup.library(|library| retitle(library, setup.id, "Changed meanwhile"));
+            hold.go_on.send(()).unwrap();
+            sending.join().unwrap()
+        });
+        let sent = sent[0].result.as_ref().unwrap();
+        let copy = Epub::open(setup.kobo.mount().join(&sent.device_path)).unwrap();
+        assert_ne!(copy.metadata().title.as_deref(), Some("Changed meanwhile"));
+        let on_kobo = books_on_device(&mut setup.library.clone(), &setup.kobo).unwrap();
+        assert!(on_kobo[0].stale);
     });
-    let sent = sent[0].result.as_ref().unwrap();
-    let copy = Epub::open(setup.kobo.mount().join(&sent.device_path)).unwrap();
-    assert_ne!(copy.metadata().title.as_deref(), Some("Changed meanwhile"));
-    let on_kobo = books_on_device(&mut setup.library.clone(), &setup.kobo).unwrap();
-    assert!(on_kobo[0].stale);
 }
 
 #[test]
 fn a_book_stays_until_its_copy_is_made_and_can_go_while_that_is_sent() {
-    let setup = Setup::new();
-    let (convert, converting) = gate();
-    let (copy, copying) = gate();
-    let sent = thread::scope(|s| {
-        let sending = s.spawn(|| {
-            let mut copy = Some(copy);
-            setup.send(&Slow(convert), |event| {
-                if matches!(event, Progress::Copying { .. })
-                    && let Some(copy) = copy.take()
-                {
-                    copy.wait();
-                }
-            })
-        });
-        converting.reached.recv().unwrap();
-        let removed = setup.library(|library| library.remove(setup.id));
-        assert!(matches!(removed, Err(Error::InUse(_))));
-        converting.go_on.send(()).unwrap();
+    finishes(|| {
+        let setup = Setup::new();
+        let (convert, converting) = gate();
+        let (copy, copying) = gate();
+        let sent = thread::scope(|s| {
+            let sending = s.spawn(|| {
+                let mut copy = Some(copy);
+                setup.send(&Slow(convert), |event| {
+                    if matches!(event, Progress::Copying { .. })
+                        && let Some(copy) = copy.take()
+                    {
+                        copy.wait();
+                    }
+                })
+            });
+            converting.reached.recv().unwrap();
+            let removed = setup.library(|library| library.remove(setup.id));
+            assert!(matches!(removed, Err(Error::InUse(_))));
+            converting.go_on.send(()).unwrap();
 
-        copying.reached.recv().unwrap();
-        setup.library(|library| library.remove(setup.id)).unwrap();
-        copying.go_on.send(()).unwrap();
-        sending.join().unwrap()
+            copying.reached.recv().unwrap();
+            setup.library(|library| library.remove(setup.id)).unwrap();
+            copying.go_on.send(()).unwrap();
+            sending.join().unwrap()
+        });
+        let sent = sent[0].result.as_ref().unwrap();
+        // Whole on the Kobo, as if the book had been removed after it was sent.
+        Epub::open(setup.kobo.mount().join(&sent.device_path)).unwrap();
+        assert_eq!(setup.copies(), 0);
     });
-    let sent = sent[0].result.as_ref().unwrap();
-    // Whole on the Kobo, as if the book had been removed after it was sent.
-    Epub::open(setup.kobo.mount().join(&sent.device_path)).unwrap();
-    assert_eq!(setup.copies(), 0);
 }
 
 #[test]
 fn a_book_removed_before_its_turn_is_reported_and_not_sent() {
-    let setup = Setup::new();
-    setup.library(|library| library.remove(setup.id)).unwrap();
-    let sent = setup.send(&Instant, |_| {});
-    assert!(sent[0].result.is_err());
-    assert_eq!(setup.copies(), 0);
+    finishes(|| {
+        let setup = Setup::new();
+        setup.library(|library| library.remove(setup.id)).unwrap();
+        let sent = setup.send(&Instant, |_| {});
+        assert!(sent[0].result.is_err());
+        assert_eq!(setup.copies(), 0);
+    });
 }
 
 #[test]
 fn an_export_lets_go_of_the_library_while_it_converts() {
-    let setup = Setup::new();
-    let (gate, hold) = gate();
-    let to = setup.dir.path().join("exported");
-    let options = ExportOptions {
-        template: DEFAULT_TEMPLATE.to_owned(),
-        format: BookFormat::Kepub,
-        settings: None,
-    };
-    let exported = thread::scope(|s| {
-        let exporting = s.spawn(|| {
-            // The converter has to be shareable, as books convert side by side.
-            let slow = Slow(gate);
-            let mut library = setup.library.clone();
-            export_books(
-                &mut library,
-                &[setup.id],
-                &options,
-                &Destination::Folder(to.clone()),
-                Some(&slow),
-                |_, _| {},
-            )
+    finishes(|| {
+        let setup = Setup::new();
+        let (gate, hold) = gate();
+        let to = setup.dir.path().join("exported");
+        let options = ExportOptions {
+            template: DEFAULT_TEMPLATE.to_owned(),
+            format: BookFormat::Kepub,
+            settings: None,
+        };
+        let exported = thread::scope(|s| {
+            let exporting = s.spawn(|| {
+                // The converter has to be shareable, as books convert side by side.
+                let slow = Slow(gate);
+                let mut library = setup.library.clone();
+                export_books(
+                    &mut library,
+                    &[setup.id],
+                    &options,
+                    &Destination::Folder(to.clone()),
+                    Some(&slow),
+                    |_, _| {},
+                )
+            });
+            hold.reached.recv().unwrap();
+            // The export has its own copy by now, so the book can even go.
+            setup.library(|library| library.remove(setup.id)).unwrap();
+            hold.go_on.send(()).unwrap();
+            exporting.join().unwrap().unwrap()
         });
-        hold.reached.recv().unwrap();
-        // The export has its own copy by now, so the book can even go.
-        setup.library(|library| library.remove(setup.id)).unwrap();
-        hold.go_on.send(()).unwrap();
-        exporting.join().unwrap().unwrap()
+        let file = exported[0].result.as_ref().unwrap();
+        Epub::open(file).unwrap();
     });
-    let file = exported[0].result.as_ref().unwrap();
-    Epub::open(file).unwrap();
 }
 
 #[test]
 fn an_amazon_book_converts_without_the_library_and_is_added_once() {
-    let setup = Setup::new();
-    let amazon = fixture("../amazon/book.azw3");
-    let import = |gate| {
-        let mut library = setup.library.clone();
-        let converter = ToEpub(gate, fixture("minimal.epub"));
-        import_file(&mut library, &converter, &amazon).unwrap()
-    };
-    let ((first, first_hold), (second, second_hold)) = (gate(), gate());
-    let (one, two) = thread::scope(|s| {
-        let one = s.spawn(|| import(first));
-        let two = s.spawn(|| import(second));
-        // Both looked for the book and are converting it.
-        first_hold.reached.recv().unwrap();
-        second_hold.reached.recv().unwrap();
-        assert_eq!(setup.library(|library| library.books().unwrap().len()), 1);
-        first_hold.go_on.send(()).unwrap();
-        second_hold.go_on.send(()).unwrap();
-        (one.join().unwrap(), two.join().unwrap())
+    finishes(|| {
+        let setup = Setup::new();
+        let amazon = fixture("../amazon/book.azw3");
+        let import = |gate| {
+            let mut library = setup.library.clone();
+            let converter = ToEpub(gate, fixture("minimal.epub"));
+            import_file(&mut library, &converter, &amazon).unwrap()
+        };
+        let ((first, first_hold), (second, second_hold)) = (gate(), gate());
+        let (one, two) = thread::scope(|s| {
+            let one = s.spawn(|| import(first));
+            let two = s.spawn(|| import(second));
+            // Both looked for the book and are converting it.
+            first_hold.reached.recv().unwrap();
+            second_hold.reached.recv().unwrap();
+            assert_eq!(setup.library(|library| library.books().unwrap().len()), 1);
+            first_hold.go_on.send(()).unwrap();
+            second_hold.go_on.send(()).unwrap();
+            (one.join().unwrap(), two.join().unwrap())
+        });
+        let is_new = |outcome: &ImportOutcome| matches!(outcome, ImportOutcome::Added { .. });
+        assert_ne!(is_new(&one), is_new(&two));
+        assert_eq!(setup.library(|library| library.books().unwrap().len()), 2);
     });
-    let is_new = |outcome: &ImportOutcome| matches!(outcome, ImportOutcome::Added { .. });
-    assert_ne!(is_new(&one), is_new(&two));
-    assert_eq!(setup.library(|library| library.books().unwrap().len()), 2);
+}
+
+/// Work that takes several books, one after another.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Job {
+    KoboSend,
+    KoboUpdate,
+    KindleSend,
+    KindleUpdate,
+    Export,
+}
+
+/// What happens to the second book while the first is converted.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Meanwhile {
+    /// It's removed and another is added.
+    Replaced,
+    /// The same by another process, which gives the new book its id.
+    ReplacedElsewhere,
+    /// Someone tries to go back to a library where its id was another book's.
+    Restored,
+    /// Both are edited.
+    Edited,
+}
+
+/// Two books, on both devices, and the files they came from and one more.
+struct Two {
+    setup: Setup,
+    kindle: KindleDevice,
+    kindle_root: PathBuf,
+    third: PathBuf,
+    second: i64,
+    snapshot: String,
+}
+
+/// Converts for whichever device, after waiting at the gate if there is one.
+struct ConvertFor(Job, Option<Gate>);
+
+impl Converter for ConvertFor {
+    fn convert(&self, input: &Path, output: &Path) -> parallax_convert::Result<()> {
+        if let Some(gate) = &self.1 {
+            gate.wait();
+        }
+        match self.0 {
+            Job::KindleSend | Job::KindleUpdate => EpubToAzw3.convert(input, output),
+            _ => Instant.convert(input, output),
+        }
+    }
+}
+
+impl Two {
+    fn new(job: Job) -> Self {
+        let setup = Setup::new();
+        let kindle_root = setup.dir.path().join("Kindle");
+        fs::create_dir_all(kindle_root.join("documents")).unwrap();
+        fs::create_dir_all(kindle_root.join("system/thumbnails")).unwrap();
+        let kindle = KindleDevice::new(
+            Arc::new(DriveStorage::new(&kindle_root)),
+            kindle_root.to_string_lossy().into_owned(),
+            "G0033W0000000001".into(),
+            String::new(),
+            Transport::Drive,
+            None,
+        );
+        let titled = |title: &str| {
+            let mut scratch = Library::open(setup.dir.path().join("scratch")).unwrap();
+            scratch.import(&fixture("minimal.epub")).unwrap();
+            let id = scratch.books().unwrap()[0].id;
+            retitle(&mut scratch, id, title);
+            let out = setup.dir.path().join(format!("{title}.epub"));
+            scratch.source(id).unwrap().export(&out, None).unwrap();
+            out
+        };
+        let (second, third) = (titled("Second"), titled("Third"));
+        let (second, snapshot) = setup.library(|library| {
+            let snapshot = library.snapshot("test", None).unwrap();
+            let snapshot = snapshot.file_name().unwrap().to_string_lossy().into_owned();
+            (added(library.import(&second).unwrap()), snapshot)
+        });
+        let two = Self {
+            setup,
+            kindle,
+            kindle_root,
+            third,
+            second,
+            snapshot,
+        };
+        let earlier = match job {
+            Job::KoboUpdate => Some(Job::KoboSend),
+            Job::KindleUpdate => Some(Job::KindleSend),
+            _ => None,
+        };
+        if let Some(send) = earlier {
+            for result in two.run(send, None) {
+                result.unwrap();
+            }
+        }
+        two
+    }
+
+    /// Does the job and says how each book went, and where it is. Stops at the
+    /// gate once the first book has been read and the second hasn't.
+    fn run(&self, job: Job, gate: Option<Gate>) -> Vec<Result<PathBuf, String>> {
+        // An export reads several books before it converts any.
+        let (mut reading, converting) = match job {
+            Job::Export => (gate, None),
+            _ => (None, gate),
+        };
+        let converter = &ConvertFor(job, converting);
+        let mut library = self.setup.library.clone();
+        let ids = [self.setup.id, self.second];
+        let options = SendOptions {
+            converter,
+            page_numbers: false,
+        };
+        let kobo = &self.setup.kobo;
+        let (outcomes, root) = match job {
+            Job::KoboSend => (
+                send_library_books(&mut library, kobo, converter, &ids, |_| {}),
+                kobo.mount(),
+            ),
+            Job::KoboUpdate => {
+                let backups = self.setup.dir.path().join("backups");
+                let updated =
+                    update_on_device(&mut library, kobo, converter, &backups, &ids, |_| {});
+                (updated.unwrap(), kobo.mount())
+            }
+            Job::KindleSend => (
+                kindle::send_library_books(&mut library, &self.kindle, &options, &ids, |_| {}),
+                self.kindle_root.as_path(),
+            ),
+            Job::KindleUpdate => (
+                kindle::update_on_device(&mut library, &self.kindle, &options, &ids, |_| {}),
+                self.kindle_root.as_path(),
+            ),
+            Job::Export => {
+                let options = ExportOptions {
+                    template: DEFAULT_TEMPLATE.to_owned(),
+                    format: BookFormat::Kepub,
+                    settings: None,
+                };
+                let to = Destination::Folder(self.setup.dir.path().join("exported"));
+                let exported = export_books(
+                    &mut library,
+                    &ids,
+                    &options,
+                    &to,
+                    Some(converter),
+                    |_, _| {
+                        if let Some(gate) = reading.take() {
+                            gate.wait();
+                        }
+                    },
+                );
+                let mut exported = exported.unwrap();
+                // Failures come before the rest of their batch.
+                exported.sort_by_key(|e| e.book_id != self.setup.id);
+                return exported
+                    .into_iter()
+                    .map(|e| e.result.map(PathBuf::from).map_err(|e| e.to_string()))
+                    .collect();
+            }
+        };
+        outcomes
+            .into_iter()
+            .map(|o| match o.result {
+                Ok(sent) => Ok(root.join(sent.device_path)),
+                Err(error) => Err(error.to_string()),
+            })
+            .collect()
+    }
+
+    fn change(&self, meanwhile: Meanwhile) {
+        let add = |library: &mut Library| added(library.import(&self.third).unwrap());
+        match meanwhile {
+            Meanwhile::Replaced => self.setup.library(|library| {
+                library.remove(self.second).unwrap();
+                assert_ne!(add(library), self.second);
+            }),
+            Meanwhile::ReplacedElsewhere => {
+                let root = self.setup.dir.path().join("library");
+                Library::open(&root).unwrap().remove(self.second).unwrap();
+                assert_eq!(add(&mut Library::open(&root).unwrap()), self.second);
+            }
+            Meanwhile::Restored => {
+                let restored = self
+                    .setup
+                    .library(|library| library.restore_snapshot(&self.snapshot));
+                assert!(matches!(restored, Err(Error::CannotRestore(_))));
+            }
+            Meanwhile::Edited => {
+                self.setup.library(|library| {
+                    retitle(library, self.setup.id, "First, edited");
+                    retitle(library, self.second, "Second, edited");
+                });
+            }
+        }
+    }
+
+    /// Every file on both devices, by path.
+    fn on_devices(&self) -> BTreeMap<PathBuf, Vec<u8>> {
+        let mut files = BTreeMap::new();
+        let mut folders = vec![
+            self.setup.kobo.mount().join("KEpub"),
+            self.kindle_root.join("documents"),
+        ];
+        while let Some(folder) = folders.pop() {
+            for entry in fs::read_dir(folder).into_iter().flatten().flatten() {
+                if entry.path().is_dir() {
+                    folders.push(entry.path());
+                } else {
+                    files.insert(entry.path(), fs::read(entry.path()).unwrap());
+                }
+            }
+        }
+        files
+    }
+}
+
+/// An update changed another book's file: `[1, 2]` was being updated when book 2
+/// was removed and the next book added got its id.
+#[test]
+fn a_batch_never_takes_another_book_for_one_that_went() {
+    finishes(|| {
+        for job in [
+            Job::KoboSend,
+            Job::KoboUpdate,
+            Job::KindleSend,
+            Job::KindleUpdate,
+            Job::Export,
+        ] {
+            for meanwhile in [
+                Meanwhile::Replaced,
+                Meanwhile::ReplacedElsewhere,
+                Meanwhile::Restored,
+                Meanwhile::Edited,
+            ] {
+                let case = format!("{job:?}, {meanwhile:?}");
+                let two = Two::new(job);
+                let before = two.on_devices();
+                let (gate, hold) = gate();
+                let results = thread::scope(|s| {
+                    let working = s.spawn(|| two.run(job, Some(gate)));
+                    hold.reached.recv().unwrap();
+                    two.change(meanwhile);
+                    hold.go_on.send(()).unwrap();
+                    hold.go_on.send(()).unwrap();
+                    working.join().unwrap()
+                });
+                assert!(results[0].is_ok(), "{case}: {results:?}");
+                let gone = matches!(
+                    meanwhile,
+                    Meanwhile::Replaced | Meanwhile::ReplacedElsewhere
+                );
+                assert_eq!(results[1].is_err(), gone, "{case}");
+                if meanwhile == Meanwhile::Edited && job != Job::Export {
+                    // Only the second was read after it was edited.
+                    two.setup.library(|library| {
+                        let copies = [SERIAL, two.kindle.serial()]
+                            .into_iter()
+                            .flat_map(|serial| library.device_copies(serial).unwrap());
+                        for copy in copies {
+                            let edited = library.book(copy.book_id).unwrap().modified_at;
+                            let stale = edited > copy.sent_at;
+                            assert_eq!(stale, copy.book_id == two.setup.id, "{case}");
+                        }
+                    });
+                }
+                if !gone {
+                    continue;
+                }
+                // Nothing but the first book was written, and nothing says the
+                // new one is on a device.
+                let first = results[0].as_ref().unwrap();
+                for (path, bytes) in two.on_devices() {
+                    assert!(
+                        path == *first
+                            || path.extension().is_some_and(|e| e == "jpg")
+                            || before.get(&path) == Some(&bytes),
+                        "{case}: {} changed",
+                        path.display()
+                    );
+                }
+                two.setup.library(|library| {
+                    for book in library.books().unwrap() {
+                        let copies = [SERIAL, two.kindle.serial()]
+                            .into_iter()
+                            .flat_map(|serial| library.device_copies(serial).unwrap())
+                            .filter(|copy| copy.book_id == book.id)
+                            .count();
+                        let sent = job != Job::Export && book.id == two.setup.id;
+                        assert_eq!(copies > 0, sent, "{case}");
+                    }
+                });
+            }
+        }
+    });
 }

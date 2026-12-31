@@ -14,9 +14,11 @@ pub fn sync_annotations(
     let serial = device.version().serial.clone();
     // Held so that no book here goes, or gives its id to another, before its
     // annotations are saved.
-    let (copies, _hold) =
-        library.with(|library| (library.device_copies(&serial), library.hold_all_files()));
-    let copies = copies.unwrap_or_default();
+    let (copies, _hold) = library.with(|library| {
+        let copies = library.device_copies(&serial).unwrap_or_default();
+        let ids = copies.iter().map(|copy| copy.book_id).collect();
+        (copies, library.hold_files(ids))
+    });
     if copies.is_empty() {
         return Ok(0);
     }

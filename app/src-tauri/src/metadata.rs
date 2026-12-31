@@ -32,6 +32,7 @@ pub async fn enhance_propose(
     let mut library = state.library.clone();
     let devices = state.devices.clone();
     blocking(move || {
+        let hold = library.hold_ids();
         // The device is free again during the lookups.
         let clues = devices.with_any_kobo(mount.as_deref(), |kobo| match kobo {
             Some(kobo) => DeviceClues::read(&mut library, kobo).map_err(err),
@@ -47,6 +48,9 @@ pub async fn enhance_propose(
             let options = parallax_core::enhance::options(lib, &books);
             CmdResult::Ok((books, options))
         })?;
+        // Nor do the lookups need the library: what they find is for you to
+        // look over.
+        drop(hold);
         if let Some(issue) = metron_issue {
             options.select_metron_issue(ids[0], issue);
         }

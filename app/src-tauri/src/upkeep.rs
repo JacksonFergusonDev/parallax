@@ -62,6 +62,7 @@ pub async fn tune_up_start(
 ) -> CmdResult<parallax_core::tune_up::Started> {
     let mut library = state.library.clone();
     blocking(move || {
+        let _hold = library.hold_ids();
         let books = library.lock().books().map_err(err)?;
         let ids: Vec<i64> = books.iter().map(|b| b.id).collect();
         let repairable = parallax_core::tune_up::repairable(&mut library, &ids).map_err(err)?;
