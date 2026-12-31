@@ -1,4 +1,5 @@
-//! Every highlight in the library, for the main window.
+//! Highlights and notes, for the main window: every one in the library, and
+//! one book's.
 
 use std::collections::HashSet;
 use std::path::PathBuf;
@@ -72,4 +73,34 @@ pub async fn highlights_export(
 #[tauri::command]
 pub fn book_highlights(state: State<AppState>, id: i64) -> CmdResult<Vec<ReaderHighlight>> {
     state.library.lock().parallax_highlights(id).map_err(err)
+}
+
+/// A book's highlights, notes and bookmarks, in reading order.
+#[tauri::command]
+pub fn annotations_list(
+    state: State<AppState>,
+    id: i64,
+) -> CmdResult<Vec<parallax_library::Annotation>> {
+    state.library.lock().annotations(id).map_err(err)
+}
+
+/// Saves a book's annotations as Markdown or JSON at `path` (chosen by the
+/// user in a save dialog).
+#[tauri::command]
+pub fn annotations_export(
+    state: State<AppState>,
+    id: i64,
+    format: String,
+    path: PathBuf,
+) -> CmdResult<usize> {
+    let lib = state.library.lock();
+    let book = lib.book(id).map_err(err)?;
+    let items = lib.annotations(id).map_err(err)?;
+    let own = lib.parallax_highlights(id).map_err(err)?;
+    let text = match format.as_str() {
+        "json" => parallax_core::annotations::json(&book, &items, &own),
+        _ => parallax_core::annotations::markdown(&book, &items, &own),
+    };
+    std::fs::write(&path, text).map_err(|e| format!("{}: {e}", path.display()))?;
+    Ok(items.len() + own.len())
 }

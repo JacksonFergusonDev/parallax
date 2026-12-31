@@ -1,0 +1,254 @@
+//! Choosing, fetching and upscaling covers.
+
+use std::path::PathBuf;
+use std::sync::atomic::Ordering;
+
+use parallax_covers::Candidate;
+use parallax_library::{CUSTOM_COVER_MAX_HEIGHT, CoverQuality};
+use parallax_upscale::{CoreMl, Model};
+use serde::Serialize;
+use tauri::{AppHandle, Emitter, Manager, State};
+
+use crate::blocking::blocking;
+use crate::error::{CmdResult, err};
+use crate::library_book::{LibraryBook, with_cover};
+use crate::state::AppState;
+
+/// Event carrying [`UpscaleProgress`] while a cover is upscaled.
+const UPSCALE_PROGRESS: &str = "upscale-progress";
+
+/// Cover candidates from online providers for a library book.
+#[tauri::command]
+pub async fn cover_search(state: State<'_, AppState>, id: i64) -> CmdResult<Vec<Candidate>> {
+    let book = state.library.lock().book(id).map_err(err)?;
+    let query = parallax_core::covers::query(&book);
+    blocking(move || Ok(parallax_covers::search(&query))).await
+}
+
+#[tauri::command]
+pub async fn cover_set_url(
+    state: State<'_, AppState>,
+    id: i64,
+    url: String,
+) -> CmdResult<LibraryBook> {
+    let library = state.library.clone();
+    blocking(move || {
+        let image = parallax_covers::download(&url).map_err(err)?;
+        let mut lib = library.lock();
+        let book = lib.set_cover(id, &image).map_err(err)?;
+        Ok(with_cover(&lib, book))
+    })
+    .await
+}
+
+#[tauri::command]
+pub fn cover_set_file(state: State<AppState>, id: i64, path: PathBuf) -> CmdResult<LibraryBook> {
+    let image = std::fs::read(&path).map_err(err)?;
+    let mut lib = state.library.lock();
+    let book = lib.set_cover(id, &image).map_err(err)?;
+    Ok(with_cover(&lib, book))
+}
+
+#[tauri::command]
+pub fn cover_reset(state: State<AppState>, id: i64) -> CmdResult<LibraryBook> {
+    let mut lib = state.library.lock();
+    let book = lib.reset_cover(id).map_err(err)?;
+    Ok(with_cover(&lib, book))
+}
+
+#[derive(Serialize)]
+pub struct CoverInfo {
+    width: u32,
+    height: u32,
+    quality: CoverQuality,
+}
+
+/// The size and rating of the cover sent to devices. Read on demand rather
+/// than stored: it takes about a millisecond, and can't go stale.
+#[tauri::command]
+pub async fn cover_info(state: State<'_, AppState>, id: i64) -> CmdResult<Option<CoverInfo>> {
+    state
+        .library
+        .run_blocking(move |lib| {
+            Ok(lib.cover_size(id).map(|(width, height)| CoverInfo {
+                width,
+                height,
+                quality: CoverQuality::of_height(height),
+            }))
+        })
+        .await
+}
+
+/// The dominant colour of each cover, for sorting by colour; `None` for a
+/// cover that can't be read. Only reads covers the app itself stores.
+#[tauri::command]
+pub async fn cover_colors(app: AppHandle, paths: Vec<PathBuf>) -> CmdResult<Vec<Option<[u8; 3]>>> {
+    let roots = [
+        parallax_core::app_data::data_dir()
+            .map_err(err)?
+            .join("library"),
+        app.path()
+            .app_cache_dir()
+            .map_err(err)?
+            .join("device-covers"),
+    ]
+    .map(|root| root.canonicalize().unwrap_or(root));
+    blocking(move || {
+        // Anything outside those folders becomes a path that reads as nothing.
+        let allowed: Vec<PathBuf> = paths
+            .iter()
+            .map(|path| {
+                path.canonicalize()
+                    .ok()
+                    .filter(|path| roots.iter().any(|root| path.starts_with(root)))
+                    .unwrap_or_default()
+            })
+            .collect();
+        Ok(parallax_library::dominant_colors(&allowed))
+    })
+    .await
+}
+
+/// Whether this build can upscale covers.
+#[tauri::command]
+pub fn cover_upscale_available(state: State<AppState>) -> bool {
+    cfg!(target_os = "macos") && state.upscaler.models.is_some()
+}
+
+/// How many tiles upscaling these books' covers will run, for estimating the
+/// time left. Covers that are already full size cost nothing.
+#[tauri::command]
+pub async fn cover_upscale_tiles(state: State<'_, AppState>, ids: Vec<i64>) -> CmdResult<usize> {
+    state
+        .library
+        .run_blocking(move |lib| {
+            Ok(ids
+                .iter()
+                .filter_map(|&id| lib.cover_size(id))
+                .filter(|&(_, height)| height < CUSTOM_COVER_MAX_HEIGHT)
+                .map(|(width, height)| parallax_upscale::tile_count(width, height))
+                .sum())
+        })
+        .await
+}
+
+#[derive(Clone, Serialize)]
+pub struct UpscaleProgress {
+    id: i64,
+    detailed: bool,
+    done: usize,
+    total: usize,
+}
+
+/// An upscaled cover waiting to be kept or discarded.
+#[derive(Serialize)]
+pub struct UpscalePreview {
+    id: i64,
+    run: u64,
+    before: PathBuf,
+    after: PathBuf,
+    before_size: (u32, u32),
+    after_size: (u32, u32),
+}
+
+/// Upscales a book's cover without changing the book. `None` means the cover
+/// is already full size. `detailed` picks the slower model, a long job that
+/// the UI can cancel with `cover_upscale_cancel_detailed`.
+#[tauri::command]
+pub async fn cover_upscale_preview(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    id: i64,
+    detailed: bool,
+) -> CmdResult<Option<UpscalePreview>> {
+    let library = state.library.clone();
+    let upscaler = state.upscaler.clone();
+    let model = if detailed {
+        Model::Detailed
+    } else {
+        Model::Fast
+    };
+    let cancelled = upscaler.slot(model).token();
+    blocking(move || {
+        let folder = upscaler
+            .models
+            .as_ref()
+            .ok_or("cover upscaling isn't available")?;
+        let cover = library
+            .lock()
+            .cover_source(id)
+            .map_err(err)?
+            .ok_or("this book has no cover")?;
+        let mut engine = upscaler
+            .slot(model)
+            .engine
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if cancelled.load(Ordering::Relaxed) {
+            return Err(parallax_upscale::Error::Cancelled.to_string());
+        }
+        if engine.is_none() {
+            *engine = Some(CoreMl::load(&folder.join(model.file_name()), model).map_err(err)?);
+        }
+        let Some(engine) = engine.as_ref() else {
+            return Err("cover upscaling isn't available".to_owned());
+        };
+        let up = parallax_upscale::upscale_cover(
+            engine,
+            &cover,
+            CUSTOM_COVER_MAX_HEIGHT,
+            |done, total| {
+                let progress = UpscaleProgress {
+                    id,
+                    detailed,
+                    done,
+                    total,
+                };
+                let _ = app.emit(UPSCALE_PROGRESS, progress);
+            },
+            &cancelled,
+        );
+        let up = match up {
+            Err(parallax_upscale::Error::AlreadyFullSize) => return Ok(None),
+            other => other.map_err(err)?,
+        };
+        let run = upscaler.runs.fetch_add(1, Ordering::Relaxed);
+        std::fs::create_dir_all(&upscaler.previews).map_err(err)?;
+        let before = upscaler.previews.join(format!("{id}-{run}-before.png"));
+        let after = upscaler.after_file(id, run);
+        std::fs::write(&before, &up.before_png).map_err(err)?;
+        std::fs::write(&after, &up.after_png).map_err(err)?;
+        Ok(Some(UpscalePreview {
+            id,
+            run,
+            before,
+            after,
+            before_size: up.before_size,
+            after_size: up.after_size,
+        }))
+    })
+    .await
+}
+
+/// Makes a preview the book's cover.
+#[tauri::command]
+pub fn cover_upscale_apply(state: State<AppState>, id: i64, run: u64) -> CmdResult<LibraryBook> {
+    let image = std::fs::read(state.upscaler.after_file(id, run)).map_err(err)?;
+    let mut lib = state.library.lock();
+    let book = lib.set_upscaled_cover(id, &image).map_err(err)?;
+    Ok(with_cover(&lib, book))
+}
+
+/// Stops the running job and discards every undecided preview.
+#[tauri::command]
+pub fn cover_upscale_cancel(state: State<AppState>) {
+    state.upscaler.fast.cancel();
+    state.upscaler.detailed.cancel();
+    let _ = std::fs::remove_dir_all(&state.upscaler.previews);
+}
+
+/// Stops the detailed job only, leaving the review's queue running.
+#[tauri::command]
+pub fn cover_upscale_cancel_detailed(state: State<AppState>) {
+    state.upscaler.detailed.cancel();
+}

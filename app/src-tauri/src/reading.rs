@@ -1,0 +1,103 @@
+//! Reading statistics, and how books on a Kobo are marked and laid out.
+
+use std::path::PathBuf;
+
+use parallax_device_kobo::KoboDevice;
+use serde::Serialize;
+use tauri::State;
+
+use crate::blocking::blocking;
+use crate::error::{CmdResult, err};
+use crate::kindle;
+use crate::state::AppState;
+
+#[derive(Serialize)]
+pub struct SavedStats {
+    device_serial: String,
+    taken_at: String,
+    stats: serde_json::Value,
+}
+
+/// Reading statistics: read fresh from the Kobo at `mount` (and saved), or
+/// the last ones saved when no Kobo is connected. Only reads the device.
+#[tauri::command]
+pub async fn reading_stats(
+    state: State<'_, AppState>,
+    mount: Option<PathBuf>,
+) -> CmdResult<Option<SavedStats>> {
+    state
+        .library
+        .run_blocking(move |lib| {
+            if let Some(mount) = mount.filter(|m| !kindle::is_kindle(m)) {
+                let kobo = KoboDevice::open(&mount).map_err(err)?;
+                let stats =
+                    parallax_core::kobo::stats::reading_stats(&kobo, Some(lib)).map_err(err)?;
+                let json = serde_json::to_string(&stats).map_err(err)?;
+                lib.save_reading_stats(&kobo.version().serial, &json)
+                    .map_err(err)?;
+            }
+            let Some((device_serial, taken_at, json)) = lib.latest_reading_stats().map_err(err)?
+            else {
+                return Ok(None);
+            };
+            Ok(Some(SavedStats {
+                device_serial,
+                taken_at,
+                stats: serde_json::from_str(&json).map_err(err)?,
+            }))
+        })
+        .await
+}
+
+#[tauri::command]
+pub async fn set_reading_status(
+    state: State<'_, AppState>,
+    mount: PathBuf,
+    content_ids: Vec<String>,
+    status: parallax_device::ReadStatus,
+    reset_position: bool,
+    reset_time: bool,
+) -> CmdResult<usize> {
+    let library = state.library.clone();
+    let backups = state.backup_root.clone();
+    blocking(move || {
+        let kobo = KoboDevice::open(&mount).map_err(err)?;
+        let lib = library.lock();
+        parallax_core::kobo::reading::change_reading_status(
+            Some(&lib),
+            &kobo,
+            &backups,
+            &content_ids,
+            status,
+            reset_position,
+            reset_time,
+        )
+        .map_err(err)
+    })
+    .await
+}
+
+/// Sets the reading layout from Settings on these books.
+#[tauri::command]
+pub async fn set_reading_layout(
+    state: State<'_, AppState>,
+    mount: PathBuf,
+    content_ids: Vec<String>,
+) -> CmdResult<usize> {
+    let library = state.library.clone();
+    let backups = state.backup_root.clone();
+    blocking(move || {
+        let layout = {
+            let lib = library.lock();
+            parallax_core::kobo::layout::saved_layout(&lib)
+        };
+        if layout.is_empty() {
+            return Err(
+                "Choose a font or layout in Settings › Kobo › Reading layout first.".to_owned(),
+            );
+        }
+        let kobo = KoboDevice::open(&mount).map_err(err)?;
+        parallax_core::kobo::layout::apply(&kobo, &backups, &content_ids, &layout).map_err(err)
+    })
+    .await
+}
