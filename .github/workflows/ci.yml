@@ -147,6 +147,35 @@ jobs:
       - name: Test the built site
         run: pnpm test
 
+  epubcheck:
+    name: EPUB export conformance
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install native Rust toolchain
+        uses: JacksonFergusonDev/ci-cd-release-infrastructure/.github/actions/rust-toolchain@f343ede6fbd788dc56732d08c01428561d82d012 # v1.6.0
+        with:
+          toolchain: 1.100.1-x86_64-unknown-linux-gnu
+
+      - name: Install Java
+        uses: actions/setup-java@ad2b38190b15e4d6bdf0c97fb4fca8412226d287 # v5.3.0
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Install libarchive
+        timeout-minutes: 5
+        uses: JacksonFergusonDev/ci-cd-release-infrastructure/.github/actions/apt-install@f343ede6fbd788dc56732d08c01428561d82d012 # v1.6.0
+        with:
+          packages: libarchive-dev
+
+      - name: Validate edited EPUB exports
+        run: python3 scripts/check_epub_exports.py
+
   native:
     name: Native
     uses: ./.github/workflows/native.yml # zizmor: ignore[self-repository] actionlint resolves the local workflow with this syntax.
