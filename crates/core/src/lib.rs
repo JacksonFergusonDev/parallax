@@ -23,3 +23,4 @@ pub mod settings;
 pub mod transfer;
 pub mod tune_up;
 pub mod watch;
+mod wire;

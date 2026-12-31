@@ -953,6 +953,7 @@ async fn library_export(
                 .map(|c| c as &(dyn parallax_convert::Converter + Sync)),
             |index, title| report_books(progress.as_ref(), index, total, Some(title)),
         )
+        .map_err(err)
     })
     .await
     .map_err(err)?
