@@ -9,7 +9,6 @@ license.workspace = true
 [dependencies]
 sevenz-rust2.workspace = true
 parallax-convert.workspace = true
-parallax-paths.workspace = true
 fast_image_resize = "6.1"
 hayro = "0.10"
 png = "0.18"

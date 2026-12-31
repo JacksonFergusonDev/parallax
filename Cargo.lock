@@ -3758,7 +3758,6 @@ dependencies = [
  "image",
  "memory-stats",
  "parallax-convert",
- "parallax-paths",
  "parallax-testkit",
  "png",
  "rayon",

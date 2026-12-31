@@ -6,11 +6,11 @@ use std::fs::File;
 use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 
-use parallax_comic::prepare::{Prepared, safe_kobo_component};
+use parallax_comic::prepare::Prepared;
 use parallax_convert::{Converter, KepubOptions};
 use parallax_device_kobo::{
     Annotation, BOOKS_DIR, DisplayMetadata, KoboDevice, device_file_name,
-    replace_book_with_progress, update_details,
+    replace_book_with_progress, safe_kobo_component, update_details,
 };
 use parallax_epub::positions::{KoboSpanPoint, kobo_locations_match};
 use parallax_library::{Book, Format, Library};

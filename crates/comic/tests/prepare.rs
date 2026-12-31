@@ -3,7 +3,7 @@ use std::io::{Cursor, Read, Write};
 use std::path::Path;
 
 use image::{ImageFormat, Rgb, RgbImage};
-use parallax_comic::prepare::{Metadata, Options, Profile, Spreads, prepare, safe_kobo_component};
+use parallax_comic::prepare::{Metadata, Options, Profile, Spreads, prepare};
 use parallax_convert::Kepubify;
 use zip::{ZipArchive, ZipWriter, write::SimpleFileOptions};
 
@@ -168,7 +168,6 @@ fn whole_modes_emit_an_unrotated_spread_before_any_halves() {
         let spread = image::load_from_memory(&entry(&mut zip, "OEBPS/images/p00002.png")).unwrap();
         assert_eq!((spread.width(), spread.height()), (24, 15));
     }
-    assert_eq!(safe_kobo_component("S! <V>/ $3"), "S_ _V__ _3");
 }
 
 #[test]

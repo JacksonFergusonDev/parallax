@@ -551,7 +551,7 @@ fn comic_sends_follow_three_kobo_screen_profiles() {
 fn send_update_comic_on(mount: &Path, root: &Path) {
     use parallax_core::collections::reconcile_series;
     use parallax_core::device::books_on_device;
-    use parallax_core::send::{COMIC_SPREADS, update_on_device};
+    use parallax_core::send::{COMIC_SPREADS, device_path_for_book, update_on_device};
     use rusqlite::Connection;
 
     let kobo = comic_kobo(mount, "388");
@@ -561,6 +561,13 @@ fn send_update_comic_on(mount: &Path, root: &Path) {
     let ImportOutcome::Added { book, .. } = library.import(&source).unwrap() else {
         panic!()
     };
+    // Nickel ties reading progress to the path, so these names mustn't change.
+    let mut named = book.clone();
+    named.title = "Who? \"Me\" $5!".into();
+    assert_eq!(
+        device_path_for_book(&named),
+        "KEpub/Storm_ v02 - Who_ _Me_ _5_.kepub.epub"
+    );
     let backups = root.join("backups");
     let converter = Kepubify::locate().unwrap();
     let estimate = parallax_core::comic_send::estimate(&library, &kobo, &[book.id])
