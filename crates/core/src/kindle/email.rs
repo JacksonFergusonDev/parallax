@@ -44,7 +44,21 @@ pub enum SetupProblem {
 /// The system keychain couldn't be read or changed.
 #[derive(Debug, thiserror::Error)]
 #[error("{}", format_keyring_error(.0))]
-pub struct KeychainError(#[from] keyring::Error);
+pub struct KeychainError(#[source] keyring::Error);
+
+impl From<keyring::Error> for KeychainError {
+    /// Drops the bytes read from the keychain, which are the password, so
+    /// that nothing printing or logging this error can show them.
+    fn from(error: keyring::Error) -> Self {
+        Self(match error {
+            keyring::Error::BadEncoding(_) => keyring::Error::BadEncoding(Vec::new()),
+            keyring::Error::BadDataFormat(_, cause) => {
+                keyring::Error::BadDataFormat(Vec::new(), cause)
+            }
+            error => error,
+        })
+    }
+}
 
 /// Why no email could be sent.
 #[derive(Debug, thiserror::Error)]
@@ -75,6 +89,7 @@ pub enum BookError {
     Io(#[from] std::io::Error),
 }
 
+/// Why an email couldn't be put together for a book.
 #[derive(Debug, thiserror::Error)]
 pub enum MessageError {
     #[error("sending address: {0}")]
@@ -405,6 +420,46 @@ mod tests {
             "{other_failure}"
         );
         assert!(other_failure.contains("locked"), "{other_failure}");
+    }
+
+    #[test]
+    fn keychain_errors_never_hold_the_password() {
+        use std::error::Error as _;
+
+        let password = b"secret".to_vec();
+        let bytes = format!("{password:?}");
+        let cause = || Box::new(std::io::Error::other("not base64"));
+        for error in [
+            keyring::Error::BadEncoding(password.clone()),
+            keyring::Error::BadDataFormat(password.clone(), cause()),
+        ] {
+            assert!(format!("{error:?}").contains(&bytes));
+            let text = format_keyring_error(&error);
+            let error = Error::from(KeychainError::from(error));
+            assert_eq!(error.to_string(), text);
+            let mut next: Option<&dyn std::error::Error> = Some(&error);
+            while let Some(error) = next {
+                let shown = format!("{error:?} {error:#?} {error}");
+                assert!(!shown.contains("115"), "{shown}");
+                assert!(!shown.contains("secret"), "{shown}");
+                next = error.source();
+            }
+            // The keyring's own error is still there to match on.
+            assert!(error.source().is_some());
+        }
+    }
+
+    #[test]
+    fn outcomes_serialize_failures_as_their_message() {
+        let outcome = SendOutcome {
+            source: "Dune".into(),
+            book_id: Some(1),
+            result: Err(BookError::Comic),
+        };
+        assert_eq!(
+            serde_json::to_string(&outcome).unwrap(),
+            r#"{"source":"Dune","book_id":1,"result":{"Err":"Send to Kindle doesn't take comics (CBZ)"}}"#
+        );
     }
 
     fn test_book() -> Book {
