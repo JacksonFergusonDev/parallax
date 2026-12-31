@@ -8,6 +8,7 @@ use parallax_core::kobo::send::{
     file_sent_books, kepub_options, send_library_books, update_on_device,
 };
 use parallax_core::transfer::SendOutcome;
+use serde::Serialize;
 use tauri::ipc::{Channel, JavaScriptChannelId};
 use tauri::{State, Webview};
 
@@ -45,6 +46,15 @@ pub async fn comic_transfer_estimate(
     .await
 }
 
+/// What sending books did.
+#[derive(Serialize)]
+pub struct Sent {
+    outcomes: Vec<SendOutcome>,
+    /// Why the books that were sent couldn't be added to collections. They're
+    /// on the device all the same.
+    filing_error: Option<String>,
+}
+
 #[tauri::command]
 pub async fn send_books(
     webview: Webview,
@@ -53,7 +63,7 @@ pub async fn send_books(
     mount: PathBuf,
     ids: Vec<i64>,
     collection: Option<String>,
-) -> CmdResult<Vec<SendOutcome>> {
+) -> CmdResult<Sent> {
     let progress: Option<Channel<parallax_core::transfer::Progress>> =
         progress.map(|id| id.channel_on(webview));
     let mut library = state.library.clone();
@@ -64,7 +74,11 @@ pub async fn send_books(
             // A Kindle has no collections Parallax can reach, so `collection`
             // and grouping rules don't apply.
             Connected::Kindle(kindle) => {
-                kindle::send(&library, &kindle, &ids, false, progress.as_ref())
+                let outcomes = kindle::send(&library, &kindle, &ids, false, progress.as_ref())?;
+                Ok(Sent {
+                    outcomes,
+                    filing_error: None,
+                })
             }
             Connected::Kobo(kobo) => {
                 let converter = kepubify(&library)?;
@@ -73,9 +87,11 @@ pub async fn send_books(
                 });
                 // In the same turn, so nothing else changes the Kobo between.
                 let collection = collection.as_deref();
-                file_sent_books(&mut library, &kobo, &backups, &outcomes, collection)
-                    .map_err(err)?;
-                Ok(outcomes)
+                let filed = file_sent_books(&mut library, &kobo, &backups, &outcomes, collection);
+                Ok(Sent {
+                    outcomes,
+                    filing_error: filed.err().map(err),
+                })
             }
         })
     })

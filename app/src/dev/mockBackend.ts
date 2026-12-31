@@ -1149,18 +1149,21 @@ export function installMockBackend(label = "main") {
             onDevice.set(id, new Date().toISOString());
             pendingImport.add(id);
           }
-          return ids.map((id) => ({
-            source: String(id),
-            book_id: id,
-            result: {
-              Ok: {
-                device_path: "KEpub/x.kepub.epub",
-                content_id: contentId(id),
-                bytes: 1_000_000,
-                skipped_pages: [],
+          return {
+            filing_error: null,
+            outcomes: ids.map((id) => ({
+              source: String(id),
+              book_id: id,
+              result: {
+                Ok: {
+                  device_path: "KEpub/x.kepub.epub",
+                  content_id: contentId(id),
+                  bytes: 1_000_000,
+                  skipped_pages: [],
+                },
               },
-            },
-          }));
+            })),
+          };
         }
         case "genres_plan":
           return {

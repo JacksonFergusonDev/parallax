@@ -15,7 +15,7 @@ import type {
   DeviceInfo,
   Progress,
   RemoveOutcome,
-  SendOutcome,
+  Sent,
 } from "./api";
 
 vi.mock("@tauri-apps/api/core", () => ({
@@ -161,6 +161,8 @@ beforeEach(() => {
             grouped: 0,
             places: { to_reader: 0, to_kobo: 0 },
           };
+        case "send_books":
+          return { outcomes: [], filing_error: null };
         case "device_history":
           return {
             device: null,
@@ -348,8 +350,8 @@ describe("book operation progress", () => {
   });
 
   it("replaces transfer progress with an import badge until the Kobo imports the book", async () => {
-    let finish!: (result: SendOutcome[]) => void;
-    const pending = new Promise<SendOutcome[]>((resolve) => {
+    let finish!: (result: Sent) => void;
+    const pending = new Promise<Sent>((resolve) => {
       finish = resolve;
     });
     const normal = vi.mocked(invoke).getMockImplementation()!;
@@ -401,21 +403,24 @@ describe("book operation progress", () => {
     expect(card.textContent).toContain("Transferring 25%");
 
     await act(async () =>
-      finish([
-        {
-          source: "Local book",
-          book_id: localBook.id,
-          result: {
-            Ok: {
-              device_path: "KEpub/book.epub",
-              content_id: koboBook.id,
-              bytes: 100,
-              skipped_pages: [],
-              details_only: false,
+      finish({
+        outcomes: [
+          {
+            source: "Local book",
+            book_id: localBook.id,
+            result: {
+              Ok: {
+                device_path: "KEpub/book.epub",
+                content_id: koboBook.id,
+                bytes: 100,
+                skipped_pages: [],
+                details_only: false,
+              },
             },
           },
-        },
-      ]),
+        ],
+        filing_error: null,
+      }),
     );
     expect(card.querySelector("progress")).toBeNull();
     expect(card.querySelector(".cover-sheen")).toBeNull();
@@ -445,6 +450,36 @@ describe("book operation progress", () => {
       "Eject to import",
     );
     expect(card.querySelector(".on-device")?.textContent).toBe("On Kobo");
+  });
+
+  it("shows which books were sent and why they weren't added to collections", async () => {
+    const normal = vi.mocked(invoke).getMockImplementation()!;
+    vi.mocked(invoke).mockImplementation(async (command, args) => {
+      if (command === "setting_get") return "on";
+      if (command === "send_books")
+        return {
+          outcomes: [
+            {
+              source: "Local book",
+              book_id: localBook.id,
+              result: { Ok: { skipped_pages: [] } },
+            },
+          ],
+          filing_error: "the Kobo's database is busy",
+        };
+      return normal(command, args);
+    });
+    await render();
+    const card =
+      panel("Library").querySelector<HTMLButtonElement>("button.card")!;
+    await click(card);
+    await click(button("Send 1 to Kobo"));
+    expect(document.querySelector(".notice-error")?.textContent).toContain(
+      "Sent. The books on your Kobo couldn't be added to collections: the Kobo's database is busy",
+    );
+    expect(card.textContent).not.toContain("Failed");
+    // You may want to try again before unplugging it.
+    expect(calls("eject_device")).toHaveLength(0);
   });
 
   it("marks a removed copy in Library and counts it as off the Kobo", async () => {

@@ -242,6 +242,13 @@ export interface SendOutcome {
     | { Err: string };
 }
 
+/** What sending books did. */
+export interface Sent {
+  outcomes: SendOutcome[];
+  /** Why the books that were sent couldn't be added to collections. */
+  filing_error: string | null;
+}
+
 /** A library book whose copy is on the connected device. */
 export interface OnDevice {
   book_id: number;
@@ -1090,7 +1097,7 @@ export const sendBooks = (
   collection: string | null = null,
   report?: (p: Progress) => void,
 ) =>
-  write<SendOutcome[]>(
+  write<Sent>(
     "send_books",
     { mount, ids, collection, ...progressArgs(report) },
     [deviceTag(mount)],

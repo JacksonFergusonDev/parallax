@@ -10,6 +10,7 @@ import {
   type Issue,
   type Proposal,
   type SendOutcome,
+  type Sent,
 } from "../api";
 import { readCache } from "../readCache";
 import type { ReviewBatch } from "../importReview";
@@ -66,8 +67,8 @@ describe("ImportReview", () => {
   let proposals: Proposal[];
   const onChanged = vi.fn();
   const onClose = vi.fn();
-  const send = vi.fn(async (ids: number[]) =>
-    ids.map(
+  const send = vi.fn(async (ids: number[]): Promise<Sent> => ({
+    outcomes: ids.map(
       (id) =>
         ({
           source: String(id),
@@ -75,7 +76,8 @@ describe("ImportReview", () => {
           result: id === 9 ? { Err: "no space" } : { Ok: {} },
         }) as SendOutcome,
     ),
-  );
+    filing_error: null,
+  }));
   const koboFor = { name: "Kobo Libra 2", send };
   const calls = (command: string) =>
     vi.mocked(invoke).mock.calls.filter(([c]) => c === command);
@@ -445,7 +447,7 @@ describe("ImportReview", () => {
       host.querySelector<HTMLProgressElement>(
         `progress[aria-label="${label}"]`,
       );
-    let resolveSend!: (outcomes: SendOutcome[]) => void;
+    let resolveSend!: (sent: Sent) => void;
     send.mockReturnValueOnce(new Promise((resolve) => (resolveSend = resolve)));
     await show(review, books, koboFor);
     await click("Send 2 books");
@@ -497,7 +499,7 @@ describe("ImportReview", () => {
     expect(progress("Transfer to Kobo")?.position).toBe(0.25);
     expect(progress("Kobo transfer batch")?.value).toBe(0.85);
 
-    await act(async () => resolveSend([]));
+    await act(async () => resolveSend({ outcomes: [], filing_error: null }));
     expect(host.querySelector("progress")).toBeNull();
   });
 
@@ -524,6 +526,21 @@ describe("ImportReview", () => {
     expect(send).toHaveBeenCalledWith([9]);
     expect(host.textContent).toContain("1 book couldn't be sent");
     expect(host.textContent).toContain("Nine");
+  });
+
+  it("says what was sent when adding it to collections failed", async () => {
+    send.mockImplementationOnce(async () => ({
+      outcomes: [
+        { source: "1", book_id: 1, result: { Ok: {} } } as SendOutcome,
+      ],
+      filing_error: "the Kobo's database is busy",
+    }));
+    await show(batch(["no_genre", 1]), [book(1, "One")], koboFor);
+    await click("Keep as is");
+    await click("Send 1 book");
+    expect(host.textContent).toContain("Sent 1 book to your Kobo");
+    expect(host.textContent).toContain("couldn't be added to collections");
+    expect(host.textContent).toContain("the Kobo's database is busy");
   });
 
   it("doesn't offer sending without a Kobo", async () => {
@@ -619,7 +636,11 @@ describe("ImportReview", () => {
   it("keeps the list scrollable by keyboard while sending", async () => {
     let release = () => {};
     send.mockImplementationOnce(
-      () => new Promise((done) => (release = () => done([]))),
+      () =>
+        new Promise(
+          (done) =>
+            (release = () => done({ outcomes: [], filing_error: null })),
+        ),
     );
     await show(batch(["drm", 1]), [book(1, "One")], koboFor);
     await click("Continue");
