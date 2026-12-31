@@ -14,11 +14,15 @@ import type {
   GoodreadsMatch,
   MetadataEdit,
   Proposal,
+  RepairCounts,
   ReaderSettings,
   Rule,
 } from "../api";
 import { DEFAULT_SETTINGS } from "../reader/backend";
 import { emptyInsights, mockInsights } from "./goodreadsMock";
+import { mockHighlights } from "./highlightsMock";
+import { mockSearch } from "./mockSearch";
+import { syntheticBooks } from "./syntheticLibrary";
 
 const PALETTE = [
   "#2f6f5e",
@@ -161,6 +165,34 @@ for (const [series, volume, kind] of [
   });
 }
 
+// Books that don't say who wrote them, for Check library.
+for (const [title, series, volume] of [
+  ["The Glass Harbor Vol. 3", "The Glass Harbor", "3"],
+  ["The Glass Harbor Vol. 4", "The Glass Harbor", "4"],
+  ["Letters from the North", null, null],
+] as const) {
+  const id = books.length + 1;
+  books.push({
+    ...books.find((b) => b.series === "The Glass Harbor")!,
+    id,
+    title,
+    series,
+    series_index: volume,
+    ...(!series && { kind: "book", format: "epub", direction: "ltr" }),
+    original_name: `${title}.${series ? "cbz" : "epub"}`,
+    cover: coverSvg(title, "", id),
+    authors: [],
+    contributors: [],
+  });
+}
+
+/** Books with broken links, by id. */
+const BROKEN: Record<number, RepairCounts> = {
+  3: { covers: 1, paths: 0, unlinked: 0, remaining: 0 },
+  5: { covers: 0, paths: 214, unlinked: 3, remaining: 0 },
+  8: { covers: 0, paths: 0, unlinked: 0, remaining: 2 },
+};
+
 const params = new URLSearchParams(location.search);
 // `?setup` starts as a first launch: an empty library and setup not seen.
 const firstLaunch = params.has("setup");
@@ -217,6 +249,9 @@ if (showcase) {
           },
   }));
 }
+// `?books=10000` swaps in a generated library of that many books.
+const synthetic = Number(params.get("books"));
+if (synthetic > 0) books = syntheticBooks(synthetic, bookTemplate);
 // `?kobo=later` connects the Kobo a few seconds in; `?kobo=none` never does.
 const koboFrom =
   params.get("kobo") === "none"
@@ -399,6 +434,19 @@ function mockPlan() {
 }
 const contentId = (id: number) =>
   `file:///mnt/onboard/KEpub/book-${id}.kepub.epub`;
+// `?onkobo=N` puts the first N books on the mock device. Some await import and
+// are in a collection, which makes their list rows taller than the rest.
+for (
+  let id = 1;
+  id <= Number(new URLSearchParams(location.search).get("onkobo"));
+  id++
+) {
+  onDevice.set(id, "2026-10-01T00:00:00Z");
+  if (id % 150 === 0) {
+    pendingImport.add(id);
+    shelves.get("Favourites")!.add(contentId(id));
+  }
+}
 let storeBooks: DeviceBook[] = [
   ["Endurance", "Alfred Lansing", "reading", 63, "2026-10-29T20:00:00Z"],
   ["What If?", "Randall Munroe", "reading", 8, "2024-10-11T10:00:00Z"],
@@ -427,7 +475,8 @@ let storeBooks: DeviceBook[] = [
   collections: [],
 }));
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
-let upscaleCancelled = false;
+let upscaleCancels = 0;
+let detailedCancels = 0;
 
 let backupPolicy = { keep: "history", max_bytes: 500_000_000 as number | null };
 let backupBytes = 23_400_000;
@@ -485,6 +534,7 @@ export function installMockBackend(label = "main") {
     }
   ).__TAURI_INTERNALS__.convertFileSrc = (p) => p;
 
+  const inside = mockSearch(() => books, params);
   mockIPC(
     async (cmd, args) => {
       const a = (args ?? {}) as Record<string, unknown>;
@@ -506,7 +556,31 @@ export function installMockBackend(label = "main") {
         case "list_devices":
           return Date.now() >= koboFrom ? [device] : [];
         case "library_list":
-          return books;
+          return books.map((book) => {
+            const summary: Book = { ...book };
+            delete summary.contributors;
+            delete summary.language;
+            delete summary.publisher;
+            delete summary.published;
+            delete summary.description;
+            delete summary.identifiers;
+            delete summary.words;
+            return summary;
+          });
+        case "library_book_detail": {
+          const book = books.find((b) => b.id === a.id);
+          if (!book) throw `no book with id ${String(a.id)}`;
+          return {
+            contributors: book.contributors ?? null,
+            language: book.language ?? null,
+            publisher: book.publisher ?? null,
+            published: book.published ?? null,
+            description: book.description ?? null,
+            identifiers: book.identifiers ?? [],
+            metadata_origins: book.metadata_origins,
+            words: book.words ?? null,
+          };
+        }
         case "books_on_device":
           return books.flatMap((book) => {
             const sentAt = onDevice.get(book.id);
@@ -968,6 +1042,8 @@ export function installMockBackend(label = "main") {
             took_goodreads: 0,
           };
         case "plugin:dialog|open":
+          if ((a.options as { directory?: boolean } | undefined)?.directory)
+            return "/Users/you/Documents/Highlights";
           if (
             (
               a.options as { filters?: { extensions: string[] }[] } | undefined
@@ -1305,6 +1381,23 @@ export function installMockBackend(label = "main") {
           }
           return outcomes;
         }
+        case "library_repair":
+          await sleep(500);
+          books = books.map((b) =>
+            (a.ids as number[]).includes(b.id) ? { ...b, repaired: true } : b,
+          );
+          return books.filter((b) => (a.ids as number[]).includes(b.id));
+        case "tune_up_start": {
+          await sleep(800);
+          const broken = books.filter((b) => b.id in BROKEN && !b.repaired);
+          const spelled = books.filter((b) => b.tags.includes("Sci-Fi"));
+          books = books.map((b) => ({
+            ...b,
+            repaired: b.repaired || b.id in BROKEN,
+            tags: b.tags.map((t) => (t === "Sci-Fi" ? "Science Fiction" : t)),
+          }));
+          return { repaired: broken.length, retagged: spelled.length };
+        }
         case "library_check": {
           for (const [i] of books.entries()) {
             await emit("check-progress", {
@@ -1317,12 +1410,34 @@ export function installMockBackend(label = "main") {
           return [
             { check: "small_cover", book_ids: [2], detail: "521×850" },
             { check: "small_cover", book_ids: [4], detail: "655×1000" },
-            { check: "no_cover", book_ids: [books.at(-2)!.id], detail: "" },
-            {
-              check: "broken_links",
-              book_ids: [3],
-              detail: "xhtml/titlepage.xhtml, xhtml/contents.xhtml",
-            },
+            ...books
+              .filter((b) => !b.has_cover)
+              .map((b) => ({
+                check: "no_cover",
+                book_ids: [b.id],
+                detail: "",
+              })),
+            ...books
+              .filter((b) => !b.authors.length)
+              .map((b) => ({
+                check: "no_author",
+                book_ids: [b.id],
+                detail: "",
+              })),
+            ...books
+              .filter((b) => b.id in BROKEN)
+              .map((b) => ({ book: b, repairs: BROKEN[b.id] }))
+              .filter(
+                ({ book, repairs }) => !book.repaired || repairs.remaining,
+              )
+              .map(({ book, repairs }) => ({
+                check: "broken_links",
+                book_ids: [book.id],
+                detail: "images/cover.jpg",
+                repairs: book.repaired
+                  ? { ...repairs, covers: 0, paths: 0, unlinked: 0 }
+                  : repairs,
+              })),
             {
               check: "series_gap",
               book_ids: [6, 7],
@@ -1395,6 +1510,37 @@ export function installMockBackend(label = "main") {
             : [];
         case "annotations_export":
           return 4;
+        case "highlights_list":
+          return mockHighlights(location.search);
+        case "highlights_export": {
+          const exported =
+            (a.keys as string[] | null)?.length ??
+            mockHighlights(location.search).length;
+          await sleep(300);
+          return {
+            highlights: exported,
+            books: 3,
+            folder:
+              a.format === "folder"
+                ? {
+                    created: ["Dune - Frank Herbert.md"],
+                    updated: ["Pride and Prejudice - Jane Austen.md"],
+                    unchanged: [],
+                    kept: [
+                      {
+                        file: "Warbreaker - Brandon Sanderson.md",
+                        written_as:
+                          "Warbreaker - Brandon Sanderson (new export).md",
+                      },
+                    ],
+                  }
+                : null,
+          };
+        }
+        case "book_highlights":
+          return mockHighlights(location.search)
+            .filter((h) => h.book_id === a.id && h.sources[0] === "parallax")
+            .map((h, id) => ({ id, text: h.text, note: h.note }));
         case "device_report":
           await sleep(300);
           return null;
@@ -1476,7 +1622,6 @@ export function installMockBackend(label = "main") {
                 ...(issue
                   ? {
                       details: {
-                        authors: [],
                         contributors: [],
                         publisher: b.publisher ?? "Sample Press",
                         description:
@@ -1498,9 +1643,29 @@ export function installMockBackend(label = "main") {
               });
               continue;
             }
+            // A volume whose series is here is sure; a lone title is a guess.
+            const sibling = books.find(
+              (x) => x.series && x.series === b.series && x.authors.length,
+            );
+            const authors = b.authors.length
+              ? {}
+              : {
+                  authors: sibling
+                    ? {
+                        names: sibling.authors,
+                        sources: ["Same series in your library"],
+                        confident: true,
+                      }
+                    : {
+                        names: ["Robin Vale"],
+                        sources: ["Open Library"],
+                        confident: false,
+                      },
+                };
             if (b.kind === "manga") {
               out.push({
                 book_id: id,
+                ...authors,
                 series: null,
                 genres: b.tags.length
                   ? []
@@ -1512,7 +1677,6 @@ export function installMockBackend(label = "main") {
                       },
                     ],
                 details: {
-                  authors: b.authors.length ? [] : ["Sample creator"],
                   contributors: [],
                   description: b.description
                     ? null
@@ -1550,6 +1714,7 @@ export function installMockBackend(label = "main") {
                 ];
             out.push({
               book_id: id,
+              ...authors,
               series: b.series
                 ? null
                 : id % 3 === 0
@@ -1568,7 +1733,6 @@ export function installMockBackend(label = "main") {
               genres,
               ...(!b.description && {
                 details: {
-                  authors: [],
                   contributors: [],
                   publisher: null,
                   description: `<p>The story of <i>${b.title}</i>, told from the first page to the last.</p>`,
@@ -1581,6 +1745,7 @@ export function installMockBackend(label = "main") {
           }
           return out;
         }
+        case "tune_up_save":
         case "enhance_apply": {
           const accepted = a.accepted as Accepted[];
           const now = new Date().toISOString();
@@ -1594,7 +1759,7 @@ export function installMockBackend(label = "main") {
               tags: [...b.tags, ...acc.genres],
               authors: b.authors.length
                 ? b.authors
-                : (acc.details?.authors ?? b.authors),
+                : (acc.authors ?? b.authors),
               contributors: b.contributors?.length
                 ? b.contributors
                 : (acc.details?.contributors ?? b.contributors),
@@ -1602,7 +1767,7 @@ export function installMockBackend(label = "main") {
               publisher: b.publisher ?? acc.details?.publisher ?? null,
               identifiers: acc.record
                 ? [
-                    ...b.identifiers,
+                    ...(b.identifiers ?? []),
                     {
                       scheme: `${acc.record.catalog}-url`,
                       value: acc.record.url,
@@ -1765,9 +1930,13 @@ export function installMockBackend(label = "main") {
           return true;
         case "cover_upscale_tiles":
           return (a.ids as number[]).length * 12;
-        case "reader_open":
-          window.open("/reader.html", `reader-${a.id}`);
+        case "reader_open": {
+          const place = a.place
+            ? `?place=${encodeURIComponent(JSON.stringify(a.place))}`
+            : "";
+          window.open(`/reader.html${place}`, `reader-${a.id}`);
           return null;
+        }
         case "cover_info": {
           // About what the real round trip takes, so the UI has to cope.
           await sleep(12);
@@ -1791,15 +1960,23 @@ export function installMockBackend(label = "main") {
         }
         case "cover_upscale_preview": {
           const book = books.find((b) => b.id === a.id);
-          upscaleCancelled = false;
+          const detailed = a.detailed === true;
+          const cancels = () =>
+            upscaleCancels + (detailed ? detailedCancels : 0);
+          const before = cancels();
           for (let done = 1; done <= 12; done++) {
-            await sleep(600);
-            if (upscaleCancelled) throw "cancelled";
-            await emit("upscale-progress", { id: a.id, done, total: 12 });
+            await sleep(detailed ? 600 : 40);
+            if (cancels() !== before) throw "cancelled";
+            await emit("upscale-progress", {
+              id: a.id,
+              detailed,
+              done,
+              total: 12,
+            });
           }
           return {
             id: a.id,
-            run: 1,
+            run: detailed ? 2 : 1,
             before: book?.cover,
             after: book?.cover,
             before_size: [420, 630],
@@ -1819,7 +1996,10 @@ export function installMockBackend(label = "main") {
           );
           return books.find((b) => b.id === a.id);
         case "cover_upscale_cancel":
-          upscaleCancelled = true;
+          upscaleCancels++;
+          return null;
+        case "cover_upscale_cancel_detailed":
+          detailedCancels++;
           return null;
         case "cover_reset":
           books = books.map((b) =>
@@ -1853,6 +2033,12 @@ export function installMockBackend(label = "main") {
             ? ok
             : "No";
         }
+        case "search_books":
+        case "search_activity":
+        case "search_info":
+        case "search_set_enabled":
+        case "search_pause":
+          return inside(cmd, a);
         default:
           // Plugin and event-system calls the UI doesn't depend on.
           return null;

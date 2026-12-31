@@ -286,3 +286,121 @@ fn rejects_a_folder_that_is_not_a_calibre_library() {
     let dir = tempfile::tempdir().unwrap();
     assert!(read_library(dir.path()).is_err());
 }
+
+#[test]
+fn a_database_cannot_reach_files_outside_its_library() {
+    let dir = tempfile::tempdir().unwrap();
+    let outside = dir.path().join("private.epub");
+    epub(&outside, "Private", "Someone", false);
+    let calibre = Calibre::new(dir.path().join("library"));
+    calibre.book(1, "Climbs", "A", &[], false);
+    calibre.book(2, "Absolute", "B", &[], false);
+    calibre.book(3, "Name", "C", &[], false);
+    let conn = &calibre.conn;
+    conn.execute("UPDATE books SET path = '..' WHERE id = 1", [])
+        .unwrap();
+    conn.execute(
+        "UPDATE books SET path = ?1 WHERE id = 2",
+        [dir.path().to_str().unwrap()],
+    )
+    .unwrap();
+    for (book, name) in [(1, "private"), (2, "private"), (3, "../../../private")] {
+        conn.execute(
+            "INSERT INTO data (book, format, uncompressed_size, name) VALUES (?1, 'EPUB', 1, ?2)",
+            params![book, name],
+        )
+        .unwrap();
+    }
+
+    let books = read_library(&calibre.root).unwrap();
+    assert_eq!(books.len(), 3);
+    for book in books {
+        assert!(
+            book.formats.is_empty(),
+            "{}: {:?}",
+            book.title,
+            book.formats
+        );
+    }
+}
+
+#[test]
+fn rejects_hostile_views_and_recursive_cte_dos_in_calibre_db() {
+    let dir = tempfile::tempdir().unwrap();
+    let calibre = Calibre::new(dir.path().join("library"));
+    // Replace `comments` with a view that would loop forever if queried.
+    calibre
+        .conn
+        .execute_batch(
+            "DROP TABLE comments;
+             CREATE VIEW comments AS
+             WITH RECURSIVE bomb(n) AS (
+               SELECT 1 UNION ALL SELECT n + 1 FROM bomb
+             )
+             SELECT n AS id, n AS book, 'x' AS text FROM bomb;",
+        )
+        .unwrap();
+
+    let err = read_library(&calibre.root).unwrap_err();
+    assert!(
+        err.to_string().contains("comments") || err.to_string().contains("view"),
+        "expected view rejection, got: {err}"
+    );
+}
+
+#[test]
+fn rejects_virtual_table_masquerading_as_calibre_table() {
+    let dir = tempfile::tempdir().unwrap();
+    let calibre = Calibre::new(dir.path().join("library"));
+    calibre
+        .conn
+        .execute_batch(
+            "DROP TABLE comments;
+             CREATE VIRTUAL TABLE comments USING fts5(book, text);",
+        )
+        .unwrap();
+
+    let err = read_library(&calibre.root).unwrap_err();
+    assert!(
+        err.to_string().contains("comments") || err.to_string().contains("virtual"),
+        "expected virtual table rejection, got: {err}"
+    );
+}
+
+#[test]
+fn ignores_triggers_in_calibre_db_and_reads_safely() {
+    let dir = tempfile::tempdir().unwrap();
+    let calibre = Calibre::new(dir.path().join("library"));
+    calibre.book(1, "Safe Book", "Ann Author", &["EPUB"], false);
+    calibre
+        .conn
+        .execute_batch(
+            "CREATE TRIGGER hostile_trigger AFTER INSERT ON books BEGIN
+               SELECT RAISE(ABORT, 'should never run');
+             END;",
+        )
+        .unwrap();
+
+    let books = read_library(&calibre.root).unwrap();
+    assert_eq!(books.len(), 1);
+    assert_eq!(books[0].title, "Safe Book");
+}
+
+#[test]
+fn allows_trigger_sharing_a_table_name() {
+    let dir = tempfile::tempdir().unwrap();
+    let calibre = Calibre::new(dir.path().join("library"));
+    calibre.book(1, "Shared Name", "Ann Author", &["EPUB"], false);
+    // SQLite allows triggers to share a name with tables in sqlite_master.
+    calibre
+        .conn
+        .execute_batch(
+            "CREATE TRIGGER tags AFTER INSERT ON tags BEGIN SELECT 1; END;
+             CREATE TRIGGER books AFTER INSERT ON books BEGIN SELECT 1; END;",
+        )
+        .unwrap();
+
+    let books = read_library(&calibre.root).unwrap();
+    assert_eq!(books.len(), 1);
+    assert_eq!(books[0].title, "Shared Name");
+}

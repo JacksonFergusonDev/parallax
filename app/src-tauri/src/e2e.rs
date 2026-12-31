@@ -2,6 +2,8 @@
 //!
 //! - `PARALLAX_E2E_OPEN=<id>`: open that book in a reader and no main window. The
 //!   main window writes to a connected Kobo by itself, which a test must not.
+//! - `PARALLAX_E2E_PLACE=<json>`: with `PARALLAX_E2E_OPEN`, the place to open
+//!   the book at.
 //! - `PARALLAX_E2E_SETTINGS=1`: open the Settings window instead, also alone.
 //! - `PARALLAX_E2E_STEPS`: scripts to run in that window, separated by `@@`, two
 //!   seconds apart. They stand in for a person turning pages. A step
@@ -50,7 +52,10 @@ pub fn start(app: &App) {
     let app = app.handle().clone();
     tauri::async_runtime::spawn(async move {
         let label = if let Some(id) = book {
-            let opened = reader::reader_open(app.clone(), app.state::<AppState>(), id).await;
+            let place = std::env::var("PARALLAX_E2E_PLACE")
+                .ok()
+                .and_then(|json| serde_json::from_str(&json).ok());
+            let opened = reader::reader_open(app.clone(), app.state::<AppState>(), id, place).await;
             eprintln!("e2e: reader_open {opened:?}");
             let label = format!("reader-{id}");
             // Headless Linux under bare xvfb-run may never deliver WindowEvent::Focused(true),

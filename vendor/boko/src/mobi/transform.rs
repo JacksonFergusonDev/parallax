@@ -209,7 +209,10 @@ pub fn find_nearest_id_fast(
                 break;
             }
         }
-        (start, end)
+        // The skeleton index is untrusted: its positions needn't be in order
+        // or inside the text, and `clamp` and slicing panic when they aren't.
+        let end = end.min(raw_text.len());
+        (start.min(end), end)
     };
 
     let pos = pos.clamp(file_start, file_end);

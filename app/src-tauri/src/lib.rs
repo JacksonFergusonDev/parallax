@@ -25,10 +25,10 @@ use parallax_device_kobo::{
 };
 use parallax_epub::MetadataEdit;
 use parallax_library::{
-    Book, CUSTOM_COVER_MAX_HEIGHT, CoverQuality, ImportOutcome, Library, Reading, Rule, Snapshot,
-    SnapshotRestore,
+    Book, BookDetail, CUSTOM_COVER_MAX_HEIGHT, CoverQuality, ImportOutcome, Library,
+    ListedBookSummary, Reading, Rule, Snapshot, SnapshotRestore,
 };
-use parallax_upscale::CoreMl;
+use parallax_upscale::{CoreMl, Model};
 use serde::{Deserialize, Serialize};
 use tauri::ipc::{Channel, JavaScriptChannelId};
 use tauri::{AppHandle, Emitter, Manager, State, Webview};
@@ -37,9 +37,12 @@ use tauri_plugin_opener::OpenerExt;
 mod about;
 #[cfg(feature = "e2e")]
 mod e2e;
+mod highlights;
 mod kindle;
 mod menu;
 mod reader;
+mod reader_place;
+mod search;
 mod settings;
 mod updates;
 mod watch;
@@ -53,7 +56,7 @@ const CHECK_PROGRESS: &str = "check-progress";
 /// Event carrying [`UpscaleProgress`] while a cover is upscaled.
 const UPSCALE_PROGRESS: &str = "upscale-progress";
 /// The compiled model, relative to the app's resources.
-const UPSCALE_MODEL: &str = "models/cover-upscaler.mlmodelc";
+const UPSCALE_MODELS: &str = "models";
 
 #[derive(Clone, Serialize)]
 struct ImportProgress {
@@ -95,29 +98,63 @@ struct AppState {
     kindles: kindle::Shared,
 }
 
-/// Cover upscaling. One cover at a time: the model fills the GPU.
+/// Cover upscaling. Each model does one cover at a time, and the two run
+/// independently, so asking for a detailed result doesn't hold up the queue.
 struct Upscaler {
-    /// Where the model is, if this build has it.
-    model: Option<PathBuf>,
-    /// Loaded on first use, as it takes seconds and a lot of memory.
-    engine: Mutex<Option<CoreMl>>,
-    cancelled: AtomicBool,
+    /// The folder holding the models, if this build has them.
+    models: Option<PathBuf>,
+    fast: UpscaleSlot,
+    detailed: UpscaleSlot,
     /// Results waiting for the user's decision.
     previews: PathBuf,
     /// Numbers each result, so the webview never shows a cached earlier one.
     runs: AtomicU64,
 }
 
+#[derive(Default)]
+struct UpscaleSlot {
+    /// Loaded on first use, as it takes a while and a lot of memory.
+    engine: Mutex<Option<CoreMl>>,
+    /// Shared by the jobs asked for since the last cancel.
+    cancelled: Mutex<Arc<AtomicBool>>,
+}
+
+impl UpscaleSlot {
+    /// The flag a new job watches. Taken when the job is asked for, so a
+    /// cancel reaches it even while it waits for the engine.
+    fn token(&self) -> Arc<AtomicBool> {
+        self.cancelled
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone()
+    }
+
+    fn cancel(&self) {
+        let mut current = self
+            .cancelled
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        std::mem::take(&mut *current).store(true, Ordering::Relaxed);
+    }
+}
+
 impl Upscaler {
-    fn new(model: Option<PathBuf>, previews: PathBuf) -> Self {
+    fn new(models: Option<PathBuf>, previews: PathBuf) -> Self {
         // Anything here was left undecided when the app last closed.
         let _ = std::fs::remove_dir_all(&previews);
         Self {
-            model,
-            engine: Mutex::new(None),
-            cancelled: AtomicBool::new(false),
+            models,
+            fast: UpscaleSlot::default(),
+            detailed: UpscaleSlot::default(),
             previews,
             runs: AtomicU64::new(0),
+        }
+    }
+
+    fn slot(&self, model: Model) -> &UpscaleSlot {
+        match model {
+            Model::Fast => &self.fast,
+            Model::Detailed => &self.detailed,
         }
     }
 
@@ -126,15 +163,16 @@ impl Upscaler {
     }
 }
 
-/// The bundled model, or the one `just upscale-model` built for development.
-fn find_upscale_model(app: &AppHandle) -> Option<PathBuf> {
-    let bundled = app.path().resource_dir().ok()?.join(UPSCALE_MODEL);
+/// The bundled models, or the ones `just upscale-model` built for development.
+fn find_upscale_models(app: &AppHandle) -> Option<PathBuf> {
+    let bundled = app.path().resource_dir().ok()?.join(UPSCALE_MODELS);
     let built =
-        cfg!(debug_assertions).then(|| Path::new(env!("CARGO_MANIFEST_DIR")).join(UPSCALE_MODEL));
-    [Some(bundled), built]
-        .into_iter()
-        .flatten()
-        .find(|path| path.is_dir())
+        cfg!(debug_assertions).then(|| Path::new(env!("CARGO_MANIFEST_DIR")).join(UPSCALE_MODELS));
+    [Some(bundled), built].into_iter().flatten().find(|folder| {
+        [Model::Fast, Model::Detailed]
+            .iter()
+            .all(|model| folder.join(model.file_name()).is_dir())
+    })
 }
 
 #[derive(Serialize)]
@@ -147,6 +185,7 @@ struct CoverInfo {
 #[derive(Clone, Serialize)]
 struct UpscaleProgress {
     id: i64,
+    detailed: bool,
     done: usize,
     total: usize,
 }
@@ -180,7 +219,7 @@ struct LibraryBook {
     cover: Option<PathBuf>,
     /// Progress last seen on a device.
     reading: Option<Reading>,
-    /// Highlights and notes copied from devices.
+    /// Highlights and notes, from devices and Parallax.
     annotations: usize,
 }
 
@@ -188,9 +227,24 @@ fn with_cover(lib: &Library, book: Book) -> LibraryBook {
     LibraryBook {
         cover: lib.cover_file(book.id),
         reading: lib.reading(book.id).ok().flatten(),
-        annotations: lib.annotation_count(book.id).unwrap_or(0),
+        annotations: lib.highlight_count(book.id).unwrap_or(0),
         book,
     }
+}
+
+/// [`with_cover`] for many books, without a few queries for each.
+fn with_covers(lib: &Library, books: Vec<Book>) -> CmdResult<Vec<LibraryBook>> {
+    Ok(lib
+        .listed(books)
+        .map_err(err)?
+        .into_iter()
+        .map(|b| LibraryBook {
+            book: b.book,
+            cover: b.cover,
+            reading: b.reading,
+            annotations: b.annotations,
+        })
+        .collect())
 }
 
 #[derive(Serialize)]
@@ -222,15 +276,16 @@ async fn list_devices(state: State<'_, AppState>) -> CmdResult<Vec<DeviceInfo>> 
     .map_err(err)
 }
 
-#[tauri::command]
-fn library_list(state: State<AppState>) -> CmdResult<Vec<LibraryBook>> {
-    let lib = state.library();
-    Ok(lib
-        .books()
-        .map_err(err)?
-        .into_iter()
-        .map(|b| with_cover(&lib, b))
-        .collect())
+// Off the main thread: a large library takes long enough to read that the
+// window would otherwise stop responding.
+#[tauri::command(async)]
+fn library_list(state: State<AppState>) -> CmdResult<Vec<ListedBookSummary>> {
+    state.library().list_summaries().map_err(err)
+}
+
+#[tauri::command(async)]
+fn library_book_detail(state: State<AppState>, id: i64) -> CmdResult<BookDetail> {
+    state.library().book_detail(id).map_err(err)
 }
 
 #[tauri::command]
@@ -387,7 +442,7 @@ async fn goodreads_import(
 }
 
 /// Which library books are on your saved Goodreads shelves, by library id.
-#[tauri::command]
+#[tauri::command(async)]
 fn goodreads_matches(
     state: State<AppState>,
 ) -> CmdResult<std::collections::HashMap<i64, parallax_core::goodreads::LibraryMatch>> {
@@ -807,12 +862,13 @@ fn annotations_export(
     let lib = state.library();
     let book = lib.book(id).map_err(err)?;
     let items = lib.annotations(id).map_err(err)?;
+    let own = lib.parallax_highlights(id).map_err(err)?;
     let text = match format.as_str() {
-        "json" => parallax_core::annotations::json(&book, &items),
-        _ => parallax_core::annotations::markdown(&book, &items),
+        "json" => parallax_core::annotations::json(&book, &items, &own),
+        _ => parallax_core::annotations::markdown(&book, &items, &own),
     };
     std::fs::write(&path, text).map_err(|e| format!("{}: {e}", path.display()))?;
-    Ok(items.len())
+    Ok(items.len() + own.len())
 }
 
 /// "Check library": every book's cover, metadata and EPUB structure.
@@ -1146,7 +1202,60 @@ async fn enhance_propose(
 fn enhance_apply(state: State<AppState>, accepted: Vec<Accepted>) -> CmdResult<Vec<LibraryBook>> {
     let mut lib = state.library();
     let books = parallax_core::enhance::apply(&mut lib, &accepted).map_err(err)?;
-    Ok(books.into_iter().map(|b| with_cover(&lib, b)).collect())
+    with_covers(&lib, books)
+}
+
+/// Puts broken links and cover pages right in these books; returns them.
+#[tauri::command]
+async fn library_repair(state: State<'_, AppState>, ids: Vec<i64>) -> CmdResult<Vec<LibraryBook>> {
+    let library = state.library.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let mut lib = library
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let books = parallax_core::tune_up::repair(&mut lib, &ids).map_err(err)?;
+        with_covers(&lib, books)
+    })
+    .await
+    .map_err(err)?
+}
+
+/// Starts tuning up the library: saves a snapshot, then makes the fixes that
+/// need no lookup. Reads the books without holding the library.
+#[tauri::command]
+async fn tune_up_start(state: State<'_, AppState>) -> CmdResult<parallax_core::tune_up::Started> {
+    let library = state.library.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let (books, files) = {
+            let lib = library
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            let books = lib.books().map_err(err)?;
+            let files: Vec<_> = books.iter().map(|b| lib.book_files(b.id)).collect();
+            (books, files)
+        };
+        let repairable = parallax_core::tune_up::repairable(&books, &files);
+        let mut lib = library
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        parallax_core::tune_up::start(&mut lib, &repairable)
+    })
+    .await
+    .map_err(err)?
+}
+
+/// Saves metadata found while tuning up, under the snapshot it started with
+/// (or creates that snapshot when `snapshot` is true).
+#[tauri::command]
+fn tune_up_save(
+    state: State<AppState>,
+    accepted: Vec<Accepted>,
+    snapshot: Option<bool>,
+) -> CmdResult<Vec<LibraryBook>> {
+    let mut lib = state.library();
+    let books = parallax_core::tune_up::save_found(&mut lib, &accepted, snapshot.unwrap_or(false))
+        .map_err(err)?;
+    with_covers(&lib, books)
 }
 
 #[tauri::command]
@@ -1645,7 +1754,7 @@ fn cover_reset(state: State<AppState>, id: i64) -> CmdResult<LibraryBook> {
 /// Whether this build can upscale covers.
 #[tauri::command]
 fn cover_upscale_available(state: State<AppState>) -> bool {
-    cfg!(target_os = "macos") && state.upscaler.model.is_some()
+    cfg!(target_os = "macos") && state.upscaler.models.is_some()
 }
 
 /// The size and rating of the cover sent to devices. Read on demand rather
@@ -1687,18 +1796,26 @@ async fn cover_upscale_tiles(state: State<'_, AppState>, ids: Vec<i64>) -> CmdRe
 }
 
 /// Upscales a book's cover without changing the book. `None` means the cover
-/// is already full size. A long job: the UI cancels with `cover_upscale_cancel`.
+/// is already full size. `detailed` picks the slower model, a long job that
+/// the UI can cancel with `cover_upscale_cancel_detailed`.
 #[tauri::command]
 async fn cover_upscale_preview(
     app: AppHandle,
     state: State<'_, AppState>,
     id: i64,
+    detailed: bool,
 ) -> CmdResult<Option<UpscalePreview>> {
     let library = state.library.clone();
     let upscaler = state.upscaler.clone();
+    let model = if detailed {
+        Model::Detailed
+    } else {
+        Model::Fast
+    };
+    let cancelled = upscaler.slot(model).token();
     tauri::async_runtime::spawn_blocking(move || {
-        let model = upscaler
-            .model
+        let folder = upscaler
+            .models
             .as_ref()
             .ok_or("cover upscaling isn't available")?;
         let cover = library
@@ -1708,14 +1825,15 @@ async fn cover_upscale_preview(
             .map_err(err)?
             .ok_or("this book has no cover")?;
         let mut engine = upscaler
+            .slot(model)
             .engine
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        // Reset only now: a job cancelled just before this one has finished,
-        // since it held the lock.
-        upscaler.cancelled.store(false, Ordering::Relaxed);
+        if cancelled.load(Ordering::Relaxed) {
+            return Err(parallax_upscale::Error::Cancelled.to_string());
+        }
         if engine.is_none() {
-            *engine = Some(CoreMl::load(model).map_err(err)?);
+            *engine = Some(CoreMl::load(&folder.join(model.file_name()), model).map_err(err)?);
         }
         let Some(engine) = engine.as_ref() else {
             return Err("cover upscaling isn't available".to_owned());
@@ -1725,9 +1843,15 @@ async fn cover_upscale_preview(
             &cover,
             CUSTOM_COVER_MAX_HEIGHT,
             |done, total| {
-                let _ = app.emit(UPSCALE_PROGRESS, UpscaleProgress { id, done, total });
+                let progress = UpscaleProgress {
+                    id,
+                    detailed,
+                    done,
+                    total,
+                };
+                let _ = app.emit(UPSCALE_PROGRESS, progress);
             },
-            &upscaler.cancelled,
+            &cancelled,
         );
         let up = match up {
             Err(parallax_upscale::Error::AlreadyFullSize) => return Ok(None),
@@ -1764,8 +1888,15 @@ fn cover_upscale_apply(state: State<AppState>, id: i64, run: u64) -> CmdResult<L
 /// Stops the running job and discards every undecided preview.
 #[tauri::command]
 fn cover_upscale_cancel(state: State<AppState>) {
-    state.upscaler.cancelled.store(true, Ordering::Relaxed);
+    state.upscaler.fast.cancel();
+    state.upscaler.detailed.cancel();
     let _ = std::fs::remove_dir_all(&state.upscaler.previews);
+}
+
+/// Stops the detailed job only, leaving the review's queue running.
+#[tauri::command]
+fn cover_upscale_cancel_detailed(state: State<AppState>) {
+    state.upscaler.detailed.cancel();
 }
 
 /// The dominant colour of each cover, for sorting by colour; `None` for a
@@ -1890,11 +2021,11 @@ pub fn run() {
             app.asset_protocol_scope()
                 .allow_directory(data.join("library").join("books"), true)?;
             let previews = app.path().app_cache_dir()?.join("upscale-previews");
-            let model = find_upscale_model(app.handle());
+            let models = find_upscale_models(app.handle());
             app.manage(AppState {
                 library: Arc::new(Mutex::new(library)),
                 backup_root: data.join("device-backups"),
-                upscaler: Arc::new(Upscaler::new(model, previews)),
+                upscaler: Arc::new(Upscaler::new(models, previews)),
                 kindles: kindle::Shared::default(),
             });
             app.manage(reader::OpenBooks::default());
@@ -1908,6 +2039,7 @@ pub fn run() {
             size_first_window(app)?;
             updates::start(app.handle());
             watch::start(app.handle())?;
+            search::start(app.handle())?;
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -1919,6 +2051,7 @@ pub fn run() {
             kindle::kindle_email_settings_set,
             kindle::kindle_email_send,
             library_list,
+            library_book_detail,
             library_import,
             library_review,
             library_update,
@@ -1954,8 +2087,14 @@ pub fn run() {
             open_metadata_source,
             kobo_health,
             library_check,
+            library_repair,
+            tune_up_start,
+            tune_up_save,
             annotations_list,
             annotations_export,
+            highlights::highlights_list,
+            highlights::highlights_export,
+            highlights::book_highlights,
             device_report,
             clean_images,
             merge_collections,
@@ -2004,6 +2143,7 @@ pub fn run() {
             cover_upscale_preview,
             cover_upscale_apply,
             cover_upscale_cancel,
+            cover_upscale_cancel_detailed,
             cover_colors,
             reader::reader_open,
             reader::reader_book,
@@ -2012,7 +2152,13 @@ pub fn run() {
             reader::reader_save_settings,
             reader::reader_highlights,
             reader::reader_save_highlight,
-            reader::reader_delete_highlight
+            reader::reader_delete_highlight,
+            reader::reader_define,
+            search::search_books,
+            search::search_activity,
+            search::search_pause,
+            search::search_info,
+            search::search_set_enabled
         ])
         .on_window_event(|window, event| match event {
             tauri::WindowEvent::Focused(true) => menu::focused(window.app_handle(), window.label()),
@@ -2055,6 +2201,63 @@ mod tests {
             assert_eq!((width - 320.0 - 40.0 - 15.0 + 18.0) % 166.0, 0.0);
         }
         assert_eq!(first_window_size(800.0, 600.0).0, 800.0);
+    }
+
+    /// `library_list` itself, asked over IPC: its queries mustn't grow with
+    /// the library, as a few for each book did.
+    #[test]
+    fn listing_the_library_takes_the_same_queries_however_many_books() {
+        use std::sync::{Arc, Mutex};
+
+        use tauri::ipc::{CallbackFn, InvokeBody};
+        use tauri::test::{INVOKE_KEY, get_ipc_response, mock_builder};
+        use tauri::webview::InvokeRequest;
+        use tauri::{WebviewUrl, WebviewWindowBuilder};
+
+        let run = |books: usize| {
+            let dir = tempfile::tempdir().unwrap();
+            let library = parallax_library::Library::open(dir.path()).unwrap();
+            library.add_placeholder_books(books).unwrap();
+            let library = Arc::new(Mutex::new(library));
+            let app = mock_builder()
+                .manage(super::AppState {
+                    library: Arc::clone(&library),
+                    backup_root: dir.path().to_path_buf(),
+                    upscaler: Arc::new(super::Upscaler::new(None, dir.path().join("previews"))),
+                    kindles: Arc::default(),
+                })
+                .invoke_handler(tauri::generate_handler![super::library_list])
+                .build(tauri::generate_context!(test = true))
+                .unwrap();
+            let window = WebviewWindowBuilder::new(&app, "main", WebviewUrl::default())
+                .build()
+                .unwrap();
+            let count = library.lock().unwrap().count_queries().unwrap();
+            let listed = get_ipc_response(
+                &window,
+                InvokeRequest {
+                    cmd: "library_list".into(),
+                    callback: CallbackFn(0),
+                    error: CallbackFn(1),
+                    url: if cfg!(windows) {
+                        "http://tauri.localhost"
+                    } else {
+                        "tauri://localhost"
+                    }
+                    .parse()
+                    .unwrap(),
+                    body: InvokeBody::default(),
+                    headers: tauri::http::HeaderMap::default(),
+                    invoke_key: INVOKE_KEY.to_string(),
+                },
+            )
+            .unwrap()
+            .deserialize::<Vec<serde_json::Value>>()
+            .unwrap();
+            assert_eq!(listed.len(), books);
+            count.statements()
+        };
+        assert_eq!(run(30), run(1));
     }
 
     #[test]
@@ -2116,6 +2319,7 @@ mod tests {
                 "allow-reader-highlights",
                 "allow-reader-save-highlight",
                 "allow-reader-delete-highlight",
+                "allow-reader-define",
             ]
         );
     }

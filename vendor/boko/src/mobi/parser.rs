@@ -75,6 +75,24 @@ impl PdbInfo {
         ))
     }
 
+    /// Refuses a record table whose records overlap so much that reading them
+    /// all would take many times the file's size. Offsets that go back and
+    /// forth can make a small file read as gigabytes; a few that are merely
+    /// wrong do no harm.
+    pub fn check_overlap(&self, file_len: u64) -> io::Result<()> {
+        let total: u64 = (0..self.record_offsets.len())
+            .filter_map(|index| self.record_range(index, file_len).ok())
+            .map(|(start, end)| end - start)
+            .sum();
+        if total > file_len.saturating_mul(4) {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "PDB records overlap far too much",
+            ));
+        }
+        Ok(())
+    }
+
     /// Get the byte range for a record.
     pub fn record_range(&self, index: usize, file_len: u64) -> io::Result<(u64, u64)> {
         if index >= self.record_offsets.len() {
@@ -465,6 +483,11 @@ where
     }
 
     // Build hierarchy using parent indices
+    // Deeper entries are listed beside their parent. Building, walking and
+    // dropping the tree all recurse, so a long chain of parents would
+    // otherwise overflow the stack.
+    const MAX_TOC_DEPTH: usize = 32;
+
     let mut entries: Vec<Option<TocNode>> = entries.into_iter().map(Some).collect();
     let mut roots: Vec<usize> = Vec::new();
     let mut children_map: HashMap<usize, Vec<usize>> = HashMap::new();
@@ -479,6 +502,27 @@ where
                 .push(i);
         }
     }
+
+    // Walk down from the roots, moving entries that are too deep up a level.
+    let mut kept: HashMap<usize, Vec<usize>> = HashMap::new();
+    let mut queue: std::collections::VecDeque<(usize, usize, usize)> =
+        roots.iter().map(|&root| (root, root, 1)).collect();
+    let mut seen = std::collections::HashSet::new();
+    while let Some((idx, parent, depth)) = queue.pop_front() {
+        if !seen.insert(idx) {
+            continue;
+        }
+        for &child in children_map.get(&idx).map_or(&[][..], Vec::as_slice) {
+            let (under, child_depth) = if depth < MAX_TOC_DEPTH {
+                (idx, depth + 1)
+            } else {
+                (parent, depth)
+            };
+            kept.entry(under).or_default().push(child);
+            queue.push_back((child, under, child_depth));
+        }
+    }
+    let children_map = kept;
 
     fn take_with_children(
         idx: usize,

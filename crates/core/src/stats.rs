@@ -4,7 +4,11 @@
 //! Only reads the device. Grouping by month or year happens where it's shown,
 //! so a saved copy stays right as time passes.
 
+mod koreader;
+
 use std::collections::HashMap;
+
+pub use koreader::{KoReaderBook, KoReaderStats};
 
 use chrono::{DateTime, Utc};
 use parallax_device::{DeviceBook, ReadStatus};
@@ -42,6 +46,9 @@ pub struct ReadingStats {
     pub finished: Vec<StatBook>,
     /// The ten books with the most reading time.
     pub most_time: Vec<StatBook>,
+    /// KOReader history stays separate from the Kobo’s own reading history.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub koreader: Option<KoReaderStats>,
 }
 
 /// Reads the statistics from `device`. `library` names finished books that
@@ -55,22 +62,28 @@ pub fn reading_stats(
     let events = db.finished_events()?;
     let left = db.time_left()?;
     let titles = db.titles()?;
-    let mut known: HashMap<String, (String, Option<String>)> = HashMap::new();
-    if let Some(library) = library {
-        let serial = &device.version().serial;
-        for copy in library.device_copies(serial).unwrap_or_default() {
-            if let Ok(book) = library.book(copy.book_id) {
-                known.insert(copy.content_id, (book.title, book.authors.first().cloned()));
-            }
-        }
-    }
-    Ok(compute(
+    let copies = library
+        .and_then(|lib| lib.device_copies(&device.version().serial).ok())
+        .unwrap_or_default();
+    let known: HashMap<_, _> = copies
+        .iter()
+        .filter_map(|copy| {
+            let book = library?.book(copy.book_id).ok()?;
+            Some((
+                copy.content_id.as_str(),
+                (book.title, book.authors.first().cloned()),
+            ))
+        })
+        .collect();
+    let mut stats = compute(
         device.version().model_name().to_owned(),
         &books,
         &events,
         &left,
         |id| titles.get(id).or_else(|| known.get(id)).cloned(),
-    ))
+    );
+    stats.koreader = koreader::read(device.mount(), &copies);
+    Ok(stats)
 }
 
 fn compute(
@@ -162,6 +175,7 @@ fn compute(
         reading,
         finished,
         most_time,
+        koreader: None,
     }
 }
 

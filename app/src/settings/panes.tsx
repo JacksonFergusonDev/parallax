@@ -10,6 +10,7 @@ import { appTheme } from "../design/theme";
 import { ThemePicker } from "../components/ThemePicker";
 import { showInFileManagerLabel, trashName, updateMenuName } from "../platform";
 import type { Values } from "./useSettings";
+import { SearchInsideSetting } from "./SearchInsideSetting";
 
 export interface PaneProps {
   values: Values;
@@ -324,6 +325,7 @@ export function LibraryPane(props: PaneProps) {
         >
           Show saved searches
         </Check>
+        <SearchInsideSetting value={props.values.search_inside} />
       </Row>
       <WatchFolder {...props} />
       <Row

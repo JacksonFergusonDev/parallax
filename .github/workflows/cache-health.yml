@@ -1,0 +1,27 @@
+name: Cache health
+
+# GitHub evicts caches without saying so once the repository passes 10 GB. This
+# fails when an expected cache is gone or usage is close to the limit, and the
+# failed run's notification is the alert. For a missing cache it also starts the
+# workflow that saves it again.
+on:
+  schedule:
+    # GitHub sends a scheduled run's notifications to whoever last changed this.
+    - cron: "23 14 * * *"
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  check:
+    name: Check Actions caches
+    permissions:
+      actions: write
+    uses: JacksonFergusonDev/ci-cd-release-infrastructure/.github/workflows/cache-health.yml@f343ede6fbd788dc56732d08c01428561d82d012 # v1.6.0
+    with:
+      targets: >-
+        [
+          {"name": "macOS arm64", "prefix": "v0-rust-aarch64-apple-darwin-native-Darwin-arm64-", "workflow": "ci.yml", "job": "Rust and desktop / macOS arm64"},
+          {"name": "macOS x64", "prefix": "v0-rust-x86_64-apple-darwin-native-Darwin-x64-", "workflow": "ci.yml", "job": "Rust and desktop / macOS x64"},
+          {"name": "WKWebView", "prefix": "v0-rust-aarch64-apple-darwin-webview-webview-Darwin-arm64-", "workflow": "ci.yml", "job": "WKWebView integration / EPUB reader"}
+        ]

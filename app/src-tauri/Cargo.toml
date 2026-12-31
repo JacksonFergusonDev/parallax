@@ -35,9 +35,11 @@ parallax-covers.workspace = true
 parallax-device.workspace = true
 parallax-device-kobo.workspace = true
 parallax-device-kindle.workspace = true
+parallax-dictionary.workspace = true
 parallax-epub.workspace = true
 parallax-library.workspace = true
 parallax-metadata.workspace = true
+parallax-search.workspace = true
 parallax-upscale.workspace = true
 serde.workspace = true
 serde_json.workspace = true
@@ -50,6 +52,8 @@ webview2-com = "0.39"
 windows-core = "0.62"
 
 [dev-dependencies]
+tempfile.workspace = true
+parallax-library = { workspace = true, features = ["test-support"] }
 tauri = { version = "2", features = ["protocol-asset", "test"] }
 
 # The workspace forbids unsafe code. Windows WebView2 subframe navigation

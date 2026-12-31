@@ -3,5 +3,6 @@
 
 fn main() {
     parallax_convert::amazon::run_child_if_asked();
+    parallax_comic::run_child_if_asked();
     parallax_app_lib::run();
 }

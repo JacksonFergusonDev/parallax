@@ -133,6 +133,34 @@ pub struct TidyResult {
     pub collections: usize,
 }
 
+/// Renames tags across the library; returns how many books changed.
+pub(crate) fn rename_tags(
+    library: &mut Library,
+    renames: &HashMap<&str, &str>,
+) -> parallax_library::Result<usize> {
+    let mut changed = 0;
+    for book in library.books()? {
+        if !book.tags.iter().any(|t| renames.contains_key(t.as_str())) {
+            continue;
+        }
+        let mut seen = HashSet::new();
+        let tags: Vec<String> = book
+            .tags
+            .iter()
+            .map(|t| {
+                renames
+                    .get(t.as_str())
+                    .map_or(t.as_str(), |to| *to)
+                    .to_owned()
+            })
+            .filter(|t| seen.insert(t.to_lowercase()))
+            .collect();
+        library.retag(book.id, &tags)?;
+        changed += 1;
+    }
+    Ok(changed)
+}
+
 /// Applies the chosen renames: library tags, then the Kobo's collections in
 /// one backed-up write session. Library books aren't marked as edited (the
 /// Kobo doesn't show tags, so their copies there needn't be updated).
@@ -150,25 +178,7 @@ pub fn apply_tidy(
         .collect();
     if !renames.is_empty() {
         library.snapshot("tidy", None).map_err(|e| e.to_string())?;
-        for book in library.books().map_err(|e| e.to_string())? {
-            if !book.tags.iter().any(|t| renames.contains_key(t.as_str())) {
-                continue;
-            }
-            let mut seen = HashSet::new();
-            let tags: Vec<String> = book
-                .tags
-                .iter()
-                .map(|t| {
-                    renames
-                        .get(t.as_str())
-                        .map_or(t.as_str(), |to| *to)
-                        .to_owned()
-                })
-                .filter(|t| seen.insert(t.to_lowercase()))
-                .collect();
-            library.retag(book.id, &tags).map_err(|e| e.to_string())?;
-            result.books += 1;
-        }
+        result.books = rename_tags(library, &renames).map_err(|e| e.to_string())?;
     }
 
     if let Some(device) = device.filter(|_| !choice.collections.is_empty()) {

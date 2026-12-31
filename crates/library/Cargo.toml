@@ -6,6 +6,10 @@ edition.workspace = true
 publish.workspace = true
 license.workspace = true
 
+[features]
+# Lets tests in other crates count what a command asks of the database.
+test-support = ["rusqlite/trace"]
+
 [dependencies]
 chrono.workspace = true
 parallax-comic.workspace = true
@@ -24,6 +28,7 @@ zip.workspace = true
 parallax-comic.workspace = true
 parallax-epub.workspace = true
 image.workspace = true
+rusqlite = { workspace = true, features = ["trace"] }
 tempfile.workspace = true
 zip.workspace = true
 

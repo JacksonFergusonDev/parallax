@@ -1,6 +1,6 @@
 //! OPF package document handling.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 
 use roxmltree::{Document, Node};
@@ -33,23 +33,23 @@ const PRODUCER_ROLE: &str = "bkp";
 
 /// A creator or contributor's role, lowercased, from EPUB2 `opf:role` or an
 /// EPUB3 `refines` meta.
-fn role_of(meta: &Node, n: &Node) -> Option<String> {
+fn role_of(refinements: &Refinements, n: &Node) -> Option<String> {
     n.attribute((OPF_NS, "role"))
         .map(str::to_owned)
-        .or_else(|| refinement(meta, n.attribute("id"), "role"))
+        .or_else(|| refinements.get(n.attribute("id"), "role"))
         .map(|r| r.trim().to_lowercase())
 }
 
 /// Contributors this crate manages: `dc:contributor`s and non-author
 /// `dc:creator`s, except the book producer.
-fn is_contributor(meta: &Node, n: &Node) -> bool {
-    let role = role_of(meta, n);
+fn is_contributor(refinements: &Refinements, n: &Node) -> bool {
+    let role = role_of(refinements, n);
     (is_dc(n, "contributor") || is_dc(n, "creator") && role.as_deref().is_some_and(|r| r != "aut"))
         && role.as_deref() != Some(PRODUCER_ROLE)
 }
 
 pub fn rootfile_path(container_xml: &str) -> Result<String> {
-    let doc = Document::parse(container_xml)
+    let doc = crate::xml::parse(container_xml)
         .map_err(|e| Error::Invalid(format!("container.xml: {e}")))?;
     doc.descendants()
         .find(|n| n.has_tag_name((CONTAINER_NS, "rootfile")) || n.has_tag_name("rootfile"))
@@ -82,16 +82,28 @@ fn text(n: &Node) -> Option<String> {
     (!t.is_empty()).then_some(t)
 }
 
-/// EPUB3 `<meta refines="#id" property="...">` values for `id`.
-fn refinement(meta: &Node, id: Option<&str>, property: &str) -> Option<String> {
-    let id = id?;
-    meta.children()
-        .filter(is_meta)
-        .find(|m| {
-            m.attribute("refines") == Some(&format!("#{id}"))
-                && m.attribute("property") == Some(property)
-        })
-        .and_then(|m| text(&m))
+/// The EPUB3 `<meta refines="#id" property="...">` elements, found once so
+/// that looking one up doesn't search all the metadata.
+struct Refinements<'a, 'input>(HashMap<(&'a str, &'a str), Node<'a, 'input>>);
+
+impl<'a, 'input> Refinements<'a, 'input> {
+    fn of(meta: &Node<'a, 'input>) -> Self {
+        let mut found = HashMap::new();
+        for m in meta.children().filter(is_meta) {
+            if let (Some(refines), Some(property)) =
+                (m.attribute("refines"), m.attribute("property"))
+                && let Some(id) = refines.strip_prefix('#')
+            {
+                // The first one counts.
+                found.entry((id, property)).or_insert(m);
+            }
+        }
+        Self(found)
+    }
+
+    fn get(&self, id: Option<&str>, property: &str) -> Option<String> {
+        self.0.get(&(id?, property)).and_then(text)
+    }
 }
 
 pub fn read_metadata(doc: &Document) -> Metadata {
@@ -99,6 +111,7 @@ pub fn read_metadata(doc: &Document) -> Metadata {
         return Metadata::default();
     };
     let children: Vec<Node> = meta.children().filter(Node::is_element).collect();
+    let refinements = Refinements::of(&meta);
     let named_meta = |name: &str| {
         children
             .iter()
@@ -111,13 +124,7 @@ pub fn read_metadata(doc: &Document) -> Metadata {
     let authors = children
         .iter()
         .filter(|n| is_dc(n, "creator"))
-        .filter(|n| {
-            let role = n
-                .attribute((OPF_NS, "role"))
-                .map(str::to_owned)
-                .or_else(|| refinement(&meta, n.attribute("id"), "role"));
-            role.is_none_or(|r| r.eq_ignore_ascii_case("aut"))
-        })
+        .filter(|n| is_author(&refinements, n))
         .filter_map(text)
         .collect();
 
@@ -130,7 +137,7 @@ pub fn read_metadata(doc: &Document) -> Metadata {
             .map_or((None, None), |n| {
                 (
                     text(n),
-                    refinement(&meta, n.attribute("id"), "group-position"),
+                    refinements.get(n.attribute("id"), "group-position"),
                 )
             }),
     };
@@ -155,11 +162,11 @@ pub fn read_metadata(doc: &Document) -> Metadata {
 
     let contributors = children
         .iter()
-        .filter(|n| is_contributor(&meta, n))
+        .filter(|n| is_contributor(&refinements, n))
         .filter_map(|n| {
             Some(Contributor {
                 name: text(n)?,
-                role: role_of(&meta, n).unwrap_or_else(|| "ctb".to_owned()),
+                role: role_of(&refinements, n).unwrap_or_else(|| "ctb".to_owned()),
             })
         })
         .collect();
@@ -266,7 +273,7 @@ pub fn cover_item(doc: &Document) -> Option<(String, String)> {
 /// `cover-image` property, then declares it both ways.
 pub fn add_cover_item(opf: &str, href: &str, media_type: &str) -> Result<String> {
     const ID: &str = "parallax-cover";
-    let doc = Document::parse(opf).map_err(|e| Error::Invalid(format!("OPF: {e}")))?;
+    let doc = crate::xml::parse_package(opf).map_err(|e| Error::Invalid(format!("OPF: {e}")))?;
     let meta = metadata_node(&doc).ok_or_else(|| Error::Invalid("OPF has no <metadata>".into()))?;
     let manifest = doc
         .root_element()
@@ -340,6 +347,8 @@ pub fn add_cover_item(opf: &str, href: &str, media_type: &str) -> Result<String>
 fn closing_insert_point(src: &str, node: &Node) -> Result<Range<usize>> {
     let close = src[..node.range().end]
         .rfind("</")
+        // A self-closing element has no closing tag of its own.
+        .filter(|&at| at >= node.range().start)
         .ok_or_else(|| Error::Invalid(format!("unterminated <{}>", node.tag_name().name())))?;
     let at = src[..close].trim_end().len();
     Ok(at..at)
@@ -347,7 +356,7 @@ fn closing_insert_point(src: &str, node: &Node) -> Result<Range<usize>> {
 
 /// Returns `opf` with the managed metadata elements replaced by `edit`.
 pub fn apply_edit(opf: &str, edit: &MetadataEdit) -> Result<String> {
-    let doc = Document::parse(opf).map_err(|e| Error::Invalid(format!("OPF: {e}")))?;
+    let doc = crate::xml::parse_package(opf).map_err(|e| Error::Invalid(format!("OPF: {e}")))?;
     let meta = metadata_node(&doc).ok_or_else(|| Error::Invalid("OPF has no <metadata>".into()))?;
     let epub3 = doc
         .root_element()
@@ -355,12 +364,13 @@ pub fn apply_edit(opf: &str, edit: &MetadataEdit) -> Result<String> {
         .is_some_and(|v| v.starts_with('3'));
 
     // Elements to drop: managed ones, plus EPUB3 refinements pointing at them.
+    let refinements = Refinements::of(&meta);
     let managed: Vec<Node> = meta
         .children()
         .filter(|n| {
             is_dc(n, "title")
-                || is_dc(n, "creator") && is_author(&meta, n)
-                || edit.contributors.is_some() && is_contributor(&meta, n)
+                || is_dc(n, "creator") && is_author(&refinements, n)
+                || edit.contributors.is_some() && is_contributor(&refinements, n)
                 || is_dc(n, "subject")
                 || is_meta(n)
                     && (matches!(
@@ -374,10 +384,11 @@ pub fn apply_edit(opf: &str, edit: &MetadataEdit) -> Result<String> {
         .filter_map(|n| n.attribute("id"))
         .map(|id| format!("#{id}"))
         .collect();
+    let managed_ids: HashSet<_> = managed.iter().map(Node::id).collect();
     let mut remove: Vec<Range<usize>> = meta
         .children()
         .filter(|n| {
-            managed.contains(n)
+            managed_ids.contains(&n.id())
                 || is_meta(n)
                     && n.attribute("refines")
                         .is_some_and(|r| dropped_ids.contains(r))
@@ -395,6 +406,7 @@ pub fn apply_edit(opf: &str, edit: &MetadataEdit) -> Result<String> {
     let meta_range = meta.range();
     let close = opf[..meta_range.end]
         .rfind("</")
+        .filter(|&at| at >= meta_range.start)
         .ok_or_else(|| Error::Invalid("unterminated <metadata>".into()))?;
     let insert_at = opf[..close].trim_end().len();
 
@@ -410,11 +422,11 @@ pub fn apply_edit(opf: &str, edit: &MetadataEdit) -> Result<String> {
     Ok(out)
 }
 
-fn is_author(meta: &Node, creator: &Node) -> bool {
+fn is_author(refinements: &Refinements, creator: &Node) -> bool {
     let role = creator
         .attribute((OPF_NS, "role"))
         .map(str::to_owned)
-        .or_else(|| refinement(meta, creator.attribute("id"), "role"));
+        .or_else(|| refinements.get(creator.attribute("id"), "role"));
     role.is_none_or(|r| r.eq_ignore_ascii_case("aut"))
 }
 

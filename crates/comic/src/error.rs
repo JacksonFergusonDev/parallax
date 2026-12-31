@@ -7,8 +7,12 @@ pub enum Error {
         path: PathBuf,
         source: std::io::Error,
     },
-    #[error("{0} isn't a comic archive (CBZ, CBR or CB7)")]
+    #[error("{0} isn't a comic archive (CBZ or CB7)")]
     NotAnArchive(PathBuf),
+    #[error(
+        "{0} is a RAR archive, which Parallax can't read. Extract it and add the folder, or convert it to CBZ."
+    )]
+    UnsupportedRar(PathBuf),
     #[error("{path} is damaged: {message}")]
     Damaged { path: PathBuf, message: String },
     #[error("{0} is password-protected")]

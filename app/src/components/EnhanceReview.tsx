@@ -18,6 +18,7 @@ import {
   resolveIssue,
   selectAll,
   toAccepted,
+  toggleAuthors,
   toggleGenre,
   toggleDetails,
   toggleSeries,
@@ -27,6 +28,8 @@ import {
 } from "../enhance";
 import { plainDescription, ROLES } from "../library";
 import { MetadataSource } from "./MetadataSource";
+import { Dialog } from "./Dialog";
+import { useAnnounce } from "../a11y/announce";
 
 interface Props {
   ids: number[];
@@ -62,6 +65,8 @@ export function EnhanceReview({ ids, mount, onApplied, kobo, onClose }: Props) {
     progress: null,
   });
   const [selection, setSelection] = useState<Selection>(new Map());
+  /** The ticks as looked up, to tell them from the user's. */
+  const [suggested, setSuggested] = useState(selection);
 
   useEffect(() => {
     let alive = true;
@@ -74,7 +79,9 @@ export function EnhanceReview({ ids, mount, onApplied, kobo, onClose }: Props) {
         const proposals = withChanges(all);
         const problems = [...new Set(all.flatMap((p) => p.problems))];
         const books = new Map(library.map((b) => [b.id, b]));
-        setSelection(initialSelection(proposals));
+        const ticks = initialSelection(proposals);
+        setSelection(ticks);
+        setSuggested(ticks);
         setPhase({ kind: "review", proposals, problems, books });
       })
       .catch((e) => alive && setPhase({ kind: "error", message: String(e) }))
@@ -98,162 +105,182 @@ export function EnhanceReview({ ids, mount, onApplied, kobo, onClose }: Props) {
 
   const plural = (n: number, word: string) =>
     `${n} ${word}${n === 1 ? "" : "s"}`;
+  // The outcome, not each book as it's looked up.
+  useAnnounce(
+    phase.kind === "review"
+      ? phase.proposals.length
+        ? `${plural(phase.proposals.length, "book")} can be filled in.`
+        : "No new metadata found."
+      : phase.kind === "done"
+        ? `Updated ${plural(phase.updated.length, "book")}.`
+        : null,
+  );
 
   return (
-    <div
-      className="modal-backdrop"
-      onClick={phase.kind === "saving" ? undefined : onClose}
+    <Dialog
+      label="Find metadata"
+      className="enhance"
+      onClose={phase.kind === "saving" ? null : onClose}
     >
-      <div className="modal enhance" onClick={(e) => e.stopPropagation()}>
-        <div className="modal-head">
-          <div>
-            <h2>Find metadata</h2>
-            <p className="muted">
-              {phase.kind === "looking"
-                ? phase.progress
-                  ? `Looking up ${phase.progress.index} of ${phase.progress.total}: ${phase.progress.title}`
-                  : `Looking up ${plural(ids.length, "book")}…`
-                : phase.kind === "review"
-                  ? phase.proposals.length
-                    ? `${plural(phase.proposals.length, "book")} can be filled in. Unsure matches aren't ticked.`
-                    : "No new metadata found."
-                  : phase.kind === "done"
-                    ? `Updated ${plural(phase.updated.length, "book")}.`
-                    : phase.kind === "saving"
-                      ? "Saving…"
-                      : ""}
-            </p>
-          </div>
+      <div
+        className="modal-head"
+        data-hold-escape={
+          phase.kind === "looking" ||
+          (phase.kind === "review" && selection !== suggested)
+            ? ""
+            : undefined
+        }
+      >
+        <div>
+          <h2>Find metadata</h2>
+          <p className="muted">
+            {phase.kind === "looking"
+              ? phase.progress
+                ? `Looking up ${phase.progress.index} of ${phase.progress.total}: ${phase.progress.title}`
+                : `Looking up ${plural(ids.length, "book")}…`
+              : phase.kind === "review"
+                ? phase.proposals.length
+                  ? `${plural(phase.proposals.length, "book")} can be filled in. Unsure matches aren't ticked.`
+                  : "No new metadata found."
+                : phase.kind === "done"
+                  ? `Updated ${plural(phase.updated.length, "book")}.`
+                  : phase.kind === "saving"
+                    ? "Saving…"
+                    : ""}
+          </p>
         </div>
+      </div>
 
-        {phase.kind === "looking" && phase.progress && (
-          <progress
-            className="enhance-progress"
-            value={phase.progress.index}
-            max={phase.progress.total}
-          />
-        )}
-        {phase.kind === "error" && (
-          <p className="notice notice-error">{phase.message}</p>
-        )}
+      {phase.kind === "looking" && phase.progress && (
+        <progress
+          className="enhance-progress"
+          aria-label="Books looked up"
+          value={phase.progress.index}
+          max={phase.progress.total}
+        />
+      )}
+      {phase.kind === "error" && (
+        <p className="notice notice-error" role="alert">
+          {phase.message}
+        </p>
+      )}
 
-        {phase.kind === "review" && (
-          <>
-            {phase.proposals.length > 0 && (
-              <div className="enhance-bulk">
-                <button
-                  className="link"
-                  onClick={() => setSelection(selectAll(phase.proposals, true))}
-                >
-                  Tick all
-                </button>
-                <button
-                  className="link"
-                  onClick={() =>
-                    setSelection(selectAll(phase.proposals, false))
-                  }
-                >
-                  Untick all
-                </button>
-              </div>
-            )}
-            <ul className="enhance-list">
-              {phase.proposals.map((p) => {
-                const book = phase.books.get(p.book_id);
-                const choice = selection.get(p.book_id);
-                const src = book ? coverSrc(book) : null;
-                return (
-                  <li key={p.book_id}>
-                    <span className="thumb">
-                      {src ? <img src={src} alt="" loading="lazy" /> : null}
-                    </span>
-                    <div className="enhance-book">
-                      <div className="row-title">
-                        {book?.title ?? `Book ${p.book_id}`}
-                      </div>
-                      <div className="row-sub">{book?.authors.join(", ")}</div>
-                      <ProposalChanges
-                        proposal={p}
-                        book={book}
-                        choice={choice}
-                        onToggleSeries={() =>
-                          setSelection((s) => toggleSeries(s, p.book_id))
-                        }
-                        onToggleGenre={(g) =>
-                          setSelection((s) => toggleGenre(s, p.book_id, g))
-                        }
-                        onToggleDetails={() =>
-                          setSelection((s) => toggleDetails(s, p.book_id))
-                        }
-                        onResolveIssue={async (issue) => {
-                          const resolved = await resolveIssue(
-                            p.book_id,
-                            issue,
-                            mount,
-                          );
-                          if (!withChanges([resolved]).length) {
-                            throw new Error(
-                              "No new metadata found for this issue.",
-                            );
-                          }
-                          setSelection((current) =>
-                            chooseResolved(current, resolved),
-                          );
-                          setPhase((current) =>
-                            current.kind === "review"
-                              ? {
-                                  ...current,
-                                  proposals: current.proposals.map(
-                                    (candidate) =>
-                                      candidate.book_id === p.book_id
-                                        ? resolved
-                                        : candidate,
-                                  ),
-                                }
-                              : current,
-                          );
-                        }}
-                      />
-                    </div>
-                  </li>
-                );
-              })}
-            </ul>
-            {phase.problems.length > 0 && (
-              <p className="muted enhance-problems">
-                Some sources didn't answer: {phase.problems.join("; ")}
-              </p>
-            )}
-            {ids.some((id) => phase.books.get(id)?.kind === "book") && (
-              <GoogleKey />
-            )}
-            <div className="form-actions">
-              <button className="secondary" onClick={onClose}>
-                Cancel
+      {phase.kind === "review" && (
+        <>
+          {phase.proposals.length > 0 && (
+            <div className="enhance-bulk">
+              <button
+                className="link"
+                onClick={() => setSelection(selectAll(phase.proposals, true))}
+              >
+                Tick all
               </button>
               <button
-                className="primary"
-                disabled={countChanges(selection) === 0}
-                onClick={() => save(phase.proposals)}
+                className="link"
+                onClick={() => setSelection(selectAll(phase.proposals, false))}
               >
-                {`Save ${plural(countChanges(selection), "change")}`}
+                Untick all
               </button>
             </div>
-          </>
-        )}
-
-        {phase.kind === "done" && (
-          <DoneActions updated={phase.updated} kobo={kobo} onClose={onClose} />
-        )}
-        {(phase.kind === "error" || phase.kind === "looking") && (
+          )}
+          <ul className="enhance-list">
+            {phase.proposals.map((p) => {
+              const book = phase.books.get(p.book_id);
+              const choice = selection.get(p.book_id);
+              const src = book ? coverSrc(book) : null;
+              return (
+                <li key={p.book_id}>
+                  <span className="thumb">
+                    {src ? <img src={src} alt="" loading="lazy" /> : null}
+                  </span>
+                  <div className="enhance-book">
+                    <div className="row-title">
+                      {book?.title ?? `Book ${p.book_id}`}
+                    </div>
+                    <div className="row-sub">{book?.authors.join(", ")}</div>
+                    <ProposalChanges
+                      proposal={p}
+                      book={book}
+                      choice={choice}
+                      onToggleAuthors={() =>
+                        setSelection((s) => toggleAuthors(s, p.book_id))
+                      }
+                      onToggleSeries={() =>
+                        setSelection((s) => toggleSeries(s, p.book_id))
+                      }
+                      onToggleGenre={(g) =>
+                        setSelection((s) => toggleGenre(s, p.book_id, g))
+                      }
+                      onToggleDetails={() =>
+                        setSelection((s) => toggleDetails(s, p.book_id))
+                      }
+                      onResolveIssue={async (issue) => {
+                        const resolved = await resolveIssue(
+                          p.book_id,
+                          issue,
+                          mount,
+                        );
+                        if (!withChanges([resolved]).length) {
+                          throw new Error(
+                            "No new metadata found for this issue.",
+                          );
+                        }
+                        setSelection((current) =>
+                          chooseResolved(current, resolved),
+                        );
+                        setPhase((current) =>
+                          current.kind === "review"
+                            ? {
+                                ...current,
+                                proposals: current.proposals.map((candidate) =>
+                                  candidate.book_id === p.book_id
+                                    ? resolved
+                                    : candidate,
+                                ),
+                              }
+                            : current,
+                        );
+                      }}
+                    />
+                  </div>
+                </li>
+              );
+            })}
+          </ul>
+          {phase.problems.length > 0 && (
+            <p className="muted enhance-problems">
+              Some sources didn't answer: {phase.problems.join("; ")}
+            </p>
+          )}
+          {ids.some((id) => phase.books.get(id)?.kind === "book") && (
+            <GoogleKey />
+          )}
           <div className="form-actions">
             <button className="secondary" onClick={onClose}>
-              {phase.kind === "looking" ? "Cancel" : "Close"}
+              Cancel
+            </button>
+            <button
+              className="primary"
+              disabled={countChanges(selection) === 0}
+              onClick={() => save(phase.proposals)}
+            >
+              {`Save ${plural(countChanges(selection), "change")}`}
             </button>
           </div>
-        )}
-      </div>
-    </div>
+        </>
+      )}
+
+      {phase.kind === "done" && (
+        <DoneActions updated={phase.updated} kobo={kobo} onClose={onClose} />
+      )}
+      {(phase.kind === "error" || phase.kind === "looking") && (
+        <div className="form-actions">
+          <button className="secondary" onClick={onClose}>
+            {phase.kind === "looking" ? "Cancel" : "Close"}
+          </button>
+        </div>
+      )}
+    </Dialog>
   );
 }
 
@@ -262,6 +289,7 @@ export function ProposalChanges({
   proposal,
   book,
   choice,
+  onToggleAuthors,
   onToggleSeries,
   onToggleGenre,
   onToggleDetails,
@@ -270,12 +298,13 @@ export function ProposalChanges({
   proposal: Proposal;
   book: Book | undefined;
   choice: Choice | undefined;
+  onToggleAuthors: () => void;
   onToggleSeries: () => void;
   onToggleGenre: (genre: string) => void;
   onToggleDetails: () => void;
   onResolveIssue: (issue: number) => Promise<void>;
 }) {
-  const { series, genres, details, record } = proposal;
+  const { authors, series, genres, details, record } = proposal;
   const numberOnly = !!book?.series && !!series?.index;
   const [showSynopsis, setShowSynopsis] = useState(false);
   const description =
@@ -284,6 +313,19 @@ export function ProposalChanges({
     <>
       {!!proposal.issues?.length && (
         <IssuePicker issues={proposal.issues} onResolve={onResolveIssue} />
+      )}
+      {authors && (
+        <label className="enhance-change">
+          <input
+            type="checkbox"
+            checked={choice?.authors ?? false}
+            onChange={onToggleAuthors}
+          />
+          <span className="enhance-field">Author</span>
+          <span>{authors.names.join(", ")}</span>
+          <span className="muted">{authors.sources.join(", ")}</span>
+          {!authors.confident && <span className="unsure">unsure</span>}
+        </label>
       )}
       {series && (
         <label className="enhance-change">
@@ -339,11 +381,6 @@ export function ProposalChanges({
             {details.source && <span className="muted">{details.source}</span>}
             {!details.confident && <span className="unsure">Review</span>}
           </label>
-          {details.authors.length > 0 && (
-            <div>
-              <strong>Authors</strong> {details.authors.join(", ")}
-            </div>
-          )}
           {details.contributors.map((c) => (
             <div key={`${c.name}:${c.role}`}>
               {c.name} ·{" "}
@@ -395,6 +432,7 @@ function IssuePicker({
       <div className="enhance-issue">
         <select
           aria-label="Metron issue"
+          data-hold-escape={issue || busy ? "" : undefined}
           value={issue}
           onChange={(event) => setIssue(event.target.value)}
           disabled={busy}
@@ -452,7 +490,9 @@ function DoneActions({
         </p>
       )}
       {state !== "idle" && state !== "updating" && state !== "updated" && (
-        <p className="notice notice-error">{state}</p>
+        <p className="notice notice-error" role="alert">
+          {state}
+        </p>
       )}
       <div className="form-actions">
         {kobo?.collections && (
@@ -465,6 +505,7 @@ function DoneActions({
           <button
             className="secondary"
             disabled={state === "updating"}
+            data-hold-escape={state === "updating" ? "" : undefined}
             onClick={() => {
               setState("updating");
               kobo
@@ -523,6 +564,8 @@ function GoogleKey() {
     >
       <input
         type="password"
+        aria-label="Google Books API key"
+        data-hold-escape={value ? "" : undefined}
         placeholder="Google Books API key (used from the next lookup)"
         value={value}
         onChange={(e) => setValue(e.target.value)}

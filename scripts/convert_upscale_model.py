@@ -1,4 +1,4 @@
-"""Converts the DAT2 cover upscaler to a compiled Core ML model.
+"""Converts a cover upscaler to a compiled Core ML model.
 
 Run through scripts/build_upscale_model.py, which pins the inputs. The tile
 size is fixed in the model: crates/upscale's `TILE` must match.
@@ -34,7 +34,7 @@ def cast_unwrapping_one_element_arrays(
 ct_ops._cast = cast_unwrapping_one_element_arrays
 
 
-def main(weights: str, package: str, compiled: str) -> None:
+def main(weights: str, package: str, compiled: str, description: str) -> None:
     model = ModelLoader(device="cpu").load_from_file(weights).model.eval()
     example = torch.rand(1, 3, TILE, TILE)
     with torch.no_grad():
@@ -49,10 +49,10 @@ def main(weights: str, package: str, compiled: str) -> None:
         # Save the package without loading it on the Neural Engine.
         skip_model_load=True,
     )
-    converted.short_description = "4xBHI_dat2_real by Philip Hofmann, CC BY 4.0"
+    converted.short_description = description
     converted.save(package)
     ct.utils.compile_model(package, compiled)
 
 
 if __name__ == "__main__":
-    main(*sys.argv[1:4])
+    main(*sys.argv[1:5])

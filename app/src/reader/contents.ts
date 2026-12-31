@@ -28,6 +28,8 @@ export function markCurrent(root: HTMLElement, href: string | undefined) {
   for (const button of root.querySelectorAll("button")) {
     const here = button.dataset.href === href;
     button.classList.toggle("current", here);
+    if (here) button.setAttribute("aria-current", "location");
+    else button.removeAttribute("aria-current");
     if (here) current = button;
   }
   return current;

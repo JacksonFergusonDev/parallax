@@ -2,6 +2,7 @@
 //! Project schema 2.0). Every simple field is kept, known or not, and the
 //! `<Pages>` block is kept verbatim, so rewriting the file loses nothing.
 
+use std::collections::{HashMap, HashSet};
 use std::fs::File;
 use std::io::{BufReader, BufWriter, Write};
 use std::path::Path;
@@ -143,6 +144,8 @@ impl ComicInfo {
             )));
         }
         let mut info = Self::default();
+        // Where each field is, so that reading thousands of them stays quick.
+        let mut fields: HashMap<&str, usize> = HashMap::new();
         for child in root.children().filter(roxmltree::Node::is_element) {
             let name = child.tag_name().name();
             if name == "Pages" {
@@ -150,7 +153,13 @@ impl ComicInfo {
             } else if child.children().all(|c| c.is_text()) {
                 let text = child.text().unwrap_or_default().trim();
                 if !text.is_empty() {
-                    info.set(name, Some(text));
+                    let next = info.fields.len();
+                    let at = *fields.entry(name).or_insert(next);
+                    if at == next {
+                        info.fields.push((name.to_owned(), text.to_owned()));
+                    } else {
+                        text.clone_into(&mut info.fields[at].1);
+                    }
                 }
             }
         }
@@ -224,13 +233,14 @@ impl ComicInfo {
     pub fn credits(&self) -> Vec<Credit> {
         let mut credits: Vec<Credit> = Vec::new();
         for role in Role::ALL {
+            let mut named = HashSet::new();
             for name in self
                 .get(role.field())
                 .into_iter()
                 .flat_map(|v| v.split(','))
             {
                 let name = name.trim();
-                if !name.is_empty() && !credits.iter().any(|c| c.role == role && c.name == name) {
+                if !name.is_empty() && named.insert(name) {
                     credits.push(Credit {
                         name: name.to_owned(),
                         role,
@@ -495,5 +505,16 @@ mod tests {
     fn refuses_other_documents() {
         assert!(ComicInfo::parse("<package/>").is_err());
         assert!(ComicInfo::parse("not xml").is_err());
+    }
+
+    #[test]
+    fn thousands_of_fields_and_names_are_read_quickly() {
+        let fields: String = (0..90_000).map(|i| format!("<a{i}>x</a{i}>")).collect();
+        let names: String = (0..150_000).map(|i| format!("{i},")).collect();
+        let xml = format!("<ComicInfo>{fields}<Writer>{names}</Writer></ComicInfo>");
+        let started = std::time::Instant::now();
+        let info = ComicInfo::parse(&xml).unwrap();
+        assert_eq!(info.credits().len(), 150_000);
+        assert!(started.elapsed() < std::time::Duration::from_secs(20));
     }
 }

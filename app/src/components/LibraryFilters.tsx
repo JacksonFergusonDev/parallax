@@ -107,7 +107,11 @@ export function LibraryFilters({
       </select>
       {connected && (
         <>
-          <div className="segmented">
+          <div
+            className="segmented"
+            role="group"
+            aria-label={`On ${deviceName}`}
+          >
             {kobo.map(([value, label, count]) => (
               <button
                 key={value}

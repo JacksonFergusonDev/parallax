@@ -18,7 +18,12 @@ declare module "foliate-js/epub.js" {
   export interface Book {
     toc?: TocItem[];
     pageList?: TocItem[];
-    sections: { id: string; linear?: string | null; size?: number }[];
+    sections: {
+      id: string;
+      linear?: string | null;
+      size?: number;
+      createDocument?: () => Promise<Document>;
+    }[];
   }
 }
 
@@ -46,6 +51,7 @@ declare module "foliate-js/view.js" {
   export interface History extends EventTarget {
     back(): void;
     forward(): void;
+    pushState(target: string): void;
     readonly canGoBack: boolean;
     readonly canGoForward: boolean;
   }
@@ -105,7 +111,10 @@ declare module "foliate-js/view.js" {
     addAnnotation(annotation: Annotation): Promise<unknown>;
     deleteAnnotation(annotation: Annotation): Promise<unknown>;
     getCFI(index: number, range?: Range): string;
-    resolveCFI(cfi: string): { index: number };
+    resolveCFI(cfi: string): {
+      index: number;
+      anchor?: (doc: Document) => unknown;
+    };
     resolveNavigation(
       target: string | number,
     ): { index: number } | null | undefined;
