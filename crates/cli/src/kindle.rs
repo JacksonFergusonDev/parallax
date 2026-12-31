@@ -6,8 +6,8 @@ use std::path::{Path, PathBuf};
 use anyhow::{Context, Result, anyhow, bail};
 use clap::Subcommand;
 use parallax_core::device_books::DeviceImport;
+use parallax_core::kindle::email::{self, EmailSettings};
 use parallax_core::kindle::{self, KINDLE_PAGE_NUMBERS, SendOptions};
-use parallax_core::kindle_email::{self, EmailSettings};
 use parallax_core::transfer::SendOutcome;
 use parallax_device::DeviceInfo;
 use parallax_device_kindle::detect::{self, Unavailable};
@@ -292,7 +292,7 @@ pub fn run(command: KindleCommand, json: bool) -> Result<()> {
             let lib = open_library(library)?;
             let settings = EmailSettings::load(&lib);
             let progress = Reporter::new(json);
-            let outcomes = kindle_email::send_books(&lib, &settings, &ids, |p| progress.send(p))
+            let outcomes = email::send_books(&lib, &settings, &ids, |p| progress.send(p))
                 .map_err(|e| anyhow!(e))?;
             drop(progress);
             print_outcomes(&outcomes, json)?;

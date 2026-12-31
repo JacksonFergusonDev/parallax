@@ -16,7 +16,7 @@ use parallax_device_kobo::KoboDevice;
 use parallax_library::{Library, Rule, RuleKind};
 use serde::Serialize;
 
-use crate::collections::{CollectionChange, apply};
+use crate::kobo::collections::{CollectionChange, apply};
 
 /// A book as far as rules are concerned.
 #[derive(Debug, Clone)]

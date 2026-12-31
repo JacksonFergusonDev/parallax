@@ -17,20 +17,20 @@ use clap::{Args, Parser, Subcommand};
 use parallax_convert::amazon::ChildProcess;
 use parallax_convert::{Kepubify, ToKepub};
 use parallax_core::calibre;
-use parallax_core::collections::{self, CollectionChange, folder_groups, reconcile_series};
-use parallax_core::device::{
-    change_reading_status, health, merge_collections, remove_from_device, restore_positions,
-    sync_annotations, sync_reader_places, sync_reading,
-};
 use parallax_core::device_books::DeviceImport;
 use parallax_core::duplicates::{Reason, device_duplicates, library_duplicates};
 use parallax_core::enhance;
 use parallax_core::health::check_library;
-use parallax_core::import::import_from_device;
 use parallax_core::ingest::import_file;
-use parallax_core::rules;
-use parallax_core::send::{kepub_options, send_books, send_library_books, update_on_device};
-use parallax_core::stats::KoReaderStats;
+use parallax_core::kobo::collections::{self, CollectionChange, folder_groups, reconcile_series};
+use parallax_core::kobo::device::{
+    change_reading_status, health, merge_collections, remove_from_device, restore_positions,
+    sync_annotations, sync_reader_places, sync_reading,
+};
+use parallax_core::kobo::import::import_from_device;
+use parallax_core::kobo::rules;
+use parallax_core::kobo::send::{kepub_options, send_books, send_library_books, update_on_device};
+use parallax_core::kobo::stats::KoReaderStats;
 use parallax_core::transfer::SendOutcome;
 use parallax_device::{DeviceBook, ReadStatus};
 use parallax_device_kobo::{
@@ -972,7 +972,7 @@ fn main() -> Result<()> {
         Command::Kobo(KoboCommand::Stats { mount }) => {
             let kobo = find_kobo(mount.as_deref())?;
             let library = Library::open(default_library_root()?).ok();
-            let stats = parallax_core::stats::reading_stats(&kobo, library.as_ref())?;
+            let stats = parallax_core::kobo::stats::reading_stats(&kobo, library.as_ref())?;
             if cli.json {
                 return print_json(&stats);
             }
@@ -1034,7 +1034,7 @@ fn main() -> Result<()> {
         }
         Command::Kobo(KoboCommand::Firmware { mount }) => {
             let kobo = find_kobo(mount.as_deref())?;
-            let update = parallax_core::firmware::check_online(kobo.version())
+            let update = parallax_core::kobo::firmware::check_online(kobo.version())
                 .map_err(anyhow::Error::msg)?;
             if cli.json {
                 return print_json(&update);

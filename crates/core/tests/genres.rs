@@ -3,8 +3,8 @@
 use std::fs;
 use std::path::Path;
 
-use parallax_core::collections::{CollectionChange, apply};
 use parallax_core::genres::{TidyChoice, apply_tidy, plan};
+use parallax_core::kobo::collections::{CollectionChange, apply};
 use parallax_device_kobo::KoboDevice;
 use parallax_library::{ImportOutcome, Library};
 

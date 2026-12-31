@@ -6,8 +6,8 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
+use parallax_core::kindle::email::{self, EmailSettings};
 use parallax_core::kindle::{self as core_kindle, KINDLE_FREE_FROM_PHOTOS, KINDLE_PAGE_NUMBERS};
-use parallax_core::kindle_email::{self, EmailSettings};
 use parallax_core::transfer::{Progress, SendOutcome};
 use parallax_device::{Capabilities, DeviceInfo, DeviceKind, Transport};
 use parallax_device_kindle::detect::{self, Unavailable};
@@ -301,7 +301,7 @@ pub struct EmailSettingsView {
 pub fn kindle_email_settings(state: State<AppState>) -> EmailSettingsView {
     let settings = EmailSettings::load(&state.library());
     EmailSettingsView {
-        password_saved: kindle_email::has_password(settings.user.trim()),
+        password_saved: email::has_password(settings.user.trim()),
         settings,
     }
 }
@@ -326,11 +326,11 @@ pub async fn kindle_email_settings_set(
         update.settings.save(&lib).map_err(err)?;
         let user = update.settings.user.trim().to_owned();
         if let Some(password) = update.password {
-            kindle_email::set_password(&user, &password)?;
+            email::set_password(&user, &password)?;
         }
         // The password belongs to the old account name; don't leave it behind.
         if !old_user.trim().is_empty() && old_user.trim() != user {
-            let _ = kindle_email::set_password(old_user.trim(), "");
+            let _ = email::set_password(old_user.trim(), "");
         }
         Ok(())
     })
@@ -351,7 +351,7 @@ pub async fn kindle_email_send(
     tauri::async_runtime::spawn_blocking(move || {
         let lib = lock(&library);
         let settings = EmailSettings::load(&lib);
-        kindle_email::send_books(&lib, &settings, &ids, |event| {
+        email::send_books(&lib, &settings, &ids, |event| {
             if let Some(channel) = &progress {
                 let _ = channel.send(event);
             }

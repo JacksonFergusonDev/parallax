@@ -1,3 +1,15 @@
-//! Library workflows for Kobos.
+//! Library workflows for Kobos: listing, sending, updating and importing
+//! books, collections and grouping rules, and copying reading data back.
+//!
+//! Kobo and Kindle workflows never import each other. What both need is in
+//! `device_books`, `transfer` and `comics`.
 
+pub mod collections;
 pub mod comics;
+pub mod device;
+pub mod firmware;
+pub mod import;
+pub mod layout;
+pub mod rules;
+pub mod send;
+pub mod stats;

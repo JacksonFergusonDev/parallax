@@ -1447,7 +1447,7 @@ export const setReadingStatus = (
     { mount, contentIds, status, resetPosition, resetTime },
     [deviceTag(mount), "library"],
   );
-/** Newer Kobo software than a Kobo has (crates/core/src/firmware.rs). */
+/** Newer Kobo software than a Kobo has (crates/core/src/kobo/firmware.rs). */
 export interface FirmwareUpdate {
   current: string;
   available: string;

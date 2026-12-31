@@ -7,6 +7,7 @@
 //! `content_id` in the library's device copies.
 
 mod comics;
+pub mod email;
 
 use std::collections::HashMap;
 use std::path::Path;
