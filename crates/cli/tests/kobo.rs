@@ -58,16 +58,18 @@ impl Setup {
         library.books().unwrap().iter().map(|b| b.id).collect()
     }
 
-    /// What a `library` command that should be refused said.
-    fn refused(&self, args: &[&str]) -> String {
+    /// Runs a `library` command that should fail.
+    fn refused(&self, args: &[&str]) -> Output {
         let out = Command::new(env!("CARGO_BIN_EXE_parallax-cli"))
             .args(["library", "--library"])
             .arg(self.library_root())
             .args(args)
+            .env("PARALLAX_DATA_DIR", self.dir.path().join("data"))
+            .env("NO_COLOR", "1")
             .output()
             .unwrap();
-        assert!(!out.status.success());
-        String::from_utf8(out.stderr).unwrap()
+        assert_eq!(out.status.code(), Some(1));
+        out
     }
 
     fn run(&self, command: &mut Command) -> Output {
@@ -182,9 +184,39 @@ fn a_genre_rule_groups_by_standard_genre_names() {
     assert_eq!(planned[0]["name"], "Science Fiction");
     assert_eq!(planned.as_array().unwrap().len(), 1);
 
-    let error = setup.refused(&["rules", "add", "mood"]);
+    let error = String::from_utf8(setup.refused(&["rules", "add", "mood"]).stderr).unwrap();
     assert!(
         error.contains("use series, tag, author or genre"),
+        "{error}"
+    );
+}
+
+/// The Kobo keeps Shortlist for itself, so nothing can be filed there.
+#[test]
+fn a_failure_to_file_books_still_says_what_was_sent() {
+    let setup = Setup::new();
+    let id = setup.books()[0].to_string();
+    let mount = setup.mount.to_str().unwrap();
+    let out = setup.refused(&[
+        "send",
+        &id,
+        "--collection",
+        "Shortlist",
+        "--no-eject",
+        "--mount",
+        mount,
+        "--json",
+    ]);
+    let sent: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    let path = sent[0]["result"]["Ok"]["device_path"].as_str().unwrap();
+    assert!(setup.mount.join(path).is_file());
+    let error = String::from_utf8(out.stderr).unwrap();
+    assert!(
+        error.contains("the books were sent, but filing them into collections failed"),
+        "{error}"
+    );
+    assert!(
+        error.contains("Caused by") && error.contains("Shortlist"),
         "{error}"
     );
 }

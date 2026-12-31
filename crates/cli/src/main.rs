@@ -1884,6 +1884,8 @@ fn library_command(lib: &mut Library, command: LibraryCommand, json: bool) -> Re
             no_eject,
         } => {
             let kobo = find_kobo(mount.as_deref())?;
+            // Before anything is sent, so failing here can't hide what was.
+            let backups = backup_root()?;
             let progress = Reporter::new(json);
             let outcomes = send_library_books(
                 lib,
@@ -1893,13 +1895,7 @@ fn library_command(lib: &mut Library, command: LibraryCommand, json: bool) -> Re
                 |p| progress.send(p),
             );
             drop(progress);
-            let filed = file_sent_books(
-                lib,
-                &kobo,
-                &backup_root()?,
-                &outcomes,
-                collection.as_deref(),
-            );
+            let filed = file_sent_books(lib, &kobo, &backups, &outcomes, collection.as_deref());
             match filed {
                 Ok(filed) => {
                     if let Some(name) = collection.filter(|_| filed.collected > 0) {
@@ -1912,10 +1908,19 @@ fn library_command(lib: &mut Library, command: LibraryCommand, json: bool) -> Re
                         );
                     }
                 }
-                // The books are on the Kobo either way, so still say which.
+                // Books already on the Kobo stay there, so still say which.
                 Err(e) => {
                     print_sent(&outcomes, json)?;
-                    return Err(e.into());
+                    let sent = outcomes.iter().any(|o| o.result.is_ok());
+                    return Err(e).context(match (sent, no_eject) {
+                        (true, false) => {
+                            "the books were sent, but filing them into collections failed, so the Kobo wasn't ejected"
+                        }
+                        (true, true) => {
+                            "the books were sent, but filing them into collections failed"
+                        }
+                        (false, _) => "no books were sent, and filing into collections failed",
+                    });
                 }
             }
             finish_send(&kobo, &outcomes, no_eject, json)?;

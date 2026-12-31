@@ -184,7 +184,8 @@ pub fn send_library_books(
 /// What [`file_sent_books`] did.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub struct Filed {
-    /// Books just sent that were added to the chosen collection.
+    /// Books just sent that are now in the chosen collection, including any
+    /// that already were.
     pub collected: usize,
     /// Books added to collections by grouping rules.
     pub grouped: usize,
