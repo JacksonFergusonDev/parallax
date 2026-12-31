@@ -195,7 +195,8 @@ enum CollectionCommand {
 #[derive(Subcommand)]
 enum RulesCommand {
     Ls,
-    /// Add a rule: `series`, `tag` or `author`.
+    /// Add a rule: `series`, `tag`, `author` or `genre`. A genre rule uses
+    /// tags that are genres, or the genre folder a book is in on the Kobo.
     Add {
         kind: String,
         /// Only make a collection once this many books share the value.
@@ -328,7 +329,7 @@ enum LibraryCommand {
         #[arg(long)]
         zip: bool,
     },
-    /// Automatic grouping rules (series/tag/author → collection).
+    /// Automatic grouping rules (series/tag/author/genre → collection).
     #[command(subcommand)]
     Rules(RulesCommand),
     /// List probable duplicate books in the library.
@@ -2019,11 +2020,8 @@ fn rules_command(lib: &Library, command: RulesCommand, json: bool) -> Result<()>
             }
         }
         RulesCommand::Add { kind, min, prefix } => {
-            let kind = match kind.as_str() {
-                "series" => RuleKind::Series,
-                "tag" => RuleKind::Tag,
-                "author" => RuleKind::Author,
-                other => bail!("unknown rule kind {other:?}; use series, tag or author"),
+            let Some(kind) = RuleKind::parse(&kind) else {
+                bail!("unknown rule kind {kind:?}; use series, tag, author or genre");
             };
             let rule = lib.save_rule(&Rule {
                 id: 0,

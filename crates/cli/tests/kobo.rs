@@ -58,6 +58,18 @@ impl Setup {
         library.books().unwrap().iter().map(|b| b.id).collect()
     }
 
+    /// What a `library` command that should be refused said.
+    fn refused(&self, args: &[&str]) -> String {
+        let out = Command::new(env!("CARGO_BIN_EXE_parallax-cli"))
+            .args(["library", "--library"])
+            .arg(self.library_root())
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(!out.status.success());
+        String::from_utf8(out.stderr).unwrap()
+    }
+
     fn run(&self, command: &mut Command) -> Output {
         let out = command
             .env("PARALLAX_DATA_DIR", self.dir.path().join("data"))
@@ -154,4 +166,25 @@ fn send_and_reconcile_follow_the_saved_settings() {
     let done = setup.reconcile();
     assert!(done.contains("applied series to 2 books"), "{done}");
     assert!(done.contains("set the reading layout on 2 books"), "{done}");
+}
+
+#[test]
+fn a_genre_rule_groups_by_standard_genre_names() {
+    let setup = Setup::new();
+    let book = setup.books()[0];
+    setup.library(&["edit", &book.to_string(), "--tag", "sci-fi"]);
+    setup.library(&["rules", "rm", "1"]);
+    setup.library(&["rules", "add", "genre", "--min", "1"]);
+    setup.send(book);
+    let mount = setup.mount.to_str().unwrap();
+    let out = setup.library(&["rules", "preview", "--mount", mount, "--json"]);
+    let planned: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(planned[0]["name"], "Science Fiction");
+    assert_eq!(planned.as_array().unwrap().len(), 1);
+
+    let error = setup.refused(&["rules", "add", "mood"]);
+    assert!(
+        error.contains("use series, tag, author or genre"),
+        "{error}"
+    );
 }

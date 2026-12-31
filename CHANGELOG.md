@@ -25,6 +25,7 @@ What changed in each release of Parallax, for people using it. The release workf
 - **Parallax works better with a keyboard and a screen reader.** Dialogs keep the keyboard until you close them and give it back afterwards, menus and tabs move with the arrow keys, buttons and fields have names, and results are read out. Press ⌘I (Ctrl+I on Windows and Linux) to move to a selected book's details.
 - **`parallax-cli library setting` checks what you type.** A misspelled setting is now an error, and so is a value the setting can't hold, which also tells you what it can be. Nothing is saved either way. Before, it was saved and ignored, and an impossible Kobo line spacing could be written to your Kobo. Parallax now leaves out any line spacing your Kobo doesn't offer, including one saved earlier.
 - **`parallax-cli library send` and `library reconcile` follow your settings.** They now do what the app does when you send books or connect your Kobo. Both add books to your collections by your grouping rules, and `reconcile` gives new books your reading layout if you've turned that on. Neither does anything you've turned off in Settings › Kobo. Before, they skipped rules and layouts, and `reconcile` applied series and saved places even with those turned off.
+- `parallax-cli library rules add genre` makes a rule that groups books by genre, as the app can.
 
 ## 0.2.0 (2026-12-14)
 

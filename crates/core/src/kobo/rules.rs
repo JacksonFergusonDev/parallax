@@ -1,4 +1,4 @@
-//! Automatic grouping rules: series, tag or author → collection.
+//! Automatic grouping rules: series, tag, author or genre → collection.
 //!
 //! Rules only ever add books to collections; they never remove books or
 //! delete collections, so they can't undo organising done by hand. Runs
