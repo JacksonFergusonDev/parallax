@@ -132,7 +132,7 @@ mod tests {
                     library: library.clone(),
                     backup_root: dir.path().to_path_buf(),
                     upscaler: Arc::new(Upscaler::new(None, dir.path().join("previews"))),
-                    kindles: Arc::default(),
+                    devices: Arc::default(),
                 })
                 .invoke_handler(tauri::generate_handler![library_list])
                 .build(tauri::generate_context!(test = true))

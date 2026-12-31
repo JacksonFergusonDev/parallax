@@ -29,6 +29,7 @@ What changed in each release of Parallax, for people using it. The release workf
 - If `parallax-cli library send` can't add books to a collection, it still lists what it sent, then ends with an error and leaves your Kobo connected. A blank `--collection` is ignored.
 - `parallax-cli library rules add genre` makes a rule that groups books by genre, as the app can.
 - `parallax-cli library enhance --apply` now keeps the link to a comic's Metron or Mangainfo page when its author was the only thing found there, as the app does.
+- **Your Kobo or Kindle does one thing at a time.** If you eject it, change a collection or tidy it while books are being copied, Parallax finishes the copy first.
 
 ## 0.2.0 (2026-12-14)
 

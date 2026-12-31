@@ -265,7 +265,9 @@ impl Connections {
             .strip_prefix(MTP_PREFIX)
             .ok_or_else(|| Error::NotAKindle(key.to_owned()))?;
         Self::lock(&self.ejected).insert(serial.to_owned());
-        if let Some(storage) = Self::lock(&self.open).remove(serial) {
+        // Taken out first, so closing it doesn't keep other Kindles waiting.
+        let storage = Self::lock(&self.open).remove(serial);
+        if let Some(storage) = storage {
             // Other holders finish their operation first; the session closes
             // when the last one lets go.
             if let Ok(storage) = Arc::try_unwrap(storage) {

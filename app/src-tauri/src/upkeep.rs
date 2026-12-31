@@ -4,7 +4,6 @@ use std::path::PathBuf;
 
 use parallax_core::duplicates::{DeviceGroup, LibraryGroup};
 use parallax_core::enhance::Accepted;
-use parallax_device_kobo::KoboDevice;
 use tauri::{AppHandle, Emitter, State};
 
 use crate::blocking::blocking;
@@ -106,10 +105,11 @@ pub async fn device_duplicates(
     mount: PathBuf,
 ) -> CmdResult<Vec<DeviceGroup>> {
     let library = state.library.clone();
+    let devices = state.devices.clone();
     blocking(move || {
-        let kobo = KoboDevice::open(&mount).map_err(err)?;
-        let lib = library.lock();
-        parallax_core::duplicates::device_duplicates(&lib, &kobo).map_err(err)
+        devices.with_kobo(&mount, |kobo| {
+            parallax_core::duplicates::device_duplicates(&library.lock(), kobo).map_err(err)
+        })
     })
     .await
 }
@@ -123,10 +123,11 @@ pub async fn dismiss_duplicates(
     mount: Option<PathBuf>,
 ) -> CmdResult<()> {
     let library = state.library.clone();
+    let devices = state.devices.clone();
     blocking(move || {
         let scope = match mount {
             Some(mount) => parallax_core::duplicates::device_scope(
-                &KoboDevice::open(&mount).map_err(err)?.version().serial,
+                &devices.with_kobo(&mount, |kobo| Ok(kobo.version().serial.clone()))?,
             ),
             None => parallax_core::duplicates::LIBRARY_SCOPE.to_owned(),
         };
@@ -144,13 +145,11 @@ pub async fn genres_plan(
     mount: Option<PathBuf>,
 ) -> CmdResult<parallax_core::genres::TidyPlan> {
     let library = state.library.clone();
+    let devices = state.devices.clone();
     blocking(move || {
-        let kobo = mount
-            .map(|m| KoboDevice::open(&m))
-            .transpose()
-            .map_err(err)?;
-        let lib = library.lock();
-        parallax_core::genres::plan(&lib, kobo.as_ref()).map_err(err)
+        devices.with_any_kobo(mount.as_deref(), |kobo| {
+            parallax_core::genres::plan(&library.lock(), kobo).map_err(err)
+        })
     })
     .await
 }
@@ -164,13 +163,12 @@ pub async fn genres_apply(
 ) -> CmdResult<parallax_core::genres::TidyResult> {
     let library = state.library.clone();
     let backups = state.backup_root.clone();
+    let devices = state.devices.clone();
     blocking(move || {
-        let kobo = mount
-            .map(|m| KoboDevice::open(&m))
-            .transpose()
-            .map_err(err)?;
-        let mut lib = library.lock();
-        parallax_core::genres::apply_tidy(&mut lib, kobo.as_ref(), &backups, &choice).map_err(err)
+        devices.with_any_kobo(mount.as_deref(), |kobo| {
+            parallax_core::genres::apply_tidy(&mut library.lock(), kobo, &backups, &choice)
+                .map_err(err)
+        })
     })
     .await
 }

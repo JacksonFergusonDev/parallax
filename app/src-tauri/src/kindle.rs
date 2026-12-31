@@ -4,7 +4,7 @@
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
+use std::sync::Mutex;
 
 use parallax_core::kindle as core_kindle;
 use parallax_core::settings::{KINDLE_PAGE_NUMBERS, is_on};
@@ -33,20 +33,22 @@ pub struct Kindles {
 
 impl Kindles {
     fn scan(&self, device: &KindleDevice) -> parallax_device_kindle::Result<Vec<KindleBook>> {
-        let mut caches = self
-            .cache
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        let cache = caches.entry(device.serial().to_owned()).or_default();
-        device.books(cache)
+        self.with_cache(device, |cache| device.books(cache))
     }
 
+    /// Lends `f` this Kindle's headers. They're taken out meanwhile, so a scan
+    /// over a slow cable holds nothing another Kindle needs; this one's turn
+    /// keeps anything else from missing them.
     fn with_cache<T>(&self, device: &KindleDevice, f: impl FnOnce(&mut MetaCache) -> T) -> T {
-        let mut caches = self
-            .cache
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        f(caches.entry(device.serial().to_owned()).or_default())
+        let caches = || {
+            self.cache
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+        };
+        let mut cache = caches().remove(device.serial()).unwrap_or_default();
+        let result = f(&mut cache);
+        caches().insert(device.serial().to_owned(), cache);
+        result
     }
 }
 
@@ -237,5 +239,3 @@ pub fn cover_cache(app: &AppHandle) -> CmdResult<PathBuf> {
         .map_err(err)?
         .join("device-covers"))
 }
-
-pub type Shared = Arc<Kindles>;

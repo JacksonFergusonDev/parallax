@@ -3,7 +3,6 @@
 use std::path::PathBuf;
 
 use parallax_core::enhance::{Accepted, DeviceClues, Proposal};
-use parallax_device_kobo::KoboDevice;
 use tauri::{AppHandle, Emitter, State};
 use tauri_plugin_opener::OpenerExt;
 
@@ -31,18 +30,17 @@ pub async fn enhance_propose(
         return Err("Select an issue for one book at a time".into());
     }
     let library = state.library.clone();
+    let devices = state.devices.clone();
     blocking(move || {
-        let (books, options, clues, fetch) = {
+        let (books, options, clues, fetch) = devices.with_any_kobo(mount.as_deref(), |kobo| {
             let lib = library.lock();
             let books = ids
                 .iter()
                 .map(|&id| lib.book(id))
                 .collect::<parallax_library::Result<Vec<_>>>()
                 .map_err(err)?;
-            let clues = match mount {
-                Some(mount) => {
-                    DeviceClues::read(&lib, &KoboDevice::open(&mount).map_err(err)?).map_err(err)?
-                }
+            let clues = match kobo {
+                Some(kobo) => DeviceClues::read(&lib, kobo).map_err(err)?,
                 None => DeviceClues::default(),
             };
             let fetch = parallax_core::enhance::fetcher(&lib).map_err(err)?;
@@ -50,8 +48,8 @@ pub async fn enhance_propose(
             if let Some(issue) = metron_issue {
                 options.select_metron_issue(ids[0], issue);
             }
-            (books, options, clues, fetch)
-        };
+            Ok((books, options, clues, fetch))
+        })?;
         Ok(parallax_core::enhance::propose(
             &books,
             &options,

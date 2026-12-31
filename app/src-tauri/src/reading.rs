@@ -2,7 +2,6 @@
 
 use std::path::PathBuf;
 
-use parallax_device_kobo::KoboDevice;
 use serde::Serialize;
 use tauri::State;
 
@@ -25,28 +24,30 @@ pub async fn reading_stats(
     state: State<'_, AppState>,
     mount: Option<PathBuf>,
 ) -> CmdResult<Option<SavedStats>> {
-    state
-        .library
-        .run_blocking(move |lib| {
-            if let Some(mount) = mount.filter(|m| !kindle::is_kindle(m)) {
-                let kobo = KoboDevice::open(&mount).map_err(err)?;
+    let library = state.library.clone();
+    let devices = state.devices.clone();
+    blocking(move || {
+        if let Some(mount) = mount.filter(|m| !kindle::is_kindle(m)) {
+            devices.with_kobo(&mount, |kobo| {
+                let lib = library.lock();
                 let stats =
-                    parallax_core::kobo::stats::reading_stats(&kobo, Some(lib)).map_err(err)?;
+                    parallax_core::kobo::stats::reading_stats(kobo, Some(&lib)).map_err(err)?;
                 let json = serde_json::to_string(&stats).map_err(err)?;
                 lib.save_reading_stats(&kobo.version().serial, &json)
-                    .map_err(err)?;
-            }
-            let Some((device_serial, taken_at, json)) = lib.latest_reading_stats().map_err(err)?
-            else {
-                return Ok(None);
-            };
-            Ok(Some(SavedStats {
-                device_serial,
-                taken_at,
-                stats: serde_json::from_str(&json).map_err(err)?,
-            }))
-        })
-        .await
+                    .map_err(err)
+            })?;
+        }
+        let latest = library.lock().latest_reading_stats().map_err(err)?;
+        let Some((device_serial, taken_at, json)) = latest else {
+            return Ok(None);
+        };
+        Ok(Some(SavedStats {
+            device_serial,
+            taken_at,
+            stats: serde_json::from_str(&json).map_err(err)?,
+        }))
+    })
+    .await
 }
 
 #[tauri::command]
@@ -60,19 +61,20 @@ pub async fn set_reading_status(
 ) -> CmdResult<usize> {
     let library = state.library.clone();
     let backups = state.backup_root.clone();
+    let devices = state.devices.clone();
     blocking(move || {
-        let kobo = KoboDevice::open(&mount).map_err(err)?;
-        let lib = library.lock();
-        parallax_core::kobo::reading::change_reading_status(
-            Some(&lib),
-            &kobo,
-            &backups,
-            &content_ids,
-            status,
-            reset_position,
-            reset_time,
-        )
-        .map_err(err)
+        devices.with_kobo(&mount, |kobo| {
+            parallax_core::kobo::reading::change_reading_status(
+                Some(&library.lock()),
+                kobo,
+                &backups,
+                &content_ids,
+                status,
+                reset_position,
+                reset_time,
+            )
+            .map_err(err)
+        })
     })
     .await
 }
@@ -86,6 +88,7 @@ pub async fn set_reading_layout(
 ) -> CmdResult<usize> {
     let library = state.library.clone();
     let backups = state.backup_root.clone();
+    let devices = state.devices.clone();
     blocking(move || {
         let layout = {
             let lib = library.lock();
@@ -96,8 +99,9 @@ pub async fn set_reading_layout(
                 "Choose a font or layout in Settings › Kobo › Reading layout first.".to_owned(),
             );
         }
-        let kobo = KoboDevice::open(&mount).map_err(err)?;
-        parallax_core::kobo::layout::apply(&kobo, &backups, &content_ids, &layout).map_err(err)
+        devices.with_kobo(&mount, |kobo| {
+            parallax_core::kobo::layout::apply(kobo, &backups, &content_ids, &layout).map_err(err)
+        })
     })
     .await
 }
