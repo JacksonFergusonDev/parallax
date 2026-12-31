@@ -2,7 +2,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use parallax_convert::Kepubify;
-use parallax_core::kobo::send::{send_books, send_library_books};
+use parallax_core::kobo::send::{device_path_for_book, send_books, send_library_books};
 use parallax_core::transfer::Progress;
 use parallax_device_kobo::KoboDevice;
 use parallax_epub::{Epub, MetadataEdit};
@@ -552,11 +552,70 @@ fn comic_sends_follow_three_kobo_screen_profiles() {
     }
 }
 
+#[test]
+fn comic_device_paths_do_not_change() {
+    // Nickel ties reading progress to the path, so a copy sent again must
+    // land on the same one.
+    let dir = tempfile::tempdir().unwrap();
+    let source = dir.path().join("comic.cbz");
+    make_comic(&source);
+    let mut library = Library::open(dir.path().join("lib")).unwrap();
+    let ImportOutcome::Added { book, .. } = library.import(&source).unwrap() else {
+        panic!()
+    };
+    for (series, index, title, expected) in [
+        (
+            Some("Storm!"),
+            Some("2"),
+            "Who? \"Me\" $5!",
+            "KEpub/Storm_ v02 - Who_ _Me_ _5_.kepub.epub",
+        ),
+        (
+            Some("Storm!"),
+            Some("12"),
+            "Rain.",
+            "KEpub/Storm_ v12 - Rain.kepub.epub",
+        ),
+        (
+            Some("Storm!"),
+            Some("1.5"),
+            "Rain",
+            "KEpub/Storm_ v1.5 - Rain.kepub.epub",
+        ),
+        (
+            Some("Storm!"),
+            Some("Special: A"),
+            "Rain",
+            "KEpub/Storm_ vSpecial_ A - Rain.kepub.epub",
+        ),
+        (
+            Some("Storm!"),
+            None,
+            "Rain",
+            "KEpub/Storm_ - Rain.kepub.epub",
+        ),
+        (Some("Storm!"), None, "Storm!", "KEpub/Storm_.kepub.epub"),
+        (
+            None,
+            None,
+            "Rain; $1 <Part>",
+            "KEpub/Rain_ _1 _Part_.kepub.epub",
+        ),
+        (None, None, "CON", "KEpub/CON_.kepub.epub"),
+    ] {
+        let mut comic = book.clone();
+        comic.series = series.map(Into::into);
+        comic.series_index = index.map(Into::into);
+        comic.title = title.into();
+        assert_eq!(device_path_for_book(&comic), expected);
+    }
+}
+
 fn send_update_comic_on(mount: &Path, root: &Path) {
     use parallax_core::comics::COMIC_SPREADS;
     use parallax_core::kobo::collections::reconcile_series;
     use parallax_core::kobo::device::books_on_device;
-    use parallax_core::kobo::send::{device_path_for_book, update_on_device};
+    use parallax_core::kobo::send::update_on_device;
     use rusqlite::Connection;
 
     let kobo = comic_kobo(mount, "388");
@@ -566,13 +625,6 @@ fn send_update_comic_on(mount: &Path, root: &Path) {
     let ImportOutcome::Added { book, .. } = library.import(&source).unwrap() else {
         panic!()
     };
-    // Nickel ties reading progress to the path, so these names mustn't change.
-    let mut named = book.clone();
-    named.title = "Who? \"Me\" $5!".into();
-    assert_eq!(
-        device_path_for_book(&named),
-        "KEpub/Storm_ v02 - Who_ _Me_ _5_.kepub.epub"
-    );
     let backups = root.join("backups");
     let converter = Kepubify::locate().unwrap();
     let estimate = parallax_core::kobo::comics::estimate(&library, &kobo, &[book.id])

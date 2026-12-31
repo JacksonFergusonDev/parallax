@@ -110,7 +110,7 @@ fn is_prepared_copy(device_path: &str) -> bool {
 /// Whether `book`'s copy at `device_path` is a comic on the Kobo as its
 /// original archive. Only its details can be updated in place: a prepared
 /// copy would need a new path, and Nickel would treat it as a new book.
-pub fn is_original_comic(book: &parallax_library::Book, device_path: &str) -> bool {
+pub(crate) fn is_original_comic(book: &parallax_library::Book, device_path: &str) -> bool {
     book.format == parallax_library::Format::Cbz && !is_prepared_copy(device_path)
 }
 
@@ -127,7 +127,17 @@ pub(crate) fn check_space(device: &KoboDevice, path: &std::path::Path) -> Result
 
 #[cfg(test)]
 mod tests {
+    use std::path::Path;
+
     use parallax_comic::prepare::Options;
+    use parallax_device::Screen;
+    use parallax_library::{Direction, ImportOutcome};
+
+    use super::*;
+    use crate::comics::{
+        COMIC_AUTOCONTRAST, COMIC_COLOUR_CONTRAST, COMIC_COLOUR_SEPARATION, COMIC_CROP,
+        COMIC_DITHER, COMIC_MIDTONE_DARKENING, COMIC_SPREADS, COMIC_UPSCALE,
+    };
 
     #[test]
     fn options_added_while_off_keep_fingerprints_of_existing_copies() {
@@ -159,5 +169,79 @@ mod tests {
         ] {
             assert_ne!(serde_json::to_string(&changed).unwrap(), before);
         }
+    }
+
+    #[test]
+    fn fingerprints_match_copies_already_on_kobos() {
+        // Parallax recorded these with copies already sent. If one changes,
+        // every copy like it shows as out of date.
+        let dir = tempfile::tempdir().unwrap();
+        let mut library = Library::open(dir.path()).unwrap();
+        // The book gives only its reading direction, so any book will do.
+        let epub =
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures/epub/minimal.epub");
+        let ImportOutcome::Added { mut book, .. } = library.import(&epub).unwrap() else {
+            panic!()
+        };
+        let model = Screen {
+            width: 1264,
+            height: 1680,
+            colour: false,
+            source: ScreenSource::Model,
+        };
+        let guessed = Screen {
+            source: ScreenSource::Covers,
+            ..model
+        };
+        let hash = |library: &Library, screen, book: &Book| {
+            fingerprint(&ComicTarget::for_screen(library, screen).unwrap(), book)
+        };
+
+        assert_eq!(
+            hash(&library, model, &book),
+            "6026e32c940cef512cfa2c5c0c0e2d0f94ec4b8f190a2df1d8e6d49a08cbb63b"
+        );
+        assert_eq!(
+            hash(&library, guessed, &book),
+            "282a14c425ba6e9d28d5864915b2f48fdb1596d1ace3a35601080cf6b8eeee69"
+        );
+        // A guess can change between connections, so its size doesn't count.
+        let other_guess = Screen {
+            width: 1072,
+            height: 1448,
+            colour: true,
+            source: ScreenSource::Assumed,
+        };
+        assert_eq!(
+            hash(&library, other_guess, &book),
+            hash(&library, guessed, &book)
+        );
+
+        // Every setting away from its default, right to left, in colour.
+        for (key, value) in [
+            (COMIC_SPREADS, "whole_then_halves"),
+            (COMIC_CROP, "on"),
+            (COMIC_AUTOCONTRAST, "on"),
+            (COMIC_UPSCALE, "on"),
+            (COMIC_DITHER, "off"),
+            (COMIC_COLOUR_SEPARATION, "150"),
+            (COMIC_COLOUR_CONTRAST, "off"),
+            (COMIC_MIDTONE_DARKENING, "50"),
+        ] {
+            library.set_setting(key, Some(value)).unwrap();
+        }
+        book.direction = Direction::Rtl;
+        let colour = Screen {
+            colour: true,
+            ..model
+        };
+        assert_eq!(
+            hash(&library, colour, &book),
+            "1a24a2f02e1d28740999d50ddcb020c7b5df770fb2ff2988de58508eef097ebd"
+        );
+        assert_eq!(
+            hash(&library, guessed, &book),
+            "b7e97288d7eba1d4c6dff60cb1cb58de5cd5775e160a42ab7dd41f1ebcfe3726"
+        );
     }
 }
