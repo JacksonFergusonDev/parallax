@@ -551,8 +551,9 @@ fn comic_sends_follow_three_kobo_screen_profiles() {
 
 fn send_update_comic_on(mount: &Path, root: &Path) {
     use parallax_core::collections::reconcile_series;
+    use parallax_core::comics::COMIC_SPREADS;
     use parallax_core::device::books_on_device;
-    use parallax_core::send::{COMIC_SPREADS, device_path_for_book, update_on_device};
+    use parallax_core::send::{device_path_for_book, update_on_device};
     use rusqlite::Connection;
 
     let kobo = comic_kobo(mount, "388");
@@ -571,7 +572,7 @@ fn send_update_comic_on(mount: &Path, root: &Path) {
     );
     let backups = root.join("backups");
     let converter = Kepubify::locate().unwrap();
-    let estimate = parallax_core::comic_send::estimate(&library, &kobo, &[book.id])
+    let estimate = parallax_core::kobo::comics::estimate(&library, &kobo, &[book.id])
         .unwrap()
         .unwrap();
     assert_eq!((estimate.width, estimate.height), (1264, 1680));
@@ -671,8 +672,9 @@ fn sends_and_updates_a_comic_on_fat32() {
 
 #[test]
 fn comics_added_from_the_kobo_get_their_details_updated_in_place() {
+    use parallax_core::comics::COMIC_SPREADS;
     use parallax_core::device::books_on_device;
-    use parallax_core::send::{COMIC_SPREADS, update_on_device};
+    use parallax_core::send::update_on_device;
     use rusqlite::Connection;
 
     let dir = tempfile::tempdir().unwrap();

@@ -765,7 +765,7 @@ async fn comic_transfer_estimate(
     state: State<'_, AppState>,
     mount: PathBuf,
     ids: Vec<i64>,
-) -> CmdResult<Option<parallax_core::comic_send::TransferEstimate>> {
+) -> CmdResult<Option<parallax_core::kobo::comics::TransferEstimate>> {
     let library = state.library.clone();
     tauri::async_runtime::spawn_blocking(move || {
         // The estimate and its confirmation describe Kobo preparation;
@@ -777,7 +777,7 @@ async fn comic_transfer_estimate(
         let lib = library
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        parallax_core::comic_send::estimate(&lib, &kobo, &ids)
+        parallax_core::kobo::comics::estimate(&lib, &kobo, &ids)
     })
     .await
     .map_err(err)?

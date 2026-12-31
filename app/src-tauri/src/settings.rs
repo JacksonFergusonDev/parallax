@@ -5,10 +5,12 @@
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 
-use parallax_core::send::{
+use parallax_core::comics::{
     COMIC_AUTOCONTRAST, COMIC_COLOUR_CONTRAST, COMIC_COLOUR_SEPARATION, COMIC_CROP, COMIC_DITHER,
-    COMIC_MIDTONE_DARKENING, COMIC_SPREADS, COMIC_STRENGTHS, COMIC_UPSCALE, KEPUB_CSS,
-    KEPUB_FULLSCREEN_FIXES, KEPUB_HYPHENATION, KEPUB_SMART_PUNCTUATION,
+    COMIC_MIDTONE_DARKENING, COMIC_SPREADS, COMIC_STRENGTHS, COMIC_UPSCALE,
+};
+use parallax_core::send::{
+    KEPUB_CSS, KEPUB_FULLSCREEN_FIXES, KEPUB_HYPHENATION, KEPUB_SMART_PUNCTUATION,
 };
 use parallax_core::{kindle, kindle_email, layout};
 use parallax_device_kobo::{
@@ -614,7 +616,7 @@ mod tests {
 
     #[test]
     fn every_comic_page_setting_is_a_preference() {
-        for key in parallax_core::send::COMIC_PAGE_SETTINGS {
+        for key in parallax_core::comics::COMIC_PAGE_SETTINGS {
             assert!(PREFERENCES.contains(&key), "{key}");
         }
     }

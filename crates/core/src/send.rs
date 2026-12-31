@@ -15,36 +15,9 @@ use parallax_device_kobo::{
 use parallax_epub::positions::{KoboSpanPoint, kobo_locations_match};
 use parallax_library::{Book, Format, Library};
 
-use crate::comic_send::{ComicTarget, check_space, is_original_comic};
+use crate::comics::ComicTarget;
+use crate::kobo::comics::{self, check_space, is_original_comic};
 use crate::transfer::{Progress, SendOutcome, SentInfo, Stage, copy_progress, run_batch};
-
-pub const COMIC_SPREADS: &str = "comic_spreads";
-pub const COMIC_CROP: &str = "comic_crop";
-pub const COMIC_AUTOCONTRAST: &str = "comic_autocontrast";
-pub const COMIC_UPSCALE: &str = "comic_upscale";
-/// Dithering of greyscale pages; on unless set to "off".
-pub const COMIC_DITHER: &str = "comic_dither";
-/// Colour pages on greyscale screens: colour separation strength, a
-/// percentage of the recommended strength, which is the default.
-pub const COMIC_COLOUR_SEPARATION: &str = "comic_colour_separation";
-/// Colour pages on greyscale screens: contrast stretch; on unless "off".
-pub const COMIC_COLOUR_CONTRAST: &str = "comic_colour_contrast";
-/// Colour pages on greyscale screens: mid-tone darkening on mostly light
-/// pages, a percentage of the recommended amount, which is the default.
-pub const COMIC_MIDTONE_DARKENING: &str = "comic_midtone_darkening";
-/// The percentages strength settings may hold; no value is 100.
-pub const COMIC_STRENGTHS: [&str; 6] = ["0", "50", "75", "125", "150", "200"];
-/// Every comic page setting, for resetting them to recommended together.
-pub const COMIC_PAGE_SETTINGS: [&str; 8] = [
-    COMIC_SPREADS,
-    COMIC_CROP,
-    COMIC_AUTOCONTRAST,
-    COMIC_UPSCALE,
-    COMIC_DITHER,
-    COMIC_COLOUR_SEPARATION,
-    COMIC_COLOUR_CONTRAST,
-    COMIC_MIDTONE_DARKENING,
-];
 
 /// Hyphenation in sent books: `on` or `off` forces it; unset leaves it to
 /// the book and the Kobo.
@@ -444,10 +417,10 @@ fn prepare_upload(
 ) -> Result<Upload, String> {
     if book.format == Format::Cbz {
         let target = target
-            .get_or_init(|| ComicTarget::new(library, device))
+            .get_or_init(|| comics::target(library, device))
             .as_ref()
             .map_err(ToString::to_string)?;
-        let prepared = target.prepare(library, book, converter, |page, pages| {
+        let prepared = comics::prepare_kepub(target, library, book, converter, |page, pages| {
             stage(&|index, total, file| Progress::ProcessingComic {
                 index,
                 total,
@@ -456,14 +429,14 @@ fn prepare_upload(
                 pages,
             });
         })?;
-        return Ok(Upload::Comic(prepared, target.fingerprint(book)));
+        return Ok(Upload::Comic(prepared, comics::fingerprint(target, book)));
     }
     let work = tempfile::tempdir().map_err(|e| e.to_string())?;
     let exported = work.path().join("book.epub");
     let path = work.path().join(format!("book{KEPUB_EXT}"));
     // The cover is sized for the screen. Without the screen it goes as it is.
     let target = target
-        .get_or_init(|| ComicTarget::new(library, device))
+        .get_or_init(|| comics::target(library, device))
         .as_ref()
         .ok();
     let fit = |cover: &parallax_epub::Cover| target?.fit_cover(cover);

@@ -11,8 +11,8 @@ use parallax_device_kobo::{
 use parallax_library::{Format, Library, Reading};
 use serde::Serialize;
 
-use crate::comic_send::{ComicTarget, is_original_comic};
 use crate::device_books::{CatalogBook, OnDevice, RemoveOutcome};
+use crate::kobo::comics::{self, is_original_comic};
 
 /// Books actually on the Kobo, including known files Nickel has yet to import.
 /// Database rows without a file are left to the maintenance view.
@@ -129,10 +129,11 @@ pub fn books_on_device(
                     || (book.format == Format::Cbz
                         && !original_comic
                         && target
-                            .get_or_init(|| ComicTarget::new(library, device))
+                            .get_or_init(|| comics::target(library, device))
                             .as_ref()
                             .is_ok_and(|target| {
-                                c.comic_profile.as_deref() != Some(&target.fingerprint(&book))
+                                c.comic_profile.as_deref()
+                                    != Some(&comics::fingerprint(target, &book))
                             })),
                 original_comic,
                 book_id: c.book_id,

@@ -1233,7 +1233,7 @@ export const emailToKindle = (ids: number[], report?: (p: Progress) => void) =>
   });
 
 /** Every comic page setting; "Reset to recommended" clears them together.
- * Matches `COMIC_PAGE_SETTINGS` in crates/core/src/send.rs. */
+ * Matches `COMIC_PAGE_SETTINGS` in crates/core/src/comics.rs. */
 export const COMIC_PAGE_SETTINGS = [
   "comic_spreads",
   "comic_crop",

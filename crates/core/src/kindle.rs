@@ -6,6 +6,8 @@
 //! book is identified by its path on the Kindle, which is also its
 //! `content_id` in the library's device copies.
 
+mod comics;
+
 use std::collections::HashMap;
 use std::path::Path;
 
@@ -17,7 +19,6 @@ use parallax_device_kindle::transfer::file_name;
 use parallax_device_kindle::{Clipping, KindleDevice, Outgoing, clippings, text};
 use parallax_library::{Book, Format, ImportOutcome, Library, Reading};
 
-use crate::comic_send::ComicTarget;
 use crate::device_books::{
     CatalogBook, DeviceImport, DeviceImportOutcome, OnDevice, RemoveOutcome,
 };
@@ -131,9 +132,9 @@ fn deliver(
     let mut skipped_pages = Vec::new();
     let data = if book.format == Format::Cbz {
         // Comics become fixed-layout AZW3 pages sized for the screen.
-        let target = ComicTarget::for_kindle(library, device).map_err(|e| e.to_string())?;
+        let target = comics::target(library, device).map_err(|e| e.to_string())?;
         let prepared =
-            target.prepare_for_kindle(library, book, options.converter, |page, pages| {
+            comics::prepare_azw3(&target, library, book, options.converter, |page, pages| {
                 stage(&|index, total, file| Progress::ProcessingComic {
                     index,
                     total,
