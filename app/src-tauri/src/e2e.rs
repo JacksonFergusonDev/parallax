@@ -24,9 +24,9 @@ use std::time::{Duration, Instant};
 
 use tauri::{App, Context, Manager, Runtime};
 
+use crate::app_windows::READER_PREFIX;
 use crate::state::AppState;
-use crate::windows::READER_PREFIX;
-use crate::{menu, reader, settings, windows};
+use crate::{app_windows, menu, reader, settings};
 
 fn book() -> Option<i64> {
     std::env::var("PARALLAX_E2E_OPEN").ok()?.parse().ok()
@@ -66,7 +66,7 @@ pub fn start(app: &App) {
             label
         } else {
             eprintln!("e2e: settings {:?}", settings::open_window(&app));
-            windows::SETTINGS.to_owned()
+            app_windows::SETTINGS.to_owned()
         };
         let steps = std::env::var("PARALLAX_E2E_STEPS").unwrap_or_default();
         let secs = std::env::var("PARALLAX_E2E_SECS")

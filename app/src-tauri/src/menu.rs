@@ -14,8 +14,8 @@ use tauri::{AppHandle, Emitter, EventTarget, Manager, State};
 use tauri_plugin_opener::OpenerExt;
 
 use crate::about::REPOSITORY;
+use crate::app_windows::{MAIN, READER_PREFIX, show_library};
 use crate::error::CmdResult;
-use crate::windows::{MAIN, READER_PREFIX, show_library};
 use crate::{about, reader_events, settings, updates};
 
 const SITE: &str = "https://parallax.jacksonferguson.me";
@@ -324,7 +324,7 @@ pub fn closed(app: &AppHandle, label: &str) {
             .keys()
             .any(|other| other != label && (other == MAIN || other.starts_with(READER_PREFIX)));
         if !has_primary {
-            for utility in [crate::windows::ABOUT, crate::windows::SETTINGS] {
+            for utility in [crate::app_windows::ABOUT, crate::app_windows::SETTINGS] {
                 if let Some(window) = app.get_webview_window(utility) {
                     let _ = window.close();
                 }

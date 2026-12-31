@@ -5,7 +5,7 @@
 use parallax_core::settings::AppTheme;
 use tauri::{AppHandle, Manager};
 
-use crate::windows::READER_PREFIX;
+use crate::app_windows::READER_PREFIX;
 
 /// The reader commands the menu sends, as the reader knows them.
 pub(crate) const COMMANDS: [&str; 8] = [

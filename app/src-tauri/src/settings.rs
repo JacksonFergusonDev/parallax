@@ -10,11 +10,11 @@ use parallax_device_kobo::{BackupPolicy, backups_size, delete_all_backups};
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Manager, State, WebviewUrl, WebviewWindowBuilder};
 
+use crate::app_windows::SETTINGS;
 use crate::blocking::blocking;
 use crate::error::{CmdResult, err};
 use crate::preferences;
 use crate::state::AppState;
-use crate::windows::SETTINGS;
 
 #[tauri::command]
 pub fn setting_get(state: State<AppState>, key: String) -> CmdResult<Option<String>> {

@@ -21,7 +21,7 @@ use crate::blocking::blocking;
 use crate::error::{CmdResult, err};
 use crate::shared_library::SharedLibrary;
 use crate::state::AppState;
-use crate::{preferences, windows};
+use crate::{app_windows, preferences};
 
 /// Time for the app to open before indexing begins.
 const START: Duration = Duration::from_secs(5);
@@ -121,7 +121,7 @@ impl Indexer {
             state.activity.clone()
         };
         let _ = app.emit_to(
-            EventTarget::webview_window(windows::MAIN),
+            EventTarget::webview_window(app_windows::MAIN),
             CHANGED,
             activity,
         );

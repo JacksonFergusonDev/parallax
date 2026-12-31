@@ -9,10 +9,10 @@ use parallax_core::settings::{self, WATCH_FOLDER, WATCH_FOLDER_TRASH};
 use parallax_core::watch::Watcher;
 use tauri::{AppHandle, Emitter, EventTarget, Manager, State};
 
+use crate::app_windows;
 use crate::blocking::blocking;
 use crate::error::{CmdResult, err};
 use crate::state::AppState;
-use crate::windows;
 
 /// How often the folder is looked at. Two looks a file holds still across
 /// decide it's finished, so a book shows up within about twice this.
@@ -41,7 +41,8 @@ pub fn start(app: &AppHandle) -> tauri::Result<()> {
                 };
                 let found = watcher.scan(&folder);
                 if !found.is_empty() {
-                    let _ = app.emit_to(EventTarget::webview_window(windows::MAIN), FOUND, found);
+                    let _ =
+                        app.emit_to(EventTarget::webview_window(app_windows::MAIN), FOUND, found);
                 }
             }
         })?;

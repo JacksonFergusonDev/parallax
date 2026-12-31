@@ -19,12 +19,12 @@ use tauri::{
     WebviewWindowBuilder, WindowEvent,
 };
 
+use crate::app_windows::READER_PREFIX;
 use crate::blocking::blocking;
 use crate::error::{CmdResult, err};
 use crate::reader_place::{self, Places, ReaderPlace};
 use crate::state::AppState;
-use crate::windows::READER_PREFIX;
-use crate::{menu, preferences, windows};
+use crate::{app_windows, menu, preferences};
 
 enum OpenBook {
     Epub(Box<BookFile>),
@@ -592,7 +592,7 @@ pub async fn reader_define(
 /// Tells the library window, which shows highlights and counts them.
 fn highlights_changed(app: &AppHandle) {
     let _ = app.emit_to(
-        EventTarget::webview_window(windows::MAIN),
+        EventTarget::webview_window(app_windows::MAIN),
         "highlights-changed",
         (),
     );

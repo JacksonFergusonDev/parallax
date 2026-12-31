@@ -2,7 +2,7 @@
 
 use tauri::Manager;
 
-use crate::windows::MAIN;
+use crate::app_windows::MAIN;
 
 /// Versioned saved geometry: existing installs get the fitted width once,
 /// then subsequent launches restore the user's chosen size and position.

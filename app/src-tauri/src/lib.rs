@@ -12,6 +12,7 @@ use parallax_library::Library;
 use tauri::Manager;
 
 mod about;
+mod app_windows;
 mod blocking;
 mod collections;
 mod connected;
@@ -51,7 +52,6 @@ mod watch;
 #[cfg(windows)]
 mod win_reader;
 mod window_size;
-mod windows;
 
 use crate::shared_library::SharedLibrary;
 use crate::state::AppState;
@@ -81,7 +81,7 @@ pub fn run() {
         .plugin(
             tauri_plugin_window_state::Builder::default()
                 .with_filename(WINDOW_STATE_FILE)
-                .with_denylist(&[windows::ABOUT])
+                .with_denylist(&[app_windows::ABOUT])
                 .with_state_flags(
                     tauri_plugin_window_state::StateFlags::all()
                         - tauri_plugin_window_state::StateFlags::VISIBLE,
@@ -120,7 +120,7 @@ pub fn run() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
-            windows::show_window,
+            app_windows::show_window,
             about::about_info,
             about::about_open_repository,
             devices::list_devices,
@@ -249,7 +249,7 @@ pub fn run() {
     app.run(|app, event| {
         // The Dock icon brings the library back when only readers are open.
         if let tauri::RunEvent::Reopen { .. } = event {
-            let _ = windows::show_library(app);
+            let _ = app_windows::show_library(app);
         }
     });
     #[cfg(not(target_os = "macos"))]

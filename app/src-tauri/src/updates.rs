@@ -24,10 +24,10 @@ use tauri::{AppHandle, Emitter, EventTarget, Manager, State};
 use tauri_plugin_dialog::{DialogExt, MessageDialogKind};
 use tauri_plugin_updater::{Update, UpdaterExt};
 
+use crate::app_windows::{self, MAIN};
 use crate::error::{CmdResult, err};
 use crate::preferences;
 use crate::state::AppState;
-use crate::windows::{self, MAIN};
 
 /// The event the main window gets when an update is found.
 const AVAILABLE: &str = "update-available";
@@ -159,7 +159,7 @@ pub async fn check(app: &AppHandle, manual: bool) {
             let available = found.available();
             *app.state::<Pending>().lock() = Some(found);
             if manual {
-                let _ = windows::show_library(app);
+                let _ = app_windows::show_library(app);
             }
             let _ = app.emit_to(EventTarget::webview_window(MAIN), AVAILABLE, available);
         }

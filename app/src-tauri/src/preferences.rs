@@ -11,13 +11,13 @@ use tauri::{AppHandle, Emitter, EventTarget};
 
 use crate::error::{CmdResult, err};
 use crate::state::AppState;
-use crate::{reader_events, theme, windows};
+use crate::{app_windows, reader_events, theme};
 
 /// The event main and Settings windows get when a setting changes.
 const CHANGED: &str = "setting-changed";
 
 /// The windows that may hear about settings: never a reader.
-const TRUSTED: [&str; 2] = [windows::MAIN, windows::SETTINGS];
+const TRUSTED: [&str; 2] = [app_windows::MAIN, app_windows::SETTINGS];
 
 /// Tells the main and Settings windows, and sends theme changes to About and readers.
 fn announce(app: &AppHandle, key: &str, value: Option<&str>) {
@@ -125,7 +125,7 @@ pub async fn store_reader(
         .run_blocking(move |lib| lib.set_setting(READER, Some(&saved)).map_err(err))
         .await?;
     let _ = app.emit_to(
-        EventTarget::webview_window(windows::SETTINGS),
+        EventTarget::webview_window(app_windows::SETTINGS),
         "reader-settings-changed",
         &settings,
     );

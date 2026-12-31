@@ -3,7 +3,7 @@
 use parallax_core::settings::AppTheme;
 use tauri::{AppHandle, Emitter, EventTarget};
 
-use crate::{reader_events, windows};
+use crate::{app_windows, reader_events};
 
 /// The window appearance macOS draws title bars and controls in, which
 /// is also what `prefers-color-scheme` reports to every window.
@@ -28,7 +28,7 @@ pub fn apply(app: &AppHandle, theme: AppTheme) {
 /// Tells About and open readers the theme changed.
 pub fn push(app: &AppHandle, theme: AppTheme) {
     let _ = app.emit_to(
-        EventTarget::webview_window(windows::ABOUT),
+        EventTarget::webview_window(app_windows::ABOUT),
         "app-theme-changed",
         theme,
     );

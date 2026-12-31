@@ -3,9 +3,9 @@ use serde::Serialize;
 use tauri::{AppHandle, Manager, State, WebviewUrl, WebviewWindowBuilder};
 use tauri_plugin_opener::OpenerExt;
 
+use crate::app_windows::ABOUT;
 use crate::error::{CmdResult, err};
 use crate::state::AppState;
-use crate::windows::ABOUT;
 
 pub const REPOSITORY: &str = "https://github.com/JacksonFergusonDev/parallax";
 
