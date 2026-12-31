@@ -14,6 +14,7 @@ use parallax_device_kindle::detect::{self, Unavailable};
 use parallax_device_kindle::{
     Connections, KindleBook, KindleDevice, MTP_PREFIX, MetaCache, models,
 };
+use parallax_library::Library;
 use serde::Serialize;
 use tauri::ipc::Channel;
 use tauri::{AppHandle, Manager};
@@ -177,13 +178,12 @@ pub fn send(
 }
 
 pub fn remove(
-    library: &SharedLibrary,
+    library: &Library,
     device: &KindleDevice,
     paths: &[String],
     mut progress: impl FnMut(usize, usize),
 ) -> Vec<parallax_core::device_books::RemoveOutcome> {
-    let lib = library.lock();
-    core_kindle::remove_from_device(Some(&lib), device, paths, &mut progress)
+    core_kindle::remove_from_device(Some(library), device, paths, &mut progress)
 }
 
 pub fn import(

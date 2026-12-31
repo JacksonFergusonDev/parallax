@@ -38,6 +38,7 @@ use tauri_plugin_opener::OpenerExt;
 
 mod about;
 mod blocking;
+mod connected;
 #[cfg(feature = "e2e")]
 mod e2e;
 mod error;
@@ -67,6 +68,7 @@ mod window_size;
 mod windows;
 
 use crate::blocking::blocking;
+use crate::connected::Connected;
 use crate::error::{CmdResult, err};
 use crate::library_book::{LibraryBook, with_cover, with_covers};
 use crate::progress::{BookProgress, ImportProgress};
@@ -357,13 +359,12 @@ async fn device_restore(
 async fn books_on_device(state: State<'_, AppState>, mount: PathBuf) -> CmdResult<Vec<OnDevice>> {
     let library = state.library.clone();
     let kindles = state.kindles.clone();
-    blocking(move || {
-        if let Some(kindle) = kindle::open(&kindles, &mount) {
-            return kindle::books_on_device(&kindles, &library, &kindle);
+    blocking(move || match Connected::open(&kindles, &mount)? {
+        Connected::Kindle(kindle) => kindle::books_on_device(&kindles, &library, &kindle),
+        Connected::Kobo(kobo) => {
+            let lib = library.lock();
+            parallax_core::kobo::catalog::books_on_device(&lib, &kobo).map_err(err)
         }
-        let kobo = KoboDevice::open(&mount).map_err(err)?;
-        let lib = library.lock();
-        parallax_core::kobo::catalog::books_on_device(&lib, &kobo).map_err(err)
     })
     .await
 }
@@ -385,27 +386,28 @@ async fn device_books(
     let cache = kindle::cover_cache(&app)?;
     let library = state.library.clone();
     let kindles = state.kindles.clone();
-    blocking(move || {
-        if let Some(device) = kindle::open(&kindles, &mount) {
+    blocking(move || match Connected::open(&kindles, &mount)? {
+        Connected::Kindle(device) => {
             let books = kindle::device_books(&kindles, &device, &cache)?;
-            return serde_json::to_value(books).map_err(err);
+            serde_json::to_value(books).map_err(err)
         }
-        let device = KoboDevice::open(&mount).map_err(err)?;
-        let library = library.lock();
-        let db = device.open_db().map_err(err)?;
-        let catalog = device_catalog(&library, &device, &db).map_err(err)?;
-        drop(library);
-        let images = db.image_ids().map_err(err)?;
-        Ok(catalog
-            .into_iter()
-            .map(|entry| {
-                let cover = images
-                    .get(&entry.book.id)
-                    .and_then(|id| device.cache_cover(id, &cache));
-                KoboBook { entry, cover }
-            })
-            .collect::<Vec<_>>())
-        .and_then(|books| serde_json::to_value(books).map_err(err))
+        Connected::Kobo(device) => {
+            let library = library.lock();
+            let db = device.open_db().map_err(err)?;
+            let catalog = device_catalog(&library, &device, &db).map_err(err)?;
+            drop(library);
+            let images = db.image_ids().map_err(err)?;
+            Ok(catalog
+                .into_iter()
+                .map(|entry| {
+                    let cover = images
+                        .get(&entry.book.id)
+                        .and_then(|id| device.cache_cover(id, &cache));
+                    KoboBook { entry, cover }
+                })
+                .collect::<Vec<_>>())
+            .and_then(|books| serde_json::to_value(books).map_err(err))
+        }
     })
     .await
 }
@@ -424,50 +426,48 @@ async fn remove_from_device(
     let backups = state.backup_root.clone();
     let kindles = state.kindles.clone();
     blocking(move || {
-        if let Some(kindle) = kindle::open(&kindles, &mount) {
-            if expected_serial.is_some_and(|serial| serial != kindle.serial()) {
-                return Err("A different Kindle is connected. Confirm the removal again.".into());
-            }
-            return Ok(kindle::remove(
-                &library,
-                &kindle,
-                &content_ids,
-                |completed, total| {
-                    progress::send(
-                        progress.as_ref(),
-                        BookProgress {
-                            completed,
-                            total,
-                            title: None,
-                            file_fraction: Some(0.0),
-                        },
-                    );
-                },
-            ));
-        }
+        // Held before looking at the device, so the one checked against
+        // `expected_serial` is the one changed.
         let lib = library.lock();
-        let kobo = KoboDevice::open(&mount).map_err(err)?;
-        if expected_serial.is_some_and(|serial| serial != kobo.version().serial) {
-            return Err("A different Kobo is connected. Confirm the removal again.".into());
+        let report = |completed, total, fraction| {
+            progress::send(
+                progress.as_ref(),
+                BookProgress {
+                    completed,
+                    total,
+                    title: None,
+                    file_fraction: Some(fraction),
+                },
+            );
+        };
+        match Connected::open(&kindles, &mount)? {
+            Connected::Kindle(kindle) => {
+                if expected_serial.is_some_and(|serial| serial != kindle.serial()) {
+                    return Err(
+                        "A different Kindle is connected. Confirm the removal again.".into(),
+                    );
+                }
+                Ok(kindle::remove(
+                    &lib,
+                    &kindle,
+                    &content_ids,
+                    |completed, total| report(completed, total, 0.0),
+                ))
+            }
+            Connected::Kobo(kobo) => {
+                if expected_serial.is_some_and(|serial| serial != kobo.version().serial) {
+                    return Err("A different Kobo is connected. Confirm the removal again.".into());
+                }
+                parallax_core::kobo::catalog::remove_from_device_with_progress(
+                    Some(&lib),
+                    &kobo,
+                    &backups,
+                    &content_ids,
+                    report,
+                )
+                .map_err(err)
+            }
         }
-        parallax_core::kobo::catalog::remove_from_device_with_progress(
-            Some(&lib),
-            &kobo,
-            &backups,
-            &content_ids,
-            |completed, total, fraction| {
-                progress::send(
-                    progress.as_ref(),
-                    BookProgress {
-                        completed,
-                        total,
-                        title: None,
-                        file_fraction: Some(fraction),
-                    },
-                );
-            },
-        )
-        .map_err(err)
     })
     .await
 }
@@ -485,19 +485,18 @@ async fn update_books(
     let library = state.library.clone();
     let backups = state.backup_root.clone();
     let kindles = state.kindles.clone();
-    blocking(move || {
-        if let Some(kindle) = kindle::open(&kindles, &mount) {
-            return kindle::send(&library, &kindle, &ids, true, progress.as_ref());
+    blocking(move || match Connected::open(&kindles, &mount)? {
+        Connected::Kindle(kindle) => kindle::send(&library, &kindle, &ids, true, progress.as_ref()),
+        Connected::Kobo(kobo) => {
+            let lib = library.lock();
+            let converter = Kepubify::locate()
+                .map_err(err)?
+                .with_options(parallax_core::kobo::send::kepub_options(&lib));
+            update_on_device(&lib, &kobo, &converter, &backups, &ids, |event| {
+                progress::send(progress.as_ref(), event);
+            })
+            .map_err(err)
         }
-        let kobo = KoboDevice::open(&mount).map_err(err)?;
-        let lib = library.lock();
-        let converter = Kepubify::locate()
-            .map_err(err)?
-            .with_options(parallax_core::kobo::send::kepub_options(&lib));
-        update_on_device(&lib, &kobo, &converter, &backups, &ids, |event| {
-            progress::send(progress.as_ref(), event);
-        })
-        .map_err(err)
     })
     .await
 }
@@ -521,13 +520,12 @@ const HISTORY_SHOWN: usize = 200;
 #[tauri::command]
 async fn device_report(state: State<'_, AppState>, mount: PathBuf, path: PathBuf) -> CmdResult<()> {
     let kindles = state.kindles.clone();
-    blocking(move || {
-        if let Some(kindle) = kindle::open(&kindles, &mount) {
-            return kindle::report(&kindles, &kindle, &path);
+    blocking(move || match Connected::open(&kindles, &mount)? {
+        Connected::Kindle(kindle) => kindle::report(&kindles, &kindle, &path),
+        Connected::Kobo(kobo) => {
+            let json = serde_json::to_string_pretty(&kobo.report()).map_err(err)?;
+            std::fs::write(&path, json + "\n").map_err(err)
         }
-        let report = KoboDevice::open(&mount).map_err(err)?.report();
-        let json = serde_json::to_string_pretty(&report).map_err(err)?;
-        std::fs::write(&path, json + "\n").map_err(err)
     })
     .await
 }
@@ -577,21 +575,25 @@ async fn send_books(
     let backups = state.backup_root.clone();
     let kindles = state.kindles.clone();
     blocking(move || {
-        // A Kindle has no collections Parallax can reach, so `collection`
-        // and grouping rules don't apply.
-        if let Some(kindle) = kindle::open(&kindles, &mount) {
-            return kindle::send(&library, &kindle, &ids, false, progress.as_ref());
+        match Connected::open(&kindles, &mount)? {
+            // A Kindle has no collections Parallax can reach, so `collection`
+            // and grouping rules don't apply.
+            Connected::Kindle(kindle) => {
+                kindle::send(&library, &kindle, &ids, false, progress.as_ref())
+            }
+            Connected::Kobo(kobo) => {
+                let lib = library.lock();
+                let converter = Kepubify::locate()
+                    .map_err(err)?
+                    .with_options(parallax_core::kobo::send::kepub_options(&lib));
+                let outcomes = send_library_books(&lib, &kobo, &converter, &ids, |event| {
+                    progress::send(progress.as_ref(), event);
+                });
+                file_sent_books(&lib, &kobo, &backups, &outcomes, collection.as_deref())
+                    .map_err(err)?;
+                Ok(outcomes)
+            }
         }
-        let kobo = KoboDevice::open(&mount).map_err(err)?;
-        let lib = library.lock();
-        let converter = Kepubify::locate()
-            .map_err(err)?
-            .with_options(parallax_core::kobo::send::kepub_options(&lib));
-        let outcomes = send_library_books(&lib, &kobo, &converter, &ids, |event| {
-            progress::send(progress.as_ref(), event);
-        });
-        file_sent_books(&lib, &kobo, &backups, &outcomes, collection.as_deref()).map_err(err)?;
-        Ok(outcomes)
     })
     .await
 }
@@ -1043,8 +1045,8 @@ async fn import_from_device(
     let progress = progress.map(|id| id.channel_on(webview));
     let library = state.library.clone();
     let kindles = state.kindles.clone();
-    blocking(move || {
-        if let Some(kindle) = kindle::open(&kindles, &mount) {
+    blocking(move || match Connected::open(&kindles, &mount)? {
+        Connected::Kindle(kindle) => {
             let outcomes = kindle::import(
                 &kindles,
                 &library,
@@ -1055,21 +1057,22 @@ async fn import_from_device(
                 },
             )?;
             progress::report_books(progress.as_ref(), outcomes.len(), outcomes.len(), None);
-            return Ok(outcomes);
+            Ok(outcomes)
         }
-        let kobo = KoboDevice::open(&mount).map_err(err)?;
-        let mut lib = library.lock();
-        let outcomes = parallax_core::kobo::import::import_from_device(
-            &mut lib,
-            &kobo,
-            content_ids.as_deref(),
-            |index, total, title| {
-                progress::report_books(progress.as_ref(), index - 1, total, Some(title));
-            },
-        )
-        .map_err(err)?;
-        progress::report_books(progress.as_ref(), outcomes.len(), outcomes.len(), None);
-        Ok(outcomes)
+        Connected::Kobo(kobo) => {
+            let mut lib = library.lock();
+            let outcomes = parallax_core::kobo::import::import_from_device(
+                &mut lib,
+                &kobo,
+                content_ids.as_deref(),
+                |index, total, title| {
+                    progress::report_books(progress.as_ref(), index - 1, total, Some(title));
+                },
+            )
+            .map_err(err)?;
+            progress::report_books(progress.as_ref(), outcomes.len(), outcomes.len(), None);
+            Ok(outcomes)
+        }
     })
     .await
 }
@@ -1239,18 +1242,19 @@ async fn reconcile_device(state: State<'_, AppState>, mount: PathBuf) -> CmdResu
     let library = state.library.clone();
     let backups = state.backup_root.clone();
     let kindles = state.kindles.clone();
-    blocking(move || {
-        if let Some(device) = kindle::open(&kindles, &mount) {
+    blocking(move || match Connected::open(&kindles, &mount)? {
+        Connected::Kindle(device) => {
             let done = kindle::reconcile(&kindles, &library, &device)?;
-            return Ok(Reconciled {
+            Ok(Reconciled {
                 reading: done.reading,
                 annotations: done.annotations,
                 ..Reconciled::default()
-            });
+            })
         }
-        let kobo = KoboDevice::open(&mount).map_err(err)?;
-        let mut lib = library.lock();
-        reconcile(&mut lib, &kobo, &backups, |_| {}).map_err(err)
+        Connected::Kobo(kobo) => {
+            let mut lib = library.lock();
+            reconcile(&mut lib, &kobo, &backups, |_| {}).map_err(err)
+        }
     })
     .await
 }
@@ -1300,13 +1304,9 @@ async fn rules_apply(state: State<'_, AppState>, mount: PathBuf) -> CmdResult<us
 #[tauri::command]
 async fn eject_device(state: State<'_, AppState>, mount: PathBuf) -> CmdResult<()> {
     let kindles = state.kindles.clone();
-    blocking(move || {
-        if let Some(device) = kindle::open(&kindles, &mount) {
-            return kindle::eject(&kindles, &device);
-        }
-        KoboDevice::open(&mount)
-            .and_then(|kobo| kobo.eject())
-            .map_err(err)
+    blocking(move || match Connected::open(&kindles, &mount)? {
+        Connected::Kindle(kindle) => kindle::eject(&kindles, &kindle),
+        Connected::Kobo(kobo) => kobo.eject().map_err(err),
     })
     .await
 }
