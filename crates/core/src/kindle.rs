@@ -18,9 +18,10 @@ use parallax_device_kindle::{Clipping, KindleDevice, Outgoing, clippings, text};
 use parallax_library::{Book, Format, ImportOutcome, Library, Reading};
 
 use crate::comic_send::ComicTarget;
-use crate::device::{CatalogBook, OnDevice, RemoveOutcome};
-use crate::import::{DeviceImport, DeviceImportOutcome};
-use crate::send::{Progress, SendOutcome, SentInfo, Stage, copy_progress, run_batch};
+use crate::device_books::{
+    CatalogBook, DeviceImport, DeviceImportOutcome, OnDevice, RemoveOutcome,
+};
+use crate::transfer::{Progress, SendOutcome, SentInfo, Stage, copy_progress, run_batch};
 
 /// Page numbers (APNX) for sent books; on unless "off".
 pub const KINDLE_PAGE_NUMBERS: &str = "kindle_page_numbers";

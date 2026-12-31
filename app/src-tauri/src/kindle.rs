@@ -8,7 +8,7 @@ use std::sync::{Arc, Mutex};
 
 use parallax_core::kindle::{self as core_kindle, KINDLE_FREE_FROM_PHOTOS, KINDLE_PAGE_NUMBERS};
 use parallax_core::kindle_email::{self, EmailSettings};
-use parallax_core::send::{Progress, SendOutcome};
+use parallax_core::transfer::{Progress, SendOutcome};
 use parallax_device::{Capabilities, DeviceInfo, DeviceKind, Transport};
 use parallax_device_kindle::detect::{self, Unavailable};
 use parallax_device_kindle::{
@@ -127,7 +127,7 @@ fn lock(library: &Mutex<Library>) -> std::sync::MutexGuard<'_, Library> {
 #[derive(Serialize)]
 pub struct KindleBookView {
     #[serde(flatten)]
-    entry: parallax_core::device::CatalogBook,
+    entry: parallax_core::device_books::CatalogBook,
     cover: Option<PathBuf>,
 }
 
@@ -160,7 +160,7 @@ pub fn books_on_device(
     kindles: &Kindles,
     library: &Mutex<Library>,
     device: &KindleDevice,
-) -> CmdResult<Vec<parallax_core::device::OnDevice>> {
+) -> CmdResult<Vec<parallax_core::device_books::OnDevice>> {
     let books = kindles.scan(device).map_err(err)?;
     core_kindle::books_on_device(&lock(library), device, &books).map_err(err)
 }
@@ -201,7 +201,7 @@ pub fn remove(
     device: &KindleDevice,
     paths: &[String],
     mut progress: impl FnMut(usize, usize),
-) -> Vec<parallax_core::device::RemoveOutcome> {
+) -> Vec<parallax_core::device_books::RemoveOutcome> {
     let lib = lock(library);
     core_kindle::remove_from_device(Some(&lib), device, paths, &mut progress)
 }
@@ -212,7 +212,7 @@ pub fn import(
     device: &KindleDevice,
     paths: Option<&[String]>,
     progress: impl FnMut(usize, usize, &str),
-) -> CmdResult<Vec<parallax_core::import::DeviceImportOutcome>> {
+) -> CmdResult<Vec<parallax_core::device_books::DeviceImportOutcome>> {
     let books = kindles.scan(device).map_err(err)?;
     let converter = parallax_convert::amazon::ChildProcess::current().map_err(err)?;
     let mut lib = lock(library);

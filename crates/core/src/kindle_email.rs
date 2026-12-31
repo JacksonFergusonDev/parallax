@@ -14,7 +14,7 @@ use lettre::{Message, SmtpTransport, Transport};
 use parallax_library::{Book, Format, Library};
 use serde::{Deserialize, Serialize};
 
-use crate::send::{Progress, SendOutcome, SentInfo, run_batch};
+use crate::transfer::{Progress, SendOutcome, SentInfo, run_batch};
 
 /// Settings keys. The password is in the keychain under [`KEYCHAIN_SERVICE`].
 pub const KINDLE_EMAIL_TO: &str = "kindle_email_to";

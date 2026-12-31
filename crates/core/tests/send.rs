@@ -2,7 +2,8 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use parallax_convert::Kepubify;
-use parallax_core::send::{Progress, send_books, send_library_books};
+use parallax_core::send::{send_books, send_library_books};
+use parallax_core::transfer::Progress;
 use parallax_device_kobo::KoboDevice;
 use parallax_epub::{Epub, MetadataEdit};
 use parallax_library::{ImportOutcome, Library};

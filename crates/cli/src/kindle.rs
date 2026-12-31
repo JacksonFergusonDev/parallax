@@ -5,10 +5,10 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, anyhow, bail};
 use clap::Subcommand;
-use parallax_core::import::DeviceImport;
+use parallax_core::device_books::DeviceImport;
 use parallax_core::kindle::{self, KINDLE_PAGE_NUMBERS, SendOptions};
 use parallax_core::kindle_email::{self, EmailSettings};
-use parallax_core::send::SendOutcome;
+use parallax_core::transfer::SendOutcome;
 use parallax_device::DeviceInfo;
 use parallax_device_kindle::detect::{self, Unavailable};
 use parallax_device_kindle::{Connections, KindleDevice, MetaCache};

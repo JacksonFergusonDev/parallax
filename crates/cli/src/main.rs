@@ -22,16 +22,16 @@ use parallax_core::device::{
     change_reading_status, health, merge_collections, remove_from_device, restore_positions,
     sync_annotations, sync_reader_places, sync_reading,
 };
+use parallax_core::device_books::DeviceImport;
 use parallax_core::duplicates::{Reason, device_duplicates, library_duplicates};
 use parallax_core::enhance;
 use parallax_core::health::check_library;
-use parallax_core::import::{DeviceImport, import_from_device};
+use parallax_core::import::import_from_device;
 use parallax_core::ingest::import_file;
 use parallax_core::rules;
-use parallax_core::send::{
-    SendOutcome, kepub_options, send_books, send_library_books, update_on_device,
-};
+use parallax_core::send::{kepub_options, send_books, send_library_books, update_on_device};
 use parallax_core::stats::KoReaderStats;
+use parallax_core::transfer::SendOutcome;
 use parallax_device::{DeviceBook, ReadStatus};
 use parallax_device_kobo::{
     BookCheck, KoboDb, KoboDevice, ONBOARD_PREFIX, remove_orphaned_images, tidy_apple_double,

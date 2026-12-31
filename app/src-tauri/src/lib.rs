@@ -10,14 +10,15 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use parallax_convert::Kepubify;
 use parallax_convert::amazon::ChildProcess;
 use parallax_core::collections::{CollectionChange, FolderGroup};
-use parallax_core::device::{CatalogBook, OnDevice, RemoveOutcome, device_catalog};
+use parallax_core::device::device_catalog;
+use parallax_core::device_books::{CatalogBook, DeviceImportOutcome, OnDevice, RemoveOutcome};
 use parallax_core::duplicates::{DeviceGroup, LibraryGroup};
 use parallax_core::enhance::{Accepted, DeviceClues, Proposal};
-use parallax_core::import::DeviceImportOutcome;
 use parallax_core::ingest::{import_archive, import_comic_folder, import_file, is_book_archive};
 use parallax_core::rules::PlannedCollection;
 use parallax_core::rules::Trigger;
-use parallax_core::send::{SendOutcome, send_library_books, update_on_device};
+use parallax_core::send::{send_library_books, update_on_device};
+use parallax_core::transfer::SendOutcome;
 use parallax_covers::{Candidate, CoverQuery};
 use parallax_device::{Collection, DeviceInfo};
 use parallax_device_kobo::{
@@ -665,7 +666,7 @@ async fn update_books(
     mount: PathBuf,
     ids: Vec<i64>,
 ) -> CmdResult<Vec<SendOutcome>> {
-    let progress: Option<Channel<parallax_core::send::Progress>> =
+    let progress: Option<Channel<parallax_core::transfer::Progress>> =
         progress.map(|id| id.channel_on(webview));
     let library = state.library.clone();
     let backups = state.backup_root.clone();
@@ -791,7 +792,7 @@ async fn send_books(
     ids: Vec<i64>,
     collection: Option<String>,
 ) -> CmdResult<Vec<SendOutcome>> {
-    let progress: Option<Channel<parallax_core::send::Progress>> =
+    let progress: Option<Channel<parallax_core::transfer::Progress>> =
         progress.map(|id| id.channel_on(webview));
     let library = state.library.clone();
     let backups = state.backup_root.clone();

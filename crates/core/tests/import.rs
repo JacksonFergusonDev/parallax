@@ -4,7 +4,8 @@ use std::path::{Path, PathBuf};
 
 use parallax_convert::{Converter, Kepubify};
 use parallax_core::device::{books_on_device, sync_annotations, sync_reading};
-use parallax_core::import::{DeviceImport, import_from_device};
+use parallax_core::device_books::DeviceImport;
+use parallax_core::import::import_from_device;
 use parallax_device_kobo::KoboDevice;
 use parallax_library::Library;
 use rusqlite::Connection;
@@ -125,7 +126,7 @@ fn fake_kobo(root: &Path) -> KoboDevice {
 }
 
 fn outcome_for<'a>(
-    outcomes: &'a [parallax_core::import::DeviceImportOutcome],
+    outcomes: &'a [parallax_core::device_books::DeviceImportOutcome],
     id: &str,
 ) -> &'a DeviceImport {
     outcomes
