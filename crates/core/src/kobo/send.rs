@@ -14,7 +14,7 @@ use parallax_device_kobo::{
     replace_book_with_progress, safe_kobo_component, update_details,
 };
 use parallax_epub::positions::{KoboSpanPoint, kobo_locations_match};
-use parallax_library::{Book, Format, Library};
+use parallax_library::{Book, BookSource, Format, Library, LibraryHandle};
 
 use crate::comics::ComicTarget;
 use crate::kobo::collections::{self, CollectionChange};
@@ -115,8 +115,11 @@ pub fn send_books(
 /// Exports each library book with its edited metadata, converts it, copies it
 /// to `device`, and records the copy in the library. [`file_sent_books`] comes
 /// next.
+///
+/// The library is only needed between the slow parts, to read each book and to
+/// record its copy. Keep the device to yourself throughout.
 pub fn send_library_books(
-    library: &Library,
+    library: &mut impl LibraryHandle,
     device: &KoboDevice,
     converter: &dyn Converter,
     ids: &[i64],
@@ -126,10 +129,13 @@ pub fn send_library_books(
     let serial = device.version().serial.clone();
     // Copies already on this device, which may have a different file name if
     // the book was renamed since it was sent.
-    let existing = library.device_copies(&serial).unwrap_or_default();
+    let existing = library
+        .with(|library| library.device_copies(&serial))
+        .unwrap_or_default();
     let comic_target = std::cell::OnceCell::new();
-    run_batch(batch, on_progress, |label, (id, book), stage| {
-        let result = book.map_err(SendError::from).and_then(|book| {
+    run_batch(batch, on_progress, |label, id, stage| {
+        let result = (|| {
+            let source = library.with(|library| library.source(id))?;
             if let Some(copy) = existing
                 .iter()
                 .find(|c| c.book_id == id && device.mount().join(&c.device_path).is_file())
@@ -139,7 +145,7 @@ pub fn send_library_books(
                     path: copy.device_path.clone(),
                 });
             }
-            let dest = device_path_for_book(&book);
+            let dest = device_path_for_book(&source.book);
             stage(&|index, total, file| Progress::Preparing { index, total, file });
             if device.mount().join(&dest).exists() {
                 return Err(SendError::PathTaken {
@@ -148,7 +154,10 @@ pub fn send_library_books(
                 });
             }
             device.check_writable()?;
-            let upload = prepare_upload(library, device, converter, &book, &comic_target, stage)?;
+            let upload = prepare_upload(library, device, converter, &source, &comic_target, stage)?;
+            // The copy is made, so the book's own file is no longer needed.
+            let version = source.version();
+            drop(source);
             upload.check_space(device)?;
             let sent = device.send_file_with_progress(
                 upload.path(),
@@ -156,13 +165,15 @@ pub fn send_library_books(
                 Some(id),
                 copy_progress(stage),
             )?;
-            library.record_device_copy_profile(
-                id,
-                &serial,
-                &sent.path,
-                &sent.content_id,
-                upload.fingerprint(),
-            )?;
+            library.with(|library| {
+                library.record_sent(
+                    &version,
+                    &serial,
+                    &sent.path,
+                    &sent.content_id,
+                    upload.fingerprint(),
+                )
+            })?;
             let sent = SentInfo {
                 device_path: sent.path,
                 content_id: sent.content_id,
@@ -171,7 +182,7 @@ pub fn send_library_books(
                 details_only: false,
             };
             Ok(sent)
-        });
+        })();
         SendOutcome {
             source: label.to_owned(),
             book_id: Some(id),
@@ -195,7 +206,7 @@ pub struct Filed {
 /// they're turned off in Settings. Collection rows can be written before
 /// Nickel imports the books.
 pub fn file_sent_books(
-    library: &Library,
+    library: &mut impl LibraryHandle,
     device: &KoboDevice,
     backup_root: &Path,
     outcomes: &[SendOutcome],
@@ -218,7 +229,7 @@ pub fn file_sent_books(
         }
     }
     // Rules file the new books into existing collections only.
-    if settings::is_on(library, KOBO_RULES) {
+    if library.with(|library| settings::is_on(library, KOBO_RULES)) {
         filed.grouped = rules::run(library, device, backup_root, Trigger::Automatic)?;
     }
     Ok(filed)
@@ -228,7 +239,7 @@ pub fn file_sent_books(
 /// copy in place (same path, so reading progress is kept) and updating the
 /// title, author and series Nickel shows. Runs in one backed-up write session.
 pub fn update_on_device(
-    library: &Library,
+    library: &mut impl LibraryHandle,
     device: &KoboDevice,
     converter: &dyn Converter,
     backup_root: &Path,
@@ -236,16 +247,10 @@ pub fn update_on_device(
     on_progress: impl FnMut(Progress),
 ) -> parallax_device_kobo::Result<Vec<SendOutcome>> {
     let serial = device.version().serial.clone();
-    let copies = library.device_copies(&serial).unwrap_or_default();
-    let batch = ids
-        .iter()
-        .map(|&id| {
-            let label = library
-                .book(id)
-                .map_or_else(|_| format!("Book {id}"), |b| b.title);
-            (label, id)
-        })
-        .collect();
+    let copies = library
+        .with(|library| library.device_copies(&serial))
+        .unwrap_or_default();
+    let batch = library_books(library, ids);
     let bookmarks = device.open_db()?.bookmarked_chapters()?;
     let mut writer = device.open_writer(backup_root)?;
     let comic_target = std::cell::OnceCell::new();
@@ -255,27 +260,31 @@ pub fn update_on_device(
                 .iter()
                 .find(|c| c.book_id == id && device.mount().join(&c.device_path).is_file())
                 .ok_or(SendError::NotOnDevice(DeviceKind::Kobo))?;
-            let book = library.book(id)?;
+            let source = library.with(|library| library.source(id))?;
+            let version = source.version();
+            let book = &source.book;
             let meta = DisplayMetadata {
                 title: book.title.clone(),
                 author: (!book.authors.is_empty()).then(|| book.authors.join(", ")),
                 series: book.series.clone(),
                 series_number: book.series.as_ref().and(book.series_index.clone()),
             };
-            if is_original_comic(&book, &copy.device_path) {
+            if is_original_comic(book, &copy.device_path) {
                 // Preparing the comic would give it a new path, which Nickel
                 // sees as a new book with no reading position. Update only
                 // what Nickel shows and leave the file as it is.
                 if !update_details(&mut writer, &copy.device_path, &meta)? {
                     return Err(SendError::NotImportedByKobo);
                 }
-                library.record_device_copy_profile(
-                    id,
-                    &serial,
-                    &copy.device_path,
-                    &copy.content_id,
-                    None,
-                )?;
+                library.with(|library| {
+                    library.record_sent(
+                        &version,
+                        &serial,
+                        &copy.device_path,
+                        &copy.content_id,
+                        None,
+                    )
+                })?;
                 return Ok(SentInfo {
                     device_path: copy.device_path.clone(),
                     content_id: copy.content_id.clone(),
@@ -285,7 +294,8 @@ pub fn update_on_device(
                 });
             }
             stage(&|index, total, file| Progress::Preparing { index, total, file });
-            let upload = prepare_upload(library, device, converter, &book, &comic_target, stage)?;
+            let upload = prepare_upload(library, device, converter, &source, &comic_target, stage)?;
+            drop(source);
             let bytes = upload.check_space(device)?;
             let annotations = device
                 .open_db()
@@ -303,13 +313,15 @@ pub fn update_on_device(
                 &meta,
                 copy_progress(stage),
             )?;
-            library.record_device_copy_profile(
-                id,
-                &serial,
-                &copy.device_path,
-                &copy.content_id,
-                upload.fingerprint(),
-            )?;
+            library.with(|library| {
+                library.record_sent(
+                    &version,
+                    &serial,
+                    &copy.device_path,
+                    &copy.content_id,
+                    upload.fingerprint(),
+                )
+            })?;
             Ok(SentInfo {
                 device_path: copy.device_path.clone(),
                 content_id: copy.content_id.clone(),
@@ -433,7 +445,7 @@ impl Upload {
 /// How to prepare comics and covers for this Kobo, worked out once in a batch.
 fn comic_target<'a>(
     cell: &'a std::cell::OnceCell<ComicTarget>,
-    library: &Library,
+    library: &mut impl LibraryHandle,
     device: &KoboDevice,
 ) -> parallax_library::Result<&'a ComicTarget> {
     if let Some(target) = cell.get() {
@@ -444,16 +456,16 @@ fn comic_target<'a>(
 }
 
 fn prepare_upload(
-    library: &Library,
+    library: &mut impl LibraryHandle,
     device: &KoboDevice,
     converter: &dyn Converter,
-    book: &Book,
+    source: &BookSource,
     target: &std::cell::OnceCell<ComicTarget>,
     stage: &mut dyn FnMut(Stage<'_>),
 ) -> Result<Upload, SendError> {
-    if book.format == Format::Cbz {
+    if source.book.format == Format::Cbz {
         let target = comic_target(target, library, device)?;
-        let prepared = comics::prepare_kepub(target, library, book, converter, |page, pages| {
+        let prepared = comics::prepare_kepub(target, source, converter, |page, pages| {
             stage(&|index, total, file| Progress::ProcessingComic {
                 index,
                 total,
@@ -462,7 +474,8 @@ fn prepare_upload(
                 pages,
             });
         })?;
-        return Ok(Upload::Comic(prepared, comics::fingerprint(target, book)));
+        let fingerprint = comics::fingerprint(target, &source.book);
+        return Ok(Upload::Comic(prepared, fingerprint));
     }
     let work = tempfile::tempdir()?;
     let exported = work.path().join("book.epub");
@@ -470,7 +483,7 @@ fn prepare_upload(
     // The cover is sized for the screen. Without the screen it goes as it is.
     let target = comic_target(target, library, device).ok();
     let fit = |cover: &parallax_epub::Cover| target?.fit_cover(cover);
-    library.export_with_cover(book.id, &exported, Some(&fit))?;
+    source.export(&exported, Some(&fit))?;
     stage(&|index, total, file| Progress::Converting { index, total, file });
     converter.convert(&exported, &path)?;
     Ok(Upload::Epub { _work: work, path })

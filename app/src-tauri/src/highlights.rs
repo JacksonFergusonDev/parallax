@@ -71,36 +71,54 @@ pub async fn highlights_export(
 
 /// One book's highlights made in Parallax.
 #[tauri::command]
-pub fn book_highlights(state: State<AppState>, id: i64) -> CmdResult<Vec<ReaderHighlight>> {
-    state.library.lock().parallax_highlights(id).map_err(err)
+pub async fn book_highlights(
+    state: State<'_, AppState>,
+    id: i64,
+) -> CmdResult<Vec<ReaderHighlight>> {
+    state
+        .library
+        .run_blocking(move |lib| lib.parallax_highlights(id).map_err(err))
+        .await
 }
 
 /// A book's highlights, notes and bookmarks, in reading order.
 #[tauri::command]
-pub fn annotations_list(
-    state: State<AppState>,
+pub async fn annotations_list(
+    state: State<'_, AppState>,
     id: i64,
 ) -> CmdResult<Vec<parallax_library::Annotation>> {
-    state.library.lock().annotations(id).map_err(err)
+    state
+        .library
+        .run_blocking(move |lib| lib.annotations(id).map_err(err))
+        .await
 }
 
 /// Saves a book's annotations as Markdown or JSON at `path` (chosen by the
 /// user in a save dialog).
 #[tauri::command]
-pub fn annotations_export(
-    state: State<AppState>,
+pub async fn annotations_export(
+    state: State<'_, AppState>,
     id: i64,
     format: String,
     path: PathBuf,
 ) -> CmdResult<usize> {
-    let lib = state.library.lock();
-    let book = lib.book(id).map_err(err)?;
-    let items = lib.annotations(id).map_err(err)?;
-    let own = lib.parallax_highlights(id).map_err(err)?;
-    let text = match format.as_str() {
-        "json" => parallax_core::annotations::json(&book, &items, &own),
-        _ => parallax_core::annotations::markdown(&book, &items, &own),
-    };
-    std::fs::write(&path, text).map_err(|e| format!("{}: {e}", path.display()))?;
-    Ok(items.len() + own.len())
+    let (book, items, own) = state
+        .library
+        .run_blocking(move |lib| {
+            Ok((
+                lib.book(id).map_err(err)?,
+                lib.annotations(id).map_err(err)?,
+                lib.parallax_highlights(id).map_err(err)?,
+            ))
+        })
+        .await?;
+    blocking(move || {
+        let text = match format.as_str() {
+            "json" => parallax_core::annotations::json(&book, &items, &own),
+            _ => parallax_core::annotations::markdown(&book, &items, &own),
+        };
+        std::fs::write(&path, text).map_err(|e| format!("{}: {e}", path.display()))?;
+        Ok(items.len() + own.len())
+    })
+    .await
 }

@@ -10,12 +10,12 @@
 use std::collections::HashMap;
 
 use parallax_epub::{RepairCounts, repairs};
-use parallax_library::{Book, BookFiles, Format, Library};
-use rayon::prelude::*;
+use parallax_library::{Book, Error, Format, Library, LibraryHandle};
 use serde::Serialize;
 
 use crate::enhance::{Accepted, save};
 use crate::genres;
+use crate::health::read_files;
 
 /// What can be put right in one book.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -25,21 +25,26 @@ pub struct BookRepairs {
     pub counts: RepairCounts,
 }
 
-/// Which of `books`, whose files are `files`, have something to repair. Needs
-/// no library, so a caller can let go of it while the files are read.
-pub fn repairable(books: &[Book], files: &[BookFiles]) -> Vec<BookRepairs> {
-    books
-        .par_iter()
-        .zip(files)
-        .filter(|(book, _)| book.format == Format::Epub && !book.repaired)
-        .filter_map(|(book, files)| {
-            let counts = repairs(&files.book).ok()?.counts;
-            (counts.fixable() > 0).then_some(BookRepairs {
-                book_id: book.id,
-                counts,
-            })
+/// Which of these books have something to repair. The library is only needed
+/// between reading files.
+pub fn repairable(
+    library: &mut impl LibraryHandle,
+    ids: &[i64],
+) -> parallax_library::Result<Vec<BookRepairs>> {
+    let found = read_files(library, ids, |book, files| {
+        if book.format != Format::Epub || book.repaired {
+            return None;
+        }
+        let counts = repairs(&files.book).ok()?.counts;
+        (counts.fixable() > 0).then_some(BookRepairs {
+            book_id: book.id,
+            counts,
         })
-        .collect()
+    })?;
+    Ok(found
+        .into_iter()
+        .filter_map(|(_, repairs)| repairs)
+        .collect())
 }
 
 /// Repairs books found by [`repairable`]; returns them updated.
@@ -78,11 +83,17 @@ pub fn start(
         return Ok(Started::default());
     }
     library.snapshot("tune_up", None)?;
+    let mut repaired = 0;
     for book in repairable {
-        library.set_repaired(book.book_id, true)?;
+        match library.set_repaired(book.book_id, true) {
+            Ok(_) => repaired += 1,
+            // Removed since its file was read.
+            Err(Error::NotFound(_)) => {}
+            Err(error) => return Err(error),
+        }
     }
     Ok(Started {
-        repaired: repairable.len(),
+        repaired,
         retagged: genres::rename_tags(library, &renames)?,
     })
 }

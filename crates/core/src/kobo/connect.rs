@@ -3,7 +3,7 @@
 use std::path::Path;
 
 use parallax_device_kobo::KoboDevice;
-use parallax_library::Library;
+use parallax_library::LibraryHandle;
 use serde::Serialize;
 
 use crate::kobo::annotations::sync_annotations;
@@ -56,34 +56,45 @@ pub enum Done {
 /// finishes, including ones turned off, so work done before a failure can be
 /// reported.
 pub fn reconcile(
-    library: &mut Library,
+    library: &mut impl LibraryHandle,
     device: &KoboDevice,
     backup_root: &Path,
     mut on_step: impl FnMut(Done),
 ) -> parallax_device_kobo::Result<Reconciled> {
     let mut done = Reconciled::default();
-    if is_on(library, KOBO_SERIES) {
+    let settings = library.with(|library| {
+        [
+            KOBO_SERIES,
+            KOBO_RULES,
+            KOBO_POSITIONS,
+            KOBO_LAYOUT,
+            KOBO_READER_SYNC,
+        ]
+        .map(|key| is_on(library, key))
+    });
+    let [series, rules, positions, layout, places] = settings;
+    if series {
         done.series = reconcile_series(library, device, backup_root)?;
     }
     on_step(Done::Series(done.series));
-    if is_on(library, KOBO_RULES) {
+    if rules {
         done.grouped = rules::run(library, device, backup_root, Trigger::Automatic)?;
     }
     on_step(Done::Grouped(done.grouped));
     // Before reading progress is synced, which would record a book
     // sent again as unread.
-    if is_on(library, KOBO_POSITIONS) {
+    if positions {
         done.positions = restore_positions(library, device, backup_root)?;
     }
     on_step(Done::Positions(done.positions));
-    if is_on(library, KOBO_LAYOUT) {
+    if layout {
         done.layout = layout::apply_to_new(library, device, backup_root)?;
     }
     on_step(Done::Layout(done.layout));
     done.reading = sync_reading(library, device)?;
     on_step(Done::Reading(done.reading));
     // After reading progress, so the place the Kobo reports is current.
-    if is_on(library, KOBO_READER_SYNC) {
+    if places {
         done.places = sync_reader_places(library, device, backup_root)?;
     }
     on_step(Done::Places(done.places));

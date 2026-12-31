@@ -1,0 +1,103 @@
+//! Which books' files are being read outside the library's own steps.
+//!
+//! A book's file is written once, when it's added, and after that it only ever
+//! moves: into `removed/` with the book, and back. Moving it under work that is
+//! reading it would fail that work, or hand it another book's file, since ids
+//! are reused, and Windows won't move a file that's open. So work holds the
+//! files it reads, and moving them waits.
+//!
+//! Holds are only taken with the library in hand, and whoever waits for them
+//! lets go of the library first. So once they're found free with the library in
+//! hand they stay free until it's let go, and a hold's owner can always get the
+//! library to finish.
+
+use std::collections::HashMap;
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
+
+#[derive(Debug, Default)]
+struct Held {
+    /// Holds on every book's files.
+    all: usize,
+    books: HashMap<i64, usize>,
+}
+
+impl Held {
+    /// Whether any of `ids`, or with `None` any book, is held.
+    fn any(&self, ids: Option<&[i64]>) -> bool {
+        self.all > 0
+            || match ids {
+                Some(ids) => ids.iter().any(|id| self.books.contains_key(id)),
+                None => !self.books.is_empty(),
+            }
+    }
+}
+
+/// The files being read now; see [`Library::file_holds`](crate::Library::file_holds).
+#[derive(Debug, Default)]
+pub struct FileHolds {
+    held: Mutex<Held>,
+    freed: Condvar,
+}
+
+impl FileHolds {
+    fn lock(&self) -> MutexGuard<'_, Held> {
+        self.held.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Holds one book's files, or with `None` every book's.
+    pub(crate) fn hold(self: &Arc<Self>, book: Option<i64>) -> FileHold {
+        let mut held = self.lock();
+        match book {
+            Some(id) => *held.books.entry(id).or_default() += 1,
+            None => held.all += 1,
+        }
+        drop(held);
+        FileHold {
+            holds: self.clone(),
+            book,
+        }
+    }
+
+    /// Whether files of any of these books, or of any book, are held.
+    pub fn any(&self, ids: Option<&[i64]>) -> bool {
+        self.lock().any(ids)
+    }
+
+    /// Waits until none of them are. Another hold may follow as soon as this
+    /// returns, so take the library and ask [`FileHolds::any`] again. Never
+    /// wait with the library in hand.
+    pub fn wait(&self, ids: Option<&[i64]>) {
+        let held = self.lock();
+        drop(
+            self.freed
+                .wait_while(held, |held| held.any(ids))
+                .unwrap_or_else(PoisonError::into_inner),
+        );
+    }
+}
+
+/// Keeps a book's files where they are until it's dropped.
+#[derive(Debug)]
+pub struct FileHold {
+    holds: Arc<FileHolds>,
+    book: Option<i64>,
+}
+
+impl Drop for FileHold {
+    fn drop(&mut self) {
+        let mut held = self.holds.lock();
+        match self.book {
+            Some(id) => {
+                if let Some(count) = held.books.get_mut(&id) {
+                    *count -= 1;
+                    if *count == 0 {
+                        held.books.remove(&id);
+                    }
+                }
+            }
+            None => held.all -= 1,
+        }
+        drop(held);
+        self.holds.freed.notify_all();
+    }
+}

@@ -11,10 +11,7 @@ use parallax_epub::{Contributor, Identifier};
 use rusqlite::params;
 
 use crate::format::{Direction, Format, Kind};
-use crate::{
-    Book, Error, ImportOutcome, Library, Result, book_dir, hash_file, io_err, json,
-    normalize_authors, now, write_thumbnail,
-};
+use crate::{Book, Error, Library, Result, normalize_authors, now_millis};
 
 /// `comic` to treat comics without ComicInfo's `Manga` field as Western
 /// comics; otherwise they're manga, read right to left.
@@ -166,7 +163,10 @@ fn marc_role(role: Role) -> &'static str {
 
 /// Kind and direction: ComicInfo's `Manga` field when it has one, else the
 /// library's default.
-fn kind_and_direction(manga: Option<Manga>, default_is_manga: bool) -> (Kind, Direction) {
+pub(crate) fn kind_and_direction(
+    manga: Option<Manga>,
+    default_is_manga: bool,
+) -> (Kind, Direction) {
     match manga {
         Some(Manga::YesAndRightToLeft) => (Kind::Manga, Direction::Rtl),
         // Manga already in left-to-right order, per the schema.
@@ -190,133 +190,32 @@ pub(crate) fn comic_format(path: &Path) -> Option<parallax_comic::Format> {
     (!is_epub).then_some(format)
 }
 
+/// A comic's cover page, at full size.
+pub(crate) fn cover_page(cbz: &Path) -> Result<Vec<u8>> {
+    let mut comic = Cbz::open(cbz)?;
+    let index = comic.cover_index();
+    Ok(comic.read_page(index)?)
+}
+
+/// Counts spreads from the stored page headers.
+pub(crate) fn spreads(cbz: &Path) -> Result<usize> {
+    let mut comic = Cbz::open(cbz)?;
+    Ok(parallax_comic::shape::Shapes::count(
+        (0..comic.pages().len()).map(|i| comic.page_dimensions(i).ok().flatten()),
+    )
+    .spreads)
+}
+
+/// Copies the comic at `cbz` to `out` with its library metadata written into
+/// its ComicInfo.xml, keeping every field the library doesn't manage.
+pub(crate) fn export(book: &Book, cbz: &Path, out: &Path) -> Result<()> {
+    let mut info = Cbz::open(cbz)?.comic_info().cloned().unwrap_or_default();
+    apply_to_comic_info(book, &mut info);
+    copy_with_comic_info(cbz, out, &info)?;
+    Ok(())
+}
+
 impl Library {
-    /// Imports a comic in any format the comic crate reads: CBZ as it is,
-    /// CB7 converted to CBZ and identified by the original (RAR returns a
-    /// clear unsupported-format error).
-    pub(crate) fn import_any_comic(
-        &mut self,
-        path: &Path,
-        format: parallax_comic::Format,
-    ) -> Result<ImportOutcome> {
-        if format == parallax_comic::Format::Zip {
-            return self.import_comic(path, path);
-        }
-        let (hash, _) = hash_file(path)?;
-        if let Some(book) = self.find_by_hash(&hash)? {
-            return Ok(ImportOutcome::AlreadyInLibrary { book });
-        }
-        let work = tempfile::tempdir().map_err(|e| io_err(path, e))?;
-        let cbz = work.path().join("book.cbz");
-        parallax_comic::convert_to_cbz(path, &cbz)?;
-        self.import_comic(&cbz, path)
-    }
-
-    /// Imports a PDF as a comic: its pages become a CBZ, and the PDF
-    /// identifies the book.
-    pub(crate) fn import_pdf_comic(&mut self, path: &Path) -> Result<ImportOutcome> {
-        let (hash, _) = hash_file(path)?;
-        if let Some(book) = self.find_by_hash(&hash)? {
-            return Ok(ImportOutcome::AlreadyInLibrary { book });
-        }
-        let work = tempfile::tempdir().map_err(|e| io_err(path, e))?;
-        let cbz = work.path().join("book.cbz");
-        parallax_comic::pdf_to_cbz(path, &cbz)?;
-        self.import_comic(&cbz, path)
-    }
-
-    /// Imports the CBZ at `cbz`, identified by `original` (a CB7 it was
-    /// converted from, or itself), whose name is shown and parsed for
-    /// metadata.
-    pub fn import_comic(&mut self, cbz: &Path, original: &Path) -> Result<ImportOutcome> {
-        let (hash, _) = hash_file(original)?;
-        if let Some(book) = self.find_by_hash(&hash)? {
-            return Ok(ImportOutcome::AlreadyInLibrary { book });
-        }
-        let mut comic = Cbz::open(cbz)?;
-        let original_name = original
-            .file_name()
-            .unwrap_or_default()
-            .to_string_lossy()
-            .into_owned();
-        let meta = comic_meta(comic.comic_info(), &original_name);
-        let default_is_manga = self.setting(COMICS_KIND)?.as_deref() != Some("comic");
-        let (kind, direction) = kind_and_direction(meta.manga, default_is_manga);
-        let pages = comic.pages().len() as u64;
-        let cover = comic.read_page(comic.cover_index()).ok();
-        let size = fs::metadata(cbz).map_err(|e| io_err(cbz, e))?.len();
-        let now = now();
-
-        let tx = self.conn.transaction()?;
-        tx.execute(
-            "INSERT INTO books (title, authors, series, series_index, tags, language, publisher, description,
-                                identifiers, file_hash, file_size, original_name, has_cover, added_at, modified_at,
-                                contributors, published, words, pages, pages_estimated, format, kind, direction)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, 0, ?13, ?13, ?14, ?15, NULL, ?16, 0, ?17, ?18, ?19)",
-            params![
-                meta.title,
-                json(&meta.authors),
-                meta.series,
-                meta.series.as_ref().and(meta.series_index.as_ref()),
-                json(&meta.tags),
-                meta.language,
-                meta.publisher,
-                meta.description,
-                json(&meta.identifiers),
-                hash,
-                size,
-                original_name,
-                now,
-                json(&meta.contributors),
-                meta.published,
-                pages,
-                Format::Cbz,
-                kind,
-                direction,
-            ],
-        )?;
-        let id = tx.last_insert_rowid();
-        let dir = book_dir(&self.root, id);
-        let stored = (|| -> Result<bool> {
-            fs::create_dir_all(&dir).map_err(|e| io_err(&dir, e))?;
-            let dest = dir.join("book.cbz");
-            fs::copy(cbz, &dest).map_err(|e| io_err(&dest, e))?;
-            Ok(cover.is_some_and(|c| write_thumbnail(&c, &dir.join("cover.jpg"))))
-        })();
-        match stored {
-            Ok(has_cover) => {
-                tx.execute(
-                    "UPDATE books SET has_cover = ?1 WHERE id = ?2",
-                    params![has_cover, id],
-                )?;
-                tx.commit()?;
-            }
-            Err(e) => {
-                let _ = fs::remove_dir_all(&dir);
-                return Err(e);
-            }
-        }
-        let book = self.book(id)?;
-        let possible_duplicate_of = self.find_similar(&book)?;
-        Ok(ImportOutcome::Added {
-            book,
-            possible_duplicate_of,
-        })
-    }
-
-    /// Counts spreads from the stored page headers.
-    pub fn comic_spreads(&self, id: i64) -> Result<usize> {
-        let book = self.book(id)?;
-        if book.format != Format::Cbz {
-            return Err(Error::NotAComic(id));
-        }
-        let mut comic = Cbz::open(&self.book_file(id))?;
-        Ok(parallax_comic::shape::Shapes::count(
-            (0..comic.pages().len()).map(|i| comic.page_dimensions(i).ok().flatten()),
-        )
-        .spreads)
-    }
-
     /// Changes whether a comic is manga or a Western comic, and which way its
     /// pages turn.
     pub fn set_comic_kind(&mut self, id: i64, kind: Kind, direction: Direction) -> Result<Book> {
@@ -326,26 +225,9 @@ impl Library {
         }
         self.conn.execute(
             "UPDATE books SET kind = ?1, direction = ?2, modified_at = ?3 WHERE id = ?4",
-            params![kind, direction, now(), id],
+            params![kind, direction, now_millis(), id],
         )?;
         self.book(id)
-    }
-
-    /// Copies a comic to `out` with its library metadata written into its
-    /// ComicInfo.xml, keeping every field the library doesn't manage.
-    pub(crate) fn export_comic(&self, book: &Book, out: &Path) -> Result<()> {
-        let src = self.book_file(book.id);
-        let mut info = Cbz::open(&src)?.comic_info().cloned().unwrap_or_default();
-        apply_to_comic_info(book, &mut info);
-        copy_with_comic_info(&src, out, &info)?;
-        Ok(())
-    }
-
-    /// The comic's cover page, at full size.
-    pub(crate) fn comic_cover(&self, id: i64) -> Result<Option<Vec<u8>>> {
-        let mut comic = Cbz::open(&self.book_file(id))?;
-        let index = comic.cover_index();
-        Ok(Some(comic.read_page(index)?))
     }
 }
 

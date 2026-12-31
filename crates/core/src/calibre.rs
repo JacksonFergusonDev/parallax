@@ -18,7 +18,9 @@ use std::time::{Duration, Instant};
 
 use parallax_convert::Converter;
 use parallax_epub::{Epub, Identifier, Metadata, has_drm, strip_kobo_markup};
-use parallax_library::{ImportOutcome, Library};
+use parallax_library::{
+    CoverImage, ImportOutcome, Library, LibraryHandle, file_hash, stage, stage_converted,
+};
 use rusqlite::config::DbConfig;
 use rusqlite::limits::Limit;
 use rusqlite::{Connection, OpenFlags};
@@ -535,7 +537,7 @@ pub struct CalibreImportOutcome {
 /// Amazon formats into EPUBs. `on_progress(index, total, title)` is called
 /// before each book.
 pub fn import(
-    library: &mut Library,
+    library: &mut impl LibraryHandle,
     amazon: &dyn Converter,
     books: &[CalibreBook],
     mut on_progress: impl FnMut(usize, usize, &str),
@@ -543,7 +545,7 @@ pub fn import(
     let total = books.len();
     // Only adds books, so worth doing without a snapshot if one can't be made.
     if total > 0 {
-        let _ = library.snapshot("calibre", Some(&format!("{total} books")));
+        let _ = library.with(|l| l.snapshot("calibre", Some(&format!("{total} books"))));
     }
     books
         .iter()
@@ -560,7 +562,7 @@ pub fn import(
 }
 
 fn import_one(
-    library: &mut Library,
+    library: &mut impl LibraryHandle,
     amazon: &dyn Converter,
     book: &CalibreBook,
 ) -> Result<CalibreImport, ingest::Error> {
@@ -578,9 +580,15 @@ fn import_one(
             },
         });
     };
-    if let Some(id) = existing(library, book) {
+    let matched = |library: &Library| -> parallax_library::Result<_> {
+        let Some(id) = existing(library, book) else {
+            return Ok(None);
+        };
         link(library, id)?;
-        return Ok(CalibreImport::Matched { book_id: id });
+        Ok(Some(CalibreImport::Matched { book_id: id }))
+    };
+    if let Some(done) = library.with(|library| matched(library))? {
+        return Ok(done);
     }
     let drm = || CalibreImport::Skipped {
         reason: "DRM-protected".to_owned(),
@@ -607,43 +615,51 @@ fn import_one(
     };
     // Fail early with a clear message rather than inside the library.
     Epub::open(file)?;
-    let imported = if kind == Source::Amazon {
-        library.import_converted(file, source)
+    let staged = if kind == Source::Amazon {
+        stage_converted(library, file, source, file_hash(source)?)?
     } else {
-        library.import(file)
+        stage(library, file)?
     };
-    let added = match imported? {
-        ImportOutcome::Added { book: added, .. } => added,
-        ImportOutcome::AlreadyInLibrary { book: same } => {
-            link(library, same.id)?;
-            return Ok(CalibreImport::Matched { book_id: same.id });
+    // calibre's cover is the one its user chose; a broken one keeps the EPUB's
+    // own.
+    let cover = book
+        .cover
+        .as_ref()
+        .and_then(|cover| CoverImage::read(&std::fs::read(cover).ok()?).ok());
+    library.with(|library| {
+        // Added another way since it was looked for.
+        if let Some(done) = matched(library)? {
+            return Ok(done);
         }
-    };
-    let mut edit = added.edit();
-    edit.title.clone_from(&book.title);
-    if !book.authors.is_empty() {
-        edit.authors.clone_from(&book.authors);
-    }
-    edit.series.clone_from(&book.series);
-    edit.series_index.clone_from(&book.series_index);
-    edit.tags.clone_from(&book.tags);
-    library.update_from_import(added.id, &edit)?;
-    library.fill_details(
-        added.id,
-        &identifiers(book),
-        book.publisher.as_deref(),
-        book.description.as_deref(),
-        book.language.as_deref(),
-    )?;
-    if let Some(cover) = &book.cover {
-        // calibre's cover is the one its user chose; a broken one keeps the
-        // EPUB's own.
-        if let Ok(image) = std::fs::read(cover) {
-            let _ = library.set_cover(added.id, &image);
+        let added = match staged.add_to(library)? {
+            ImportOutcome::Added { book: added, .. } => added,
+            ImportOutcome::AlreadyInLibrary { book: same } => {
+                link(library, same.id)?;
+                return Ok(CalibreImport::Matched { book_id: same.id });
+            }
+        };
+        let mut edit = added.edit();
+        edit.title.clone_from(&book.title);
+        if !book.authors.is_empty() {
+            edit.authors.clone_from(&book.authors);
         }
-    }
-    link(library, added.id)?;
-    Ok(CalibreImport::Added { book_id: added.id })
+        edit.series.clone_from(&book.series);
+        edit.series_index.clone_from(&book.series_index);
+        edit.tags.clone_from(&book.tags);
+        library.update_from_import(added.id, &edit)?;
+        library.fill_details(
+            added.id,
+            &identifiers(book),
+            book.publisher.as_deref(),
+            book.description.as_deref(),
+            book.language.as_deref(),
+        )?;
+        if let Some(cover) = &cover {
+            let _ = library.store_cover(added.id, cover, false);
+        }
+        link(library, added.id)?;
+        Ok(CalibreImport::Added { book_id: added.id })
+    })
 }
 
 #[cfg(test)]

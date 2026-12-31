@@ -24,16 +24,17 @@ pub async fn reading_stats(
     state: State<'_, AppState>,
     mount: Option<PathBuf>,
 ) -> CmdResult<Option<SavedStats>> {
-    let library = state.library.clone();
+    let mut library = state.library.clone();
     let devices = state.devices.clone();
     blocking(move || {
         if let Some(mount) = mount.filter(|m| !kindle::is_kindle(m)) {
             devices.with_kobo(&mount, |kobo| {
-                let lib = library.lock();
-                let stats =
-                    parallax_core::kobo::stats::reading_stats(kobo, Some(&lib)).map_err(err)?;
+                let stats = parallax_core::kobo::stats::reading_stats(kobo, Some(&mut library))
+                    .map_err(err)?;
                 let json = serde_json::to_string(&stats).map_err(err)?;
-                lib.save_reading_stats(&kobo.version().serial, &json)
+                library
+                    .lock()
+                    .save_reading_stats(&kobo.version().serial, &json)
                     .map_err(err)
             })?;
         }
@@ -59,13 +60,13 @@ pub async fn set_reading_status(
     reset_position: bool,
     reset_time: bool,
 ) -> CmdResult<usize> {
-    let library = state.library.clone();
+    let mut library = state.library.clone();
     let backups = state.backup_root.clone();
     let devices = state.devices.clone();
     blocking(move || {
         devices.with_kobo(&mount, |kobo| {
             parallax_core::kobo::reading::change_reading_status(
-                Some(&library.lock()),
+                Some(&mut library),
                 kobo,
                 &backups,
                 &content_ids,

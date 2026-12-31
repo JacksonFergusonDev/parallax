@@ -1,5 +1,6 @@
 //! Saving settings and telling open windows. What each setting may hold and
-//! how it's treated is in [`parallax_core::settings`].
+//! how it's treated is in [`parallax_core::settings`]. Anything here that saves
+//! waits for the library, so call it from [`blocking`](crate::blocking::blocking).
 
 use std::collections::BTreeMap;
 
@@ -7,7 +8,7 @@ use parallax_core::settings::{
     self, AppTheme, READER, ReaderSettings, SETTINGS, Setting, SettingError, THEME,
 };
 use serde::Serialize;
-use tauri::{AppHandle, Emitter, EventTarget};
+use tauri::{AppHandle, Emitter, EventTarget, Manager};
 
 use crate::error::{CmdResult, err};
 use crate::state::AppState;
@@ -56,10 +57,10 @@ pub fn generics() -> impl Iterator<Item = &'static Setting> {
 }
 
 /// Checks and saves a setting, and tells the windows that follow settings.
-pub fn store(app: &AppHandle, state: &AppState, key: &str, value: Option<String>) -> CmdResult<()> {
+pub fn store(app: &AppHandle, key: &str, value: Option<String>) -> CmdResult<()> {
     let setting = generic(key)?;
     let value = setting.check(value).map_err(err)?;
-    state
+    app.state::<AppState>()
         .library
         .lock()
         .set_setting(key, value.as_deref())
@@ -70,8 +71,9 @@ pub fn store(app: &AppHandle, state: &AppState, key: &str, value: Option<String>
 
 /// Puts every preference but the backup policy back to its default: the
 /// reader's appearance too. Credentials stay.
-pub async fn reset(app: &AppHandle, state: &AppState) -> CmdResult<()> {
+pub fn reset(app: &AppHandle) -> CmdResult<()> {
     {
+        let state = app.state::<AppState>();
         let lib = state.library.lock();
         for setting in generics().filter(|setting| setting.reset) {
             lib.set_setting(setting.key, None).map_err(err)?;
@@ -80,17 +82,13 @@ pub async fn reset(app: &AppHandle, state: &AppState) -> CmdResult<()> {
     for setting in generics().filter(|setting| setting.reset) {
         announce(app, setting.key, None);
     }
-    store_reader(app, state, ReaderSettings::default(), None).await
+    store_reader(app, &ReaderSettings::default(), None)
 }
 
 /// Uses settings from an exported archive, each checked as if you'd chosen
 /// it. Ones this version doesn't know or can't take are skipped; the rest
 /// replace yours. Returns how many were used.
-pub async fn apply_portable(
-    app: &AppHandle,
-    state: &AppState,
-    settings: BTreeMap<String, String>,
-) -> CmdResult<usize> {
+pub fn apply_portable(app: &AppHandle, settings: BTreeMap<String, String>) -> usize {
     let mut used = 0;
     for (key, value) in settings {
         if !settings::find(&key).is_ok_and(|setting| setting.exported) {
@@ -98,36 +96,35 @@ pub async fn apply_portable(
         }
         if key == READER {
             if let Ok(reader) = serde_json::from_str::<ReaderSettings>(&value)
-                && store_reader(app, state, reader, None).await.is_ok()
+                && store_reader(app, &reader, None).is_ok()
             {
                 used += 1;
             }
-        } else if store(app, state, &key, Some(value)).is_ok() {
+        } else if store(app, &key, Some(value)).is_ok() {
             used += 1;
         }
     }
-    Ok(used)
+    used
 }
 
 /// Saves the reader appearance and shows it in every reader but `from`, and
 /// in the Settings window.
-pub async fn store_reader(
+pub fn store_reader(
     app: &AppHandle,
-    state: &AppState,
-    settings: ReaderSettings,
+    settings: &ReaderSettings,
     from: Option<&str>,
 ) -> CmdResult<()> {
     settings.check().map_err(err)?;
-    let json = serde_json::to_string(&settings).map_err(err)?;
-    let saved = json.clone();
-    state
+    let json = serde_json::to_string(settings).map_err(err)?;
+    app.state::<AppState>()
         .library
-        .run_blocking(move |lib| lib.set_setting(READER, Some(&saved)).map_err(err))
-        .await?;
+        .lock()
+        .set_setting(READER, Some(&json))
+        .map_err(err)?;
     let _ = app.emit_to(
         EventTarget::webview_window(app_windows::SETTINGS),
         "reader-settings-changed",
-        &settings,
+        settings,
     );
     reader_events::push_settings(app, &json, from);
     Ok(())

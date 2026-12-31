@@ -17,47 +17,53 @@ use crate::preferences;
 use crate::state::AppState;
 
 #[tauri::command]
-pub fn setting_get(state: State<AppState>, key: String) -> CmdResult<Option<String>> {
+pub async fn setting_get(state: State<'_, AppState>, key: String) -> CmdResult<Option<String>> {
     let setting = preferences::generic(&key)?;
     state
         .library
-        .lock()
-        .setting(setting.key)
-        .map(|value| setting.visible(value))
-        .map_err(err)
+        .run_blocking(|lib| {
+            lib.setting(setting.key)
+                .map(|value| setting.visible(value))
+                .map_err(err)
+        })
+        .await
 }
 
 #[tauri::command]
-pub fn setting_set(
-    app: AppHandle,
-    state: State<AppState>,
-    key: String,
-    value: Option<String>,
-) -> CmdResult<()> {
-    preferences::store(&app, &state, &key, value)
+pub async fn setting_set(app: AppHandle, key: String, value: Option<String>) -> CmdResult<()> {
+    blocking(move || preferences::store(&app, &key, value)).await
 }
 
 /// Every setting, for the Settings window to start from.
 #[tauri::command]
-pub fn settings_all(state: State<AppState>) -> CmdResult<BTreeMap<String, Option<String>>> {
-    let lib = state.library.lock();
-    preferences::generics()
-        .map(|setting| {
-            Ok((
-                setting.key.to_owned(),
-                setting.visible(lib.setting(setting.key).map_err(err)?),
-            ))
+pub async fn settings_all(
+    state: State<'_, AppState>,
+) -> CmdResult<BTreeMap<String, Option<String>>> {
+    state
+        .library
+        .run_blocking(|lib| {
+            preferences::generics()
+                .map(|setting| {
+                    Ok((
+                        setting.key.to_owned(),
+                        setting.visible(lib.setting(setting.key).map_err(err)?),
+                    ))
+                })
+                .collect()
         })
-        .collect()
+        .await
 }
 
 /// Puts every preference back to its default: the reader's appearance and
 /// the backup policy too. Credentials stay.
 #[tauri::command]
 pub async fn settings_reset(app: AppHandle, state: State<'_, AppState>) -> CmdResult<()> {
-    preferences::reset(&app, &state).await?;
     let root = state.backup_root.clone();
-    blocking(move || BackupPolicy::default().save(&root).map_err(err)).await
+    blocking(move || {
+        preferences::reset(&app)?;
+        BackupPolicy::default().save(&root).map_err(err)
+    })
+    .await
 }
 
 #[derive(Serialize)]
@@ -132,17 +138,16 @@ pub fn show_folder(state: State<AppState>, folder: Folder) -> CmdResult<()> {
 
 /// The appearance new and open books use.
 #[tauri::command]
-pub fn reader_settings_get(state: State<AppState>) -> ReaderSettings {
-    ReaderSettings::saved(&state.library.lock())
+pub async fn reader_settings_get(state: State<'_, AppState>) -> CmdResult<ReaderSettings> {
+    state
+        .library
+        .run_blocking(|lib| Ok(ReaderSettings::saved(lib)))
+        .await
 }
 
 #[tauri::command]
-pub async fn reader_settings_set(
-    app: AppHandle,
-    state: State<'_, AppState>,
-    settings: ReaderSettings,
-) -> CmdResult<()> {
-    preferences::store_reader(&app, &state, settings, None).await
+pub async fn reader_settings_set(app: AppHandle, settings: ReaderSettings) -> CmdResult<()> {
+    blocking(move || preferences::store_reader(&app, &settings, None)).await
 }
 
 /// Opens the Settings window, or brings it forward.

@@ -70,18 +70,27 @@ pub async fn merge_collections(state: State<'_, AppState>, mount: PathBuf) -> Cm
 }
 
 #[tauri::command]
-pub fn rules_list(state: State<AppState>) -> CmdResult<Vec<Rule>> {
-    state.library.lock().rules().map_err(err)
+pub async fn rules_list(state: State<'_, AppState>) -> CmdResult<Vec<Rule>> {
+    state
+        .library
+        .run_blocking(|lib| lib.rules().map_err(err))
+        .await
 }
 
 #[tauri::command]
-pub fn rules_save(state: State<AppState>, rule: Rule) -> CmdResult<Rule> {
-    state.library.lock().save_rule(&rule).map_err(err)
+pub async fn rules_save(state: State<'_, AppState>, rule: Rule) -> CmdResult<Rule> {
+    state
+        .library
+        .run_blocking(move |lib| lib.save_rule(&rule).map_err(err))
+        .await
 }
 
 #[tauri::command]
-pub fn rules_delete(state: State<AppState>, id: i64) -> CmdResult<()> {
-    state.library.lock().delete_rule(id).map_err(err)
+pub async fn rules_delete(state: State<'_, AppState>, id: i64) -> CmdResult<()> {
+    state
+        .library
+        .run_blocking(move |lib| lib.delete_rule(id).map_err(err))
+        .await
 }
 
 /// What enabled rules would add on the device (read-only).
@@ -90,12 +99,12 @@ pub async fn rules_preview(
     state: State<'_, AppState>,
     mount: PathBuf,
 ) -> CmdResult<Vec<PlannedCollection>> {
-    let library = state.library.clone();
+    let mut library = state.library.clone();
     let devices = state.devices.clone();
     blocking(move || {
         devices.with_kobo(&mount, |kobo| {
-            let lib = library.lock();
-            parallax_core::kobo::rules::plan(&lib.rules().map_err(err)?, &lib, kobo).map_err(err)
+            let rules = library.lock().rules().map_err(err)?;
+            parallax_core::kobo::rules::plan(&rules, &mut library, kobo).map_err(err)
         })
     })
     .await
@@ -103,12 +112,12 @@ pub async fn rules_preview(
 
 #[tauri::command]
 pub async fn rules_apply(state: State<'_, AppState>, mount: PathBuf) -> CmdResult<usize> {
-    let library = state.library.clone();
+    let mut library = state.library.clone();
     let backups = state.backup_root.clone();
     let devices = state.devices.clone();
     blocking(move || {
         devices.with_kobo(&mount, |kobo| {
-            parallax_core::kobo::rules::run(&library.lock(), kobo, &backups, Trigger::User)
+            parallax_core::kobo::rules::run(&mut library, kobo, &backups, Trigger::User)
                 .map_err(err)
         })
     })

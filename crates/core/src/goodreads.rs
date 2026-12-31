@@ -20,7 +20,7 @@ use std::path::Path;
 
 use chrono::{DateTime, NaiveDate, Utc};
 use csv::StringRecord;
-use parallax_library::{GoodreadsImportRecord, GoodreadsWrite, Library};
+use parallax_library::{GoodreadsImportRecord, GoodreadsWrite, Library, LibraryHandle};
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, thiserror::Error)]
@@ -818,8 +818,12 @@ fn load(lib: &Library) -> Result<BTreeMap<String, Saved>, GoodreadsError> {
 /// What importing this export would change and what needs your decision.
 /// Writes nothing. An export with no books is refused, so a wrong file can't
 /// make every saved book look missing.
-pub fn plan_file(lib: &Library, path: &Path) -> Result<ImportPlan, GoodreadsError> {
-    plan(lib, &read_file(path)?)
+pub fn plan_file(
+    library: &mut impl LibraryHandle,
+    path: &Path,
+) -> Result<ImportPlan, GoodreadsError> {
+    let books = read_file(path)?;
+    library.with(|lib| plan(lib, &books))
 }
 
 pub fn plan(lib: &Library, books: &[Book]) -> Result<ImportPlan, GoodreadsError> {
@@ -834,11 +838,12 @@ pub fn plan(lib: &Library, books: &[Book]) -> Result<ImportPlan, GoodreadsError>
 /// you didn't decide gets the recommended choice. Importing the same file
 /// again changes nothing.
 pub fn import_file(
-    lib: &mut Library,
+    library: &mut impl LibraryHandle,
     path: &Path,
     resolutions: &Resolutions,
 ) -> Result<ImportReport, GoodreadsError> {
-    import(lib, &read_file(path)?, &ExportFile::of(path), resolutions)
+    let (books, file) = (read_file(path)?, ExportFile::of(path));
+    library.with(|lib| import(lib, &books, &file, resolutions))
 }
 
 /// The file an export came from, recorded with the import.

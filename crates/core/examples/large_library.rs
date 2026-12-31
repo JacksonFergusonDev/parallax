@@ -342,13 +342,13 @@ fn bench(root: &Path, count: usize) {
         parallax_core::duplicates::library_duplicates(&library).unwrap()
     });
     time("check library (reads every file)", || {
-        parallax_core::health::check_library(&library, |_, _| {}).unwrap()
+        parallax_core::health::check_library(&mut library, |_, _| {}).unwrap()
     });
     time("series gaps (comparison part of the check)", || {
         parallax_core::health::series_gaps(&books)
     });
     time("tidy genres plan", || {
-        parallax_core::genres::plan(&library, None).unwrap()
+        parallax_core::genres::plan(&mut library, None).unwrap()
     });
     let meta = parallax_epub::Metadata {
         title: Some("Nothing Like Any Other".into()),

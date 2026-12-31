@@ -13,7 +13,7 @@ use lettre::message::{Attachment, Mailbox, MultiPart, SinglePart};
 use lettre::transport::smtp;
 use lettre::transport::smtp::authentication::Credentials;
 use lettre::{Message, SmtpTransport, Transport};
-use parallax_library::{Book, Format, Library};
+use parallax_library::{Book, Format, Library, LibraryHandle};
 use serde::{Deserialize, Serialize};
 
 use crate::settings::{
@@ -274,7 +274,7 @@ pub fn attachment_name(book: &Book) -> String {
 /// Emails each library book to the Kindle address. Comics aren't sent:
 /// Send to Kindle doesn't take CBZ.
 pub fn send_books(
-    library: &Library,
+    library: &mut impl LibraryHandle,
     settings: &EmailSettings,
     ids: &[i64],
     on_progress: impl FnMut(Progress),
@@ -290,15 +290,19 @@ pub fn send_books(
         })?;
     let mailer = transport(settings, password)?;
     let batch = library_books(library, ids);
-    Ok(run_batch(batch, on_progress, |label, (id, book), stage| {
-        let result = book.map_err(BookError::from).and_then(|book| {
-            if book.format == Format::Cbz {
+    Ok(run_batch(batch, on_progress, |label, id, stage| {
+        let result = (|| {
+            let source = library.with(|library| library.source(id))?;
+            if source.book.format == Format::Cbz {
                 return Err(BookError::Comic);
             }
             stage(&|index, total, file| Progress::Preparing { index, total, file });
             let work = tempfile::tempdir()?;
             let epub = work.path().join("book.epub");
-            library.export(book.id, &epub)?;
+            source.export(&epub, None)?;
+            // The copy is made, so the book's own file is no longer needed.
+            let book = source.book.clone();
+            drop(source);
             let data = std::fs::read(&epub)?;
             let bytes = data.len() as u64;
             // Base64 makes attachments a third larger.
@@ -321,7 +325,7 @@ pub fn send_books(
                 skipped_pages: Vec::new(),
                 details_only: false,
             })
-        });
+        })();
         SendOutcome {
             source: label.to_owned(),
             book_id: Some(id),

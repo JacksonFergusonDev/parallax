@@ -4,7 +4,9 @@ use std::path::PathBuf;
 
 use parallax_convert::Kepubify;
 use parallax_core::device_books::DeviceImportOutcome;
-use parallax_core::kobo::send::{file_sent_books, send_library_books, update_on_device};
+use parallax_core::kobo::send::{
+    file_sent_books, kepub_options, send_library_books, update_on_device,
+};
 use parallax_core::transfer::SendOutcome;
 use tauri::ipc::{Channel, JavaScriptChannelId};
 use tauri::{State, Webview};
@@ -12,8 +14,15 @@ use tauri::{State, Webview};
 use crate::blocking::blocking;
 use crate::connected::Connected;
 use crate::error::{CmdResult, err};
+use crate::shared_library::SharedLibrary;
 use crate::state::AppState;
 use crate::{kindle, progress};
+
+/// The Kobo converter, set up as Settings say.
+fn kepubify(library: &SharedLibrary) -> CmdResult<Kepubify> {
+    let options = kepub_options(&library.lock());
+    Ok(Kepubify::locate().map_err(err)?.with_options(options))
+}
 
 #[tauri::command]
 pub async fn comic_transfer_estimate(
@@ -21,7 +30,7 @@ pub async fn comic_transfer_estimate(
     mount: PathBuf,
     ids: Vec<i64>,
 ) -> CmdResult<Option<parallax_core::kobo::comics::TransferEstimate>> {
-    let library = state.library.clone();
+    let mut library = state.library.clone();
     let devices = state.devices.clone();
     blocking(move || {
         // The estimate and its confirmation describe Kobo preparation;
@@ -30,8 +39,7 @@ pub async fn comic_transfer_estimate(
             return Ok(None);
         }
         devices.with_kobo(&mount, |kobo| {
-            let lib = library.lock();
-            parallax_core::kobo::comics::estimate(&lib, kobo, &ids).map_err(err)
+            parallax_core::kobo::comics::estimate(&mut library, kobo, &ids).map_err(err)
         })
     })
     .await
@@ -48,7 +56,7 @@ pub async fn send_books(
 ) -> CmdResult<Vec<SendOutcome>> {
     let progress: Option<Channel<parallax_core::transfer::Progress>> =
         progress.map(|id| id.channel_on(webview));
-    let library = state.library.clone();
+    let mut library = state.library.clone();
     let backups = state.backup_root.clone();
     let devices = state.devices.clone();
     blocking(move || {
@@ -59,14 +67,13 @@ pub async fn send_books(
                 kindle::send(&library, &kindle, &ids, false, progress.as_ref())
             }
             Connected::Kobo(kobo) => {
-                let lib = library.lock();
-                let converter = Kepubify::locate()
-                    .map_err(err)?
-                    .with_options(parallax_core::kobo::send::kepub_options(&lib));
-                let outcomes = send_library_books(&lib, &kobo, &converter, &ids, |event| {
+                let converter = kepubify(&library)?;
+                let outcomes = send_library_books(&mut library, &kobo, &converter, &ids, |event| {
                     progress::send(progress.as_ref(), event);
                 });
-                file_sent_books(&lib, &kobo, &backups, &outcomes, collection.as_deref())
+                // In the same turn, so nothing else changes the Kobo between.
+                let collection = collection.as_deref();
+                file_sent_books(&mut library, &kobo, &backups, &outcomes, collection)
                     .map_err(err)?;
                 Ok(outcomes)
             }
@@ -85,7 +92,7 @@ pub async fn update_books(
 ) -> CmdResult<Vec<SendOutcome>> {
     let progress: Option<Channel<parallax_core::transfer::Progress>> =
         progress.map(|id| id.channel_on(webview));
-    let library = state.library.clone();
+    let mut library = state.library.clone();
     let backups = state.backup_root.clone();
     let devices = state.devices.clone();
     blocking(move || {
@@ -94,11 +101,8 @@ pub async fn update_books(
                 kindle::send(&library, &kindle, &ids, true, progress.as_ref())
             }
             Connected::Kobo(kobo) => {
-                let lib = library.lock();
-                let converter = Kepubify::locate()
-                    .map_err(err)?
-                    .with_options(parallax_core::kobo::send::kepub_options(&lib));
-                update_on_device(&lib, &kobo, &converter, &backups, &ids, |event| {
+                let converter = kepubify(&library)?;
+                update_on_device(&mut library, &kobo, &converter, &backups, &ids, |event| {
                     progress::send(progress.as_ref(), event);
                 })
                 .map_err(err)
@@ -119,7 +123,7 @@ pub async fn import_from_device(
     content_ids: Option<Vec<String>>,
 ) -> CmdResult<Vec<DeviceImportOutcome>> {
     let progress = progress.map(|id| id.channel_on(webview));
-    let library = state.library.clone();
+    let mut library = state.library.clone();
     let devices = state.devices.clone();
     blocking(move || {
         let report = |index: usize, total, title: &str| {
@@ -134,7 +138,7 @@ pub async fn import_from_device(
                 report,
             ),
             Connected::Kobo(kobo) => parallax_core::kobo::import::import_from_device(
-                &mut library.lock(),
+                &mut library,
                 &kobo,
                 content_ids.as_deref(),
                 report,

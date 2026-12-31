@@ -42,7 +42,7 @@ fn importing(
         let mut library = library
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        ingest::import_archive(&mut library, &InProcess, &archive, |_| {});
+        ingest::import_archive(&mut *library, &InProcess, &archive, |_| {});
         let mut names: Vec<_> = fs::read_dir(&root)
             .expect("the folder")
             .map(|entry| entry.expect("an entry").file_name())

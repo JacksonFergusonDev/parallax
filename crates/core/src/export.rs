@@ -14,7 +14,7 @@ use std::path::{Path, PathBuf};
 
 use parallax_convert::Converter;
 use parallax_epub::{Contributor, Identifier};
-use parallax_library::{Book, Direction, Format, Kind, Library};
+use parallax_library::{Book, Direction, Format, Kind, Library, LibraryHandle};
 use parallax_metadata::genres;
 use serde::{Deserialize, Serialize};
 use zip::CompressionMethod;
@@ -432,9 +432,10 @@ fn batch_size() -> usize {
 
 /// Exports each book; one that fails doesn't stop the rest. `on_progress`
 /// gets the index and title of each book as it starts. `converter` is needed
-/// only for KEPUB, and converts several books at once.
+/// only for KEPUB, and converts several books at once. The library is only
+/// needed to read each book as its turn comes.
 pub fn export_books(
-    library: &Library,
+    library: &mut impl LibraryHandle,
     ids: &[i64],
     options: &ExportOptions,
     destination: &Destination,
@@ -472,19 +473,19 @@ pub fn export_books(
     };
 
     for (batch, ids) in ids.chunks(batch_size()).enumerate() {
-        // Books are read from the library one at a time.
         let mut jobs = Vec::new();
         for (offset, &id) in ids.iter().enumerate() {
-            let book = match library.book(id) {
-                Ok(book) => book,
+            let source = match library.with(|library| library.source(id)) {
+                Ok(source) => source,
                 Err(e) => {
                     outcomes.push(failed(id, e));
                     continue;
                 }
             };
+            let book = &source.book;
             on_progress(batch * batch_size() + offset, &book.title);
-            let stem = relative_stem(&options.template, &book);
-            let ext = extension(&book, options.format);
+            let stem = relative_stem(&options.template, book);
+            let ext = extension(book, options.format);
             let (out, name) = match destination {
                 Destination::Folder(root) => {
                     let path = unique(&root.join(&stem), ext, |p| {
@@ -499,7 +500,7 @@ pub fn export_books(
             };
             claimed.insert(name.clone());
             let mut job = Job {
-                book,
+                book: book.clone(),
                 out,
                 name,
                 result: Ok(()),
@@ -517,7 +518,7 @@ pub fn export_books(
                 } else {
                     job.out.clone()
                 };
-                job.result = library.export(id, &target).map(drop).map_err(Into::into);
+                job.result = source.export(&target, None).map_err(Into::into);
                 if convert && job.result.is_ok() {
                     job.conversion = Some(Conversion {
                         epub: target,

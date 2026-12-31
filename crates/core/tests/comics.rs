@@ -67,7 +67,7 @@ fn check_library_reads_comics_as_comics() {
     let clean_id = id(library.import(&clean).unwrap());
     let messy_id = id(library.import(&messy).unwrap());
 
-    let findings = check_library(&library, |_, _| {}).unwrap();
+    let findings = check_library(&mut library, |_, _| {}).unwrap();
     let about = |book: i64| -> Vec<Check> {
         findings
             .iter()

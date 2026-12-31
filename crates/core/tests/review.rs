@@ -4,7 +4,7 @@ use std::fs::File;
 use std::io::Write;
 use std::path::Path;
 
-use parallax_core::review::{AUTO_REVIEW_LIMIT, Issue, Review, ToReview, review};
+use parallax_core::review::{AUTO_REVIEW_LIMIT, Issue, Review, review};
 use parallax_library::{ImportOutcome, Library};
 use zip::ZipWriter;
 use zip::write::SimpleFileOptions;
@@ -53,8 +53,8 @@ fn add(library: &mut Library, path: &Path) -> i64 {
     }
 }
 
-fn run(library: &Library, ids: &[i64]) -> Review {
-    review(ToReview::read(library, ids).unwrap())
+fn run(library: &mut Library, ids: &[i64]) -> Review {
+    review(library, ids).unwrap()
 }
 
 fn issues(review: &Review, id: i64) -> Vec<Issue> {
@@ -76,7 +76,7 @@ fn raises_what_can_be_fixed_and_nothing_else() {
     epub(&tagged, "A Proper Title", AUTHOR, GENRE, "");
     let (bare, tagged) = (add(&mut library, &bare), add(&mut library, &tagged));
 
-    let found = run(&library, &[bare, tagged]);
+    let found = run(&mut library, &[bare, tagged]);
     assert_eq!(
         issues(&found, bare),
         [
@@ -103,7 +103,7 @@ fn a_missing_file_is_damage_but_a_broken_link_is_not_raised() {
         r#"<item id="gone" href="gone.xhtml" media-type="application/xhtml+xml"/>"#,
     );
     let id = add(&mut library, &path);
-    let found = run(&library, &[id]);
+    let found = run(&mut library, &[id]);
     let damage: Vec<_> = found
         .findings
         .iter()
@@ -123,7 +123,7 @@ fn only_duplicates_involving_these_books_are_raised() {
         epub(&path, title, AUTHOR, GENRE, &format!("<!-- {name} -->"));
         ids.push(add(&mut library, &path));
     }
-    let found = run(&library, &ids[1..2]);
+    let found = run(&mut library, &ids[1..2]);
     assert_eq!(found.duplicates.len(), 1);
     let members: Vec<i64> = found.duplicates[0]
         .members
@@ -144,6 +144,6 @@ fn more_books_than_the_limit_are_bulk() {
             add(&mut library, &path)
         })
         .collect();
-    assert!(run(&library, &ids).bulk);
-    assert!(!run(&library, &ids[1..]).bulk);
+    assert!(run(&mut library, &ids).bulk);
+    assert!(!run(&mut library, &ids[1..]).bulk);
 }

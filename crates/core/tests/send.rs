@@ -114,7 +114,9 @@ fn a_failed_send_says_why() {
     // The event, the outcome and its JSON all carry the same message.
     let missing = book.id + 1;
     let mut events = Vec::new();
-    let outcomes = send_library_books(&library, &kobo, &converter, &[missing], |p| events.push(p));
+    let outcomes = send_library_books(&mut library, &kobo, &converter, &[missing], |p| {
+        events.push(p);
+    });
     assert!(matches!(
         outcomes[0].result,
         Err(SendError::Library(parallax_library::Error::NotFound(id))) if id == missing
@@ -131,7 +133,7 @@ fn a_failed_send_says_why() {
     );
 
     let outcomes = update_on_device(
-        &library,
+        &mut library,
         &kobo,
         &converter,
         &dir.path().join("backups"),
@@ -145,7 +147,7 @@ fn a_failed_send_says_why() {
     ));
 
     // A failed conversion is told apart from a problem with the Kobo.
-    let outcomes = send_library_books(&library, &kobo, &Broken, &[book.id], |_| {});
+    let outcomes = send_library_books(&mut library, &kobo, &Broken, &[book.id], |_| {});
     assert!(matches!(
         outcomes[0].result,
         Err(SendError::Convert(parallax_convert::Error::Failed { .. }))
@@ -180,7 +182,7 @@ fn sends_library_books_with_edited_metadata() {
         .unwrap();
 
     let outcomes = send_library_books(
-        &library,
+        &mut library,
         &kobo,
         &Kepubify::locate().unwrap(),
         &[book.id],
@@ -204,7 +206,7 @@ fn sends_library_books_with_edited_metadata() {
     edit.title = "Renamed".into();
     library.update(book.id, &edit).unwrap();
     let again = send_library_books(
-        &library,
+        &mut library,
         &kobo,
         &Kepubify::locate().unwrap(),
         &[book.id],
@@ -232,7 +234,7 @@ fn sends_library_books_with_edited_metadata() {
 
     library.remove(book.id).unwrap();
     let catalog =
-        parallax_core::kobo::catalog::device_catalog(&library, &kobo, &kobo.open_db().unwrap())
+        parallax_core::kobo::catalog::device_catalog(&mut library, &kobo, &kobo.open_db().unwrap())
             .unwrap();
     assert_eq!(catalog.len(), 1);
     assert_eq!(catalog[0].book.id, sent.content_id);
@@ -267,11 +269,11 @@ fn updates_and_removes_books_on_device() {
         panic!();
     };
 
-    let sent = send_library_books(&library, &kobo, &converter, &[book.id], |_| {});
+    let sent = send_library_books(&mut library, &kobo, &converter, &[book.id], |_| {});
     let content_id = sent[0].result.as_ref().unwrap().content_id.clone();
     let catalog =
-        |library: &Library| device_catalog(library, &kobo, &kobo.open_db().unwrap()).unwrap();
-    let pending = catalog(&library);
+        |library: &mut Library| device_catalog(library, &kobo, &kobo.open_db().unwrap()).unwrap();
+    let pending = catalog(&mut library);
     assert_eq!(pending.len(), 1);
     assert!(pending[0].pending_import);
     assert_eq!(pending[0].book.id, content_id);
@@ -285,20 +287,27 @@ fn updates_and_removes_books_on_device() {
             [&content_id],
         )
         .unwrap();
-    let imported = catalog(&library);
+    let imported = catalog(&mut library);
     assert_eq!(imported.len(), 1);
     assert!(!imported[0].pending_import);
     assert_eq!(imported[0].book.id, content_id);
-    std::thread::sleep(std::time::Duration::from_millis(1100)); // timestamps have 1 s resolution
+    std::thread::sleep(std::time::Duration::from_millis(2)); // timestamps are to the millisecond
     let mut edit = library.book(book.id).unwrap().edit();
     edit.title = "Better Title".into();
     edit.series = Some("Saga".into());
     edit.series_index = Some("2".into());
     library.update(book.id, &edit).unwrap();
-    assert!(books_on_device(&library, &kobo).unwrap()[0].stale);
+    assert!(books_on_device(&mut library, &kobo).unwrap()[0].stale);
 
-    let updated =
-        update_on_device(&library, &kobo, &converter, &backups, &[book.id], |_| {}).unwrap();
+    let updated = update_on_device(
+        &mut library,
+        &kobo,
+        &converter,
+        &backups,
+        &[book.id],
+        |_| {},
+    )
+    .unwrap();
     assert!(updated[0].result.is_ok(), "{:?}", updated[0].result);
     let (title, series, pct): (String, String, i64) = Connection::open(&db)
         .unwrap()
@@ -312,7 +321,7 @@ fn updates_and_removes_books_on_device() {
         (title.as_str(), series.as_str(), pct),
         ("Better Title", "Saga", 55)
     );
-    let on_device = books_on_device(&library, &kobo).unwrap();
+    let on_device = books_on_device(&mut library, &kobo).unwrap();
     assert!(!on_device[0].stale);
     // Same file name as before: the path (and progress) is kept.
     assert_eq!(
@@ -322,7 +331,7 @@ fn updates_and_removes_books_on_device() {
 
     let mut removal = Vec::new();
     let removed = remove_from_device_with_progress(
-        Some(&library),
+        Some(&mut library),
         &kobo,
         &backups,
         std::slice::from_ref(&content_id),
@@ -336,17 +345,17 @@ fn updates_and_removes_books_on_device() {
         completed == 0 && total == 1 && fraction > 0.0 && fraction < 1.0
     }));
     assert_eq!(removal.last(), Some(&(1, 1, 0.0)));
-    assert!(books_on_device(&library, &kobo).unwrap().is_empty());
+    assert!(books_on_device(&mut library, &kobo).unwrap().is_empty());
     assert!(!mount.join(&on_device[0].device_path).exists());
-    assert!(catalog(&library).is_empty());
+    assert!(catalog(&mut library).is_empty());
 
     let backup = kobo.backups(&backups)[0].file.clone();
     kobo.restore_backup(&backups, Path::new(&backup)).unwrap();
     assert_eq!(
-        books_on_device(&library, &kobo).unwrap()[0].book_id,
+        books_on_device(&mut library, &kobo).unwrap()[0].book_id,
         book.id
     );
-    assert!(!catalog(&library)[0].pending_import);
+    assert!(!catalog(&mut library)[0].pending_import);
 }
 
 #[test]
@@ -383,7 +392,7 @@ fn sends_into_collection_and_applies_series_after_import() {
 
     // Send, then put it in a collection before Nickel has imported it.
     let sent = send_library_books(
-        &library,
+        &mut library,
         &kobo,
         &Kepubify::locate().unwrap(),
         &[book.id],
@@ -400,8 +409,8 @@ fn sends_into_collection_and_applies_series_after_import() {
     )
     .unwrap();
     // Not imported yet: nothing to reconcile.
-    assert!(pending_series(&library, &kobo).unwrap().is_empty());
-    let catalog = device_catalog(&library, &kobo, &kobo.open_db().unwrap()).unwrap();
+    assert!(pending_series(&mut library, &kobo).unwrap().is_empty());
+    let catalog = device_catalog(&mut library, &kobo, &kobo.open_db().unwrap()).unwrap();
     assert_eq!(catalog.len(), 1);
     assert!(catalog[0].pending_import);
     assert_eq!(catalog[0].book.collections, ["Favourites"]);
@@ -417,9 +426,9 @@ fn sends_into_collection_and_applies_series_after_import() {
         .unwrap();
     let shown = kobo.open_db().unwrap().books().unwrap();
     assert_eq!(shown[0].collections, ["Favourites"]);
-    assert_eq!(pending_series(&library, &kobo).unwrap().len(), 1);
+    assert_eq!(pending_series(&mut library, &kobo).unwrap().len(), 1);
 
-    assert_eq!(reconcile_series(&library, &kobo, &backups).unwrap(), 1);
+    assert_eq!(reconcile_series(&mut library, &kobo, &backups).unwrap(), 1);
     let shown = kobo.open_db().unwrap().books().unwrap();
     assert_eq!(
         (
@@ -430,7 +439,7 @@ fn sends_into_collection_and_applies_series_after_import() {
     );
     // Nothing pending: no write session (no new backup).
     let backups_before = fs::read_dir(backups.join("N000000000001")).unwrap().count();
-    assert_eq!(reconcile_series(&library, &kobo, &backups).unwrap(), 0);
+    assert_eq!(reconcile_series(&mut library, &kobo, &backups).unwrap(), 0);
     assert_eq!(
         fs::read_dir(backups.join("N000000000001")).unwrap().count(),
         backups_before
@@ -493,14 +502,14 @@ fn rules_group_sent_books_before_and_after_import() {
         .unwrap();
 
     send_library_books(
-        &library,
+        &mut library,
         &kobo,
         &Kepubify::locate().unwrap(),
         &[book.id],
         |_| {},
     );
     let rules = library.rules().unwrap();
-    let planned = plan(&rules, &library, &kobo).unwrap();
+    let planned = plan(&rules, &mut library, &kobo).unwrap();
     let summary: Vec<(&str, usize)> = planned
         .iter()
         .map(|p| (p.name.as_str(), p.content_ids.len()))
@@ -510,16 +519,19 @@ fn rules_group_sent_books_before_and_after_import() {
     // Runs the app starts itself never create collections: nothing exists
     // yet, so nothing is written.
     assert_eq!(
-        run(&library, &kobo, &backups, Trigger::Automatic).unwrap(),
+        run(&mut library, &kobo, &backups, Trigger::Automatic).unwrap(),
         0
     );
     assert!(!backups.exists());
-    assert_eq!(run(&library, &kobo, &backups, Trigger::User).unwrap(), 3);
+    assert_eq!(
+        run(&mut library, &kobo, &backups, Trigger::User).unwrap(),
+        3
+    );
     // Pre-import rows count as done: nothing more to plan, no new write session.
-    assert!(plan(&rules, &library, &kobo).unwrap().is_empty());
+    assert!(plan(&rules, &mut library, &kobo).unwrap().is_empty());
     let sessions = fs::read_dir(backups.join("N000000000001")).unwrap().count();
     assert_eq!(
-        run(&library, &kobo, &backups, Trigger::Automatic).unwrap(),
+        run(&mut library, &kobo, &backups, Trigger::Automatic).unwrap(),
         0
     );
     assert_eq!(
@@ -549,7 +561,7 @@ fn rules_group_sent_books_before_and_after_import() {
             [],
         )
         .unwrap();
-    run(&library, &kobo, &backups, Trigger::Automatic).unwrap();
+    run(&mut library, &kobo, &backups, Trigger::Automatic).unwrap();
     let names: Vec<(String, usize)> = kobo
         .open_db()
         .unwrap()
@@ -609,7 +621,9 @@ fn comic_sends_follow_three_kobo_screen_profiles() {
         let mount = dir.path().join(model);
         let kobo = comic_kobo(&mount, model);
         let mut events = Vec::new();
-        let sent = send_library_books(&library, &kobo, &converter, &[book.id], |p| events.push(p));
+        let sent = send_library_books(&mut library, &kobo, &converter, &[book.id], |p| {
+            events.push(p);
+        });
         let info = sent[0].result.as_ref().unwrap();
         assert!(events.iter().any(|p| matches!(
             p,
@@ -709,12 +723,12 @@ fn send_update_comic_on(mount: &Path, root: &Path) {
     };
     let backups = root.join("backups");
     let converter = Kepubify::locate().unwrap();
-    let estimate = parallax_core::kobo::comics::estimate(&library, &kobo, &[book.id])
+    let estimate = parallax_core::kobo::comics::estimate(&mut library, &kobo, &[book.id])
         .unwrap()
         .unwrap();
     assert_eq!((estimate.width, estimate.height), (1264, 1680));
     assert!(estimate.bytes > 0 && estimate.free > estimate.bytes);
-    let sent = send_library_books(&library, &kobo, &converter, &[book.id], |_| {});
+    let sent = send_library_books(&mut library, &kobo, &converter, &[book.id], |_| {});
     let sent = sent[0].result.as_ref().unwrap();
     assert!(sent.device_path.starts_with("KEpub/Storm_ v02 - "));
     let db = kobo.db_path();
@@ -723,20 +737,27 @@ fn send_update_comic_on(mount: &Path, root: &Path) {
          VALUES (?1, 6, 'application/x-kobo-epub+zip', 'kepub_user', 'Storm', -1, 'true', 55)",
         [&sent.content_id],
     ).unwrap();
-    assert_eq!(reconcile_series(&library, &kobo, &backups).unwrap(), 1);
-    assert!(!books_on_device(&library, &kobo).unwrap()[0].stale);
+    assert_eq!(reconcile_series(&mut library, &kobo, &backups).unwrap(), 1);
+    assert!(!books_on_device(&mut library, &kobo).unwrap()[0].stale);
 
     library
         .set_setting(COMIC_SPREADS, Some("whole_then_halves"))
         .unwrap();
-    assert!(books_on_device(&library, &kobo).unwrap()[0].stale);
-    let outcome =
-        update_on_device(&library, &kobo, &converter, &backups, &[book.id], |_| {}).unwrap();
+    assert!(books_on_device(&mut library, &kobo).unwrap()[0].stale);
+    let outcome = update_on_device(
+        &mut library,
+        &kobo,
+        &converter,
+        &backups,
+        &[book.id],
+        |_| {},
+    )
+    .unwrap();
     assert_eq!(
         outcome[0].result.as_ref().unwrap().device_path,
         sent.device_path
     );
-    assert!(!books_on_device(&library, &kobo).unwrap()[0].stale);
+    assert!(!books_on_device(&mut library, &kobo).unwrap()[0].stale);
     let (series, index, series_id, percent): (String, String, String, i64) = Connection::open(&db).unwrap().query_row(
         "SELECT Series, SeriesNumber, SeriesID, ___PercentRead FROM content WHERE ContentID = ?1",
         [&sent.content_id],
@@ -832,25 +853,32 @@ fn comics_added_from_the_kobo_get_their_details_updated_in_place() {
         .unwrap();
     let converter = Kepubify::locate().unwrap();
     let backups = dir.path().join("backups");
-    let copy = |library: &Library| books_on_device(library, &kobo).unwrap().remove(0);
-    assert!(copy(&library).original_comic);
+    let copy = |library: &mut Library| books_on_device(library, &kobo).unwrap().remove(0);
+    assert!(copy(&mut library).original_comic);
 
     // Comic page settings never apply to it, so they don't make it out of date.
     library
         .set_setting(COMIC_SPREADS, Some("keep_whole"))
         .unwrap();
-    assert!(!copy(&library).stale);
+    assert!(!copy(&mut library).stale);
 
     // Not imported by Nickel yet: nothing to update, and nothing changes.
-    std::thread::sleep(std::time::Duration::from_millis(1100)); // timestamps have 1 s resolution
+    std::thread::sleep(std::time::Duration::from_millis(2)); // timestamps are to the millisecond
     let mut edit = book.edit();
     edit.title = "Storm, edited".into();
     edit.series = Some("Storm".into());
     edit.series_index = Some("2".into());
     library.update(book.id, &edit).unwrap();
-    assert!(copy(&library).stale);
-    let outcome =
-        update_on_device(&library, &kobo, &converter, &backups, &[book.id], |_| {}).unwrap();
+    assert!(copy(&mut library).stale);
+    let outcome = update_on_device(
+        &mut library,
+        &kobo,
+        &converter,
+        &backups,
+        &[book.id],
+        |_| {},
+    )
+    .unwrap();
     assert!(
         outcome[0]
             .result
@@ -868,12 +896,19 @@ fn comics_added_from_the_kobo_get_their_details_updated_in_place() {
             [&content_id],
         )
         .unwrap();
-    let outcome =
-        update_on_device(&library, &kobo, &converter, &backups, &[book.id], |_| {}).unwrap();
+    let outcome = update_on_device(
+        &mut library,
+        &kobo,
+        &converter,
+        &backups,
+        &[book.id],
+        |_| {},
+    )
+    .unwrap();
     let sent = outcome[0].result.as_ref().unwrap();
     assert!(sent.details_only);
     assert_eq!(sent.device_path, rel);
-    assert!(!copy(&library).stale);
+    assert!(!copy(&mut library).stale);
     // Same file, same path, so the reading position stays.
     assert_eq!(fs::read(&on_kobo).unwrap(), original);
     let (title, series, number, percent): (String, String, String, i64) = Connection::open(
@@ -907,9 +942,9 @@ fn a_guessed_screen_changing_does_not_mark_comics_out_of_date() {
         panic!()
     };
     let converter = Kepubify::locate().unwrap();
-    let sent = send_library_books(&library, &kobo, &converter, &[book.id], |_| {});
+    let sent = send_library_books(&mut library, &kobo, &converter, &[book.id], |_| {});
     assert!(sent[0].result.is_ok());
-    assert!(!books_on_device(&library, &kobo).unwrap()[0].stale);
+    assert!(!books_on_device(&mut library, &kobo).unwrap()[0].stale);
 
     // Nickel makes a cover, so the screen is now guessed from it instead.
     let images = mount.join(".kobo-images/12/34");
@@ -925,7 +960,7 @@ fn a_guessed_screen_changing_does_not_mark_comics_out_of_date() {
         ),
         (1072, 1448)
     );
-    assert!(!books_on_device(&library, &kobo).unwrap()[0].stale);
+    assert!(!books_on_device(&mut library, &kobo).unwrap()[0].stale);
 }
 
 #[test]
@@ -954,7 +989,7 @@ fn covers_are_fitted_to_the_kobo_screen_in_colour() {
     for (model, size) in [("310", (533, 800)), ("393", (965, 1448))] {
         let mount = dir.path().join(model);
         let kobo = comic_kobo(&mount, model);
-        let sent = send_library_books(&library, &kobo, &converter, &[book.id], |_| {});
+        let sent = send_library_books(&mut library, &kobo, &converter, &[book.id], |_| {});
         let info = sent[0].result.as_ref().unwrap();
         let cover = Epub::open(mount.join(&info.device_path))
             .unwrap()
@@ -993,8 +1028,8 @@ fn puts_back_the_place_in_a_book_sent_again() {
         panic!();
     };
     let converter = Kepubify::locate().unwrap();
-    let send = || {
-        send_library_books(&library, &kobo, &converter, &[book.id], |_| {})[0]
+    let send = |library: &mut Library| {
+        send_library_books(library, &kobo, &converter, &[book.id], |_| {})[0]
             .result
             .as_ref()
             .unwrap()
@@ -1023,7 +1058,7 @@ fn puts_back_the_place_in_a_book_sent_again() {
     };
 
     // Read part of the way, and the library hears about it.
-    let id = send();
+    let id = send(&mut library);
     import(&id);
     Connection::open(&db)
         .unwrap()
@@ -1032,8 +1067,8 @@ fn puts_back_the_place_in_a_book_sent_again() {
             [&id],
         )
         .unwrap();
-    assert_eq!(restore_positions(&library, &kobo, &backups).unwrap(), 0);
-    assert_eq!(sync_reading(&library, &kobo).unwrap(), 1);
+    assert_eq!(restore_positions(&mut library, &kobo, &backups).unwrap(), 0);
+    assert_eq!(sync_reading(&mut library, &kobo).unwrap(), 1);
 
     // Removed on the Kobo, then sent again after a moment: it comes back
     // where it was once Nickel has imported it.
@@ -1043,17 +1078,17 @@ fn puts_back_the_place_in_a_book_sent_again() {
         .unwrap();
     fs::remove_file(mount.join(id.trim_start_matches("file:///mnt/onboard/"))).unwrap();
     std::thread::sleep(std::time::Duration::from_millis(1100));
-    let id = send();
-    assert_eq!(restore_positions(&library, &kobo, &backups).unwrap(), 0);
+    let id = send(&mut library);
+    assert_eq!(restore_positions(&mut library, &kobo, &backups).unwrap(), 0);
     import(&id);
-    assert_eq!(restore_positions(&library, &kobo, &backups).unwrap(), 1);
+    assert_eq!(restore_positions(&mut library, &kobo, &backups).unwrap(), 1);
     assert_eq!(
         place(&id),
         (1, 42, Some("OEBPS/ch2.xhtml#kobo.3.1".to_owned()))
     );
 
     // Marked unread on the Kobo afterwards: left alone.
-    sync_reading(&library, &kobo).unwrap();
+    sync_reading(&mut library, &kobo).unwrap();
     Connection::open(&db)
         .unwrap()
         .execute(
@@ -1061,8 +1096,8 @@ fn puts_back_the_place_in_a_book_sent_again() {
             [&id],
         )
         .unwrap();
-    sync_reading(&library, &kobo).unwrap();
-    assert_eq!(restore_positions(&library, &kobo, &backups).unwrap(), 0);
+    sync_reading(&mut library, &kobo).unwrap();
+    assert_eq!(restore_positions(&mut library, &kobo, &backups).unwrap(), 0);
 }
 
 #[test]
@@ -1090,7 +1125,7 @@ fn sync_a_place_between_the_kobo_and_reader(use_v4_device_copy: bool) {
         panic!();
     };
     let converter = Kepubify::locate().unwrap();
-    let id = send_library_books(&library, &kobo, &converter, &[book.id], |_| {})[0]
+    let id = send_library_books(&mut library, &kobo, &converter, &[book.id], |_| {})[0]
         .result
         .as_ref()
         .unwrap()
@@ -1108,8 +1143,8 @@ fn sync_a_place_between_the_kobo_and_reader(use_v4_device_copy: bool) {
     sql(
         "UPDATE content SET ReadStatus = 1, ___PercentRead = 80, ChapterIDBookmarked = 'c2.xhtml#kobo.3.2', DateLastRead = '2026-11-01T20:00:00Z' WHERE ContentID = ?1",
     );
-    sync_reading(&library, &kobo).unwrap();
-    let synced = sync_reader_places(&library, &kobo, &backups).unwrap();
+    sync_reading(&mut library, &kobo).unwrap();
+    let synced = sync_reader_places(&mut library, &kobo, &backups).unwrap();
     assert_eq!((synced.to_reader, synced.to_kobo), (1, 0));
     let position = library.reader_position(book.id).unwrap().unwrap();
     // The second chapter's third element: its last paragraph.
@@ -1124,7 +1159,7 @@ fn sync_a_place_between_the_kobo_and_reader(use_v4_device_copy: bool) {
             .starts_with("Kepubify wraps sentences in spans.")
     );
     // Nothing more to do until one side reads again.
-    let again = sync_reader_places(&library, &kobo, &backups).unwrap();
+    let again = sync_reader_places(&mut library, &kobo, &backups).unwrap();
     assert_eq!((again.to_reader, again.to_kobo), (0, 0));
 
     // Then read further on the desktop: the Kobo follows.
@@ -1140,7 +1175,7 @@ fn sync_a_place_between_the_kobo_and_reader(use_v4_device_copy: bool) {
             "2026-11-02T09:00:00Z",
         )
         .unwrap();
-    let synced = sync_reader_places(&library, &kobo, &backups).unwrap();
+    let synced = sync_reader_places(&mut library, &kobo, &backups).unwrap();
     assert_eq!((synced.to_reader, synced.to_kobo), (0, 1));
     let (chapter, percent, last_read): (String, i64, String) = Connection::open(&db)
         .unwrap()
@@ -1157,11 +1192,11 @@ fn sync_a_place_between_the_kobo_and_reader(use_v4_device_copy: bool) {
     library
         .set_reader_position_at(book.id, &position, "2026-11-03T09:00:00Z")
         .unwrap();
-    let synced = sync_reader_places(&library, &kobo, &backups).unwrap();
+    let synced = sync_reader_places(&mut library, &kobo, &backups).unwrap();
     assert_eq!((synced.to_reader, synced.to_kobo), (0, 0));
 
-    sync_reading(&library, &kobo).unwrap();
-    let again = sync_reader_places(&library, &kobo, &backups).unwrap();
+    sync_reading(&mut library, &kobo).unwrap();
+    let again = sync_reader_places(&mut library, &kobo, &backups).unwrap();
     assert_eq!((again.to_reader, again.to_kobo), (0, 0));
 }
 
@@ -1183,7 +1218,7 @@ fn leaves_kepubify_v4_copy_in_place_when_v5_moves_a_span() {
         panic!();
     };
     let converter = Kepubify::locate().unwrap();
-    let sent = send_library_books(&library, &kobo, &converter, &[book.id], |_| {});
+    let sent = send_library_books(&mut library, &kobo, &converter, &[book.id], |_| {});
     let sent = sent[0].result.as_ref().unwrap();
     let installed = mount.join(&sent.device_path);
     let legacy = fixture("span-renumber-v4.kepub.epub");
@@ -1214,7 +1249,7 @@ fn leaves_kepubify_v4_copy_in_place_when_v5_moves_a_span() {
     ).unwrap();
     drop(db);
     let outcome = update_on_device(
-        &library,
+        &mut library,
         &kobo,
         &converter,
         &dir.path().join("backups"),
@@ -1263,7 +1298,7 @@ fn reads_plain_epub_bookmarks_and_chapter_starts_from_the_kobo() {
          VALUES (?1, 6, 'application/epub+zip', 'epub_user', 'Parallax Test Book', -1, 'true', 1, 40, 'c2.xhtml', '2026-11-01T20:00:00Z')",
         [id],
     ).unwrap();
-    let synced = sync_reader_places(&library, &kobo, &backups).unwrap();
+    let synced = sync_reader_places(&mut library, &kobo, &backups).unwrap();
     assert_eq!((synced.to_reader, synced.to_kobo), (1, 0));
     let position = library.reader_position(book.id).unwrap().unwrap();
     assert_eq!(position.href, "c2.xhtml");
@@ -1273,7 +1308,7 @@ fn reads_plain_epub_bookmarks_and_chapter_starts_from_the_kobo() {
         "UPDATE content SET ChapterIDBookmarked = 'c1.xhtml#point(/1/3/2/1:0)', DateLastRead = '2026-11-02T20:00:00Z' WHERE ContentID = ?1",
         [id],
     ).unwrap();
-    let synced = sync_reader_places(&library, &kobo, &backups).unwrap();
+    let synced = sync_reader_places(&mut library, &kobo, &backups).unwrap();
     assert_eq!((synced.to_reader, synced.to_kobo), (1, 0));
     let position = library.reader_position(book.id).unwrap().unwrap();
     assert_eq!(position.href, "c1.xhtml");

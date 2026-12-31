@@ -6,7 +6,7 @@ use image::ImageFormat;
 use parallax_comic::prepare::{Metadata, Options, Prepared, Profile, Spreads, fit_cover};
 use parallax_device::{Screen, ScreenSource};
 use parallax_epub::Cover;
-use parallax_library::{Book, Direction, Library};
+use parallax_library::{Book, BookSource, Direction, Library};
 
 use crate::settings::{
     COMIC_AUTOCONTRAST, COMIC_COLOUR_CONTRAST, COMIC_COLOUR_SEPARATION, COMIC_CROP, COMIC_DITHER,
@@ -77,10 +77,10 @@ impl ComicTarget {
 
     /// The comic's details as preparation writes them into the book.
     pub fn with_metadata(
-        library: &Library,
-        book: &Book,
+        source: &BookSource,
         run: impl FnOnce(&Metadata<'_>) -> Result<Prepared, parallax_comic::prepare::Error>,
     ) -> Result<Prepared, SendError> {
+        let book = &source.book;
         let identifier = format!("urn:parallax:comic:{}", book.id);
         let modified = chrono::DateTime::parse_from_rfc3339(&book.modified_at)
             .map_or_else(|_| chrono::Utc::now(), |time| time.to_utc())
@@ -92,7 +92,7 @@ impl ComicTarget {
             .map(|credit| (credit.name.clone(), credit.role.clone()))
             .collect();
         let custom_cover = if book.custom_cover {
-            library.cover_source(book.id)?
+            source.cover()?
         } else {
             None
         };

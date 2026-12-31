@@ -6,8 +6,9 @@ use parallax_device::{DeviceBook, ReadStatus};
 use parallax_device_kobo::{
     BOOKS_DIR, KoboDb, KoboDevice, ONBOARD_PREFIX, remove_book_with_progress,
 };
-use parallax_library::{Format, Library};
+use parallax_library::{Format, LibraryHandle};
 
+use crate::comics::ComicTarget;
 use crate::device_books::{CatalogBook, OnDevice, RemoveOutcome};
 use crate::kobo::Error;
 use crate::kobo::comics::{self, is_original_comic};
@@ -15,7 +16,7 @@ use crate::kobo::comics::{self, is_original_comic};
 /// Books actually on the Kobo, including known files Nickel has yet to import.
 /// Database rows without a file are left to the maintenance view.
 pub fn device_catalog(
-    library: &Library,
+    library: &mut impl LibraryHandle,
     device: &KoboDevice,
     db: &KoboDb,
 ) -> Result<Vec<CatalogBook>, Error> {
@@ -44,7 +45,7 @@ pub fn device_catalog(
         })
         .map(|book| (book.content_id, (book.path, book.last_written, None)))
         .collect();
-    for copy in library.device_copies(&device.version().serial)? {
+    for copy in library.with(|library| library.device_copies(&device.version().serial))? {
         candidates.insert(
             copy.content_id,
             (copy.device_path, copy.sent_at, Some(copy.book_id)),
@@ -65,8 +66,9 @@ pub fn device_catalog(
         if !file.is_file() {
             continue;
         }
-        let (title, author, series, series_number) = if let Some(id) = book_id {
-            let local = library.book(id)?;
+        // A book removed just now is like one removed after it was sent.
+        let local = book_id.and_then(|id| library.with(|library| library.book(id).ok()));
+        let (title, author, series, series_number) = if let Some(local) = local {
             (
                 local.title,
                 (!local.authors.is_empty()).then(|| local.authors.join(", ")),
@@ -109,45 +111,51 @@ pub fn device_catalog(
 }
 
 pub fn books_on_device(
-    library: &Library,
+    library: &mut impl LibraryHandle,
     device: &KoboDevice,
 ) -> parallax_library::Result<Vec<OnDevice>> {
-    let copies = library.device_copies(&device.version().serial)?;
-    let target = std::cell::OnceCell::new();
-    Ok(copies
+    let copies = library.with(|library| library.device_copies(&device.version().serial))?;
+    let present: Vec<_> = copies
         .into_iter()
         .filter(|c| device.mount().join(&c.device_path).is_file())
-        .filter_map(|c| {
-            let book = library.book(c.book_id).ok()?;
-            // A comic on the Kobo as its original CBZ only takes edited
-            // details, so comic page settings don't make it out of date.
-            let original_comic = is_original_comic(&book, &c.device_path);
-            Some(OnDevice {
-                stale: book.modified_at > c.sent_at
-                    || (book.format == Format::Cbz
-                        && !original_comic
-                        && target
-                            .get_or_init(|| comics::target(library, device))
-                            .as_ref()
-                            .is_ok_and(|target| {
-                                c.comic_profile.as_deref()
-                                    != Some(&comics::fingerprint(target, &book))
-                            })),
-                original_comic,
-                book_id: c.book_id,
-                device_path: c.device_path,
-                content_id: c.content_id,
-                sent_at: c.sent_at,
+        .collect();
+    let screen = device.version().screen(device.mount());
+    let target = std::cell::OnceCell::new();
+    Ok(library.with(|library| {
+        present
+            .into_iter()
+            .filter_map(|c| {
+                let book = library.book(c.book_id).ok()?;
+                // A comic on the Kobo as its original CBZ only takes edited
+                // details, so comic page settings don't make it out of date.
+                let original_comic = is_original_comic(&book, &c.device_path);
+                Some(OnDevice {
+                    stale: book.modified_at > c.sent_at
+                        || (book.format == Format::Cbz
+                            && !original_comic
+                            && target
+                                .get_or_init(|| ComicTarget::for_screen(library, screen))
+                                .as_ref()
+                                .is_ok_and(|target| {
+                                    c.comic_profile.as_deref()
+                                        != Some(&comics::fingerprint(target, &book))
+                                })),
+                    original_comic,
+                    book_id: c.book_id,
+                    device_path: c.device_path,
+                    content_id: c.content_id,
+                    sent_at: c.sent_at,
+                })
             })
-        })
-        .collect())
+            .collect()
+    }))
 }
 
 /// Removes books from the device in one backed-up write session. The library
 /// keeps the last known paths so a backup can make restored copies visible
 /// again. Returns individual outcomes once the write session closes successfully.
 pub fn remove_from_device(
-    library: Option<&Library>,
+    library: Option<&mut impl LibraryHandle>,
     device: &KoboDevice,
     backup_root: &Path,
     content_ids: &[String],
@@ -157,7 +165,7 @@ pub fn remove_from_device(
 
 /// Reports completed removals, batch size and the fraction of the current book saved.
 pub fn remove_from_device_with_progress(
-    library: Option<&Library>,
+    library: Option<&mut impl LibraryHandle>,
     device: &KoboDevice,
     backup_root: &Path,
     content_ids: &[String],
@@ -165,7 +173,7 @@ pub fn remove_from_device_with_progress(
 ) -> parallax_device_kobo::Result<Vec<RemoveOutcome>> {
     let serial = device.version().serial.clone();
     let copies = library
-        .and_then(|l| l.device_copies(&serial).ok())
+        .and_then(|l| l.with(|l| l.device_copies(&serial)).ok())
         .unwrap_or_default();
     let mut writer = device.open_writer(backup_root)?;
     let total = content_ids.len();

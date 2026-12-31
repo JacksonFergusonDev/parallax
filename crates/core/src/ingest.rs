@@ -6,7 +6,9 @@ use std::path::{Path, PathBuf};
 
 use parallax_comic::{FolderKind, chapters_to_cbz, classify_folder, folder_to_cbz};
 use parallax_convert::{Converter, amazon};
-use parallax_library::{ImportOutcome, Library};
+use parallax_library::{
+    ImportOutcome, LibraryHandle, StagedBook, file_hash, stage, stage_converted,
+};
 
 use crate::export;
 
@@ -37,7 +39,7 @@ pub enum Error {
 /// to the library gets the details an exported archive's manifest records
 /// for it.
 pub fn import_archive(
-    library: &mut Library,
+    library: &mut impl LibraryHandle,
     converter: &dyn Converter,
     path: &Path,
     mut on_book: impl FnMut(&str),
@@ -50,17 +52,22 @@ pub fn import_archive(
         .collect();
     let mut outcomes = Vec::new();
     let result = archive::visit(path, &mut on_book, |name, staged| {
-        let mut outcome = import_file(library, converter, staged);
-        if let (Ok(ImportOutcome::Added { book, .. }), Some(entry)) =
-            (&mut outcome, details.get(name))
-        {
-            // The book is in; details it can't take are left out.
-            if export::restore_details(library, book.id, entry).is_ok()
-                && let Ok(restored) = library.book(book.id)
-            {
-                *book = restored;
-            }
-        }
+        let outcome = stage_file(library, converter, staged).and_then(|staged| {
+            library.with(|library| {
+                let mut outcome = staged.add_to(library)?;
+                if let (ImportOutcome::Added { book, .. }, Some(entry)) =
+                    (&mut outcome, details.get(name))
+                {
+                    // The book is in; details it can't take are left out.
+                    if export::restore_details(library, book.id, entry).is_ok()
+                        && let Ok(restored) = library.book(book.id)
+                    {
+                        *book = restored;
+                    }
+                }
+                Ok(outcome)
+            })
+        });
         outcomes.push((path.join(name), outcome));
     });
     if let Err(error) = result {
@@ -69,36 +76,63 @@ pub fn import_archive(
     outcomes
 }
 
+/// Imports whatever the user chose or dropped: with `comic_folder` a folder of
+/// pages or chapters as one volume, else an archive of books or one book. The
+/// paths say which file each outcome is for.
+pub fn import_path(
+    library: &mut impl LibraryHandle,
+    converter: &dyn Converter,
+    path: &Path,
+    comic_folder: bool,
+    on_book: impl FnMut(&str),
+) -> Vec<(PathBuf, Result<ImportOutcome, Error>)> {
+    let result = if comic_folder {
+        import_comic_folder(library, path)
+    } else if is_book_archive(path) {
+        return import_archive(library, converter, path, on_book);
+    } else {
+        import_file(library, converter, path)
+    };
+    vec![(path.to_owned(), result)]
+}
+
 /// Imports `path`, using `converter` to make an EPUB if it's an Amazon book.
 /// A KEPUB is cleaned of Kobo markup first, so the library keeps a plain EPUB.
 pub fn import_file(
-    library: &mut Library,
+    library: &mut impl LibraryHandle,
     converter: &dyn Converter,
     path: &Path,
 ) -> Result<ImportOutcome, Error> {
-    if is_kepub(path) {
-        if let Some(book) = library.book_from_file(path)? {
-            return Ok(ImportOutcome::AlreadyInLibrary { book });
-        }
-        let workdir = tempfile::tempdir()?;
-        let epub = workdir.path().join("book.epub");
-        // An unreadable file falls through for the library to report.
-        if parallax_epub::strip_kobo_markup(path, &epub).is_ok() {
-            return Ok(library.import_converted(&epub, path)?);
-        }
-        return Ok(library.import(path)?);
-    }
+    let staged = stage_file(library, converter, path)?;
+    Ok(library.with(|library| staged.add_to(library))?)
+}
+
+/// The slow part of [`import_file`], up to adding the book.
+pub(crate) fn stage_file(
+    library: &mut impl LibraryHandle,
+    converter: &dyn Converter,
+    path: &Path,
+) -> Result<StagedBook, Error> {
+    let kepub = is_kepub(path);
     // An unreadable file falls through for the library to report.
-    if !matches!(amazon::sniff(path), Ok(Some(_))) {
-        return Ok(library.import(path)?);
+    if !kepub && !matches!(amazon::sniff(path), Ok(Some(_))) {
+        return Ok(stage(library, path)?);
     }
-    if let Some(book) = library.book_from_file(path)? {
-        return Ok(ImportOutcome::AlreadyInLibrary { book });
+    let hash = file_hash(path)?;
+    if let Some(known) = StagedBook::in_library(library, &hash)? {
+        return Ok(known);
     }
     let workdir = tempfile::tempdir()?;
     let epub = workdir.path().join("book.epub");
-    converter.convert(path, &epub)?;
-    Ok(library.import_converted(&epub, path)?)
+    if kepub {
+        // An unreadable file falls through for the library to report.
+        if parallax_epub::strip_kobo_markup(path, &epub).is_err() {
+            return Ok(stage(library, path)?);
+        }
+    } else {
+        converter.convert(path, &epub)?;
+    }
+    Ok(stage_converted(library, &epub, path, hash)?)
 }
 
 /// `Dune.kepub.epub` or `Dune.kepub`, as Kobos and Parallax's KEPUB export
@@ -116,7 +150,10 @@ fn is_kepub(path: &Path) -> bool {
 }
 
 /// Bundles a folder explicitly chosen as one volume and imports the resulting CBZ.
-pub fn import_comic_folder(library: &mut Library, path: &Path) -> Result<ImportOutcome, Error> {
+pub fn import_comic_folder(
+    library: &mut impl LibraryHandle,
+    path: &Path,
+) -> Result<ImportOutcome, Error> {
     let kind = classify_folder(path)?;
     let name = path
         .file_name()
@@ -130,5 +167,6 @@ pub fn import_comic_folder(library: &mut Library, path: &Path) -> Result<ImportO
         FolderKind::ChapterArchives => chapters_to_cbz(path, &cbz)?,
         FolderKind::Mixed | FolderKind::NotComic => return Err(Error::ComicFolder(path.into())),
     };
-    Ok(library.import(&cbz)?)
+    let staged = stage(library, &cbz)?;
+    Ok(library.with(|library| staged.add_to(library))?)
 }

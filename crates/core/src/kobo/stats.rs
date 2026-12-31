@@ -13,7 +13,7 @@ pub use koreader::{KoReaderBook, KoReaderStats};
 use chrono::{DateTime, Utc};
 use parallax_device::{DeviceBook, ReadStatus};
 use parallax_device_kobo::{FinishedEvent, KoboDevice};
-use parallax_library::Library;
+use parallax_library::LibraryHandle;
 use serde::Serialize;
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -55,26 +55,29 @@ pub struct ReadingStats {
 /// have left the device when it knows them.
 pub fn reading_stats(
     device: &KoboDevice,
-    library: Option<&Library>,
+    library: Option<&mut impl LibraryHandle>,
 ) -> parallax_device_kobo::Result<ReadingStats> {
     let db = device.open_db()?;
     let books = db.books()?;
     let events = db.finished_events()?;
     let left = db.time_left()?;
     let titles = db.titles()?;
-    let copies = library
-        .and_then(|lib| lib.device_copies(&device.version().serial).ok())
-        .unwrap_or_default();
-    let known: HashMap<_, _> = copies
-        .iter()
-        .filter_map(|copy| {
-            let book = library?.book(copy.book_id).ok()?;
-            Some((
-                copy.content_id.as_str(),
-                (book.title, book.authors.first().cloned()),
-            ))
+    let (copies, known): (_, HashMap<_, _>) = library.map_or_default(|library| {
+        library.with(|library| {
+            let copies = library
+                .device_copies(&device.version().serial)
+                .unwrap_or_default();
+            let known = copies
+                .iter()
+                .filter_map(|copy| {
+                    let book = library.book(copy.book_id).ok()?;
+                    let author = book.authors.first().cloned();
+                    Some((copy.content_id.clone(), (book.title, author)))
+                })
+                .collect();
+            (copies, known)
         })
-        .collect();
+    });
     let mut stats = compute(
         device.version().model_name().to_owned(),
         &books,

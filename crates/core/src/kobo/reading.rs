@@ -4,26 +4,46 @@
 //! [`sync_reader_places`]. [`reconcile`](crate::kobo::connect::reconcile) runs
 //! them that way.
 
+use std::collections::HashMap;
 use std::path::Path;
 
-use parallax_device::ReadStatus;
+use parallax_device::{DeviceBook, ReadStatus};
 use parallax_device_kobo::{KoboDevice, Position, set_read_status};
-use parallax_library::{Format, Library, Reading};
+use parallax_library::{Format, Library, LibraryHandle, Reading};
 use serde::Serialize;
 
 /// Copies the reading progress Nickel shows for library books on `device`
 /// into the library, so it's visible with the Kobo unplugged. Only reads the
 /// device. Returns how many books were updated.
-pub fn sync_reading(library: &Library, device: &KoboDevice) -> parallax_device_kobo::Result<usize> {
+pub fn sync_reading(
+    library: &mut impl LibraryHandle,
+    device: &KoboDevice,
+) -> parallax_device_kobo::Result<usize> {
     let serial = device.version().serial.clone();
-    let copies = library.device_copies(&serial).unwrap_or_default();
-    if copies.is_empty() {
+    let has_copies = library
+        .with(|library| library.device_copies(&serial))
+        .is_ok_and(|copies| !copies.is_empty());
+    if !has_copies {
         return Ok(0);
     }
     let db = device.open_db()?;
     let chapters = db.bookmarked_chapters()?;
+    let books = db.books()?;
+    drop(db);
+    Ok(library.with(|library| record_progress(library, &serial, books, &chapters)))
+}
+
+/// Saves what a Kobo says about each book the library has a copy of there now,
+/// all in one step so none goes in between.
+fn record_progress(
+    library: &Library,
+    serial: &str,
+    books: Vec<DeviceBook>,
+    chapters: &HashMap<String, String>,
+) -> usize {
+    let copies = library.device_copies(serial).unwrap_or_default();
     let mut n = 0;
-    for book in db.books()? {
+    for book in books {
         let Some(copy) = copies.iter().find(|c| c.content_id == book.id) else {
             continue;
         };
@@ -51,7 +71,7 @@ pub fn sync_reading(library: &Library, device: &KoboDevice) -> parallax_device_k
                 .record_reading(
                     copy.book_id,
                     &Reading {
-                        device_serial: serial.clone(),
+                        device_serial: serial.to_owned(),
                         status: status.to_owned(),
                         percent: book.percent_read,
                         last_read: last_read.clone(),
@@ -65,7 +85,7 @@ pub fn sync_reading(library: &Library, device: &KoboDevice) -> parallax_device_k
             n += 1;
         }
     }
-    Ok(n)
+    n
 }
 
 /// Puts back where library books were open, in copies sent since a device
@@ -75,13 +95,15 @@ pub fn sync_reading(library: &Library, device: &KoboDevice) -> parallax_device_k
 /// [`sync_reading`], which would record the fresh copy as unread. Returns
 /// how many books were restored.
 pub fn restore_positions(
-    library: &Library,
+    library: &mut impl LibraryHandle,
     device: &KoboDevice,
     backup_root: &Path,
 ) -> parallax_device_kobo::Result<usize> {
     let serial = device.version().serial.clone();
-    let copies = library.device_copies(&serial).unwrap_or_default();
-    if copies.is_empty() {
+    let has_copies = library
+        .with(|library| library.device_copies(&serial))
+        .is_ok_and(|copies| !copies.is_empty());
+    if !has_copies {
         return Ok(0);
     }
     let unopened: Vec<String> = device
@@ -91,12 +113,30 @@ pub fn restore_positions(
         .filter(|b| b.read_status == ReadStatus::Unread && b.percent_read == 0)
         .map(|b| b.id)
         .collect();
+    let pending = library.with(|library| places_to_restore(library, &serial, &unopened));
+    if pending.is_empty() {
+        return Ok(0);
+    }
+    let mut writer = device.open_writer(backup_root)?;
+    let restored = parallax_device_kobo::restore_positions(&mut writer, &pending);
+    writer.close()?;
+    Ok(restored?.len())
+}
+
+/// The latest place any device reported in each `unopened` book sent to this
+/// Kobo since it last reported one.
+fn places_to_restore(
+    library: &Library,
+    serial: &str,
+    unopened: &[String],
+) -> Vec<(String, Position)> {
+    let copies = library.device_copies(serial).unwrap_or_default();
     let mut pending = Vec::new();
     for copy in copies.iter().filter(|c| unopened.contains(&c.content_id)) {
         // Reported by this device since it was sent: what it shows is
         // current. Times are to the second, so a tie counts as reported.
         let reported = library
-            .reading_on(copy.book_id, &serial)
+            .reading_on(copy.book_id, serial)
             .ok()
             .flatten()
             .is_some_and(|r| r.seen_at >= copy.sent_at);
@@ -125,13 +165,7 @@ pub fn restore_positions(
             },
         ));
     }
-    if pending.is_empty() {
-        return Ok(0);
-    }
-    let mut writer = device.open_writer(backup_root)?;
-    let restored = parallax_device_kobo::restore_positions(&mut writer, &pending);
-    writer.close()?;
-    Ok(restored?.len())
+    pending
 }
 
 /// What [`sync_reader_places`] moved, by direction.
@@ -154,7 +188,7 @@ const PLACE_SLACK_SECS: i64 = 60;
 /// desktop place is matched to a KEPUB span by the text it starts with.
 /// Run it after [`sync_reading`].
 pub fn sync_reader_places(
-    library: &Library,
+    library: &mut impl LibraryHandle,
     device: &KoboDevice,
     backup_root: &Path,
 ) -> parallax_device_kobo::Result<PlacesSynced> {
@@ -163,7 +197,11 @@ pub fn sync_reader_places(
     };
 
     let serial = device.version().serial.clone();
-    let copies = library.device_copies(&serial).unwrap_or_default();
+    // Held so that no book here goes, or gives its id to another, before its
+    // place is saved.
+    let (copies, _hold) =
+        library.with(|library| (library.device_copies(&serial), library.hold_all_files()));
+    let copies = copies.unwrap_or_default();
     if copies.is_empty() {
         return Ok(PlacesSynced::default());
     }
@@ -179,7 +217,15 @@ pub fn sync_reader_places(
     let mut synced = PlacesSynced::default();
     let mut to_kobo = Vec::new();
     for copy in &copies {
-        let Ok(book) = library.book(copy.book_id) else {
+        let Ok((book, library_file, reader, saved_at)) = library.with(|library| {
+            let id = copy.book_id;
+            Ok::<_, parallax_library::Error>((
+                library.book(id)?,
+                library.book_file(id),
+                library.reader_position(id).ok().flatten(),
+                library.reader_position_saved_at(id).ok().flatten(),
+            ))
+        }) else {
             continue;
         };
         let device_book = device.mount().join(&copy.device_path);
@@ -189,13 +235,7 @@ pub fn sync_reader_places(
         let Some(on_kobo) = kobo_books.iter().find(|b| b.id == copy.content_id) else {
             continue;
         };
-        let reader = library.reader_position(copy.book_id).ok().flatten();
-        let reader_at = library
-            .reader_position_saved_at(copy.book_id)
-            .ok()
-            .flatten()
-            .as_deref()
-            .and_then(time);
+        let reader_at = saved_at.as_deref().and_then(time);
         let kobo_at = on_kobo.last_read;
         let kobo_place = chapters.get(&copy.content_id);
         let newer = |a: Option<chrono::DateTime<chrono::Utc>>,
@@ -208,7 +248,6 @@ pub fn sync_reader_places(
             && on_kobo.read_status == ReadStatus::Reading
             && let Some(bookmark) = kobo_place
         {
-            let library_file = library.book_file(copy.book_id);
             let Ok(Some(ReaderAnchor { href, cfi, quote })) =
                 reader_anchor_for_kobo_bookmark(&device_book, &library_file, bookmark)
             else {
@@ -223,10 +262,16 @@ pub fn sync_reader_places(
                 fraction: f64::from(on_kobo.percent_read) / 100.0,
                 quote,
             };
-            if library
-                .set_reader_position_at(copy.book_id, &position, &at)
-                .is_ok()
-            {
+            // A page turned in the reader since then is newer still.
+            let moved = library.with(|library| {
+                library
+                    .reader_position_saved_at(copy.book_id)
+                    .is_ok_and(|now| now == saved_at)
+                    && library
+                        .set_reader_position_at(copy.book_id, &position, &at)
+                        .is_ok()
+            });
+            if moved {
                 synced.to_reader += 1;
             }
         } else if newer(reader_at, kobo_at)
@@ -264,7 +309,7 @@ pub fn sync_reader_places(
 /// Changes reading status in one backed-up write session, then refreshes the
 /// library's copy of the progress.
 pub fn change_reading_status(
-    library: Option<&Library>,
+    library: Option<&mut impl LibraryHandle>,
     device: &KoboDevice,
     backup_root: &Path,
     content_ids: &[String],

@@ -73,8 +73,9 @@ impl OpenBooks {
         }
     }
 
-    /// Waits for active file reads. Call under the library lock before changing
-    /// the files so a concurrent reader cannot open a handle into the old library.
+    /// Waits for active file reads. Call with the library from
+    /// [`lock_unread`](crate::shared_library::SharedLibrary::lock_unread) before
+    /// moving the files, so a reader can't be about to open one.
     pub fn release(&self, ids: Option<&[i64]>) {
         self.lock().retain(|id, slot| {
             if ids.is_some_and(|ids| !ids.contains(id)) {
@@ -257,21 +258,24 @@ pub async fn reader_open(
         show_place(&app, id, place);
         return Ok(());
     }
-    let title = state
-        .library
-        .run_blocking(move |lib| {
-            let book = lib.book(id).map_err(err)?;
-            if book.format == Format::Epub && has_drm(&lib.book_file(id)).map_err(err)? {
-                return Err(format!(
-                    "{} is DRM-protected, so it can't be read here",
-                    book.title
-                ));
-            }
-            Ok(book.title)
-        })
-        .await?;
+    let library = state.library.clone();
+    let (title, one_window) = blocking(move || {
+        let (book, files, windows) = {
+            let lib = library.lock();
+            let windows = settings::read(&lib, READER_WINDOWS);
+            (lib.book(id).map_err(err)?, lib.book_files(id), windows)
+        };
+        if book.format == Format::Epub && has_drm(&files.book).map_err(err)? {
+            return Err(format!(
+                "{} is DRM-protected, so it can't be read here",
+                book.title
+            ));
+        }
+        Ok((book.title, windows.as_deref() == Some("one")))
+    })
+    .await?;
 
-    if settings::read(&state.library.lock(), READER_WINDOWS).as_deref() == Some("one") {
+    if one_window {
         // One reader: this book takes the place of any other.
         for (other, window) in app.webview_windows() {
             if other.starts_with(READER_PREFIX) {
@@ -351,38 +355,46 @@ pub async fn reader_book(
         .cloned()
         .ok_or("the reader is closed")?;
     let library = state.library.clone();
-    let app_theme = AppTheme::saved(&state.library.lock());
     let window_slot = slot.clone();
     let (mut book, can_speak) = blocking(move || {
-        let lib = library.lock();
-        let mut file = slot.lock().unwrap_or_else(PoisonError::into_inner);
-        if matches!(*file, ReaderFile::Closed) {
-            return Err("the reader is closed".into());
-        }
+        let (book, position, settings, app_theme, files) = {
+            let lib = library.lock();
+            (
+                lib.book(id).map_err(err)?,
+                lib.reader_position(id).map_err(err)?,
+                ReaderSettings::saved(&lib),
+                AppTheme::saved(&lib),
+                // Keeps the book in place until it's open here, where
+                // `OpenBooks::release` can close it.
+                lib.book_files(id),
+            )
+        };
         let Book {
             title,
             format,
             direction,
             repaired,
             ..
-        } = lib.book(id).map_err(err)?;
-        let position = lib.reader_position(id).map_err(err)?;
-        let settings = ReaderSettings::saved(&lib);
-        let path = lib.book_file(id);
+        } = book;
+        let path = &files.book;
+        let mut file = slot.lock().unwrap_or_else(PoisonError::into_inner);
+        if matches!(*file, ReaderFile::Closed) {
+            return Err("the reader is closed".into());
+        }
         if matches!(*file, ReaderFile::Pending) {
             *file = ReaderFile::Open(match format {
                 Format::Epub => OpenBook::Epub(Box::new(
                     if repaired {
-                        BookFile::open_repaired(&path)
+                        BookFile::open_repaired(path)
                     } else {
-                        BookFile::open(&path)
+                        BookFile::open(path)
                     }
                     .map_err(err)?,
                 )),
-                Format::Cbz => OpenBook::Comic(Box::new(Cbz::open(&path).map_err(err)?)),
+                Format::Cbz => OpenBook::Comic(Box::new(Cbz::open(path).map_err(err)?)),
             });
         }
-        drop(lib);
+        drop(files);
         let (entries, sections, comic) = match &mut *file {
             ReaderFile::Open(OpenBook::Epub(epub)) => {
                 let entries = epub.entries().map_err(err)?;
@@ -494,11 +506,10 @@ pub async fn reader_save_position(
 pub async fn reader_save_settings(
     app: AppHandle,
     webview: Webview,
-    state: State<'_, AppState>,
     settings: ReaderSettings,
 ) -> CmdResult<()> {
     book_id(webview.label())?;
-    preferences::store_reader(&app, &state, settings, Some(webview.label())).await
+    blocking(move || preferences::store_reader(&app, &settings, Some(webview.label()))).await
 }
 
 #[derive(Serialize)]

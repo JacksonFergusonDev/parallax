@@ -3,6 +3,7 @@
 use std::path::PathBuf;
 
 use parallax_core::enhance::{Accepted, DeviceClues, Proposal};
+use parallax_library::LibraryHandle;
 use tauri::{AppHandle, Emitter, State};
 use tauri_plugin_opener::OpenerExt;
 
@@ -16,8 +17,7 @@ use crate::state::AppState;
 const ENHANCE_PROGRESS: &str = "enhance-progress";
 
 /// Metadata proposals for `ids`, using a connected Kobo's series and
-/// folders too when `mount` is given. Holds the library only to read the
-/// books, not during lookups.
+/// folders too when `mount` is given.
 #[tauri::command]
 pub async fn enhance_propose(
     app: AppHandle,
@@ -29,27 +29,27 @@ pub async fn enhance_propose(
     if metron_issue.is_some() && ids.len() != 1 {
         return Err("Select an issue for one book at a time".into());
     }
-    let library = state.library.clone();
+    let mut library = state.library.clone();
     let devices = state.devices.clone();
     blocking(move || {
-        let (books, options, clues, fetch) = devices.with_any_kobo(mount.as_deref(), |kobo| {
-            let lib = library.lock();
+        // The device is free again during the lookups.
+        let clues = devices.with_any_kobo(mount.as_deref(), |kobo| match kobo {
+            Some(kobo) => DeviceClues::read(&mut library, kobo).map_err(err),
+            None => Ok(DeviceClues::default()),
+        })?;
+        let fetch = parallax_core::enhance::fetcher(&mut library).map_err(err)?;
+        let (books, mut options) = library.with(|lib| {
             let books = ids
                 .iter()
                 .map(|&id| lib.book(id))
                 .collect::<parallax_library::Result<Vec<_>>>()
                 .map_err(err)?;
-            let clues = match kobo {
-                Some(kobo) => DeviceClues::read(&lib, kobo).map_err(err)?,
-                None => DeviceClues::default(),
-            };
-            let fetch = parallax_core::enhance::fetcher(&lib).map_err(err)?;
-            let mut options = parallax_core::enhance::options(&lib, &books);
-            if let Some(issue) = metron_issue {
-                options.select_metron_issue(ids[0], issue);
-            }
-            Ok((books, options, clues, fetch))
+            let options = parallax_core::enhance::options(lib, &books);
+            CmdResult::Ok((books, options))
         })?;
+        if let Some(issue) = metron_issue {
+            options.select_metron_issue(ids[0], issue);
+        }
         Ok(parallax_core::enhance::propose(
             &books,
             &options,
@@ -75,13 +75,17 @@ pub async fn enhance_propose(
 
 /// Saves accepted metadata; returns the updated books.
 #[tauri::command]
-pub fn enhance_apply(
-    state: State<AppState>,
+pub async fn enhance_apply(
+    state: State<'_, AppState>,
     accepted: Vec<Accepted>,
 ) -> CmdResult<Vec<LibraryBook>> {
-    let mut lib = state.library.lock();
-    let books = parallax_core::enhance::apply(&mut lib, &accepted).map_err(err)?;
-    with_covers(&lib, books)
+    state
+        .library
+        .run_blocking(move |lib| {
+            let books = parallax_core::enhance::apply(lib, &accepted).map_err(err)?;
+            with_covers(lib, books)
+        })
+        .await
 }
 
 #[tauri::command]

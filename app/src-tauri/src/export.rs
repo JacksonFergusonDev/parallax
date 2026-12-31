@@ -3,6 +3,7 @@
 use std::path::PathBuf;
 
 use parallax_convert::Kepubify;
+use parallax_library::LibraryHandle;
 use serde::Deserialize;
 use tauri::ipc::JavaScriptChannelId;
 use tauri::{AppHandle, State, Webview};
@@ -37,46 +38,48 @@ pub async fn library_export(
 ) -> CmdResult<Vec<parallax_core::export::Exported>> {
     use parallax_core::export::{BookFormat, Destination, ExportOptions, export_books};
     let progress = progress.map(|id| id.channel_on(webview));
-    state
-        .library
-        .run_blocking(move |lib| {
-            let settings = if request.archive && request.settings {
-                Some(parallax_core::settings::exported(lib).map_err(err)?)
-            } else {
-                None
-            };
-            let converter = match request.format {
-                BookFormat::Kepub => Some(
-                    Kepubify::locate()
-                        .map_err(err)?
-                        .with_options(parallax_core::kobo::send::kepub_options(lib)),
-                ),
-                BookFormat::Epub => None,
-            };
-            let destination = if request.archive {
-                Destination::Archive(destination)
-            } else {
-                Destination::Folder(destination)
-            };
-            let options = ExportOptions {
-                template: request.template,
-                format: request.format,
-                settings,
-            };
-            let total = ids.len();
-            export_books(
-                lib,
-                &ids,
-                &options,
-                &destination,
-                converter
-                    .as_ref()
-                    .map(|c| c as &(dyn parallax_convert::Converter + Sync)),
-                |index, title| progress::report_books(progress.as_ref(), index, total, Some(title)),
+    let mut library = state.library.clone();
+    blocking(move || {
+        let settings = if request.archive && request.settings {
+            Some(
+                library
+                    .with(|lib| parallax_core::settings::exported(lib))
+                    .map_err(err)?,
             )
-            .map_err(err)
-        })
-        .await
+        } else {
+            None
+        };
+        let converter = match request.format {
+            BookFormat::Kepub => {
+                let options = library.with(|lib| parallax_core::kobo::send::kepub_options(lib));
+                Some(Kepubify::locate().map_err(err)?.with_options(options))
+            }
+            BookFormat::Epub => None,
+        };
+        let destination = if request.archive {
+            Destination::Archive(destination)
+        } else {
+            Destination::Folder(destination)
+        };
+        let options = ExportOptions {
+            template: request.template,
+            format: request.format,
+            settings,
+        };
+        let total = ids.len();
+        export_books(
+            &mut library,
+            &ids,
+            &options,
+            &destination,
+            converter
+                .as_ref()
+                .map(|c| c as &(dyn parallax_convert::Converter + Sync)),
+            |index, title| progress::report_books(progress.as_ref(), index, total, Some(title)),
+        )
+        .map_err(err)
+    })
+    .await
 }
 
 /// How many settings an archive exported from Parallax carries, so the
@@ -93,14 +96,10 @@ pub async fn archive_settings(path: PathBuf) -> CmdResult<usize> {
 
 /// Uses the settings an exported archive carries in place of yours.
 #[tauri::command]
-pub async fn archive_use_settings(
-    app: AppHandle,
-    state: State<'_, AppState>,
-    path: PathBuf,
-) -> CmdResult<usize> {
+pub async fn archive_use_settings(app: AppHandle, path: PathBuf) -> CmdResult<usize> {
     let manifest = blocking(move || Ok(parallax_core::export::read_manifest(&path))).await?;
     let settings = manifest
         .and_then(|m| m.settings)
         .ok_or("This archive has no settings.")?;
-    preferences::apply_portable(&app, &state, settings).await
+    blocking(move || Ok(preferences::apply_portable(&app, settings))).await
 }

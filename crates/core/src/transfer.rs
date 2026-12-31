@@ -4,7 +4,7 @@
 use std::fmt::Display;
 
 use parallax_device::DeviceKind;
-use parallax_library::{Book, Library};
+use parallax_library::LibraryHandle;
 use serde::Serialize;
 
 #[derive(Debug, Clone, Serialize)]
@@ -195,21 +195,20 @@ pub(crate) fn copy_progress(stage: &mut dyn FnMut(Stage<'_>)) -> impl FnMut(u64,
     }
 }
 
-/// Library books to send, each with its title for [`run_batch`]. One that can't
-/// be read is reported when its turn comes.
-pub(crate) fn library_books(
-    library: &Library,
-    ids: &[i64],
-) -> Vec<(String, (i64, parallax_library::Result<Book>))> {
-    ids.iter()
-        .map(|&id| {
-            let book = library.book(id);
-            let label = book
-                .as_ref()
-                .map_or_else(|_| format!("Book {id}"), |b| b.title.clone());
-            (label, (id, book))
-        })
-        .collect()
+/// Library books to send, each with its title for [`run_batch`]. The books
+/// themselves are read when their turns come, so an edit made while earlier
+/// ones were sent goes along, and one that has gone is reported.
+pub(crate) fn library_books(library: &mut impl LibraryHandle, ids: &[i64]) -> Vec<(String, i64)> {
+    library.with(|library| {
+        ids.iter()
+            .map(|&id| {
+                let label = library
+                    .book(id)
+                    .map_or_else(|_| format!("Book {id}"), |book| book.title);
+                (label, id)
+            })
+            .collect()
+    })
 }
 
 /// Runs `send` for each labelled item, wrapping it with stage and result events.

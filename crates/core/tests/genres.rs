@@ -63,7 +63,7 @@ fn renames_and_merges_genre_tags_and_collections() {
     ];
     let book = library.update(book.id, &edit).unwrap();
 
-    let tidy = plan(&library, Some(&kobo)).unwrap();
+    let tidy = plan(&mut library, Some(&kobo)).unwrap();
     let tags: Vec<(&str, &str, bool)> = tidy
         .tags
         .iter()
@@ -125,7 +125,7 @@ fn renames_and_merges_genre_tags_and_collections() {
         ]
     );
     // Nothing left to tidy but the optional "Space Opera".
-    let again = plan(&library, Some(&kobo)).unwrap();
+    let again = plan(&mut library, Some(&kobo)).unwrap();
     assert!(again.collections.is_empty());
     assert!(again.tags.iter().all(|t| !t.exact));
 }

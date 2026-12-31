@@ -1,0 +1,207 @@
+//! A book as it is at one moment, to export or send without the library.
+
+use std::fs;
+use std::io;
+use std::path::{Path, PathBuf};
+
+use chrono::{DateTime, Duration, Utc};
+use parallax_epub::{Cover, Epub};
+use rusqlite::{OptionalExtension, params};
+
+use crate::holds::FileHold;
+use crate::{
+    AdjustCover, Book, Error, Format, Library, Result, comics, io_err, now_millis, reencode, stamp,
+};
+
+/// What writing a copy of a book needs: its details and custom cover as they
+/// were when it was read, and its file, which stays put until this is dropped.
+#[derive(Debug)]
+pub struct BookSource {
+    pub book: Book,
+    version: BookVersion,
+    file: PathBuf,
+    custom_cover_file: PathBuf,
+    custom_cover: Option<Vec<u8>>,
+    _hold: FileHold,
+}
+
+/// Which state of a book a copy was made from, for [`Library::record_sent`].
+#[derive(Debug, Clone)]
+pub struct BookVersion {
+    id: i64,
+    /// Ids are reused, so the file says whether it's still the same book.
+    hash: String,
+    modified_at: String,
+    read_at: String,
+}
+
+impl BookSource {
+    pub fn version(&self) -> BookVersion {
+        self.version.clone()
+    }
+
+    /// The unmodified original: `book.epub`, or `book.cbz` for comics.
+    pub fn file(&self) -> &Path {
+        &self.file
+    }
+
+    /// The cover chosen in place of the book's own, as a JPEG.
+    pub fn custom_cover(&self) -> Option<&[u8]> {
+        self.custom_cover.as_deref()
+    }
+
+    /// The best image of the book's current cover: the custom one if set, else
+    /// the EPUB's own. Not the grid thumbnail, which is much smaller.
+    pub fn cover(&self) -> Result<Option<Vec<u8>>> {
+        if let Some(custom) = &self.custom_cover {
+            return Ok(Some(custom.clone()));
+        }
+        if self.book.format == Format::Cbz {
+            return comics::cover_page(&self.file).map(Some);
+        }
+        Ok(Epub::open(&self.file)?.cover()?.map(|c| c.data))
+    }
+
+    /// Writes the book with its library metadata (and custom cover) applied to
+    /// `out`. Comics get a CBZ with their metadata in its ComicInfo.xml.
+    ///
+    /// The EPUB's cover (the custom one if set, else its own) is passed through
+    /// `adjust`, which returns a replacement or `None` to keep it. A
+    /// replacement must keep the cover's media type so it is swapped in place.
+    /// Comics are exported unchanged.
+    pub fn export(&self, out: &Path, adjust: Option<AdjustCover<'_>>) -> Result<()> {
+        let book = &self.book;
+        if book.format == Format::Cbz {
+            return comics::export(book, &self.file, out);
+        }
+        let mut epub = Epub::open(&self.file)?;
+        if book.repaired {
+            epub = epub.repaired()?;
+        }
+        let custom = if book.custom_cover {
+            let jpeg = self
+                .custom_cover
+                .as_ref()
+                .ok_or_else(|| io_err(&self.custom_cover_file, io::ErrorKind::NotFound.into()))?;
+            Some(match epub.cover_media_type().as_deref() {
+                // Match a PNG original so it is replaced in place.
+                Some("image/png") => Cover {
+                    data: reencode(jpeg, image::ImageFormat::Png)?,
+                    media_type: "image/png".into(),
+                },
+                _ => Cover {
+                    data: jpeg.clone(),
+                    media_type: "image/jpeg".into(),
+                },
+            })
+        } else {
+            None
+        };
+        let cover = match adjust {
+            Some(adjust) => {
+                // An unreadable cover of the EPUB's own is left as it is.
+                let own = custom
+                    .is_none()
+                    .then(|| epub.cover().ok().flatten())
+                    .flatten();
+                custom.as_ref().or(own.as_ref()).and_then(adjust).or(custom)
+            }
+            None => custom,
+        };
+        epub.write(&book.edit(), cover.as_ref(), out)?;
+        Ok(())
+    }
+
+    /// Counts a comic's spreads from its page headers.
+    pub fn comic_spreads(&self) -> Result<usize> {
+        if self.book.format != Format::Cbz {
+            return Err(Error::NotAComic(self.book.id));
+        }
+        comics::spreads(&self.file)
+    }
+}
+
+impl Library {
+    /// The book as it is now, with its file held so it can be read after the
+    /// library is let go.
+    pub fn source(&self, id: i64) -> Result<BookSource> {
+        let book = self.book(id)?;
+        let hash = self
+            .conn
+            .query_row("SELECT file_hash FROM books WHERE id = ?1", [id], |r| {
+                r.get(0)
+            })?;
+        let custom_cover_file = self.custom_cover_file(id);
+        // Read now: unlike the book's file, it can be replaced at any time.
+        let custom_cover = custom_cover_file
+            .is_file()
+            .then(|| fs::read(&custom_cover_file))
+            .transpose()
+            .map_err(|e| io_err(&custom_cover_file, e))?;
+        Ok(BookSource {
+            version: BookVersion {
+                id,
+                hash,
+                modified_at: book.modified_at.clone(),
+                read_at: now_millis(),
+            },
+            file: self.book_file(id),
+            custom_cover_file,
+            custom_cover,
+            book,
+            _hold: self.holds.hold(Some(id)),
+        })
+    }
+
+    /// Records the copy of `version` now on a device. The copy counts as sent
+    /// when the book was read for it, not now, so an edit made since shows it
+    /// as out of date. A book that has gone since gets no record, and this
+    /// returns false: the copy is then on the device as if the book had been
+    /// removed after it was sent.
+    pub fn record_sent(
+        &self,
+        version: &BookVersion,
+        device_serial: &str,
+        device_path: &str,
+        content_id: &str,
+        comic_profile: Option<&str>,
+    ) -> Result<bool> {
+        let current: Option<(String, String)> = self
+            .conn
+            .query_row(
+                "SELECT file_hash, modified_at FROM books WHERE id = ?1",
+                [version.id],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .optional()?;
+        let Some((_, modified_at)) = current.filter(|(hash, _)| *hash == version.hash) else {
+            return Ok(false);
+        };
+        // An edit the clock doesn't put after the read, such as one undone by
+        // going back to a snapshot, still leaves the copy out of date.
+        let sent_at = if modified_at != version.modified_at && modified_at <= version.read_at {
+            just_before(&modified_at).unwrap_or_else(|| version.modified_at.clone())
+        } else {
+            version.read_at.clone()
+        };
+        self.conn.execute(
+            "INSERT OR REPLACE INTO device_copies
+                 (book_id, device_serial, device_path, content_id, sent_at, comic_profile)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+            params![
+                version.id,
+                device_serial,
+                device_path,
+                content_id,
+                sent_at,
+                comic_profile
+            ],
+        )?;
+        Ok(true)
+    }
+}
+
+fn just_before(time: &str) -> Option<String> {
+    let time = DateTime::parse_from_rfc3339(time).ok()?.with_timezone(&Utc);
+    Some(stamp(time - Duration::milliseconds(1)))
+}

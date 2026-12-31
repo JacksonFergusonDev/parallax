@@ -4,7 +4,7 @@ use std::path::PathBuf;
 use std::sync::atomic::Ordering;
 
 use parallax_covers::Candidate;
-use parallax_library::{CUSTOM_COVER_MAX_HEIGHT, CoverQuality};
+use parallax_library::{CUSTOM_COVER_MAX_HEIGHT, CoverImage, CoverQuality};
 use parallax_upscale::{CoreMl, Model};
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager, State};
@@ -12,17 +12,35 @@ use tauri::{AppHandle, Emitter, Manager, State};
 use crate::blocking::blocking;
 use crate::error::{CmdResult, err};
 use crate::library_book::{LibraryBook, with_cover};
+use crate::shared_library::SharedLibrary;
 use crate::state::AppState;
 
 /// Event carrying [`UpscaleProgress`] while a cover is upscaled.
 const UPSCALE_PROGRESS: &str = "upscale-progress";
 
+/// Makes `image` the book's cover, reading it before taking the library.
+fn store(library: &SharedLibrary, id: i64, image: &[u8], upscaled: bool) -> CmdResult<LibraryBook> {
+    let cover = CoverImage::read(image).map_err(err)?;
+    let mut lib = library.lock();
+    let book = lib.store_cover(id, &cover, upscaled).map_err(err)?;
+    Ok(with_cover(&lib, book))
+}
+
+fn cover_size(library: &SharedLibrary, id: i64) -> Option<(u32, u32)> {
+    let files = library.lock().book_files(id);
+    files.cover_size()
+}
+
 /// Cover candidates from online providers for a library book.
 #[tauri::command]
 pub async fn cover_search(state: State<'_, AppState>, id: i64) -> CmdResult<Vec<Candidate>> {
-    let book = state.library.lock().book(id).map_err(err)?;
-    let query = parallax_core::covers::query(&book);
-    blocking(move || Ok(parallax_covers::search(&query))).await
+    let library = state.library.clone();
+    blocking(move || {
+        let book = library.lock().book(id).map_err(err)?;
+        let query = parallax_core::covers::query(&book);
+        Ok(parallax_covers::search(&query))
+    })
+    .await
 }
 
 #[tauri::command]
@@ -34,26 +52,34 @@ pub async fn cover_set_url(
     let library = state.library.clone();
     blocking(move || {
         let image = parallax_covers::download(&url).map_err(err)?;
-        let mut lib = library.lock();
-        let book = lib.set_cover(id, &image).map_err(err)?;
-        Ok(with_cover(&lib, book))
+        store(&library, id, &image, false)
     })
     .await
 }
 
 #[tauri::command]
-pub fn cover_set_file(state: State<AppState>, id: i64, path: PathBuf) -> CmdResult<LibraryBook> {
-    let image = std::fs::read(&path).map_err(err)?;
-    let mut lib = state.library.lock();
-    let book = lib.set_cover(id, &image).map_err(err)?;
-    Ok(with_cover(&lib, book))
+pub async fn cover_set_file(
+    state: State<'_, AppState>,
+    id: i64,
+    path: PathBuf,
+) -> CmdResult<LibraryBook> {
+    let library = state.library.clone();
+    blocking(move || {
+        let image = std::fs::read(&path).map_err(err)?;
+        store(&library, id, &image, false)
+    })
+    .await
 }
 
 #[tauri::command]
-pub fn cover_reset(state: State<AppState>, id: i64) -> CmdResult<LibraryBook> {
-    let mut lib = state.library.lock();
-    let book = lib.reset_cover(id).map_err(err)?;
-    Ok(with_cover(&lib, book))
+pub async fn cover_reset(state: State<'_, AppState>, id: i64) -> CmdResult<LibraryBook> {
+    state
+        .library
+        .run_blocking(move |lib| {
+            let book = lib.reset_cover(id).map_err(err)?;
+            Ok(with_cover(lib, book))
+        })
+        .await
 }
 
 #[derive(Serialize)]
@@ -67,16 +93,15 @@ pub struct CoverInfo {
 /// than stored: it takes about a millisecond, and can't go stale.
 #[tauri::command]
 pub async fn cover_info(state: State<'_, AppState>, id: i64) -> CmdResult<Option<CoverInfo>> {
-    state
-        .library
-        .run_blocking(move |lib| {
-            Ok(lib.cover_size(id).map(|(width, height)| CoverInfo {
-                width,
-                height,
-                quality: CoverQuality::of_height(height),
-            }))
-        })
-        .await
+    let library = state.library.clone();
+    blocking(move || {
+        Ok(cover_size(&library, id).map(|(width, height)| CoverInfo {
+            width,
+            height,
+            quality: CoverQuality::of_height(height),
+        }))
+    })
+    .await
 }
 
 /// The dominant colour of each cover, for sorting by colour; `None` for a
@@ -119,17 +144,16 @@ pub fn cover_upscale_available(state: State<AppState>) -> bool {
 /// time left. Covers that are already full size cost nothing.
 #[tauri::command]
 pub async fn cover_upscale_tiles(state: State<'_, AppState>, ids: Vec<i64>) -> CmdResult<usize> {
-    state
-        .library
-        .run_blocking(move |lib| {
-            Ok(ids
-                .iter()
-                .filter_map(|&id| lib.cover_size(id))
-                .filter(|&(_, height)| height < CUSTOM_COVER_MAX_HEIGHT)
-                .map(|(width, height)| parallax_upscale::tile_count(width, height))
-                .sum())
-        })
-        .await
+    let library = state.library.clone();
+    blocking(move || {
+        Ok(ids
+            .iter()
+            .filter_map(|&id| cover_size(&library, id))
+            .filter(|&(_, height)| height < CUSTOM_COVER_MAX_HEIGHT)
+            .map(|(width, height)| parallax_upscale::tile_count(width, height))
+            .sum())
+    })
+    .await
 }
 
 #[derive(Clone, Serialize)]
@@ -174,11 +198,12 @@ pub async fn cover_upscale_preview(
             .models
             .as_ref()
             .ok_or("cover upscaling isn't available")?;
-        let cover = library
-            .lock()
-            .cover_source(id)
+        let source = library.lock().source(id).map_err(err)?;
+        let cover = source
+            .cover()
             .map_err(err)?
             .ok_or("this book has no cover")?;
+        drop(source);
         let mut engine = upscaler
             .slot(model)
             .engine
@@ -232,11 +257,18 @@ pub async fn cover_upscale_preview(
 
 /// Makes a preview the book's cover.
 #[tauri::command]
-pub fn cover_upscale_apply(state: State<AppState>, id: i64, run: u64) -> CmdResult<LibraryBook> {
-    let image = std::fs::read(state.upscaler.after_file(id, run)).map_err(err)?;
-    let mut lib = state.library.lock();
-    let book = lib.set_upscaled_cover(id, &image).map_err(err)?;
-    Ok(with_cover(&lib, book))
+pub async fn cover_upscale_apply(
+    state: State<'_, AppState>,
+    id: i64,
+    run: u64,
+) -> CmdResult<LibraryBook> {
+    let library = state.library.clone();
+    let preview = state.upscaler.after_file(id, run);
+    blocking(move || {
+        let image = std::fs::read(preview).map_err(err)?;
+        store(&library, id, &image, true)
+    })
+    .await
 }
 
 /// Stops the running job and discards every undecided preview.

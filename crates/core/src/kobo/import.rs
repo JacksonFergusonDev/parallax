@@ -12,7 +12,7 @@ use std::path::Path;
 use parallax_device::DeviceBook;
 use parallax_device_kobo::KoboDevice;
 use parallax_epub::{Epub, has_drm, strip_kobo_markup};
-use parallax_library::{ImportOutcome, Library};
+use parallax_library::{ImportOutcome, Library, LibraryHandle, StagedBook, stage};
 
 use crate::device_books::{DeviceImport, DeviceImportOutcome};
 use crate::ingest;
@@ -21,7 +21,7 @@ use crate::kobo::Error;
 /// Imports `content_ids` (all books when `None`) from `device` into
 /// `library`. `on_progress(index, total, title)` is called before each book.
 pub fn import_from_device(
-    library: &mut Library,
+    library: &mut impl LibraryHandle,
     device: &KoboDevice,
     content_ids: Option<&[String]>,
     mut on_progress: impl FnMut(usize, usize, &str),
@@ -39,15 +39,15 @@ pub fn import_from_device(
         .iter()
         .filter_map(|b| Some((b.content_id.as_str(), b.library_book?)))
         .collect();
-    let mut existing_content_ids: HashSet<String> = library
-        .device_copies(&serial)?
+    let existing_content_ids: HashSet<String> = library
+        .with(|library| library.device_copies(&serial))?
         .into_iter()
         .map(|c| c.content_id)
         .collect();
     let total = books.len();
     // Only adds books, so worth doing without a snapshot if one can't be made.
     if total > 0 {
-        let _ = library.snapshot("kobo-import", Some(&format!("{total} books")));
+        let _ = library.with(|l| l.snapshot("kobo-import", Some(&format!("{total} books"))));
     }
     Ok(books
         .into_iter()
@@ -55,14 +55,11 @@ pub fn import_from_device(
         .map(|(i, book)| {
             on_progress(i + 1, total, &book.title);
             let managed_id = managed_ids.get(book.id.as_str()).copied();
-            let result = import_one(
-                library,
-                device,
-                &serial,
-                &book,
-                managed_id,
-                &mut existing_content_ids,
-            );
+            let result = if existing_content_ids.contains(&book.id) {
+                Ok(skip("already in your library"))
+            } else {
+                import_one(library, device, &serial, &book, managed_id)
+            };
             DeviceImportOutcome {
                 content_id: book.id,
                 title: book.title,
@@ -79,16 +76,12 @@ fn skip(reason: &str) -> DeviceImport {
 }
 
 fn import_one(
-    library: &mut Library,
+    library: &mut impl LibraryHandle,
     device: &KoboDevice,
     serial: &str,
     book: &DeviceBook,
     managed_id: Option<i64>,
-    existing_content_ids: &mut HashSet<String>,
 ) -> Result<DeviceImport, ingest::Error> {
-    if existing_content_ids.contains(&book.id) {
-        return Ok(skip("already in your library"));
-    }
     let Some(path) = book.path.as_deref().filter(|_| book.sideloaded) else {
         return Ok(skip(
             "bought from the Kobo store (DRM-protected; it stays in your Kobo account)",
@@ -104,67 +97,69 @@ fn import_one(
         let ext = path.rsplit('.').next().unwrap_or_default();
         return Ok(skip(&format!("not an EPUB or comic (.{ext})")));
     }
-    let mut link = |library: &Library, book_id: i64| -> parallax_library::Result<()> {
+    // Each of these is one step with the library, so that the book can't go
+    // between being found or added and being linked to the copy on the Kobo.
+    let link = |library: &Library, book_id: i64| {
         library.record_device_copy(book_id, serial, path, &book.id)?;
-        existing_content_ids.insert(book.id.clone());
-        Ok(())
+        Ok::<_, parallax_library::Error>(DeviceImport::Linked { book_id })
     };
+    let add = |library: &mut Library, staged: StagedBook| {
+        let added = match staged.add_to(library)? {
+            ImportOutcome::Added { book: added, .. } => added,
+            ImportOutcome::AlreadyInLibrary { book: existing } => {
+                return link(library, existing.id);
+            }
+        };
+        // Nickel ignores series in sideloaded EPUBs, so a series shown on
+        // the Kobo came from somewhere the EPUB doesn't record (calibre,
+        // or Parallax's reconcile); keep it.
+        if !is_comic
+            && added.series.is_none()
+            && let Some(series) = &book.series
+        {
+            let mut edit = added.edit();
+            edit.series = Some(series.clone());
+            edit.series_index.clone_from(&book.series_number);
+            library.update_from_import(added.id, &edit)?;
+        }
+        link(library, added.id)?;
+        Ok(DeviceImport::Added { book_id: added.id })
+    };
+    let source = device.mount().join(path);
     // Comics carry no Kobo markup, so the file is imported as it is.
     if is_comic {
-        let source = device.mount().join(path);
-        let (book_id, added) = match library.import(&source)? {
-            ImportOutcome::Added { book: added, .. } => (added.id, true),
-            ImportOutcome::AlreadyInLibrary { book: existing } => (existing.id, false),
-        };
-        link(library, book_id)?;
-        return Ok(if added {
-            DeviceImport::Added { book_id }
-        } else {
-            DeviceImport::Linked { book_id }
-        });
+        let staged = stage(library, &source)?;
+        return Ok(library.with(|library| add(library, staged))?);
     }
     // Sent from this library on another computer, or before its record here
     // was lost: Parallax's own note on the device names the library book.
-    if let Some(id) = managed_id.filter(|&id| library.book(id).is_ok()) {
-        link(library, id)?;
-        return Ok(DeviceImport::Linked { book_id: id });
+    let managed = library.with(|library| {
+        let id = managed_id.filter(|&id| library.book(id).is_ok());
+        id.map(|id| link(library, id)).transpose()
+    })?;
+    if let Some(linked) = managed {
+        return Ok(linked);
     }
 
-    let source = device.mount().join(path);
     if has_drm(&source)? {
         return Ok(skip("DRM-protected"));
     }
     let workdir = tempfile::tempdir()?;
     let file = clean_copy(&source, path, workdir.path())?;
     let meta = Epub::open(&file)?.metadata();
-    if let Some(id) = library.find_similar_to(&meta)? {
-        link(library, id)?;
-        return Ok(DeviceImport::Linked { book_id: id });
-    }
-
-    let (book_id, added) = match library.import(&file)? {
-        ImportOutcome::Added { book: added, .. } => {
-            // Nickel ignores series in sideloaded EPUBs, so a series shown on
-            // the Kobo came from somewhere the EPUB doesn't record (calibre,
-            // or Parallax's reconcile); keep it.
-            if added.series.is_none()
-                && let Some(series) = &book.series
-            {
-                let mut edit = added.edit();
-                edit.series = Some(series.clone());
-                edit.series_index.clone_from(&book.series_number);
-                library.update_from_import(added.id, &edit)?;
-            }
-            (added.id, true)
-        }
-        ImportOutcome::AlreadyInLibrary { book: existing } => (existing.id, false),
+    let link_similar = |library: &Library| {
+        let id = library.find_similar_to(&meta)?;
+        id.map(|id| link(library, id)).transpose()
     };
-    link(library, book_id)?;
-    Ok(if added {
-        DeviceImport::Added { book_id }
-    } else {
-        DeviceImport::Linked { book_id }
-    })
+    if let Some(linked) = library.with(|library| link_similar(library))? {
+        return Ok(linked);
+    }
+    let staged = stage(library, &file)?;
+    // Looked for again: the same book may have been added another way since.
+    Ok(library.with(|library| match link_similar(library)? {
+        Some(linked) => Ok(linked),
+        None => add(library, staged),
+    })?)
 }
 
 /// A plain EPUB named after the device file (`Dune.kepub.epub` →

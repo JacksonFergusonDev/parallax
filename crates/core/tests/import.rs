@@ -183,7 +183,7 @@ fn imports_sideloads_cleaned_and_skips_the_rest() {
     }
 
     // It shows as on the Kobo, up to date, without being sent again.
-    let on = books_on_device(&library, &kobo).unwrap();
+    let on = books_on_device(&mut library, &kobo).unwrap();
     assert_eq!(on.len(), 1);
     assert_eq!(on[0].content_id, cid(KEPUB));
     assert!(!on[0].stale);
@@ -221,7 +221,7 @@ fn links_books_the_library_already_has() {
     );
     assert_eq!(library.books().unwrap().len(), 1, "no duplicate");
     assert_eq!(
-        books_on_device(&library, &kobo).unwrap()[0].book_id,
+        books_on_device(&mut library, &kobo).unwrap()[0].book_id,
         book.id
     );
 }
@@ -245,7 +245,7 @@ fn reading_progress_reaches_the_library() {
             [cid(KEPUB)],
         )
         .unwrap();
-    assert_eq!(sync_reading(&library, &kobo).unwrap(), 1);
+    assert_eq!(sync_reading(&mut library, &kobo).unwrap(), 1);
     let r = library.reading(book_id).unwrap().unwrap();
     assert_eq!(
         (
@@ -258,7 +258,7 @@ fn reading_progress_reaches_the_library() {
     );
     assert!(r.last_read.unwrap().starts_with("2026-10-30T20:00:00"));
     // Nothing changed since: nothing written.
-    assert_eq!(sync_reading(&library, &kobo).unwrap(), 0);
+    assert_eq!(sync_reading(&mut library, &kobo).unwrap(), 0);
 }
 
 #[test]

@@ -148,9 +148,9 @@ fn device_groups_formats_and_protect_progress() {
     }
     drop(conn);
     let kobo = KoboDevice::open(&mount).unwrap();
-    let library = Library::open(dir.path().join("lib")).unwrap();
+    let mut library = Library::open(dir.path().join("lib")).unwrap();
 
-    let groups = device_duplicates(&library, &kobo).unwrap();
+    let groups = device_duplicates(&mut library, &kobo).unwrap();
     assert_eq!(groups.len(), 2, "{groups:#?}");
     let dune = groups
         .iter()
@@ -187,5 +187,5 @@ fn device_groups_formats_and_protect_progress() {
     library
         .dismiss_duplicates(&device_scope("N000000000001"), &emma.key)
         .unwrap();
-    assert_eq!(device_duplicates(&library, &kobo).unwrap().len(), 1);
+    assert_eq!(device_duplicates(&mut library, &kobo).unwrap().len(), 1);
 }

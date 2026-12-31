@@ -11,6 +11,7 @@
 //! books/<id>/custom-cover.jpg  user-chosen cover, applied on export (optional)
 //! snapshots/                the database before big changes (see `snapshots`)
 //! removed/<stamp>-<id>/     removed books' folders, held for 30 days
+//! importing/                books being read before they're added
 //! ```
 
 mod authors;
@@ -20,7 +21,10 @@ mod color;
 mod comics;
 mod format;
 mod goodreads;
+mod handle;
 mod highlights;
+mod holds;
+mod imports;
 mod listing;
 mod metadata_origins;
 #[cfg(any(test, feature = "test-support"))]
@@ -29,15 +33,17 @@ mod rules;
 mod schema;
 mod similar;
 mod snapshots;
+mod source;
 mod stores;
 
 use std::cell::RefCell;
 use std::fs;
 use std::io::{self, Read};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
-use chrono::Utc;
-use parallax_epub::{Contributor, Cover, Epub, Extent, Identifier, Metadata, MetadataEdit};
+use chrono::{DateTime, SecondsFormat, Utc};
+use parallax_epub::{Contributor, Cover, Epub, Extent, Identifier, MetadataEdit};
 use rayon::prelude::*;
 use rusqlite::{Connection, OptionalExtension, Row, params};
 use serde::Serialize;
@@ -49,15 +55,19 @@ pub use color::{dominant_color, dominant_colors};
 pub use comics::COMICS_KIND;
 pub use format::{Direction, Format, Kind};
 pub use goodreads::{GoodreadsImport, GoodreadsImportRecord, GoodreadsRow, GoodreadsWrite};
+pub use handle::LibraryHandle;
 pub use highlights::{
     Highlight, HighlightFilter, HighlightPlace, HighlightSort, Source, is_page, select_highlights,
 };
+pub use holds::{FileHold, FileHolds};
+pub use imports::{StagedBook, stage, stage_converted};
 pub use listing::{BookDetail, BookSummary, ListedBook, ListedBookSummary};
 pub use metadata_origins::{MetadataField, MetadataOrigin, MetadataOrigins, MetadataSources};
 #[cfg(any(test, feature = "test-support"))]
 pub use query_count::QueryCount;
 pub use rules::{Rule, RuleKind};
-pub use snapshots::{REMOVED_KEPT_DAYS, SNAPSHOTS_KEPT, Snapshot, SnapshotRestore};
+pub use snapshots::{REMOVED_KEPT_DAYS, SNAPSHOTS_KEPT, Snapshot, SnapshotRestore, snapshots};
+pub use source::{BookSource, BookVersion};
 pub use stores::{
     Annotation, DeviceReaderHighlight, HighlightDraft, ReaderHighlight, ReaderPosition, Reading,
 };
@@ -84,12 +94,15 @@ pub enum Error {
     BadImage(String),
     #[error("can't go back to that snapshot: {0}")]
     CannotRestore(String),
+    /// Its file is held; see [`FileHolds`].
+    #[error("“{0}” is being read or sent. Try again once that's done.")]
+    InUse(String),
 }
 
 pub type Result<T> = std::result::Result<T, Error>;
 
 /// Gives a replacement for a cover being exported, or `None` to keep it;
-/// see [`Library::export_with_cover`].
+/// see [`BookSource::export`].
 pub type AdjustCover<'a> = &'a dyn Fn(&Cover) -> Option<Cover>;
 
 const COVER_HEIGHT: u32 = 600;
@@ -242,6 +255,7 @@ pub struct Library {
     root: PathBuf,
     conn: Connection,
     similar: RefCell<Option<similar::SimilarIndex>>,
+    holds: Arc<FileHolds>,
 }
 
 impl Library {
@@ -254,7 +268,9 @@ impl Library {
             root,
             conn,
             similar: RefCell::default(),
+            holds: Arc::default(),
         };
+        library.tidy_staging();
         library.backfill_contributors();
         library.backfill_extents();
         Ok(library)
@@ -328,112 +344,14 @@ impl Library {
         &self.root
     }
 
-    /// Imports an EPUB, or a comic (CBZ, or CB7 or PDF, which are kept
-    /// as CBZ).
-    pub fn import(&mut self, path: &Path) -> Result<ImportOutcome> {
-        if parallax_comic::is_pdf(path) {
-            return self.import_pdf_comic(path);
-        }
-        if let Some(format) = comics::comic_format(path) {
-            return self.import_any_comic(path, format);
-        }
-        self.import_from(path, path)
+    /// Which books' files are being read, for waiting until they can be moved.
+    pub fn file_holds(&self) -> Arc<FileHolds> {
+        self.holds.clone()
     }
 
-    /// Imports `epub`, a conversion of `original`. The book is identified by
-    /// `original`, so adding that file again finds it even though conversion
-    /// needn't produce identical bytes.
-    pub fn import_converted(&mut self, epub: &Path, original: &Path) -> Result<ImportOutcome> {
-        self.import_from(epub, original)
-    }
-
-    /// The library's book made from exactly the file at `path`, if any.
-    pub fn book_from_file(&self, path: &Path) -> Result<Option<Book>> {
-        self.find_by_hash(&hash_file(path)?.0)
-    }
-
-    fn import_from(&mut self, path: &Path, original: &Path) -> Result<ImportOutcome> {
-        let (hash, _) = hash_file(original)?;
-        if let Some(book) = self.find_by_hash(&hash)? {
-            return Ok(ImportOutcome::AlreadyInLibrary { book });
-        }
-        let size = fs::metadata(path).map_err(|e| io_err(path, e))?.len();
-        let epub = Epub::open(path)?;
-        let meta = epub.metadata();
-        let extent = epub.extent().ok();
-        let original_name = original
-            .file_name()
-            .unwrap_or_default()
-            .to_string_lossy()
-            .into_owned();
-        let title = meta.title.clone().unwrap_or_else(|| {
-            original
-                .file_stem()
-                .unwrap_or_default()
-                .to_string_lossy()
-                .into_owned()
-        });
-        let authors = normalize_authors(&meta.authors);
-        let now = now();
-
-        let tx = self.conn.transaction()?;
-        tx.execute(
-            "INSERT INTO books (title, authors, series, series_index, tags, language, publisher, description,
-                                identifiers, file_hash, file_size, original_name, has_cover, added_at, modified_at,
-                                contributors, published, words, pages, pages_estimated)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, 0, ?13, ?13, ?14, ?15, ?16, ?17, ?18)",
-            params![
-                title,
-                json(&authors),
-                meta.series,
-                meta.series_index,
-                json(&meta.tags),
-                meta.language,
-                meta.publisher,
-                meta.description,
-                json(&meta.identifiers),
-                hash,
-                size,
-                original_name,
-                now,
-                json(&meta.contributors),
-                meta.published,
-                extent.map(|e| e.words),
-                extent.and_then(|e| e.pages),
-                extent.is_none_or(|e| e.pages_estimated),
-            ],
-        )?;
-        let id = tx.last_insert_rowid();
-        let dir = book_dir(&self.root, id);
-        let stored = (|| -> Result<bool> {
-            fs::create_dir_all(&dir).map_err(|e| io_err(&dir, e))?;
-            let dest = dir.join("book.epub");
-            fs::copy(path, &dest).map_err(|e| io_err(&dest, e))?;
-            Ok(epub
-                .cover()
-                .ok()
-                .flatten()
-                .is_some_and(|c| write_thumbnail(&c.data, &dir.join("cover.jpg"))))
-        })();
-        match stored {
-            Ok(has_cover) => {
-                tx.execute(
-                    "UPDATE books SET has_cover = ?1 WHERE id = ?2",
-                    params![has_cover, id],
-                )?;
-                tx.commit()?;
-            }
-            Err(e) => {
-                let _ = fs::remove_dir_all(&dir);
-                return Err(e);
-            }
-        }
-        let book = self.book(id)?;
-        let possible_duplicate_of = self.find_similar(&book)?;
-        Ok(ImportOutcome::Added {
-            book,
-            possible_duplicate_of,
-        })
+    /// Keeps every book's file where it is, for reading them by path.
+    pub fn hold_all_files(&self) -> FileHold {
+        self.holds.hold(None)
     }
 
     pub fn books(&self) -> Result<Vec<Book>> {
@@ -544,7 +462,7 @@ impl Library {
                 opt(&edit.series),
                 opt(&edit.series).and(opt(&edit.series_index)),
                 json(&clean(&edit.tags)),
-                now(),
+                now_millis(),
                 id
             ],
         )?;
@@ -640,6 +558,9 @@ impl Library {
     /// back to a snapshot from before this brings it back.
     pub fn remove(&mut self, id: i64) -> Result<()> {
         let book = self.book(id)?;
+        if self.holds.any(Some(&[id])) {
+            return Err(Error::InUse(book.title));
+        }
         let hash: String =
             self.conn
                 .query_row("SELECT file_hash FROM books WHERE id = ?1", [id], |r| {
@@ -669,12 +590,15 @@ impl Library {
         self.book_files(id).cover_size()
     }
 
-    /// Where a book's files are, for reading them on other threads: the
-    /// database connection can't be shared, but paths can.
+    /// A book's file, held for reading it on other threads and without the
+    /// library.
     pub fn book_files(&self, id: i64) -> BookFiles {
+        let custom_cover = self.custom_cover_file(id);
         BookFiles {
             book: self.book_file(id),
-            custom_cover: self.custom_cover_file(id),
+            has_custom_cover: custom_cover.is_file(),
+            custom_cover_size: image::image_dimensions(&custom_cover).ok(),
+            _hold: self.holds.hold(Some(id)),
         }
     }
 
@@ -684,61 +608,11 @@ impl Library {
     }
 
     /// Writes the book with its current library metadata (and custom cover)
-    /// applied to `out`.
-    /// Comics get a CBZ with their metadata in its ComicInfo.xml.
+    /// applied to `out`; see [`BookSource::export`].
     pub fn export(&self, id: i64, out: &Path) -> Result<Book> {
-        self.export_with_cover(id, out, None)
-    }
-
-    /// Like [`Library::export`], with the EPUB's cover (the custom one if
-    /// set, else its own) passed through `adjust`, which returns a
-    /// replacement or `None` to keep it. A replacement must keep the cover's
-    /// media type so it is swapped in place. Comics are exported unchanged.
-    pub fn export_with_cover(
-        &self,
-        id: i64,
-        out: &Path,
-        adjust: Option<AdjustCover<'_>>,
-    ) -> Result<Book> {
-        let book = self.book(id)?;
-        if book.format == Format::Cbz {
-            self.export_comic(&book, out)?;
-            return Ok(book);
-        }
-        let mut epub = Epub::open(self.book_file(id))?;
-        if book.repaired {
-            epub = epub.repaired()?;
-        }
-        let custom = if book.custom_cover {
-            let jpeg = fs::read(self.custom_cover_file(id))
-                .map_err(|e| io_err(&self.custom_cover_file(id), e))?;
-            Some(match epub.cover_media_type().as_deref() {
-                // Match a PNG original so it is replaced in place.
-                Some("image/png") => Cover {
-                    data: reencode(&jpeg, image::ImageFormat::Png)?,
-                    media_type: "image/png".into(),
-                },
-                _ => Cover {
-                    data: jpeg,
-                    media_type: "image/jpeg".into(),
-                },
-            })
-        } else {
-            None
-        };
-        let cover = match adjust {
-            Some(adjust) => {
-                // An unreadable cover of the EPUB's own is left as it is.
-                let own = custom
-                    .is_none()
-                    .then(|| epub.cover().ok().flatten())
-                    .flatten();
-                custom.as_ref().or(own.as_ref()).and_then(adjust).or(custom)
-            }
-            None => custom,
-        };
-        epub.write(&book.edit(), cover.as_ref(), out)?;
-        Ok(book)
+        let source = self.source(id)?;
+        source.export(out, None)?;
+        Ok(source.book)
     }
 
     /// Puts the book's broken links and cover page right from now on, or goes
@@ -747,7 +621,7 @@ impl Library {
     pub fn set_repaired(&mut self, id: i64, repaired: bool) -> Result<Book> {
         self.conn.execute(
             "UPDATE books SET repaired = ?1, modified_at = ?2 WHERE id = ?3 AND repaired != ?1",
-            params![repaired, now(), id],
+            params![repaired, now_millis(), id],
         )?;
         self.book(id)
     }
@@ -755,52 +629,30 @@ impl Library {
     /// Uses `image` (any common format) as the book's cover from now on.
     pub fn set_cover(&mut self, id: i64, image: &[u8]) -> Result<Book> {
         self.book(id)?;
-        let img = image::load_from_memory(image).map_err(|e| Error::BadImage(e.to_string()))?;
-        let img = if img.height() > CUSTOM_COVER_MAX_HEIGHT {
-            img.resize(
-                u32::MAX,
-                CUSTOM_COVER_MAX_HEIGHT,
-                image::imageops::FilterType::Lanczos3,
-            )
-        } else {
-            img
-        };
+        self.store_cover(id, &CoverImage::read(image)?, false)
+    }
+
+    /// Makes `cover` the book's cover. `upscaled` remembers that it's the
+    /// upscaler's work.
+    pub fn store_cover(&mut self, id: i64, cover: &CoverImage, upscaled: bool) -> Result<Book> {
+        self.book(id)?;
         let path = self.custom_cover_file(id);
-        let mut jpeg = Vec::new();
-        image::codecs::jpeg::JpegEncoder::new_with_quality(&mut jpeg, 90)
-            .encode_image(&img.to_rgb8())
-            .map_err(|e| Error::BadImage(e.to_string()))?;
-        fs::write(&path, &jpeg).map_err(|e| io_err(&path, e))?;
-        let has_thumb = write_thumbnail(&jpeg, &self.book_dir(id).join("cover.jpg"));
+        fs::write(&path, &cover.jpeg).map_err(|e| io_err(&path, e))?;
+        let thumb = self.book_dir(id).join("cover.jpg");
+        let has_thumb = cover
+            .thumbnail
+            .as_ref()
+            .is_some_and(|jpeg| fs::write(thumb, jpeg).is_ok());
         self.conn.execute(
-            "UPDATE books SET custom_cover = 1, cover_upscaled = 0, has_cover = ?1, modified_at = ?2 WHERE id = ?3",
-            params![has_thumb, now(), id],
+            "UPDATE books SET custom_cover = 1, cover_upscaled = ?1, has_cover = ?2, modified_at = ?3 WHERE id = ?4",
+            params![upscaled, has_thumb, now_millis(), id],
         )?;
         self.book(id)
     }
 
-    /// Uses the upscaler's output as the book's cover, remembering where it
-    /// came from.
-    pub fn set_upscaled_cover(&mut self, id: i64, image: &[u8]) -> Result<Book> {
-        self.set_cover(id, image)?;
-        self.conn.execute(
-            "UPDATE books SET cover_upscaled = 1 WHERE id = ?1",
-            params![id],
-        )?;
-        self.book(id)
-    }
-
-    /// The best image of the book's current cover: the custom one if set, else
-    /// the EPUB's own. Not the grid thumbnail, which is much smaller.
+    /// The best image of the book's current cover; see [`BookSource::cover`].
     pub fn cover_source(&self, id: i64) -> Result<Option<Vec<u8>>> {
-        let custom = self.custom_cover_file(id);
-        if custom.is_file() {
-            return Ok(Some(fs::read(&custom).map_err(|e| io_err(&custom, e))?));
-        }
-        if self.book(id)?.format == Format::Cbz {
-            return self.comic_cover(id);
-        }
-        Ok(Epub::open(self.book_file(id))?.cover()?.map(|c| c.data))
+        self.source(id)?.cover()
     }
 
     /// Goes back to the cover inside the EPUB.
@@ -810,7 +662,7 @@ impl Library {
         let thumb = self.book_dir(id).join("cover.jpg");
         let _ = fs::remove_file(&thumb);
         let original = if self.book(id)?.format == Format::Cbz {
-            self.comic_cover(id).ok().flatten()
+            comics::cover_page(&self.book_file(id)).ok()
         } else {
             Epub::open(self.book_file(id))?
                 .cover()
@@ -818,10 +670,12 @@ impl Library {
                 .flatten()
                 .map(|c| c.data)
         };
-        let has_cover = original.is_some_and(|c| write_thumbnail(&c, &thumb));
+        let has_cover = original
+            .and_then(|cover| thumbnail(&cover))
+            .is_some_and(|jpeg| fs::write(&thumb, jpeg).is_ok());
         self.conn.execute(
             "UPDATE books SET custom_cover = 0, cover_upscaled = 0, has_cover = ?1, modified_at = ?2 WHERE id = ?3",
-            params![has_cover, now(), id],
+            params![has_cover, now_millis(), id],
         )?;
         self.book(id)
     }
@@ -830,6 +684,8 @@ impl Library {
         self.book_dir(id).join("custom-cover.jpg")
     }
 
+    /// Links a book to a copy already on a device, as of now. For a copy made
+    /// from the library, see [`Library::record_sent`].
     pub fn record_device_copy(
         &self,
         book_id: i64,
@@ -837,28 +693,16 @@ impl Library {
         device_path: &str,
         content_id: &str,
     ) -> Result<()> {
-        self.record_device_copy_profile(book_id, device_serial, device_path, content_id, None)
-    }
-
-    pub fn record_device_copy_profile(
-        &self,
-        book_id: i64,
-        device_serial: &str,
-        device_path: &str,
-        content_id: &str,
-        comic_profile: Option<&str>,
-    ) -> Result<()> {
         self.conn.execute(
             "INSERT OR REPLACE INTO device_copies
-                 (book_id, device_serial, device_path, content_id, sent_at, comic_profile)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+                 (book_id, device_serial, device_path, content_id, sent_at)
+             VALUES (?1, ?2, ?3, ?4, ?5)",
             params![
                 book_id,
                 device_serial,
                 device_path,
                 content_id,
-                now(),
-                comic_profile
+                now_millis()
             ],
         )?;
         Ok(())
@@ -896,7 +740,8 @@ impl Library {
         book_dir(&self.root, id)
     }
 
-    fn find_by_hash(&self, hash: &str) -> Result<Option<Book>> {
+    /// The book made from exactly the file with this [`file_hash`], if any.
+    pub fn book_with_hash(&self, hash: &str) -> Result<Option<Book>> {
         Ok(self
             .conn
             .query_row(
@@ -905,24 +750,6 @@ impl Library {
                 book_from_row,
             )
             .optional()?)
-    }
-
-    /// A different book that is probably the same work: same ISBN, or same
-    /// title and first author ignoring case and punctuation.
-    fn find_similar(&self, book: &Book) -> Result<Option<i64>> {
-        self.find_matching(&book.title, &book.authors, book.isbn(), Some(book.id))
-    }
-
-    /// A library book with the same ISBN, or the same title and first
-    /// author, as an EPUB's metadata.
-    pub fn find_similar_to(&self, meta: &Metadata) -> Result<Option<i64>> {
-        let isbn = meta
-            .identifiers
-            .iter()
-            .find(|i| i.scheme.as_deref() == Some("isbn"))
-            .map(|i| i.value.as_str());
-        let title = meta.title.as_deref().unwrap_or_default();
-        self.find_matching(title, &normalize_authors(&meta.authors), isbn, None)
     }
 }
 
@@ -983,18 +810,22 @@ fn book_from_row(row: &Row) -> rusqlite::Result<Book> {
     })
 }
 
-/// A book's files on disk; see [`Library::book_files`].
-#[derive(Debug, Clone)]
+/// A book's file, which stays put until this is dropped; see
+/// [`Library::book_files`].
+#[derive(Debug)]
 pub struct BookFiles {
     pub book: PathBuf,
-    custom_cover: PathBuf,
+    // Looked at with the library in hand, as it can be replaced at any time.
+    has_custom_cover: bool,
+    custom_cover_size: Option<(u32, u32)>,
+    _hold: FileHold,
 }
 
 impl BookFiles {
     /// See [`Library::cover_size`].
     pub fn cover_size(&self) -> Option<(u32, u32)> {
-        if self.custom_cover.is_file() {
-            return image::image_dimensions(&self.custom_cover).ok();
+        if self.has_custom_cover {
+            return self.custom_cover_size;
         }
         if self.book.extension().is_some_and(|e| e == "cbz") {
             let mut comic = parallax_comic::Cbz::open(&self.book).ok()?;
@@ -1010,12 +841,41 @@ impl BookFiles {
     }
 }
 
-/// Decodes `data` and writes a JPEG thumbnail. Returns false if the image
-/// can't be decoded (the book is still imported, just without a grid cover).
-fn write_thumbnail(data: &[u8], out: &Path) -> bool {
-    let Ok(img) = image::load_from_memory(data) else {
-        return false;
-    };
+/// A cover chosen for a book, made ready to store: decoding and resizing one
+/// takes long enough not to do it with the library in hand.
+pub struct CoverImage {
+    jpeg: Vec<u8>,
+    thumbnail: Option<Vec<u8>>,
+}
+
+impl CoverImage {
+    /// Reads `image`, in any common format.
+    pub fn read(image: &[u8]) -> Result<Self> {
+        let img = image::load_from_memory(image).map_err(|e| Error::BadImage(e.to_string()))?;
+        let img = if img.height() > CUSTOM_COVER_MAX_HEIGHT {
+            img.resize(
+                u32::MAX,
+                CUSTOM_COVER_MAX_HEIGHT,
+                image::imageops::FilterType::Lanczos3,
+            )
+        } else {
+            img
+        };
+        let mut jpeg = Vec::new();
+        image::codecs::jpeg::JpegEncoder::new_with_quality(&mut jpeg, 90)
+            .encode_image(&img.to_rgb8())
+            .map_err(|e| Error::BadImage(e.to_string()))?;
+        Ok(Self {
+            thumbnail: thumbnail(&jpeg),
+            jpeg,
+        })
+    }
+}
+
+/// Decodes `data` and makes a JPEG thumbnail. `None` if the image can't be
+/// decoded (the book is still imported, just without a grid cover).
+fn thumbnail(data: &[u8]) -> Option<Vec<u8>> {
+    let img = image::load_from_memory(data).ok()?;
     let img = if img.height() > COVER_HEIGHT {
         img.resize(
             u32::MAX,
@@ -1025,9 +885,11 @@ fn write_thumbnail(data: &[u8], out: &Path) -> bool {
     } else {
         img
     };
+    let mut jpeg = io::Cursor::new(Vec::new());
     img.to_rgb8()
-        .save_with_format(out, image::ImageFormat::Jpeg)
-        .is_ok()
+        .write_to(&mut jpeg, image::ImageFormat::Jpeg)
+        .ok()?;
+    Some(jpeg.into_inner())
 }
 
 fn reencode(data: &[u8], format: image::ImageFormat) -> Result<Vec<u8>> {
@@ -1069,7 +931,17 @@ fn json<T: Serialize>(value: &T) -> String {
 }
 
 fn now() -> String {
-    Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, true)
+    Utc::now().to_rfc3339_opts(SecondsFormat::Secs, true)
+}
+
+/// When a book was changed or sent. To the millisecond, as the two are compared
+/// and an edit can come moments after a book was read for sending.
+fn now_millis() -> String {
+    stamp(Utc::now())
+}
+
+fn stamp(time: DateTime<Utc>) -> String {
+    time.to_rfc3339_opts(SecondsFormat::Millis, true)
 }
 
 fn io_err(path: &Path, source: io::Error) -> Error {

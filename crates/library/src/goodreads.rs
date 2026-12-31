@@ -329,6 +329,7 @@ mod tests {
             root: dir.path().to_owned(),
             conn,
             similar: std::cell::RefCell::default(),
+            holds: std::sync::Arc::default(),
         };
         let book =
             |added: &str, read: &str| format!(r#"{{"date_added":"{added}","date_read":{read}}}"#);

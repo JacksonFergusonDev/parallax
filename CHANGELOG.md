@@ -30,6 +30,7 @@ What changed in each release of Parallax, for people using it. The release workf
 - `parallax-cli library rules add genre` makes a rule that groups books by genre, as the app can.
 - `parallax-cli library enhance --apply` now keeps the link to a comic's Metron or Mangainfo page when its author was the only thing found there, as the app does.
 - **Your Kobo or Kindle does one thing at a time.** If you eject it, change a collection or tidy it while books are being copied, Parallax finishes the copy first.
+- **Parallax stays usable during long jobs.** You can browse, read and edit your library while it sends, imports, exports, emails or converts books. If you edit a book while it's being sent, its copy is marked as out of date. If you remove one that's being read, it goes once Parallax has finished with its file.
 
 ## 0.2.0 (2026-12-14)
 

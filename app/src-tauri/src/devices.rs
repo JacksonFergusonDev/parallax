@@ -25,16 +25,20 @@ const HISTORY_SHOWN: usize = 200;
 
 #[tauri::command]
 pub async fn list_devices(state: State<'_, AppState>) -> CmdResult<Vec<DeviceInfo>> {
+    let library = state.library.clone();
     let devices = state.devices.clone();
-    let free_from_photos = is_on(&state.library.lock(), KINDLE_FREE_FROM_PHOTOS);
     // Removable-media reads can stall. Never perform them on the UI thread.
-    blocking(move || Ok(devices.list(free_from_photos))).await
+    blocking(move || {
+        let free_from_photos = is_on(&library.lock(), KINDLE_FREE_FROM_PHOTOS);
+        Ok(devices.list(free_from_photos))
+    })
+    .await
 }
 
 /// Everything that happens when a device connects, as Settings say.
 #[tauri::command]
 pub async fn reconcile_device(state: State<'_, AppState>, mount: PathBuf) -> CmdResult<Reconciled> {
-    let library = state.library.clone();
+    let mut library = state.library.clone();
     let backups = state.backup_root.clone();
     let devices = state.devices.clone();
     blocking(move || {
@@ -47,10 +51,7 @@ pub async fn reconcile_device(state: State<'_, AppState>, mount: PathBuf) -> Cmd
                     ..Reconciled::default()
                 })
             }
-            Connected::Kobo(kobo) => {
-                let mut lib = library.lock();
-                reconcile(&mut lib, &kobo, &backups, |_| {}).map_err(err)
-            }
+            Connected::Kobo(kobo) => reconcile(&mut library, &kobo, &backups, |_| {}).map_err(err),
         })
     })
     .await
@@ -75,7 +76,7 @@ pub async fn books_on_device(
     state: State<'_, AppState>,
     mount: PathBuf,
 ) -> CmdResult<Vec<OnDevice>> {
-    let library = state.library.clone();
+    let mut library = state.library.clone();
     let devices = state.devices.clone();
     blocking(move || {
         devices.with(&mount, |connected| match connected {
@@ -83,8 +84,7 @@ pub async fn books_on_device(
                 kindle::books_on_device(&devices.kindles, &library, &kindle)
             }
             Connected::Kobo(kobo) => {
-                let lib = library.lock();
-                parallax_core::kobo::catalog::books_on_device(&lib, &kobo).map_err(err)
+                parallax_core::kobo::catalog::books_on_device(&mut library, &kobo).map_err(err)
             }
         })
     })
@@ -106,7 +106,7 @@ pub async fn device_books(
     mount: PathBuf,
 ) -> CmdResult<serde_json::Value> {
     let cache = kindle::cover_cache(&app)?;
-    let library = state.library.clone();
+    let mut library = state.library.clone();
     let devices = state.devices.clone();
     blocking(move || {
         devices.with(&mount, |connected| match connected {
@@ -115,10 +115,8 @@ pub async fn device_books(
                 serde_json::to_value(books).map_err(err)
             }
             Connected::Kobo(device) => {
-                let library = library.lock();
                 let db = device.open_db().map_err(err)?;
-                let catalog = device_catalog(&library, &device, &db).map_err(err)?;
-                drop(library);
+                let catalog = device_catalog(&mut library, &device, &db).map_err(err)?;
                 let images = db.image_ids().map_err(err)?;
                 let books: Vec<_> = catalog
                     .into_iter()
@@ -146,7 +144,7 @@ pub async fn remove_from_device(
     expected_serial: Option<String>,
 ) -> CmdResult<Vec<RemoveOutcome>> {
     let progress = progress.map(|id| id.channel_on(webview));
-    let library = state.library.clone();
+    let mut library = state.library.clone();
     let backups = state.backup_root.clone();
     let devices = state.devices.clone();
     blocking(move || {
@@ -171,7 +169,7 @@ pub async fn remove_from_device(
                     );
                 }
                 Ok(kindle::remove(
-                    &library.lock(),
+                    &library,
                     &kindle,
                     &content_ids,
                     |completed, total| report(completed, total, 0.0),
@@ -182,7 +180,7 @@ pub async fn remove_from_device(
                     return Err("A different Kobo is connected. Confirm the removal again.".into());
                 }
                 parallax_core::kobo::catalog::remove_from_device_with_progress(
-                    Some(&library.lock()),
+                    Some(&mut library),
                     &kobo,
                     &backups,
                     &content_ids,
@@ -272,11 +270,12 @@ pub async fn kobo_firmware_check(
     state: State<'_, AppState>,
     mount: PathBuf,
 ) -> CmdResult<Option<parallax_core::kobo::firmware::FirmwareUpdate>> {
-    if !is_on(&state.library.lock(), KOBO_FIRMWARE_CHECK) {
-        return Ok(None);
-    }
+    let library = state.library.clone();
     let devices = state.devices.clone();
     blocking(move || {
+        if !is_on(&library.lock(), KOBO_FIRMWARE_CHECK) {
+            return Ok(None);
+        }
         // The Kobo is free again while its maker answers.
         let version = devices.with_kobo(&mount, |kobo| Ok(kobo.version().clone()))?;
         parallax_core::kobo::firmware::check_online(&version).map_err(err)

@@ -20,7 +20,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use parallax_device::DeviceBook;
 use parallax_device_kobo::KoboDevice;
 use parallax_epub::{Contributor, Identifier};
-use parallax_library::{Book, Kind, Library, MetadataField, MetadataSources};
+use parallax_library::{Book, Kind, Library, LibraryHandle, MetadataField, MetadataSources};
 use parallax_metadata::comics::{Catalog, CatalogRecord, IssueChoice, MatchError};
 use parallax_metadata::genres;
 
@@ -172,10 +172,13 @@ pub struct DeviceClues {
 }
 
 impl DeviceClues {
-    pub fn read(library: &Library, device: &KoboDevice) -> parallax_device_kobo::Result<Self> {
+    pub fn read(
+        library: &mut impl LibraryHandle,
+        device: &KoboDevice,
+    ) -> parallax_device_kobo::Result<Self> {
         let books = device.open_db()?.books()?;
         let copies = library
-            .device_copies(&device.version().serial)
+            .with(|library| library.device_copies(&device.version().serial))
             .unwrap_or_default();
         let by_content: HashMap<&str, i64> = copies
             .iter()
@@ -220,11 +223,13 @@ pub enum FetcherError {
 }
 
 /// The online fetcher, caching responses beside the library for 30 days.
-pub fn fetcher(library: &Library) -> Result<CachedFetcher<HttpFetcher>, FetcherError> {
+pub fn fetcher(
+    library: &mut impl LibraryHandle,
+) -> Result<CachedFetcher<HttpFetcher>, FetcherError> {
     let http = HttpFetcher::new()?;
     Ok(CachedFetcher::open(
         http,
-        &library.root().join("metadata-cache.sqlite"),
+        &library.with(|library| library.root().join("metadata-cache.sqlite")),
     )?)
 }
 

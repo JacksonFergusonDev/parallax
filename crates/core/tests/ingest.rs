@@ -5,7 +5,7 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 
 use parallax_convert::amazon::InProcess;
-use parallax_core::ingest::{Error, import_archive, import_file};
+use parallax_core::ingest::{Error, import_archive, import_file, import_path};
 use parallax_library::{ImportOutcome, Library};
 use zip::write::SimpleFileOptions;
 
@@ -141,6 +141,50 @@ fn seven_zip_bundles_import_books() {
         Ok(ImportOutcome::AlreadyInLibrary { .. })
     ));
     assert_eq!(library.books().unwrap().len(), 1);
+}
+
+#[test]
+fn what_you_chose_is_imported_as_a_folder_archive_or_book() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut library = Library::open(dir.path().join("library")).unwrap();
+    let pages = dir.path().join("Volume 1");
+    fs::create_dir(&pages).unwrap();
+    image::RgbImage::new(8, 12)
+        .save(pages.join("1.png"))
+        .unwrap();
+    let bundle = dir.path().join("books.zip");
+    let mut zip = zip::ZipWriter::new(fs::File::create(&bundle).unwrap());
+    zip.start_file("one.epub", SimpleFileOptions::default())
+        .unwrap();
+    zip.write_all(&fs::read(fixture("../epub/minimal.epub")).unwrap())
+        .unwrap();
+    zip.finish().unwrap();
+
+    let mut import = |path: &Path, comic_folder| {
+        let mut named = Vec::new();
+        let added = import_path(&mut library, &InProcess, path, comic_folder, |name| {
+            named.push(name.to_owned());
+        });
+        (added, named)
+    };
+    let (added, _) = import(&pages, true);
+    assert!(
+        matches!(added.as_slice(), [(path, Ok(ImportOutcome::Added { .. }))] if *path == pages),
+        "{added:?}"
+    );
+    // A folder that was dropped isn't taken for a comic.
+    assert!(import(&pages, false).0[0].1.is_err());
+    let (added, named) = import(&bundle, false);
+    assert!(matches!(
+        added.as_slice(),
+        [(_, Ok(ImportOutcome::Added { .. }))]
+    ));
+    assert_eq!(named, ["one.epub"]);
+    let (added, _) = import(&fixture("../epub/minimal.epub"), false);
+    assert!(matches!(
+        added.as_slice(),
+        [(_, Ok(ImportOutcome::AlreadyInLibrary { .. }))]
+    ));
 }
 
 #[test]

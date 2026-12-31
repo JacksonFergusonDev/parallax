@@ -108,6 +108,32 @@ describe("API read caching", () => {
     ).toHaveLength(2);
   });
 
+  it("saves settings in the order they changed, and reads them after", async () => {
+    let release!: () => void;
+    vi.mocked(invoke).mockImplementation((command, args) =>
+      (args as { value?: string } | undefined)?.value === "first"
+        ? new Promise((_, reject) => (release = () => reject("busy")))
+        : Promise.resolve(command),
+    );
+    const names = () =>
+      vi
+        .mocked(invoke)
+        .mock.calls.map(([command, args]) =>
+          command === "setting_set"
+            ? (args as { value: string }).value
+            : command,
+        );
+    const first = api.setSetting("theme", "first");
+    const second = api.setSetting("theme", "second");
+    const read = api.allSettings();
+    await vi.waitFor(() => expect(names()).toEqual(["first"]));
+    release();
+    // A refused save doesn't hold up the ones after it.
+    await expect(first).rejects.toBe("busy");
+    await Promise.all([second, read]);
+    expect(names()).toEqual(["first", "second", "settings_all"]);
+  });
+
   it("invalidates even when a write fails partway", async () => {
     await api.deviceBooks("a");
     vi.mocked(invoke).mockRejectedValueOnce(new Error("partial failure"));

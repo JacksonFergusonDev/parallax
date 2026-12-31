@@ -199,7 +199,7 @@ pub fn run(command: KindleCommand, json: bool) -> Result<()> {
             library,
         } => {
             let kindle = find(&connections, device.as_deref())?;
-            let lib = open_library(library)?;
+            let mut lib = open_library(library)?;
             let converter = parallax_convert::amazon::ChildProcess::current()?.to_azw3();
             let options = SendOptions {
                 converter: &converter,
@@ -207,9 +207,9 @@ pub fn run(command: KindleCommand, json: bool) -> Result<()> {
             };
             let progress = Reporter::new(json);
             let outcomes = if update {
-                kindle::update_on_device(&lib, &kindle, &options, &ids, |p| progress.send(p))
+                kindle::update_on_device(&mut lib, &kindle, &options, &ids, |p| progress.send(p))
             } else {
-                kindle::send_library_books(&lib, &kindle, &options, &ids, |p| progress.send(p))
+                kindle::send_library_books(&mut lib, &kindle, &options, &ids, |p| progress.send(p))
             };
             drop(progress);
             print_outcomes(&outcomes, json)?;
@@ -227,8 +227,8 @@ pub fn run(command: KindleCommand, json: bool) -> Result<()> {
             library,
         } => {
             let kindle = find(&connections, device.as_deref())?;
-            let lib = open_library(library).ok();
-            let outcomes = kindle::remove_from_device(lib.as_ref(), &kindle, &paths, |_, _| {});
+            let mut lib = open_library(library).ok();
+            let outcomes = kindle::remove_from_device(lib.as_mut(), &kindle, &paths, |_, _| {});
             if json {
                 return print_json(&outcomes);
             }
@@ -291,10 +291,10 @@ pub fn run(command: KindleCommand, json: bool) -> Result<()> {
             );
         }
         KindleCommand::Email { ids, library } => {
-            let lib = open_library(library)?;
+            let mut lib = open_library(library)?;
             let settings = EmailSettings::load(&lib);
             let progress = Reporter::new(json);
-            let outcomes = email::send_books(&lib, &settings, &ids, |p| progress.send(p))
+            let outcomes = email::send_books(&mut lib, &settings, &ids, |p| progress.send(p))
                 .map_err(anyhow::Error::msg)?;
             drop(progress);
             print_outcomes(&outcomes, json)?;
