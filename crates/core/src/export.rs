@@ -114,7 +114,7 @@ pub enum Error {
     /// KEPUBs were asked for without a converter.
     #[error("KEPUB conversion isn't available")]
     NoKepubConverter,
-    /// The destination couldn't be made.
+    /// The destination or the temporary folder couldn't be made.
     #[error(transparent)]
     Io(#[from] io::Error),
     #[error("couldn't finish the archive: {0}")]
@@ -689,6 +689,24 @@ fn failed(id: i64, e: parallax_library::Error) -> Exported {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn outcomes_serialize_failures_as_their_message() {
+        let exported = |result| Exported {
+            book_id: 7,
+            title: "Dune".into(),
+            result,
+        };
+        assert_eq!(
+            serde_json::to_string(&exported(Err(parallax_library::Error::NotFound(7).into())))
+                .unwrap(),
+            r#"{"book_id":7,"title":"Dune","result":{"Err":"no book with id 7"}}"#
+        );
+        assert_eq!(
+            serde_json::to_string(&exported(Ok("Dune.epub".into()))).unwrap(),
+            r#"{"book_id":7,"title":"Dune","result":{"Ok":"Dune.epub"}}"#
+        );
+    }
 
     fn book() -> Book {
         let dir = tempfile::tempdir().unwrap();

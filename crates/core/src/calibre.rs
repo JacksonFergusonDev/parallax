@@ -652,6 +652,27 @@ mod tests {
 
     use super::*;
 
+    #[test]
+    fn outcomes_serialize_failures_as_their_message() {
+        let outcome = |result| CalibreImportOutcome {
+            calibre_id: 3,
+            title: "Dune".into(),
+            result,
+        };
+        assert_eq!(
+            serde_json::to_string(&outcome(Err(parallax_epub::Error::Invalid(
+                "no spine".into()
+            )
+            .into())))
+            .unwrap(),
+            r#"{"calibre_id":3,"title":"Dune","result":{"Err":"not a valid EPUB: no spine"}}"#
+        );
+        assert_eq!(
+            serde_json::to_string(&outcome(Ok(CalibreImport::Matched { book_id: 1 }))).unwrap(),
+            r#"{"calibre_id":3,"title":"Dune","result":{"Ok":{"kind":"matched","book_id":1}}}"#
+        );
+    }
+
     fn touch_library(dir: &Path) {
         std::fs::create_dir_all(dir).unwrap();
         std::fs::write(dir.join("metadata.db"), b"").unwrap();
