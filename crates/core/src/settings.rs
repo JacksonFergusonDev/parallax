@@ -4,8 +4,8 @@
 //! [`SETTINGS`] is the one list. The app's Settings window, Reset, exported
 //! archives and `parallax-cli library setting` all follow it, so adding a
 //! setting takes a key and one entry there. Saved values aren't checked again
-//! when read: anything unexpected, such as one a newer version saved, is
-//! treated as the default by whatever reads it.
+//! when read: whatever reads one treats anything unexpected, such as a value a
+//! newer version saved, as the default or brings it into range.
 //!
 //! Two things that look like settings aren't here. The backup policy sits
 //! beside the backups so every write session applies it, and the SMTP
@@ -18,7 +18,7 @@ use std::fmt;
 
 use parallax_device_kobo::{FONT_SIZES, LINE_HEIGHTS, MARGINS};
 use parallax_library::{COMICS_KIND, Library};
-use parallax_search::SETTING as SEARCH_INSIDE;
+use parallax_search::{ON_BY_DEFAULT as SEARCH_ON_BY_DEFAULT, SETTING as SEARCH_INSIDE};
 
 mod appearance;
 
@@ -149,6 +149,8 @@ pub enum Allowed {
     OnUnlessOff,
     /// A switch that is off unless it's `on`, the only value it's saved with.
     OffUnlessOn,
+    /// A switch that may be saved either way; no value means `default`.
+    OnOrOff { default: bool },
     /// One of these.
     OneOf(&'static [&'static str]),
     /// A whole number in this range.
@@ -165,6 +167,13 @@ impl fmt::Display for Allowed {
         match self {
             Self::OnUnlessOff => write!(f, "off, or cleared to leave it on"),
             Self::OffUnlessOn => write!(f, "on, or cleared to leave it off"),
+            Self::OnOrOff { default } => {
+                let default = if *default { "on" } else { "off" };
+                write!(
+                    f,
+                    "on or off, or cleared for the default, which is {default}"
+                )
+            }
             Self::OneOf([only]) => write!(f, "{only}, or cleared for the default"),
             Self::OneOf(values) => {
                 write!(
@@ -230,7 +239,7 @@ const fn local(key: &'static str, allowed: Allowed) -> Setting {
 
 /// Every setting.
 pub const SETTINGS: &[Setting] = {
-    use Allowed::{Integer, OffUnlessOn, OnUnlessOff, OneOf, Reader, Text};
+    use Allowed::{Integer, OffUnlessOn, OnOrOff, OnUnlessOff, OneOf, Reader, Text};
     &[
         preference(
             THEME,
@@ -261,8 +270,13 @@ pub const SETTINGS: &[Setting] = {
         local(WATCH_FOLDER, Text(1024)),
         preference(WATCH_FOLDER_TRASH, OffUnlessOn),
         // Whether to spend disk space on a search index is each computer's
-        // choice. The default is `parallax_search::ON_BY_DEFAULT`.
-        local(SEARCH_INSIDE, OneOf(&["on", "off"])),
+        // choice.
+        local(
+            SEARCH_INSIDE,
+            OnOrOff {
+                default: SEARCH_ON_BY_DEFAULT,
+            },
+        ),
         preference(COMICS_KIND, OneOf(&["comic"])),
         preference(KOBO_SERIES, OnUnlessOff),
         preference(KOBO_RULES, OnUnlessOff),
@@ -339,6 +353,7 @@ impl Setting {
         let fits = match self.allowed {
             Allowed::OnUnlessOff => value == "off",
             Allowed::OffUnlessOn => value == "on",
+            Allowed::OnOrOff { .. } => value == "on" || value == "off",
             Allowed::OneOf(values) => values.contains(&value.as_str()),
             Allowed::Integer(min, max) => value
                 .parse::<i64>()
@@ -372,6 +387,7 @@ pub fn read(library: &Library, key: &str) -> Option<String> {
 }
 
 /// Whether the switch `key` is on; an unreadable setting is its default.
+/// `key` must be a switch in [`SETTINGS`].
 pub fn is_on(library: &Library, key: &str) -> bool {
     means_on(key, read(library, key).as_deref())
 }
@@ -382,12 +398,19 @@ pub fn try_is_on(library: &Library, key: &str) -> parallax_library::Result<bool>
     Ok(means_on(key, library.setting(key)?.as_deref()))
 }
 
-/// A switch only leaves its default for the one value it's saved with, so an
-/// unexpected value is the default too.
+/// A switch saved with one value only leaves its default for that value, so an
+/// unexpected value is the default too. Asking about anything but a switch is a
+/// mistake in the caller, and is off in a release build.
 fn means_on(key: &str, value: Option<&str>) -> bool {
     match find(key).map(|setting| setting.allowed) {
         Ok(Allowed::OnUnlessOff) => value != Some("off"),
-        _ => value == Some("on"),
+        Ok(Allowed::OffUnlessOn) => value == Some("on"),
+        // As `parallax_search` reads its own setting.
+        Ok(Allowed::OnOrOff { default }) => value.map_or(default, |value| value == "on"),
+        _ => {
+            debug_assert!(false, "{key} isn't a switch in SETTINGS");
+            false
+        }
     }
 }
 
@@ -562,6 +585,26 @@ mod tests {
             assert_eq!(is_on(&library, key), !default);
             assert_eq!(try_is_on(&library, key).unwrap(), !default);
         }
+    }
+
+    #[test]
+    fn searching_inside_books_follows_the_search_crates_default() {
+        let dir = tempfile::tempdir().unwrap();
+        let library = Library::open(dir.path()).unwrap();
+        assert_eq!(is_on(&library, SEARCH_INSIDE), SEARCH_ON_BY_DEFAULT);
+        for (value, on) in [("on", true), ("off", false)] {
+            assert_eq!(checked(SEARCH_INSIDE, value), Ok(Some(value.into())));
+            library.set_setting(SEARCH_INSIDE, Some(value)).unwrap();
+            assert_eq!(is_on(&library, SEARCH_INSIDE), on);
+        }
+        assert!(checked(SEARCH_INSIDE, "yes").is_err());
+    }
+
+    #[cfg(debug_assertions)]
+    #[test]
+    #[should_panic(expected = "theme isn't a switch")]
+    fn only_a_switch_can_be_on() {
+        means_on(THEME, None);
     }
 
     #[test]

@@ -108,6 +108,7 @@ mod tests {
             }
         );
     }
+
     #[test]
     fn a_saved_spacing_nickel_does_not_offer_changes_nothing() {
         let dir = tempfile::tempdir().unwrap();

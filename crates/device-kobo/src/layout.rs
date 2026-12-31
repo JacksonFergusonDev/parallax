@@ -188,6 +188,7 @@ mod tests {
         assert_eq!(get("ReadingAlignment"), Some("Justify".to_owned().into()));
         assert_eq!(get("ReadingFontFamily"), None);
     }
+
     #[test]
     fn only_line_heights_nickel_offers_are_set() {
         let with = |line_height| Layout {
