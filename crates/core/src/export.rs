@@ -296,7 +296,7 @@ fn safe_component(name: &str) -> String {
         "Unknown".to_owned()
     } else {
         let mut safe = short.to_owned();
-        parallax_device::avoid_windows_reserved_name(&mut safe);
+        parallax_paths::avoid_windows_reserved_name(&mut safe);
         safe
     }
 }
@@ -743,19 +743,19 @@ mod tests {
         ] {
             let safe = safe_component(reserved);
             assert_eq!(safe, format!("{reserved}_"));
-            assert!(!parallax_device::is_windows_reserved_name(&safe));
+            assert!(!parallax_paths::is_windows_reserved_name(&safe));
         }
 
         assert_eq!(safe_component("NUL.txt"), "NUL_.txt");
-        assert!(!parallax_device::is_windows_reserved_name(&safe_component(
+        assert!(!parallax_paths::is_windows_reserved_name(&safe_component(
             "NUL.txt"
         )));
         assert_eq!(safe_component("aux.tar.gz"), "aux_.tar.gz");
-        assert!(!parallax_device::is_windows_reserved_name(&safe_component(
+        assert!(!parallax_paths::is_windows_reserved_name(&safe_component(
             "aux.tar.gz"
         )));
         assert_eq!(safe_component("CON .txt"), "CON _.txt");
-        assert!(!parallax_device::is_windows_reserved_name(&safe_component(
+        assert!(!parallax_paths::is_windows_reserved_name(&safe_component(
             "CON .txt"
         )));
         assert_eq!(safe_component("CON."), "CON_");

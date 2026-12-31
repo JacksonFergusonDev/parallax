@@ -14,6 +14,7 @@ image.workspace = true
 mtp-rs = "0.41"
 nusb = "0.2"
 parallax-device.workspace = true
+parallax-paths.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 sha1_smol = { version = "1", features = ["std"] }

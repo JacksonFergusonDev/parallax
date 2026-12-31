@@ -67,7 +67,7 @@ pub fn file_name(title: &str, authors: &[String], extension: &str) -> String {
     if safe.is_empty() {
         "Book".clone_into(&mut safe);
     }
-    parallax_device::avoid_windows_reserved_name(&mut safe);
+    parallax_paths::avoid_windows_reserved_name(&mut safe);
     format!("{safe}.{extension}")
 }
 
@@ -192,7 +192,7 @@ mod tests {
         );
         assert_eq!(file_name("CON", &[], "azw3"), "CON_.azw3");
         assert_eq!(file_name("aux.draft", &[], "azw3"), "aux_.draft.azw3");
-        assert!(!parallax_device::is_windows_reserved_name(&file_name(
+        assert!(!parallax_paths::is_windows_reserved_name(&file_name(
             "NUL",
             &[],
             "azw3"

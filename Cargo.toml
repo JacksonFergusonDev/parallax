@@ -95,6 +95,7 @@ parallax-device = { path = "crates/device" }
 parallax-dictionary = { path = "crates/dictionary" }
 parallax-epub = { path = "crates/epub" }
 parallax-library = { path = "crates/library" }
+parallax-paths = { path = "crates/paths" }
 parallax-metadata = { path = "crates/metadata" }
 parallax-search = { path = "crates/search" }
 parallax-device-kobo = { path = "crates/device-kobo" }

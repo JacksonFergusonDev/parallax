@@ -251,7 +251,7 @@ pub fn device_file_name(name: &str) -> String {
     if out.is_empty() {
         return "book".to_owned();
     }
-    parallax_device::avoid_windows_reserved_name(&mut out);
+    parallax_paths::avoid_windows_reserved_name(&mut out);
     out
 }
 
@@ -292,7 +292,7 @@ mod tests {
         assert_eq!(device_file_name("COM1.part"), "COM1_.part");
         assert_eq!(device_file_name("LPT9 .vol"), "LPT9 _.vol");
         for sample in ["CON", "PRN", "AUX", "NUL", "COM3", "LPT1.foo"] {
-            assert!(!parallax_device::is_windows_reserved_name(
+            assert!(!parallax_paths::is_windows_reserved_name(
                 &device_file_name(sample)
             ));
         }

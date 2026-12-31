@@ -1,0 +1,10 @@
+[package]
+name = "parallax-paths"
+description = "SQLite file URIs and Windows-safe file names"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+license.workspace = true
+
+[lints]
+workspace = true

@@ -336,7 +336,7 @@ pub fn safe_kobo_component(name: &str) -> String {
     let mut out = cleaned
         .trim_end_matches(|c: char| c == '.' || c.is_whitespace())
         .to_owned();
-    parallax_device::avoid_windows_reserved_name(&mut out);
+    parallax_paths::avoid_windows_reserved_name(&mut out);
     out
 }
 
@@ -352,7 +352,7 @@ mod tests {
         assert_eq!(safe_kobo_component("nul.cbz"), "nul_.cbz");
         assert_eq!(safe_kobo_component("COM4   "), "COM4_");
         assert_eq!(safe_kobo_component("LPT2.v1"), "LPT2_.v1");
-        assert!(!parallax_device::is_windows_reserved_name(
+        assert!(!parallax_paths::is_windows_reserved_name(
             &safe_kobo_component("PRN")
         ));
     }

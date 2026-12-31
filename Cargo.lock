@@ -3758,7 +3758,7 @@ dependencies = [
  "image",
  "memory-stats",
  "parallax-convert",
- "parallax-device",
+ "parallax-paths",
  "parallax-testkit",
  "png",
  "rayon",
@@ -3802,6 +3802,7 @@ dependencies = [
  "parallax-epub",
  "parallax-library",
  "parallax-metadata",
+ "parallax-paths",
  "parallax-testkit",
  "rayon",
  "rusqlite",
@@ -3847,6 +3848,7 @@ dependencies = [
  "mtp-rs",
  "nusb",
  "parallax-device",
+ "parallax-paths",
  "parallax-testkit",
  "serde",
  "serde_json",
@@ -3861,6 +3863,7 @@ version = "0.2.0"
 dependencies = [
  "chrono",
  "parallax-device",
+ "parallax-paths",
  "rusqlite",
  "serde",
  "serde_json",
@@ -3924,6 +3927,10 @@ dependencies = [
  "tempfile",
  "thiserror 2.0.21",
 ]
+
+[[package]]
+name = "parallax-paths"
+version = "0.2.0"
 
 [[package]]
 name = "parallax-search"
