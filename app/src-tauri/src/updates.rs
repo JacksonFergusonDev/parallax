@@ -16,19 +16,15 @@
 use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
+use parallax_core::settings::{
+    self as core_settings, UPDATES_AUTO, UPDATES_DOWNLOAD, UPDATES_SKIPPED,
+};
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, EventTarget, Manager, State};
 use tauri_plugin_dialog::{DialogExt, MessageDialogKind};
 use tauri_plugin_updater::{Update, UpdaterExt};
 
 use crate::{AppState, CmdResult, err, menu, settings};
-
-/// `off` to stop checking for updates on launch and every day.
-pub const AUTO: &str = "updates_auto";
-/// `on` to download updates an automatic check finds before offering them.
-pub const DOWNLOAD: &str = "updates_download";
-/// The version the user chose to skip. A newer one is still offered.
-pub const SKIPPED: &str = "updates_skipped";
 
 /// The event the main window gets when an update is found.
 const AVAILABLE: &str = "update-available";
@@ -103,7 +99,7 @@ pub fn start(app: &AppHandle) {
     tauri::async_runtime::spawn(async move {
         tokio::time::sleep(FIRST_CHECK).await;
         loop {
-            if setting(&app, AUTO).as_deref() != Some("off") {
+            if is_on(&app, UPDATES_AUTO) {
                 check(&app, false).await;
             }
             tokio::time::sleep(CHECK_EVERY).await;
@@ -111,12 +107,8 @@ pub fn start(app: &AppHandle) {
     });
 }
 
-fn setting(app: &AppHandle, key: &str) -> Option<String> {
-    app.state::<AppState>()
-        .library()
-        .setting(key)
-        .ok()
-        .flatten()
+fn is_on(app: &AppHandle, key: &str) -> bool {
+    core_settings::is_on(&app.state::<AppState>().library(), key)
 }
 
 /// Whether an automatic check should stay quiet about `version`.
@@ -125,8 +117,8 @@ fn skipped(skipped: Option<&str>, version: &str, manual: bool) -> bool {
 }
 
 /// Whether an automatic check fetches the update before offering it.
-fn downloads_first(download: Option<&str>, manual: bool) -> bool {
-    !manual && download == Some("on")
+fn downloads_first(download: bool, manual: bool) -> bool {
+    !manual && download
 }
 
 /// Checks for a new version. A manual check (the menu item) brings the
@@ -140,11 +132,12 @@ pub async fn check(app: &AppHandle, manual: bool) {
     };
     match found {
         Ok(Some(update)) => {
-            if skipped(setting(app, SKIPPED).as_deref(), &update.version, manual) {
+            let skip = core_settings::read(&app.state::<AppState>().library(), UPDATES_SKIPPED);
+            if skipped(skip.as_deref(), &update.version, manual) {
                 return;
             }
             let mut downloaded = None;
-            if downloads_first(setting(app, DOWNLOAD).as_deref(), manual) {
+            if downloads_first(is_on(app, UPDATES_DOWNLOAD), manual) {
                 let pending = app.state::<Pending>();
                 let already = pending.lock().as_ref().is_some_and(|found| {
                     found.downloaded.is_some() && found.update.version == update.version
@@ -242,7 +235,7 @@ pub fn update_skip(
     pending: State<Pending>,
     version: String,
 ) -> CmdResult<()> {
-    settings::store(&app, &state, SKIPPED, Some(version))?;
+    settings::store(&app, &state, UPDATES_SKIPPED, Some(version))?;
     pending.lock().take();
     Ok(())
 }
@@ -253,9 +246,9 @@ mod tests {
 
     #[test]
     fn only_automatic_checks_download_and_only_when_asked() {
-        assert!(downloads_first(Some("on"), false));
-        assert!(!downloads_first(Some("on"), true));
-        assert!(!downloads_first(None, false));
+        assert!(downloads_first(true, false));
+        assert!(!downloads_first(true, true));
+        assert!(!downloads_first(false, false));
     }
 
     #[test]

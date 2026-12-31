@@ -5,10 +5,11 @@
 use std::path::PathBuf;
 use std::time::Duration;
 
-use parallax_core::watch::{WATCH_FOLDER, WATCH_FOLDER_TRASH, Watcher};
+use parallax_core::settings::{self, WATCH_FOLDER, WATCH_FOLDER_TRASH};
+use parallax_core::watch::Watcher;
 use tauri::{AppHandle, Emitter, EventTarget, Manager, State};
 
-use crate::{AppState, CmdResult, err, settings};
+use crate::{AppState, CmdResult, err};
 
 /// How often the folder is looked at. Two looks a file holds still across
 /// decide it's finished, so a book shows up within about twice this.
@@ -17,11 +18,7 @@ const EVERY: Duration = Duration::from_secs(4);
 const FOUND: &str = "watch-folder-found";
 
 fn folder(state: &AppState) -> Option<PathBuf> {
-    state
-        .library()
-        .setting(WATCH_FOLDER)
-        .ok()
-        .flatten()
+    settings::read(&state.library(), WATCH_FOLDER)
         .map(PathBuf::from)
         .filter(|p| p.is_dir())
 }
@@ -52,7 +49,7 @@ pub fn start(app: &AppHandle) -> tauri::Result<()> {
 /// when Settings asks for that. Only files directly in that folder.
 #[tauri::command]
 pub async fn watch_folder_added(state: State<'_, AppState>, paths: Vec<PathBuf>) -> CmdResult<()> {
-    if !settings::is(&state, WATCH_FOLDER_TRASH, "on") {
+    if !settings::is_on(&state.library(), WATCH_FOLDER_TRASH) {
         return Ok(());
     }
     let Some(folder) = folder(&state) else {

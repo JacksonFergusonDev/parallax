@@ -5,6 +5,7 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use parallax_comic::Cbz;
+use parallax_core::settings::{self, AppTheme, READER, READER_WINDOWS, ReaderSettings};
 use parallax_epub::{BookFile, Entry, SectionExtent, has_drm};
 use parallax_library::{
     Book, DeviceReaderHighlight, Direction, Format, HighlightDraft, ReaderHighlight, ReaderPosition,
@@ -19,11 +20,9 @@ use tauri::{
 };
 
 use crate::reader_place::{self, Places, ReaderPlace};
-use crate::settings::{self, AppTheme};
 use crate::{AppState, CmdResult, err};
 
 pub const LABEL_PREFIX: &str = "reader-";
-pub(crate) const SETTINGS_KEY: &str = "reader";
 
 enum OpenBook {
     Epub(Box<BookFile>),
@@ -86,118 +85,6 @@ impl OpenBooks {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
-enum Theme {
-    /// As the app is.
-    Auto,
-    Light,
-    Sepia,
-    Mist,
-    Pine,
-    Dusk,
-    Dark,
-    Contrast,
-}
-
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
-enum Flow {
-    #[default]
-    Paginated,
-    Scrolled,
-}
-
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
-enum Measure {
-    Narrow,
-    #[default]
-    Medium,
-    Wide,
-}
-
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
-enum Spread {
-    /// Two pages side by side when the window is wide enough.
-    #[default]
-    Auto,
-    Single,
-}
-
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
-enum Spacing {
-    /// The publisher's line height.
-    #[default]
-    Book,
-    Relaxed,
-    Loose,
-}
-
-/// Each field falls back to its default, so settings saved by an older build
-/// still load. Unknown values are refused.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", default)]
-pub struct ReaderSettings {
-    /// Percent of the book's own text size.
-    font_size: u16,
-    theme: Theme,
-    flow: Flow,
-    /// How long a line may get.
-    width: Measure,
-    margins: Measure,
-    spread: Spread,
-    spacing: Spacing,
-    /// Read-aloud speed, as a percent of normal.
-    speech_rate: u16,
-    /// The system voice to read aloud with, by its URI; `None` for the default.
-    voice: Option<String>,
-}
-
-impl Default for ReaderSettings {
-    fn default() -> Self {
-        Self {
-            font_size: 100,
-            theme: Theme::Auto,
-            flow: Flow::default(),
-            width: Measure::default(),
-            margins: Measure::default(),
-            spread: Spread::default(),
-            spacing: Spacing::default(),
-            speech_rate: 100,
-            voice: None,
-        }
-    }
-}
-
-const FONT_SIZES: std::ops::RangeInclusive<u16> = 80..=200;
-const SPEECH_RATES: std::ops::RangeInclusive<u16> = 50..=300;
-const MAX_VOICE: usize = 512;
-
-impl ReaderSettings {
-    fn check(&self) -> CmdResult<()> {
-        let fits = FONT_SIZES.contains(&self.font_size)
-            && SPEECH_RATES.contains(&self.speech_rate)
-            && self.voice.as_ref().is_none_or(|v| v.len() <= MAX_VOICE);
-        if fits {
-            Ok(())
-        } else {
-            Err("those reader settings are out of range".to_owned())
-        }
-    }
-}
-
-/// The saved reader appearance, or the default.
-pub fn saved_settings(lib: &parallax_library::Library) -> ReaderSettings {
-    lib.setting(SETTINGS_KEY)
-        .ok()
-        .flatten()
-        .and_then(|json| serde_json::from_str(&json).ok())
-        .unwrap_or_default()
-}
-
 /// Saves the reader appearance and shows it in every reader but `from`, and
 /// in the Settings window.
 pub async fn store_settings(
@@ -206,7 +93,7 @@ pub async fn store_settings(
     settings: ReaderSettings,
     from: Option<&str>,
 ) -> CmdResult<()> {
-    settings.check()?;
+    settings.check().map_err(err)?;
     let library = state.library.clone();
     let json = serde_json::to_string(&settings).map_err(err)?;
     let saved = json.clone();
@@ -214,7 +101,7 @@ pub async fn store_settings(
         library
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
-            .set_setting(SETTINGS_KEY, Some(&saved))
+            .set_setting(READER, Some(&saved))
             .map_err(err)
     })
     .await
@@ -458,7 +345,7 @@ pub async fn reader_open(
     .await
     .map_err(err)??;
 
-    if settings::is(&state, settings::READER_WINDOWS, "one") {
+    if settings::read(&state.library(), READER_WINDOWS).as_deref() == Some("one") {
         // One reader: this book takes the place of any other.
         for (other, window) in app.webview_windows() {
             if other.starts_with(LABEL_PREFIX) {
@@ -538,7 +425,7 @@ pub async fn reader_book(
         .cloned()
         .ok_or("the reader is closed")?;
     let library = state.library.clone();
-    let app_theme = AppTheme::saved(&state);
+    let app_theme = AppTheme::saved(&state.library());
     let window_slot = slot.clone();
     let (mut book, can_speak) = tauri::async_runtime::spawn_blocking(move || {
         let lib = library.lock().unwrap_or_else(PoisonError::into_inner);
@@ -554,7 +441,7 @@ pub async fn reader_book(
             ..
         } = lib.book(id).map_err(err)?;
         let position = lib.reader_position(id).map_err(err)?;
-        let settings = saved_settings(&lib);
+        let settings = ReaderSettings::saved(&lib);
         let path = lib.book_file(id);
         if matches!(*file, ReaderFile::Pending) {
             *file = ReaderFile::Open(match format {
@@ -894,42 +781,6 @@ mod tests {
             &"tauri://localhost/reader.html".parse().unwrap()
         ));
         assert!(!may_navigate(&"https://example.com/".parse().unwrap()));
-    }
-
-    #[test]
-    fn settings_reject_anything_unexpected() {
-        assert!(
-            serde_json::from_str::<ReaderSettings>(r#"{"fontSize":120,"theme":"dark"}"#).is_ok()
-        );
-        assert!(serde_json::from_str::<ReaderSettings>(r#"{"fontSize":120,"theme":"x"}"#).is_err());
-        assert!(serde_json::from_str::<ReaderSettings>(r#"{"flow":"sideways"}"#).is_err());
-    }
-
-    #[test]
-    fn settings_from_an_older_build_still_load() {
-        let old: ReaderSettings =
-            serde_json::from_str(r#"{"fontSize":120,"theme":"dark"}"#).unwrap();
-        assert_eq!(old.font_size, 120);
-        assert_eq!(old.flow, Flow::Paginated);
-        assert_eq!(old.width, Measure::Medium);
-        assert_eq!(old.speech_rate, 100);
-        assert_eq!(old.voice, None);
-        let all = r#"{"fontSize":90,"theme":"contrast","flow":"scrolled","width":"wide","margins":"narrow","spread":"single","spacing":"loose","speechRate":125,"voice":"com.apple.voice.Ava"}"#;
-        let new: ReaderSettings = serde_json::from_str(all).unwrap();
-        assert_eq!(serde_json::to_string(&new).unwrap(), all);
-    }
-
-    #[test]
-    fn settings_out_of_range_are_refused() {
-        let with = |json: &str| {
-            serde_json::from_str::<ReaderSettings>(json)
-                .unwrap()
-                .check()
-        };
-        assert!(with("{}").is_ok());
-        assert!(with(r#"{"fontSize":1000}"#).is_err());
-        assert!(with(r#"{"speechRate":0}"#).is_err());
-        assert!(with(&format!(r#"{{"voice":"{}"}}"#, "v".repeat(600))).is_err());
     }
 
     #[test]

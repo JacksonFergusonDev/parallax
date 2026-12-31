@@ -25,12 +25,6 @@ use crate::device_books::{
 };
 use crate::transfer::{Progress, SendOutcome, SentInfo, Stage, copy_progress, run_batch};
 
-/// Page numbers (APNX) for sent books; on unless "off".
-pub const KINDLE_PAGE_NUMBERS: &str = "kindle_page_numbers";
-/// Stop macOS's photo import service when it holds an MTP Kindle; on unless
-/// "off".
-pub const KINDLE_FREE_FROM_PHOTOS: &str = "kindle_free_from_photos";
-
 /// Percent read at which a Kindle book counts as finished. A Kindle's own
 /// "read" flag lives in its database, out of reach, so this is an estimate.
 const FINISHED_PERCENT: u8 = 99;

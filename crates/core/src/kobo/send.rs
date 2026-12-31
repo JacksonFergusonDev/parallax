@@ -17,38 +17,23 @@ use parallax_library::{Book, Format, Library};
 
 use crate::comics::ComicTarget;
 use crate::kobo::comics::{self, check_space, is_original_comic};
+use crate::settings::{
+    self, KEPUB_CSS, KEPUB_FULLSCREEN_FIXES, KEPUB_HYPHENATION, KEPUB_SMART_PUNCTUATION,
+};
 use crate::transfer::{Progress, SendOutcome, SentInfo, Stage, copy_progress, run_batch};
-
-/// Hyphenation in sent books: `on` or `off` forces it; unset leaves it to
-/// the book and the Kobo.
-pub const KEPUB_HYPHENATION: &str = "kepub_hyphenation";
-/// `on` to smarten quotes, dashes and ellipses in sent books.
-pub const KEPUB_SMART_PUNCTUATION: &str = "kepub_smart_punctuation";
-/// `on` to add kepubify's full-screen reading fixes to sent books.
-pub const KEPUB_FULLSCREEN_FIXES: &str = "kepub_fullscreen_fixes";
-/// CSS added to every sent book, like calibre's `kobo_extra.css`.
-pub const KEPUB_CSS: &str = "kepub_css";
-/// Every setting that changes how books are converted.
-pub const KEPUB_SETTINGS: [&str; 4] = [
-    KEPUB_HYPHENATION,
-    KEPUB_SMART_PUNCTUATION,
-    KEPUB_FULLSCREEN_FIXES,
-    KEPUB_CSS,
-];
 
 /// How the library's settings say books should be converted. An unreadable
 /// setting is its default.
 pub fn kepub_options(library: &Library) -> KepubOptions {
-    let get = |key| library.setting(key).ok().flatten();
     KepubOptions {
-        hyphenate: match get(KEPUB_HYPHENATION).as_deref() {
+        hyphenate: match settings::read(library, KEPUB_HYPHENATION).as_deref() {
             Some("on") => Some(true),
             Some("off") => Some(false),
             _ => None,
         },
-        smarten_punctuation: get(KEPUB_SMART_PUNCTUATION).as_deref() == Some("on"),
-        fullscreen_fixes: get(KEPUB_FULLSCREEN_FIXES).as_deref() == Some("on"),
-        css: get(KEPUB_CSS),
+        smarten_punctuation: settings::is_on(library, KEPUB_SMART_PUNCTUATION),
+        fullscreen_fixes: settings::is_on(library, KEPUB_FULLSCREEN_FIXES),
+        css: settings::read(library, KEPUB_CSS),
     }
 }
 

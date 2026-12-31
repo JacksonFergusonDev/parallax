@@ -7,29 +7,15 @@ use std::path::Path;
 use parallax_device_kobo::{Alignment, KoboDevice, Layout, apply_layout};
 use parallax_library::Library;
 
-/// `on` to give library books on a Kobo the layout when they have none of
-/// their own, each time a Kobo connects.
-pub const KOBO_LAYOUT: &str = "kobo_layout";
-pub const KOBO_LAYOUT_FONT: &str = "kobo_layout_font";
-pub const KOBO_LAYOUT_SIZE: &str = "kobo_layout_size";
-pub const KOBO_LAYOUT_LINE_HEIGHT: &str = "kobo_layout_line_height";
-pub const KOBO_LAYOUT_MARGINS: &str = "kobo_layout_margins";
-/// `left` or `justify`; unset is as the book sets it.
-pub const KOBO_LAYOUT_ALIGNMENT: &str = "kobo_layout_alignment";
-/// Every setting the layout is made of.
-pub const KOBO_LAYOUT_SETTINGS: [&str; 6] = [
-    KOBO_LAYOUT,
-    KOBO_LAYOUT_FONT,
+use crate::settings::{
+    self, KOBO_LAYOUT_ALIGNMENT, KOBO_LAYOUT_FONT, KOBO_LAYOUT_LINE_HEIGHT, KOBO_LAYOUT_MARGINS,
     KOBO_LAYOUT_SIZE,
-    KOBO_LAYOUT_LINE_HEIGHT,
-    KOBO_LAYOUT_MARGINS,
-    KOBO_LAYOUT_ALIGNMENT,
-];
+};
 
 /// The layout the settings describe. Unreadable or unset parts are left to
 /// Nickel.
 pub fn saved_layout(library: &Library) -> Layout {
-    let get = |key| library.setting(key).ok().flatten();
+    let get = |key| settings::read(library, key);
     Layout {
         font_family: get(KOBO_LAYOUT_FONT),
         font_size: get(KOBO_LAYOUT_SIZE).and_then(|v| v.parse().ok()),
@@ -121,5 +107,16 @@ mod tests {
                 alignment: Some(Alignment::Justify),
             }
         );
+    }
+    #[test]
+    fn a_saved_spacing_nickel_does_not_offer_changes_nothing() {
+        let dir = tempfile::tempdir().unwrap();
+        let library = Library::open(dir.path()).unwrap();
+        for value in ["NaN", "inf", "99", "wide"] {
+            library
+                .set_setting(KOBO_LAYOUT_LINE_HEIGHT, Some(value))
+                .unwrap();
+            assert!(saved_layout(&library).is_empty(), "{value}");
+        }
     }
 }

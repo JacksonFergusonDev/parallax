@@ -8,9 +8,6 @@ use parallax_metadata::Fetch;
 use serde::Serialize;
 use serde_json::Value;
 
-/// `on` to ask Kobo about new software when a Kobo connects.
-pub const KOBO_FIRMWARE_CHECK: &str = "kobo_firmware_check";
-
 const SERVICE: &str = "https://api.kobobooks.com/1.0/UpgradeCheck/Device";
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]

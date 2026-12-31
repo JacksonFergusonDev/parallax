@@ -6,8 +6,9 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
+use parallax_core::kindle as core_kindle;
 use parallax_core::kindle::email::{self, EmailSettings};
-use parallax_core::kindle::{self as core_kindle, KINDLE_FREE_FROM_PHOTOS, KINDLE_PAGE_NUMBERS};
+use parallax_core::settings::{KINDLE_FREE_FROM_PHOTOS, KINDLE_PAGE_NUMBERS, is_on};
 use parallax_core::transfer::{Progress, SendOutcome};
 use parallax_device::{Capabilities, DeviceInfo, DeviceKind, Transport};
 use parallax_device_kindle::detect::{self, Unavailable};
@@ -19,7 +20,7 @@ use serde::{Deserialize, Serialize};
 use tauri::ipc::{Channel, JavaScriptChannelId};
 use tauri::{AppHandle, Manager, State, Webview};
 
-use crate::{AppState, CmdResult, err, settings};
+use crate::{AppState, CmdResult, err};
 
 /// Kindles and what's been read from them this session.
 #[derive(Default)]
@@ -105,16 +106,7 @@ pub fn detect(kindles: &Kindles, free_from_photos: bool) -> Vec<DeviceInfo> {
 }
 
 pub fn free_from_photos(state: &AppState) -> bool {
-    !settings::is(state, KINDLE_FREE_FROM_PHOTOS, "off")
-}
-
-fn page_numbers(library: &Library) -> bool {
-    library
-        .setting(KINDLE_PAGE_NUMBERS)
-        .ok()
-        .flatten()
-        .as_deref()
-        != Some("off")
+    is_on(&state.library(), KINDLE_FREE_FROM_PHOTOS)
 }
 
 fn lock(library: &Mutex<Library>) -> std::sync::MutexGuard<'_, Library> {
@@ -182,7 +174,7 @@ pub fn send(
     let converter = converter()?;
     let options = core_kindle::SendOptions {
         converter: &converter,
-        page_numbers: page_numbers(&lib),
+        page_numbers: is_on(&lib, KINDLE_PAGE_NUMBERS),
     };
     let report = |event| {
         if let Some(channel) = progress {

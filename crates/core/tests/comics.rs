@@ -94,7 +94,8 @@ fn check_library_reads_comics_as_comics() {
 
 #[test]
 fn comic_enrichment_uses_the_embedded_issue_and_preserves_local_details() {
-    use parallax_core::enhance::{self, Accepted, Details, DeviceClues, METRON_TOKEN};
+    use parallax_core::enhance::{self, Accepted, Details, DeviceClues};
+    use parallax_core::settings::METRON_TOKEN;
     use parallax_metadata::{Fetch, FetchError};
 
     struct Metron;
@@ -172,7 +173,8 @@ fn comic_enrichment_uses_the_embedded_issue_and_preserves_local_details() {
 
 #[test]
 fn comic_enrichment_keeps_catalog_record_when_only_authors_are_proposed() {
-    use parallax_core::enhance::{self, DeviceClues, METRON_TOKEN};
+    use parallax_core::enhance::{self, DeviceClues};
+    use parallax_core::settings::METRON_TOKEN;
     use parallax_metadata::{Fetch, FetchError};
 
     struct Metron;

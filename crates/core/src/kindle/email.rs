@@ -14,16 +14,12 @@ use lettre::{Message, SmtpTransport, Transport};
 use parallax_library::{Book, Format, Library};
 use serde::{Deserialize, Serialize};
 
+use crate::settings::{
+    self, KINDLE_EMAIL_TO, SMTP_FROM, SMTP_HOST, SMTP_PORT, SMTP_SECURITY, SMTP_USER,
+};
 use crate::transfer::{Progress, SendOutcome, SentInfo, run_batch};
 
-/// Settings keys. The password is in the keychain under [`KEYCHAIN_SERVICE`].
-pub const KINDLE_EMAIL_TO: &str = "kindle_email_to";
-pub const SMTP_HOST: &str = "smtp_host";
-pub const SMTP_PORT: &str = "smtp_port";
-pub const SMTP_USER: &str = "smtp_user";
-pub const SMTP_FROM: &str = "smtp_from";
-/// "starttls" (the default) or "tls".
-pub const SMTP_SECURITY: &str = "smtp_security";
+/// Where the system keychain holds the SMTP password.
 pub const KEYCHAIN_SERVICE: &str = "Parallax SMTP";
 
 /// Amazon's limit for one email, attachments included.
@@ -44,7 +40,7 @@ pub struct EmailSettings {
 
 impl EmailSettings {
     pub fn load(library: &Library) -> Self {
-        let get = |key| library.setting(key).ok().flatten().unwrap_or_default();
+        let get = |key| settings::read(library, key).unwrap_or_default();
         Self {
             to: get(KINDLE_EMAIL_TO),
             host: get(SMTP_HOST),

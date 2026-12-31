@@ -612,10 +612,10 @@ fn comic_device_paths_do_not_change() {
 }
 
 fn send_update_comic_on(mount: &Path, root: &Path) {
-    use parallax_core::comics::COMIC_SPREADS;
     use parallax_core::kobo::collections::reconcile_series;
     use parallax_core::kobo::device::books_on_device;
     use parallax_core::kobo::send::update_on_device;
+    use parallax_core::settings::COMIC_SPREADS;
     use rusqlite::Connection;
 
     let kobo = comic_kobo(mount, "388");
@@ -727,9 +727,9 @@ fn sends_and_updates_a_comic_on_fat32() {
 
 #[test]
 fn comics_added_from_the_kobo_get_their_details_updated_in_place() {
-    use parallax_core::comics::COMIC_SPREADS;
     use parallax_core::kobo::device::books_on_device;
     use parallax_core::kobo::send::update_on_device;
+    use parallax_core::settings::COMIC_SPREADS;
     use rusqlite::Connection;
 
     let dir = tempfile::tempdir().unwrap();

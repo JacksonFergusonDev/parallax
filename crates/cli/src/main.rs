@@ -1626,7 +1626,7 @@ fn library_command(lib: &mut Library, command: LibraryCommand, json: bool) -> Re
                 lib.set_setting(&key, Some(&v))?;
             } else {
                 let value = lib.setting(&key)?;
-                if key == enhance::METRON_TOKEN && value.is_some() {
+                if key == parallax_core::settings::METRON_TOKEN && value.is_some() {
                     println!("configured");
                 } else {
                     println!("{}", value.unwrap_or_default());
