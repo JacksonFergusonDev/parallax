@@ -42,14 +42,20 @@ mod e2e;
 mod highlights;
 mod kindle;
 mod menu;
+mod preferences;
 mod reader;
+mod reader_events;
+#[cfg(feature = "e2e")]
+mod reader_loose_csp;
 mod reader_place;
 mod search;
 mod settings;
+mod theme;
 mod updates;
 mod watch;
 #[cfg(windows)]
 mod win_reader;
+mod windows;
 
 /// Event carrying [`ImportProgress`] while series and genres are looked up.
 const ENHANCE_PROGRESS: &str = "enhance-progress";
@@ -986,7 +992,7 @@ async fn archive_use_settings(
     let settings = manifest
         .and_then(|m| m.settings)
         .ok_or("This archive has no settings.")?;
-    settings::apply_portable(&app, &state, settings).await
+    preferences::apply_portable(&app, &state, settings).await
 }
 
 /// Asks Kobo whether newer software is available for this Kobo, when
@@ -1808,13 +1814,6 @@ async fn cover_colors(app: AppHandle, paths: Vec<PathBuf>) -> CmdResult<Vec<Opti
     .map_err(err)
 }
 
-/// The app's own pages call this once their first layout is ready.
-#[tauri::command]
-fn show_window(window: tauri::WebviewWindow) -> tauri::Result<()> {
-    window.show()?;
-    window.set_focus()
-}
-
 /// Versioned saved geometry: existing installs get the fitted width once,
 /// then subsequent launches restore the user's chosen size and position.
 const WINDOW_STATE_FILE: &str = ".window-state-v3.json";
@@ -1845,7 +1844,7 @@ fn size_first_window(app: &tauri::App) -> tauri::Result<()> {
     {
         return Ok(());
     }
-    let Some(window) = app.get_webview_window("main") else {
+    let Some(window) = app.get_webview_window(windows::MAIN) else {
         return Ok(());
     };
     let monitor = match window.current_monitor()? {
@@ -1884,7 +1883,7 @@ pub fn run() {
         .plugin(
             tauri_plugin_window_state::Builder::default()
                 .with_filename(WINDOW_STATE_FILE)
-                .with_denylist(&[about::LABEL])
+                .with_denylist(&[windows::ABOUT])
                 .with_state_flags(
                     tauri_plugin_window_state::StateFlags::all()
                         - tauri_plugin_window_state::StateFlags::VISIBLE,
@@ -1909,7 +1908,7 @@ pub fn run() {
             app.manage(reader::OpenBooks::default());
             // On its own line, so the library is free again before windows change.
             let theme = AppTheme::saved(&app.state::<AppState>().library());
-            settings::apply_theme(app.handle(), theme);
+            theme::apply(app.handle(), theme);
             app.manage(menu::MenuState::default());
             app.manage(updates::Pending::default());
             app.set_menu(menu::build(app.handle())?)?;
@@ -1923,7 +1922,7 @@ pub fn run() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
-            show_window,
+            windows::show_window,
             about::about_info,
             about::about_open_repository,
             list_devices,
@@ -2052,7 +2051,7 @@ pub fn run() {
     app.run(|app, event| {
         // The Dock icon brings the library back when only readers are open.
         if let tauri::RunEvent::Reopen { .. } = event {
-            let _ = menu::show_library(app);
+            let _ = windows::show_library(app);
         }
     });
     #[cfg(not(target_os = "macos"))]

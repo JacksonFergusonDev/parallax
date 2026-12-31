@@ -5,7 +5,7 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use parallax_comic::Cbz;
-use parallax_core::settings::{self, AppTheme, READER, READER_WINDOWS, ReaderSettings};
+use parallax_core::settings::{self, AppTheme, READER_WINDOWS, ReaderSettings};
 use parallax_epub::{BookFile, Entry, SectionExtent, has_drm};
 use parallax_library::{
     Book, DeviceReaderHighlight, Direction, Format, HighlightDraft, ReaderHighlight, ReaderPosition,
@@ -20,9 +20,8 @@ use tauri::{
 };
 
 use crate::reader_place::{self, Places, ReaderPlace};
-use crate::{AppState, CmdResult, err};
-
-pub const LABEL_PREFIX: &str = "reader-";
+use crate::windows::READER_PREFIX;
+use crate::{AppState, CmdResult, err, menu, preferences, windows};
 
 enum OpenBook {
     Epub(Box<BookFile>),
@@ -85,43 +84,6 @@ impl OpenBooks {
     }
 }
 
-/// Saves the reader appearance and shows it in every reader but `from`, and
-/// in the Settings window.
-pub async fn store_settings(
-    app: &AppHandle,
-    state: &AppState,
-    settings: ReaderSettings,
-    from: Option<&str>,
-) -> CmdResult<()> {
-    settings.check().map_err(err)?;
-    let library = state.library.clone();
-    let json = serde_json::to_string(&settings).map_err(err)?;
-    let saved = json.clone();
-    tauri::async_runtime::spawn_blocking(move || {
-        library
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .set_setting(READER, Some(&saved))
-            .map_err(err)
-    })
-    .await
-    .map_err(err)??;
-    let _ = app.emit_to(
-        EventTarget::webview_window("settings"),
-        "reader-settings-changed",
-        &settings,
-    );
-    push(app, "settings", &json, from);
-    Ok(())
-}
-
-/// Tells open readers the app's theme changed.
-pub fn push_app_theme(app: &AppHandle, theme: AppTheme) {
-    if let Ok(json) = serde_json::to_string(&theme) {
-        push(app, "appTheme", &json, None);
-    }
-}
-
 /// Requests closure of matching reader windows. File handles are released
 /// separately while the library is locked for the mutation.
 pub fn close_windows(app: &AppHandle, ids: Option<&[i64]>) {
@@ -130,44 +92,6 @@ pub fn close_windows(app: &AppHandle, ids: Option<&[i64]>) {
             && ids.is_none_or(|ids| ids.contains(&id))
         {
             let _ = window.close();
-        }
-    }
-}
-
-/// The reader commands the menu sends, as the reader knows them.
-pub(crate) const COMMANDS: [&str; 8] = [
-    "edit.find",
-    "book.larger",
-    "book.smaller",
-    "book.contents",
-    "book.notes",
-    "book.listen",
-    "book.back",
-    "book.forward",
-];
-
-/// Runs a menu command in the reader `label`. Only known commands are sent.
-pub fn push_command(app: &AppHandle, label: &str, command: &str) {
-    if !COMMANDS.contains(&command) || !label.starts_with(LABEL_PREFIX) {
-        return;
-    }
-    if let Some(window) = app.get_webview_window(label) {
-        let _ = window.eval(format!(
-            "window.dispatchEvent(new CustomEvent('parallax-command', {{ detail: '{command}' }}))"
-        ));
-    }
-}
-
-/// Readers can't listen for events (a book could too), so the app sends
-/// them `{ [name]: json }` as a DOM event. `json` is serialised from a typed
-/// value, so it is data and nothing else.
-fn push(app: &AppHandle, name: &str, json: &str, except: Option<&str>) {
-    let script = format!(
-        "window.dispatchEvent(new CustomEvent('parallax-settings', {{ detail: {{ {name}: {json} }} }}))"
-    );
-    for (label, window) in app.webview_windows() {
-        if label.starts_with(LABEL_PREFIX) && Some(label.as_str()) != except {
-            let _ = window.eval(&script);
         }
     }
 }
@@ -283,7 +207,7 @@ fn validate_comic_page(book: &Book, reference: &str) -> CmdResult<()> {
 
 fn book_id(label: &str) -> CmdResult<i64> {
     label
-        .strip_prefix(LABEL_PREFIX)
+        .strip_prefix(READER_PREFIX)
         .and_then(|id| id.parse().ok())
         .ok_or_else(|| "not a reader window".to_owned())
 }
@@ -323,7 +247,7 @@ pub async fn reader_open(
     if let Some(place) = &place {
         place.check()?;
     }
-    let label = format!("{LABEL_PREFIX}{id}");
+    let label = format!("{READER_PREFIX}{id}");
     if let Some(window) = app.get_webview_window(&label) {
         window.unminimize().map_err(err)?;
         window.set_focus().map_err(err)?;
@@ -348,7 +272,7 @@ pub async fn reader_open(
     if settings::read(&state.library(), READER_WINDOWS).as_deref() == Some("one") {
         // One reader: this book takes the place of any other.
         for (other, window) in app.webview_windows() {
-            if other.starts_with(LABEL_PREFIX) {
+            if other.starts_with(READER_PREFIX) {
                 window.close().map_err(err)?;
             }
         }
@@ -364,7 +288,7 @@ pub async fn reader_open(
         .on_navigation(may_navigate)
         .on_new_window(|_, _| NewWindowResponse::Deny);
     #[cfg(feature = "e2e")]
-    let builder = crate::e2e::reader_window(builder);
+    let builder = crate::reader_loose_csp::reader_window(builder);
     let open = app.state::<OpenBooks>();
     let slot = ReaderSlot::default();
     {
@@ -403,7 +327,7 @@ pub async fn reader_open(
 fn show_place(app: &AppHandle, id: i64, place: Option<ReaderPlace>) {
     let Some(place) = place else { return };
     if let Some(place) = app.state::<OpenBooks>().1.deliver(id, place)
-        && let Some(window) = app.get_webview_window(&format!("{LABEL_PREFIX}{id}"))
+        && let Some(window) = app.get_webview_window(&format!("{READER_PREFIX}{id}"))
     {
         reader_place::push(&window, &place);
     }
@@ -505,7 +429,7 @@ pub async fn reader_book(
     let handle = app.clone();
     app.run_on_main_thread(move || {
         if handle.state::<OpenBooks>().is_current(id, &window_slot) {
-            crate::menu::reader_speech(&handle, label, can_speak);
+            menu::reader_speech(&handle, label, can_speak);
         }
     })
     .map_err(err)?;
@@ -575,7 +499,7 @@ pub async fn reader_save_settings(
     settings: ReaderSettings,
 ) -> CmdResult<()> {
     book_id(webview.label())?;
-    store_settings(&app, &state, settings, Some(webview.label())).await
+    preferences::store_reader(&app, &state, settings, Some(webview.label())).await
 }
 
 #[derive(Serialize)]
@@ -679,7 +603,7 @@ pub async fn reader_define(
 /// Tells the library window, which shows highlights and counts them.
 fn highlights_changed(app: &AppHandle) {
     let _ = app.emit_to(
-        EventTarget::webview_window("main"),
+        EventTarget::webview_window(windows::MAIN),
         "highlights-changed",
         (),
     );

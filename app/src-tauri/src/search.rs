@@ -17,7 +17,7 @@ use parallax_search::{
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, EventTarget, Manager, State};
 
-use crate::{AppState, CmdResult, err, settings};
+use crate::{AppState, CmdResult, err, preferences, windows};
 
 /// Time for the app to open before indexing begins.
 const START: Duration = Duration::from_secs(5);
@@ -116,7 +116,11 @@ impl Indexer {
             }
             state.activity.clone()
         };
-        let _ = app.emit_to(EventTarget::webview_window("main"), CHANGED, activity);
+        let _ = app.emit_to(
+            EventTarget::webview_window(windows::MAIN),
+            CHANGED,
+            activity,
+        );
     }
 
     /// Waits for the next look to be due; true if something asked for it.
@@ -292,7 +296,7 @@ pub async fn search_set_enabled(
     enabled: bool,
 ) -> CmdResult<Info> {
     let value = setting_value(enabled).map(str::to_owned);
-    settings::store(&app, &app.state::<AppState>(), SETTING, value)?;
+    preferences::store(&app, &app.state::<AppState>(), SETTING, value)?;
     let indexer = indexer.inner().clone();
     if !enabled {
         indexer.supersede();

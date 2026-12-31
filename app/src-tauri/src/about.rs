@@ -1,21 +1,22 @@
 use parallax_core::settings::AppTheme;
 use serde::Serialize;
-use tauri::{AppHandle, Emitter, EventTarget, Manager, State, WebviewUrl, WebviewWindowBuilder};
+use tauri::{AppHandle, Manager, State, WebviewUrl, WebviewWindowBuilder};
 use tauri_plugin_opener::OpenerExt;
 
-use crate::{AppState, CmdResult, err, menu::REPOSITORY};
+use crate::windows::ABOUT;
+use crate::{AppState, CmdResult, err};
 
-pub const LABEL: &str = "about";
+pub const REPOSITORY: &str = "https://github.com/JacksonFergusonDev/parallax";
 
 pub fn open_window(app: &AppHandle) -> tauri::Result<()> {
-    if let Some(window) = app.get_webview_window(LABEL) {
+    if let Some(window) = app.get_webview_window(ABOUT) {
         if window.is_visible()? {
             window.set_focus()?;
         }
         return Ok(());
     }
     #[cfg_attr(target_os = "macos", allow(unused_variables))]
-    let window = WebviewWindowBuilder::new(app, LABEL, WebviewUrl::App("about.html".into()))
+    let window = WebviewWindowBuilder::new(app, ABOUT, WebviewUrl::App("about.html".into()))
         .title("About Parallax")
         .inner_size(480.0, 430.0)
         .center()
@@ -27,14 +28,6 @@ pub fn open_window(app: &AppHandle) -> tauri::Result<()> {
     #[cfg(not(target_os = "macos"))]
     let _ = window.remove_menu();
     Ok(())
-}
-
-pub fn push_theme(app: &AppHandle, theme: AppTheme) {
-    let _ = app.emit_to(
-        EventTarget::webview_window(LABEL),
-        "app-theme-changed",
-        theme,
-    );
 }
 
 #[derive(Serialize)]

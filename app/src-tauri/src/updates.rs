@@ -24,13 +24,13 @@ use tauri::{AppHandle, Emitter, EventTarget, Manager, State};
 use tauri_plugin_dialog::{DialogExt, MessageDialogKind};
 use tauri_plugin_updater::{Update, UpdaterExt};
 
-use crate::{AppState, CmdResult, err, menu, settings};
+use crate::windows::{self, MAIN};
+use crate::{AppState, CmdResult, err, preferences};
 
 /// The event the main window gets when an update is found.
 const AVAILABLE: &str = "update-available";
 /// The event the main window gets as an update downloads.
 const PROGRESS: &str = "update-progress";
-const MAIN: &str = "main";
 const FIRST_CHECK: Duration = Duration::from_secs(8);
 const CHECK_EVERY: Duration = Duration::from_hours(24);
 
@@ -156,7 +156,7 @@ pub async fn check(app: &AppHandle, manual: bool) {
             let available = found.available();
             *app.state::<Pending>().lock() = Some(found);
             if manual {
-                let _ = menu::show_library(app);
+                let _ = windows::show_library(app);
             }
             let _ = app.emit_to(EventTarget::webview_window(MAIN), AVAILABLE, available);
         }
@@ -235,7 +235,7 @@ pub fn update_skip(
     pending: State<Pending>,
     version: String,
 ) -> CmdResult<()> {
-    settings::store(&app, &state, UPDATES_SKIPPED, Some(version))?;
+    preferences::store(&app, &state, UPDATES_SKIPPED, Some(version))?;
     pending.lock().take();
     Ok(())
 }
