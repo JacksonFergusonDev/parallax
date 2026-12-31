@@ -234,49 +234,9 @@ pub fn eject(kindles: &Kindles, device: &KindleDevice) -> CmdResult<()> {
     }
 }
 
-/// What a Kindle report holds: no titles, serial or reading data.
-#[derive(Serialize)]
-struct KindleReport {
-    format: u32,
-    model: String,
-    firmware: String,
-    transport: Transport,
-    books: usize,
-    extensions: std::collections::BTreeMap<String, usize>,
-    sidecar_folders: usize,
-    has_clippings: bool,
-    has_thumbnails_folder: bool,
-    has_collections_json: bool,
-}
-
 pub fn report(kindles: &Kindles, device: &KindleDevice, path: &Path) -> CmdResult<()> {
     let books = kindles.scan(device).map_err(err)?;
-    let storage = device.storage();
-    let mut extensions = std::collections::BTreeMap::new();
-    for b in &books {
-        *extensions.entry(b.extension()).or_insert(0) += 1;
-    }
-    let report = KindleReport {
-        format: 1,
-        model: device.model_name().to_owned(),
-        firmware: device.info().firmware,
-        transport: device.transport(),
-        books: books.len(),
-        extensions,
-        sidecar_folders: books
-            .iter()
-            .filter(|b| b.reading != parallax_device_kindle::krds::ReadingData::default())
-            .count(),
-        has_clippings: storage
-            .exists(parallax_device_kindle::CLIPPINGS_FILE)
-            .unwrap_or(false),
-        has_thumbnails_folder: storage
-            .is_dir(parallax_device_kindle::thumbnails::THUMBNAILS_DIR)
-            .unwrap_or(false),
-        has_collections_json: storage
-            .exists(parallax_device_kindle::collections::COLLECTIONS_FILE)
-            .unwrap_or(false),
-    };
+    let report = core_kindle::report::report(device, &books);
     let json = serde_json::to_string_pretty(&report).map_err(err)?;
     std::fs::write(path, json + "\n").map_err(err)
 }

@@ -13,6 +13,7 @@ csv.workspace = true
 dirs = "7"
 parallax-comic.workspace = true
 parallax-convert.workspace = true
+parallax-covers.workspace = true
 parallax-device.workspace = true
 parallax-device-kobo.workspace = true
 parallax-device-kindle.workspace = true

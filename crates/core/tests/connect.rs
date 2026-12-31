@@ -9,6 +9,7 @@ use parallax_core::kobo::collections::{CollectionChange, apply};
 use parallax_core::kobo::connect::{Done, Reconciled, reconcile};
 use parallax_core::kobo::reading::PlacesSynced;
 use parallax_core::kobo::send::{Filed, file_sent_books, send_library_books};
+use parallax_core::kobo::upkeep::history;
 use parallax_core::settings::{
     KOBO_LAYOUT, KOBO_LAYOUT_SIZE, KOBO_POSITIONS, KOBO_READER_SYNC, KOBO_RULES, KOBO_SERIES,
 };
@@ -149,6 +150,9 @@ impl Setup {
     }
 }
 
+/// Takes one step out of what was done.
+type Clear = fn(&mut Reconciled);
+
 fn everything() -> Reconciled {
     Reconciled {
         series: 1,
@@ -167,7 +171,6 @@ fn everything() -> Reconciled {
 #[test]
 fn each_step_follows_its_setting() {
     assert_eq!(Setup::connected().reconcile(), everything());
-    type Clear = fn(&mut Reconciled);
     let switches: [(&str, Clear); 5] = [
         (KOBO_SERIES, |r| r.series = 0),
         (KOBO_RULES, |r| r.grouped = 0),
@@ -251,4 +254,30 @@ fn a_chosen_collection_is_used_whatever_the_rules_setting() {
     let filed = file_sent_books(library, kobo, &setup.backups, &sent, Some("Saga")).unwrap();
     assert_eq!((filed.collected, filed.grouped), (1, 0));
     assert_eq!(setup.collected(), 1);
+}
+
+#[test]
+fn history_tells_changed_books_from_missing_ones() {
+    let setup = Setup::new();
+    let sent = setup.send();
+    let sent = sent[0].result.as_ref().unwrap();
+    let file = setup.kobo.mount().join(&sent.device_path);
+    let all = history(&setup.kobo, usize::MAX);
+    assert_eq!(all.state.books.len(), 1);
+    assert!(all.changed.is_empty() && all.missing.is_empty());
+    assert!(all.state.log.len() > 1);
+
+    fs::write(&file, "something else").unwrap();
+    let changed = history(&setup.kobo, 1);
+    assert_eq!(changed.changed, std::slice::from_ref(&sent.content_id));
+    assert_eq!(changed.state.log, all.state.log[..1]);
+    let json = serde_json::to_value(&changed).unwrap();
+    assert!(json["books"].is_array() && json["log"].is_array());
+    assert_eq!(json["changed"][0], *sent.content_id);
+
+    fs::remove_file(&file).unwrap();
+    assert_eq!(
+        history(&setup.kobo, 1).missing,
+        std::slice::from_ref(&sent.content_id)
+    );
 }

@@ -32,11 +32,12 @@ use parallax_core::kobo::send::{
     file_sent_books, kepub_options, send_books, send_library_books, update_on_device,
 };
 use parallax_core::kobo::stats::KoReaderStats;
-use parallax_core::kobo::upkeep::{health, merge_collections};
+use parallax_core::kobo::upkeep::{History, health, history, merge_collections};
+use parallax_core::review::{ToReview, review};
 use parallax_core::transfer::SendOutcome;
 use parallax_device::{DeviceBook, ReadStatus};
 use parallax_device_kobo::{
-    BookCheck, KoboDb, KoboDevice, ONBOARD_PREFIX, remove_orphaned_images, tidy_apple_double,
+    KoboDb, KoboDevice, ONBOARD_PREFIX, remove_orphaned_images, tidy_apple_double,
 };
 use parallax_epub::{Contributor, MetadataEdit};
 use parallax_library::{ImportOutcome, Library, Rule, RuleKind};
@@ -413,18 +414,22 @@ enum LibraryCommand {
         #[arg(long)]
         dry_run: bool,
     },
-    /// Do what the app does when a Kobo connects. Applies series, grouping
-    /// rules, saved places and the reading layout to books on the Kobo, copies
-    /// reading progress and highlights into the library, and keeps each book's
-    /// place the same on the Kobo and in the desktop reader. Leaves out what's
-    /// turned off in the app's Settings. Writes, with a backup.
+    /// Do what the app does when a Kobo connects, following its Settings.
+    /// Writes, with a backup.
+    ///
+    /// Applies series, grouping rules, saved places and the reading layout to
+    /// books on the Kobo, copies reading progress and highlights into the
+    /// library, and keeps each book's place the same on the Kobo and in the
+    /// desktop reader. Leaves out what's turned off in the app's Settings.
     Reconcile {
         #[arg(long)]
         mount: Option<PathBuf>,
     },
-    /// Send books to the Kobo with their edited metadata, add them to
-    /// collections by your grouping rules (unless turned off in the app's
-    /// Settings), then eject. Writes files, and collections with a backup.
+    /// Send books to the Kobo with their edited metadata, then eject. Writes files.
+    ///
+    /// Your grouping rules then add books to collections the Kobo already has,
+    /// unless you've turned that off in the app's Settings. Collections are
+    /// changed with a backup.
     Send {
         #[arg(required = true)]
         ids: Vec<i64>,
@@ -1084,9 +1089,12 @@ fn main() -> Result<()> {
         }
         Command::Kobo(KoboCommand::History { mount, limit }) => {
             let kobo = find_kobo(mount.as_deref())?;
-            let mut state = kobo.parallax_state();
+            let History {
+                state,
+                changed,
+                missing,
+            } = history(&kobo, limit);
             if cli.json {
-                state.log.truncate(limit);
                 return print_json(&state);
             }
             match &state.device {
@@ -1103,18 +1111,16 @@ fn main() -> Result<()> {
                 }
                 None => println!("Parallax has not changed this Kobo yet."),
             }
-            let checks = state.check(kobo.mount());
-            let count = |c: BookCheck| checks.iter().filter(|(_, k)| *k == c).count();
             println!(
                 "books           {} written by Parallax ({} changed since, {} gone)",
-                checks.len(),
-                count(BookCheck::Changed),
-                count(BookCheck::Missing)
+                state.books.len(),
+                changed.len(),
+                missing.len()
             );
             for problem in &state.problems {
                 println!("problem         {problem}");
             }
-            for e in state.log.iter().take(limit) {
+            for e in &state.log {
                 let what = e.detail.clone().unwrap_or_else(|| {
                     e.content_ids
                         .iter()
@@ -1273,13 +1279,7 @@ fn library_command(lib: &mut Library, command: LibraryCommand, json: bool) -> Re
             println!("{} #{} {}", success("updated"), book.id, book.title);
         }
         LibraryCommand::Covers { id } => {
-            let book = lib.book(id)?;
-            let found = parallax_covers::search(&parallax_covers::CoverQuery {
-                title: book.title.clone(),
-                author: book.authors.first().cloned(),
-                isbn: book.isbn().map(str::to_owned),
-                asin: book.asin().map(str::to_owned),
-            });
+            let found = parallax_covers::search(&parallax_core::covers::query(&lib.book(id)?));
             if json {
                 return print_json(&found);
             }
@@ -1560,59 +1560,7 @@ fn library_command(lib: &mut Library, command: LibraryCommand, json: bool) -> Re
                 for problem in &p.problems {
                     println!("  ! {problem}");
                 }
-                let catalog = p.record.as_ref().map(|r| r.catalog.label());
-                let record = p
-                    .record
-                    .as_ref()
-                    .filter(|_| {
-                        p.details.as_ref().is_some_and(|d| d.confident)
-                            || p.series
-                                .as_ref()
-                                .is_some_and(|s| s.confident && Some(s.source.as_str()) == catalog)
-                            || p.genres.iter().any(|g| {
-                                g.confident && g.sources.iter().any(|s| Some(s.as_str()) == catalog)
-                            })
-                    })
-                    .cloned();
-                let authors = p.authors.as_ref().filter(|a| a.confident);
-                accepted.push(enhance::Accepted {
-                    book_id: p.book_id,
-                    authors: authors.map_or_default(|a| a.names.clone()),
-                    author_sources: authors.map_or_default(|a| a.sources.clone()),
-                    series: p
-                        .series
-                        .as_ref()
-                        .filter(|s| s.confident)
-                        .map(|s| (s.name.clone(), s.index.clone())),
-                    genres: p
-                        .genres
-                        .iter()
-                        .filter(|g| g.confident)
-                        .map(|g| g.name.clone())
-                        .collect(),
-                    details: p
-                        .details
-                        .as_ref()
-                        .filter(|d| d.confident)
-                        .map(|d| d.values.clone()),
-                    series_source: p
-                        .series
-                        .as_ref()
-                        .filter(|s| s.confident)
-                        .map(|series| series.source.clone()),
-                    genre_sources: p
-                        .genres
-                        .iter()
-                        .filter(|g| g.confident)
-                        .map(|g| (g.name.clone(), g.sources.clone()))
-                        .collect(),
-                    details_source: p
-                        .details
-                        .as_ref()
-                        .filter(|d| d.confident)
-                        .and_then(|details| details.source.clone()),
-                    record,
-                });
+                accepted.push(p.confident());
             }
             let with = proposals.iter().filter(|p| !p.is_empty()).count();
             println!(
@@ -1689,13 +1637,7 @@ fn library_command(lib: &mut Library, command: LibraryCommand, json: bool) -> Re
             }
         }
         LibraryCommand::Review { ids } => {
-            let books = ids
-                .iter()
-                .map(|&id| lib.book(id))
-                .collect::<parallax_library::Result<Vec<_>>>()?;
-            let files: Vec<_> = ids.iter().map(|&id| lib.book_files(id)).collect();
-            let duplicates = parallax_core::duplicates::library_duplicates(lib)?;
-            let review = parallax_core::review::review(&books, &files, duplicates);
+            let review = review(ToReview::read(lib, &ids)?);
             if json {
                 return print_json(&review);
             }

@@ -415,3 +415,35 @@ fn adds_sideloaded_books_and_skips_store_books() {
         matches!(&again[0].result, Ok(DeviceImport::Skipped { reason }) if reason.contains("already"))
     );
 }
+
+#[test]
+fn a_report_describes_the_kindle_without_its_serial_or_titles() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut library = Library::open(dir.path().join("library")).unwrap();
+    let id = import(&mut library, &fixture("epub/minimal.epub"));
+    let device = kindle(&dir.path().join("Kindle"));
+    let options = SendOptions {
+        converter: &EpubToAzw3,
+        page_numbers: false,
+    };
+    let sent = kindle::send_library_books(&library, &device, &options, &[id], |_| {});
+    assert!(sent[0].result.is_ok());
+
+    let books = device.books(&mut MetaCache::new()).unwrap();
+    let report = serde_json::to_value(kindle::report::report(&device, &books)).unwrap();
+    assert_eq!(
+        report,
+        serde_json::json!({
+            "format": 1,
+            "model": device.model_name(),
+            "firmware": "",
+            "transport": "drive",
+            "books": 1,
+            "extensions": { "azw3": 1 },
+            "sidecar_folders": 0,
+            "has_clippings": false,
+            "has_thumbnails_folder": true,
+            "has_collections_json": false,
+        })
+    );
+}

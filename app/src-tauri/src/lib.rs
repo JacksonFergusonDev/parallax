@@ -18,13 +18,13 @@ use parallax_core::kobo::collections::{CollectionChange, FolderGroup};
 use parallax_core::kobo::connect::{Reconciled, reconcile};
 use parallax_core::kobo::rules::{PlannedCollection, Trigger};
 use parallax_core::kobo::send::{file_sent_books, send_library_books, update_on_device};
+use parallax_core::kobo::upkeep::{History, history};
+use parallax_core::review::{Review, ToReview, review};
 use parallax_core::settings::{AppTheme, KOBO_FIRMWARE_CHECK, is_on};
 use parallax_core::transfer::SendOutcome;
-use parallax_covers::{Candidate, CoverQuery};
+use parallax_covers::Candidate;
 use parallax_device::{Collection, DeviceInfo};
-use parallax_device_kobo::{
-    BackupInfo, BookCheck, DeviceState, KoboDevice, RestoreOutcome, tidy_apple_double,
-};
+use parallax_device_kobo::{BackupInfo, KoboDevice, RestoreOutcome, tidy_apple_double};
 use parallax_epub::MetadataEdit;
 use parallax_library::{
     Book, BookDetail, CUSTOM_COVER_MAX_HEIGHT, CoverQuality, ImportOutcome, Library,
@@ -709,16 +709,6 @@ async fn tidy_device(mount: PathBuf) -> CmdResult<usize> {
 /// Log entries the app shows; the full log stays on the device.
 const HISTORY_SHOWN: usize = 200;
 
-#[derive(Serialize)]
-struct DeviceHistory {
-    #[serde(flatten)]
-    state: DeviceState,
-    /// ContentIDs of Parallax-written books changed by something else since.
-    changed: Vec<String>,
-    /// ContentIDs of Parallax-written books no longer on the device.
-    missing: Vec<String>,
-}
-
 /// Saves a device report (model, firmware, database layout; no titles,
 /// serial or reading data) to `path`. Only reads the device.
 #[tauri::command]
@@ -738,24 +728,10 @@ async fn device_report(state: State<'_, AppState>, mount: PathBuf, path: PathBuf
 
 /// What Parallax's `/.parallax/` records say about the device.
 #[tauri::command]
-async fn device_history(mount: PathBuf) -> CmdResult<DeviceHistory> {
+async fn device_history(mount: PathBuf) -> CmdResult<History> {
     tauri::async_runtime::spawn_blocking(move || {
         let kobo = KoboDevice::open(&mount).map_err(err)?;
-        let mut state = kobo.parallax_state();
-        let checks = state.check(kobo.mount());
-        let ids = |want: BookCheck| {
-            checks
-                .iter()
-                .filter(|(_, c)| *c == want)
-                .map(|(id, _)| id.clone())
-                .collect()
-        };
-        state.log.truncate(HISTORY_SHOWN);
-        Ok(DeviceHistory {
-            changed: ids(BookCheck::Changed),
-            missing: ids(BookCheck::Missing),
-            state,
-        })
+        Ok(history(&kobo, HISTORY_SHOWN))
     })
     .await
     .map_err(err)?
@@ -1092,26 +1068,16 @@ async fn set_reading_status(
 /// What's worth raising about books just added. Holds the library only to
 /// list them, not while their files are read.
 #[tauri::command]
-async fn library_review(
-    state: State<'_, AppState>,
-    ids: Vec<i64>,
-) -> CmdResult<parallax_core::review::Review> {
+async fn library_review(state: State<'_, AppState>, ids: Vec<i64>) -> CmdResult<Review> {
     let library = state.library.clone();
     tauri::async_runtime::spawn_blocking(move || {
-        let (books, files, duplicates) = {
+        let added = {
             let lib = library
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
-            let books = ids
-                .iter()
-                .map(|&id| lib.book(id))
-                .collect::<parallax_library::Result<Vec<_>>>()
-                .map_err(err)?;
-            let files: Vec<_> = ids.iter().map(|&id| lib.book_files(id)).collect();
-            let duplicates = parallax_core::duplicates::library_duplicates(&lib).map_err(err)?;
-            (books, files, duplicates)
+            ToReview::read(&lib, &ids).map_err(err)?
         };
-        Ok(parallax_core::review::review(&books, &files, duplicates))
+        Ok(review(added))
     })
     .await
     .map_err(err)?
@@ -1626,12 +1592,7 @@ async fn eject_device(state: State<'_, AppState>, mount: PathBuf) -> CmdResult<(
 #[tauri::command]
 async fn cover_search(state: State<'_, AppState>, id: i64) -> CmdResult<Vec<Candidate>> {
     let book = state.library().book(id).map_err(err)?;
-    let query = CoverQuery {
-        title: book.title.clone(),
-        author: book.authors.first().cloned(),
-        isbn: book.isbn().map(str::to_owned),
-        asin: book.asin().map(str::to_owned),
-    };
+    let query = parallax_core::covers::query(&book);
     tauri::async_runtime::spawn_blocking(move || parallax_covers::search(&query))
         .await
         .map_err(err)

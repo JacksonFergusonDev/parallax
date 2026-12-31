@@ -3796,6 +3796,7 @@ dependencies = [
  "md-5",
  "parallax-comic",
  "parallax-convert",
+ "parallax-covers",
  "parallax-device",
  "parallax-device-kindle",
  "parallax-device-kobo",

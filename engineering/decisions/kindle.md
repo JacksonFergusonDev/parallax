@@ -13,7 +13,7 @@ A Kindle keeps its library, collections and read status in `cc.db` on its system
 ## Code layout
 
 - `crates/device-kindle` is the backend: storage, detection, models, headers, sidecars, sending and removal. It follows calibre's Kindle and MTP drivers (`devices/kindle/driver.py`, `devices/kindle/apnx.py`, `devices/mtp/driver.py`), which are cited where ported.
-- `crates/core/src/kindle.rs` holds library workflows: send, update, remove, import, progress and highlight sync. `kindle/email.rs` holds email and `kindle/comics.rs` the comic AZW3. What it shares with the Kobo workflows in `crates/core/src/kobo/` is in the neutral `device_books`, `transfer` and `comics` modules.
+- `crates/core/src/kindle.rs` holds library workflows: send, update, remove, import, progress and highlight sync. `kindle/email.rs` holds email, `kindle/comics.rs` the comic AZW3 and `kindle/report.rs` the device report. What it shares with the Kobo workflows in `crates/core/src/kobo/` is in the neutral `device_books`, `transfer` and `comics` modules.
 - The app routes the existing device commands to these when the mount is a Kindle (`app/src-tauri/src/kindle.rs`). The UI reuses the device view and names the device by brand, hiding Kobo-only tools.
 - `parallax-cli kindle` covers the same workflows.
 

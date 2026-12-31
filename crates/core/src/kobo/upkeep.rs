@@ -1,10 +1,10 @@
-//! Checking a Kobo for things to clean up.
+//! Looking after a Kobo: what Parallax has done to it, and what to clean up.
 
 use std::path::Path;
 
 use parallax_device_kobo::{
-    DuplicateCollection, KoboDevice, Mismatch, duplicate_collections, files_not_in_database,
-    merge_duplicate_collections, missing_files, orphaned_images,
+    BookCheck, DeviceState, DuplicateCollection, KoboDevice, Mismatch, duplicate_collections,
+    files_not_in_database, merge_duplicate_collections, missing_files, orphaned_images,
 };
 use serde::Serialize;
 
@@ -56,4 +56,35 @@ pub fn merge_collections(
     }
     writer.close()?;
     removed
+}
+
+/// What Parallax's `/.parallax/` records say about a Kobo.
+#[derive(Debug, Serialize)]
+pub struct History {
+    #[serde(flatten)]
+    pub state: DeviceState,
+    /// ContentIDs of Parallax-written books changed by something else since.
+    pub changed: Vec<String>,
+    /// ContentIDs of Parallax-written books no longer on the device.
+    pub missing: Vec<String>,
+}
+
+/// Reads the records, keeping the newest `log_entries` of the log. Only reads
+/// the device.
+pub fn history(device: &KoboDevice, log_entries: usize) -> History {
+    let mut state = device.parallax_state();
+    state.log.truncate(log_entries);
+    let (mut changed, mut missing) = (Vec::new(), Vec::new());
+    for (id, check) in state.check(device.mount()) {
+        match check {
+            BookCheck::Unchanged => {}
+            BookCheck::Changed => changed.push(id),
+            BookCheck::Missing => missing.push(id),
+        }
+    }
+    History {
+        state,
+        changed,
+        missing,
+    }
 }
