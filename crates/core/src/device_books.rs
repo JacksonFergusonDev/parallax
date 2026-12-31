@@ -5,6 +5,8 @@
 use parallax_device::DeviceBook;
 use serde::Serialize;
 
+use crate::ingest;
+
 #[derive(Debug, Serialize)]
 pub struct CatalogBook {
     #[serde(flatten)]
@@ -26,11 +28,21 @@ pub struct OnDevice {
     pub original_comic: bool,
 }
 
-#[derive(Debug, Clone, Serialize)]
+/// Why a book wasn't removed, from whichever device it's on.
+#[derive(Debug, thiserror::Error)]
+pub enum RemoveError {
+    #[error(transparent)]
+    Kobo(#[from] parallax_device_kobo::Error),
+    #[error(transparent)]
+    Kindle(#[from] parallax_device_kindle::Error),
+}
+
+#[derive(Debug, Serialize)]
 pub struct RemoveOutcome {
     pub content_id: String,
     pub book_id: Option<i64>,
-    pub result: Result<(), String>,
+    #[serde(serialize_with = "crate::wire::result")]
+    pub result: Result<(), RemoveError>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -49,9 +61,65 @@ pub enum DeviceImport {
     },
 }
 
-#[derive(Debug, Clone, Serialize)]
+/// Why a book on a device wasn't added to the library.
+#[derive(Debug, thiserror::Error)]
+pub enum DeviceImportError {
+    #[error(transparent)]
+    Import(#[from] ingest::Error),
+    /// The book couldn't be copied from the Kindle. A Kobo's books are read as
+    /// files, so one that can't be read is an [`ingest::Error`].
+    #[error(transparent)]
+    Kindle(#[from] parallax_device_kindle::Error),
+}
+
+impl From<parallax_library::Error> for DeviceImportError {
+    fn from(error: parallax_library::Error) -> Self {
+        Self::Import(error.into())
+    }
+}
+
+impl From<std::io::Error> for DeviceImportError {
+    fn from(error: std::io::Error) -> Self {
+        Self::Import(error.into())
+    }
+}
+
+#[derive(Debug, Serialize)]
 pub struct DeviceImportOutcome {
     pub content_id: String,
     pub title: String,
-    pub result: Result<DeviceImport, String>,
+    #[serde(serialize_with = "crate::wire::result")]
+    pub result: Result<DeviceImport, DeviceImportError>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn outcomes_serialize_failures_as_their_message() {
+        let removed = |result| RemoveOutcome {
+            content_id: "a".into(),
+            book_id: None,
+            result,
+        };
+        let gone = parallax_device_kindle::Error::NotFound("documents/a.azw3".into());
+        assert_eq!(
+            serde_json::to_string(&removed(Err(gone.into()))).unwrap(),
+            r#"{"content_id":"a","book_id":null,"result":{"Err":"documents/a.azw3 isn't on the Kindle"}}"#
+        );
+        assert_eq!(
+            serde_json::to_string(&removed(Ok(()))).unwrap(),
+            r#"{"content_id":"a","book_id":null,"result":{"Ok":null}}"#
+        );
+        let imported = DeviceImportOutcome {
+            content_id: "a".into(),
+            title: "Dune".into(),
+            result: Err(parallax_library::Error::NotFound(7).into()),
+        };
+        assert_eq!(
+            serde_json::to_string(&imported).unwrap(),
+            r#"{"content_id":"a","title":"Dune","result":{"Err":"no book with id 7"}}"#
+        );
+    }
 }

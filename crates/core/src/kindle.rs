@@ -11,20 +11,21 @@ pub mod email;
 pub mod report;
 
 use std::collections::HashMap;
-use std::path::Path;
 
 use chrono::{DateTime, NaiveDateTime, Utc};
 use parallax_convert::Converter;
-use parallax_device::{DeviceBook, ReadStatus};
+use parallax_device::{DeviceBook, DeviceKind, ReadStatus};
 use parallax_device_kindle::books::{self, KindleBook, MetaCache};
 use parallax_device_kindle::transfer::file_name;
 use parallax_device_kindle::{Clipping, KindleDevice, Outgoing, clippings, text};
 use parallax_library::{Book, Format, ImportOutcome, Library, Reading};
 
 use crate::device_books::{
-    CatalogBook, DeviceImport, DeviceImportOutcome, OnDevice, RemoveOutcome,
+    CatalogBook, DeviceImport, DeviceImportError, DeviceImportOutcome, OnDevice, RemoveOutcome,
 };
-use crate::transfer::{Progress, SendOutcome, SentInfo, Stage, copy_progress, run_batch};
+use crate::transfer::{
+    Progress, SendError, SendOutcome, SentInfo, Stage, copy_progress, library_books, run_batch,
+};
 
 /// Percent read at which a Kindle book counts as finished. A Kindle's own
 /// "read" flag lives in its database, out of reach, so this is an estimate.
@@ -122,13 +123,13 @@ fn deliver(
     book: &Book,
     file: &str,
     stage: &mut dyn FnMut(Stage<'_>),
-) -> Result<SentInfo, String> {
+) -> Result<SentInfo, SendError> {
     stage(&|index, total, file| Progress::Preparing { index, total, file });
-    let work = tempfile::tempdir().map_err(|e| e.to_string())?;
+    let work = tempfile::tempdir()?;
     let mut skipped_pages = Vec::new();
     let data = if book.format == Format::Cbz {
         // Comics become fixed-layout AZW3 pages sized for the screen.
-        let target = comics::target(library, device).map_err(|e| e.to_string())?;
+        let target = comics::target(library, device)?;
         let prepared =
             comics::prepare_azw3(&target, library, book, options.converter, |page, pages| {
                 stage(&|index, total, file| Progress::ProcessingComic {
@@ -140,32 +141,27 @@ fn deliver(
                 });
             })?;
         skipped_pages.clone_from(&prepared.skipped);
-        std::fs::read(prepared.path()).map_err(|e| e.to_string())?
+        std::fs::read(prepared.path())?
     } else {
         let epub = work.path().join("book.epub");
         let azw3 = work.path().join("book.azw3");
-        library.export(book.id, &epub).map_err(|e| e.to_string())?;
+        library.export(book.id, &epub)?;
         stage(&|index, total, file| Progress::Converting { index, total, file });
-        options
-            .converter
-            .convert(&epub, &azw3)
-            .map_err(|e| e.to_string())?;
-        std::fs::read(&azw3).map_err(|e| e.to_string())?
+        options.converter.convert(&epub, &azw3)?;
+        std::fs::read(&azw3)?
     };
     let cover = library.cover_source(book.id).ok().flatten();
     let mut progress = copy_progress(stage);
-    let sent = device
-        .send(
-            &Outgoing {
-                file_name: file,
-                data: &data,
-                cover: cover.as_deref(),
-                // A comic's pages are its page numbers.
-                page_numbers: options.page_numbers && book.format != Format::Cbz,
-            },
-            &mut progress,
-        )
-        .map_err(|e| e.to_string())?;
+    let sent = device.send(
+        &Outgoing {
+            file_name: file,
+            data: &data,
+            cover: cover.as_deref(),
+            // A comic's pages are its page numbers.
+            page_numbers: options.page_numbers && book.format != Format::Cbz,
+        },
+        &mut progress,
+    )?;
     Ok(SentInfo {
         content_id: sent.path.clone(),
         device_path: sent.path,
@@ -173,22 +169,6 @@ fn deliver(
         skipped_pages,
         details_only: false,
     })
-}
-
-fn labels(library: &Library, ids: &[i64]) -> (Vec<Result<Book, String>>, Vec<String>) {
-    let books: Vec<Result<Book, String>> = ids
-        .iter()
-        .map(|&id| library.book(id).map_err(|e| e.to_string()))
-        .collect();
-    let labels = books
-        .iter()
-        .zip(ids)
-        .map(|(b, id)| {
-            b.as_ref()
-                .map_or_else(|_| format!("Book {id}"), |b| b.title.clone())
-        })
-        .collect();
-    (books, labels)
 }
 
 /// Sends library books to the Kindle as AZW3 and records each copy.
@@ -199,32 +179,35 @@ pub fn send_library_books(
     ids: &[i64],
     on_progress: impl FnMut(Progress),
 ) -> Vec<SendOutcome> {
-    let (books, labels) = labels(library, ids);
+    let batch = library_books(library, ids);
     let serial = device.serial().to_owned();
     let existing = library.device_copies(&serial).unwrap_or_default();
-    run_batch(&labels, on_progress, |i, stage| {
-        let id = ids[i];
-        let result = books[i].clone().and_then(|book| {
+    run_batch(batch, on_progress, |label, (id, book), stage| {
+        let result = book.map_err(SendError::from).and_then(|book| {
             let storage = device.storage();
             if let Some(copy) = existing
                 .iter()
                 .find(|c| c.book_id == id && storage.size(&c.device_path).ok().flatten().is_some())
             {
-                return Err(format!("already on the Kindle as {}", copy.device_path));
+                return Err(SendError::AlreadySent {
+                    device: DeviceKind::Kindle,
+                    path: copy.device_path.clone(),
+                });
             }
             let name = file_name(&book.title, &book.authors, "azw3");
             let path = format!("{}/{name}", parallax_device_kindle::DOCUMENTS_DIR);
-            if storage.size(&path).map_err(|e| e.to_string())?.is_some() {
-                return Err(format!("{path} is already on the Kindle"));
+            if storage.size(&path)?.is_some() {
+                return Err(SendError::PathTaken {
+                    device: DeviceKind::Kindle,
+                    path,
+                });
             }
             let sent = deliver(library, device, options, &book, &name, stage)?;
-            library
-                .record_device_copy(id, &serial, &sent.device_path, &sent.content_id)
-                .map_err(|e| e.to_string())?;
+            library.record_device_copy(id, &serial, &sent.device_path, &sent.content_id)?;
             Ok(sent)
         });
         SendOutcome {
-            source: labels[i].clone(),
+            source: label.to_owned(),
             book_id: Some(id),
             result,
         }
@@ -240,31 +223,25 @@ pub fn update_on_device(
     ids: &[i64],
     on_progress: impl FnMut(Progress),
 ) -> Vec<SendOutcome> {
-    let (books, labels) = labels(library, ids);
+    let batch = library_books(library, ids);
     let serial = device.serial().to_owned();
     let copies = library.device_copies(&serial).unwrap_or_default();
-    run_batch(&labels, on_progress, |i, stage| {
-        let id = ids[i];
-        let result = books[i].clone().and_then(|book| {
+    run_batch(batch, on_progress, |label, (id, book), stage| {
+        let result = book.map_err(SendError::from).and_then(|book| {
             let copy = copies
                 .iter()
                 .find(|c| c.book_id == id)
-                .ok_or("this book isn't on the Kindle")?;
+                .ok_or(SendError::NotOnDevice(DeviceKind::Kindle))?;
             let (_, name) = parallax_device_kindle::storage::split(&copy.device_path);
             if books::extension(name) != "azw3" {
-                return Err(format!(
-                    "{} isn't an AZW3 Parallax sent; remove it and send the book again",
-                    copy.device_path
-                ));
+                return Err(SendError::NotReplaceable(copy.device_path.clone()));
             }
             let sent = deliver(library, device, options, &book, name, stage)?;
-            library
-                .record_device_copy(id, &serial, &sent.device_path, &sent.content_id)
-                .map_err(|e| e.to_string())?;
+            library.record_device_copy(id, &serial, &sent.device_path, &sent.content_id)?;
             Ok(sent)
         });
         SendOutcome {
-            source: labels[i].clone(),
+            source: label.to_owned(),
             book_id: Some(id),
             result,
         }
@@ -291,7 +268,7 @@ pub fn remove_from_device(
                 .iter()
                 .find(|c| &c.device_path == path)
                 .map(|c| c.book_id);
-            let result = device.remove(path).map_err(|e| e.to_string());
+            let result = device.remove(path).map_err(Into::into);
             if result.is_ok()
                 && let (Some(library), Some(id)) = (library, book_id)
             {
@@ -351,9 +328,9 @@ fn import_one(
     device: &KindleDevice,
     book: &KindleBook,
     converter: &dyn Converter,
-) -> Result<DeviceImport, String> {
+) -> Result<DeviceImport, DeviceImportError> {
     let serial = device.serial();
-    let copies = library.device_copies(serial).map_err(|e| e.to_string())?;
+    let copies = library.device_copies(serial)?;
     if copies.iter().any(|c| c.content_id == book.path) {
         return Ok(skip("already in your library"));
     }
@@ -368,20 +345,17 @@ fn import_one(
             "not a Kindle book Parallax can add (.{ext})"
         )));
     }
-    let work = tempfile::tempdir().map_err(|e| e.to_string())?;
+    let work = tempfile::tempdir()?;
     let (_, name) = parallax_device_kindle::storage::split(&book.path);
     let local = work.path().join(name);
-    let data = device.read(&book.path).map_err(|e| e.to_string())?;
-    std::fs::write(&local, data).map_err(|e| e.to_string())?;
-    let outcome =
-        crate::ingest::import_file(library, converter, &local).map_err(|e| e.to_string())?;
+    let data = device.read(&book.path)?;
+    std::fs::write(&local, data)?;
+    let outcome = crate::ingest::import_file(library, converter, &local)?;
     let (book_id, added) = match outcome {
         ImportOutcome::Added { book: added, .. } => (added.id, true),
         ImportOutcome::AlreadyInLibrary { book: existing } => (existing.id, false),
     };
-    library
-        .record_device_copy(book_id, serial, &book.path, &book.path)
-        .map_err(|e| e.to_string())?;
+    library.record_device_copy(book_id, serial, &book.path, &book.path)?;
     Ok(if added {
         DeviceImport::Added { book_id }
     } else {
@@ -626,41 +600,38 @@ pub fn send_files(
     page_numbers: bool,
     on_progress: impl FnMut(Progress),
 ) -> Vec<SendOutcome> {
-    let labels: Vec<String> = sources
+    let batch = sources
         .iter()
         .map(|s| {
-            s.file_name()
+            let label = s
+                .file_name()
                 .unwrap_or_default()
                 .to_string_lossy()
-                .into_owned()
+                .into_owned();
+            (label, s.as_path())
         })
         .collect();
-    run_batch(&labels, on_progress, |i, stage| {
-        let source: &Path = &sources[i];
+    run_batch(batch, on_progress, |_, source, stage| {
         let result = (|| {
             let ext = source
                 .extension()
                 .map_or_default(|e| e.to_string_lossy().to_ascii_lowercase());
             if !books::BOOK_EXTENSIONS.contains(&ext.as_str()) {
-                return Err(format!(
-                    "a Kindle can't open .{ext} files; add it to your library and send it from there"
-                ));
+                return Err(SendError::UnsupportedFile(ext));
             }
-            let data = std::fs::read(source).map_err(|e| e.to_string())?;
+            let data = std::fs::read(source)?;
             let stem = source.file_stem().unwrap_or_default().to_string_lossy();
             let name = file_name(&stem, &[], &ext);
             let mut progress = copy_progress(stage);
-            let sent = device
-                .send(
-                    &Outgoing {
-                        file_name: &name,
-                        data: &data,
-                        cover: None,
-                        page_numbers,
-                    },
-                    &mut progress,
-                )
-                .map_err(|e| e.to_string())?;
+            let sent = device.send(
+                &Outgoing {
+                    file_name: &name,
+                    data: &data,
+                    cover: None,
+                    page_numbers,
+                },
+                &mut progress,
+            )?;
             Ok(SentInfo {
                 content_id: sent.path.clone(),
                 device_path: sent.path,

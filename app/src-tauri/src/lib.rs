@@ -754,7 +754,7 @@ async fn comic_transfer_estimate(
         let lib = library
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        parallax_core::kobo::comics::estimate(&lib, &kobo, &ids)
+        parallax_core::kobo::comics::estimate(&lib, &kobo, &ids).map_err(err)
     })
     .await
     .map_err(err)?

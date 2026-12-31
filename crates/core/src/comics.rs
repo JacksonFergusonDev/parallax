@@ -12,6 +12,7 @@ use crate::settings::{
     COMIC_AUTOCONTRAST, COMIC_COLOUR_CONTRAST, COMIC_COLOUR_SEPARATION, COMIC_CROP, COMIC_DITHER,
     COMIC_MIDTONE_DARKENING, COMIC_SPREADS, COMIC_UPSCALE, try_is_on,
 };
+use crate::transfer::SendError;
 
 pub(crate) struct ComicTarget {
     pub profile: Profile,
@@ -79,7 +80,7 @@ impl ComicTarget {
         library: &Library,
         book: &Book,
         run: impl FnOnce(&Metadata<'_>) -> Result<Prepared, parallax_comic::prepare::Error>,
-    ) -> Result<Prepared, String> {
+    ) -> Result<Prepared, SendError> {
         let identifier = format!("urn:parallax:comic:{}", book.id);
         let modified = chrono::DateTime::parse_from_rfc3339(&book.modified_at)
             .map_or_else(|_| chrono::Utc::now(), |time| time.to_utc())
@@ -91,7 +92,7 @@ impl ComicTarget {
             .map(|credit| (credit.name.clone(), credit.role.clone()))
             .collect();
         let custom_cover = if book.custom_cover {
-            library.cover_source(book.id).map_err(|e| e.to_string())?
+            library.cover_source(book.id)?
         } else {
             None
         };
@@ -117,7 +118,7 @@ impl ComicTarget {
             modified: &modified,
             custom_cover: custom_cover.as_deref(),
         };
-        run(&metadata).map_err(|e| e.to_string())
+        Ok(run(&metadata)?)
     }
 
     /// A book's cover sized for this screen, keeping its media

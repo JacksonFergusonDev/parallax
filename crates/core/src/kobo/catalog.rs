@@ -9,6 +9,7 @@ use parallax_device_kobo::{
 use parallax_library::{Format, Library};
 
 use crate::device_books::{CatalogBook, OnDevice, RemoveOutcome};
+use crate::kobo::Error;
 use crate::kobo::comics::{self, is_original_comic};
 
 /// Books actually on the Kobo, including known files Nickel has yet to import.
@@ -17,7 +18,7 @@ pub fn device_catalog(
     library: &Library,
     device: &KoboDevice,
     db: &KoboDb,
-) -> Result<Vec<CatalogBook>, Box<dyn std::error::Error>> {
+) -> Result<Vec<CatalogBook>, Error> {
     let mut books: Vec<_> = db
         .books()?
         .into_iter()
@@ -180,7 +181,7 @@ pub fn remove_from_device_with_progress(
                     progress(index, total, fraction);
                 }
             })
-            .map_err(|e| e.to_string());
+            .map_err(Into::into);
             progress(index + 1, total, 0.0);
             RemoveOutcome {
                 content_id: content_id.clone(),

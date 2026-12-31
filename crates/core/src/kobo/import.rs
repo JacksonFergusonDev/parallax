@@ -15,14 +15,8 @@ use parallax_epub::{Epub, has_drm, strip_kobo_markup};
 use parallax_library::{ImportOutcome, Library};
 
 use crate::device_books::{DeviceImport, DeviceImportOutcome};
-
-#[derive(Debug, thiserror::Error)]
-pub enum Error {
-    #[error(transparent)]
-    Device(#[from] parallax_device_kobo::Error),
-    #[error(transparent)]
-    Library(#[from] parallax_library::Error),
-}
+use crate::ingest;
+use crate::kobo::Error;
 
 /// Imports `content_ids` (all books when `None`) from `device` into
 /// `library`. `on_progress(index, total, title)` is called before each book.
@@ -72,7 +66,7 @@ pub fn import_from_device(
             DeviceImportOutcome {
                 content_id: book.id,
                 title: book.title,
-                result,
+                result: result.map_err(Into::into),
             }
         })
         .collect())
@@ -91,7 +85,7 @@ fn import_one(
     book: &DeviceBook,
     managed_id: Option<i64>,
     existing_content_ids: &mut HashSet<String>,
-) -> Result<DeviceImport, String> {
+) -> Result<DeviceImport, ingest::Error> {
     if existing_content_ids.contains(&book.id) {
         return Ok(skip("already in your library"));
     }
@@ -110,17 +104,15 @@ fn import_one(
         let ext = path.rsplit('.').next().unwrap_or_default();
         return Ok(skip(&format!("not an EPUB or comic (.{ext})")));
     }
-    let mut link = |library: &Library, book_id: i64| -> Result<(), String> {
-        library
-            .record_device_copy(book_id, serial, path, &book.id)
-            .map_err(|e| e.to_string())?;
+    let mut link = |library: &Library, book_id: i64| -> parallax_library::Result<()> {
+        library.record_device_copy(book_id, serial, path, &book.id)?;
         existing_content_ids.insert(book.id.clone());
         Ok(())
     };
     // Comics carry no Kobo markup, so the file is imported as it is.
     if is_comic {
         let source = device.mount().join(path);
-        let (book_id, added) = match library.import(&source).map_err(|e| e.to_string())? {
+        let (book_id, added) = match library.import(&source)? {
             ImportOutcome::Added { book: added, .. } => (added.id, true),
             ImportOutcome::AlreadyInLibrary { book: existing } => (existing.id, false),
         };
@@ -139,18 +131,18 @@ fn import_one(
     }
 
     let source = device.mount().join(path);
-    if has_drm(&source).map_err(|e| e.to_string())? {
+    if has_drm(&source)? {
         return Ok(skip("DRM-protected"));
     }
-    let workdir = tempfile::tempdir().map_err(|e| e.to_string())?;
+    let workdir = tempfile::tempdir()?;
     let file = clean_copy(&source, path, workdir.path())?;
-    let meta = Epub::open(&file).map_err(|e| e.to_string())?.metadata();
-    if let Some(id) = library.find_similar_to(&meta).map_err(|e| e.to_string())? {
+    let meta = Epub::open(&file)?.metadata();
+    if let Some(id) = library.find_similar_to(&meta)? {
         link(library, id)?;
         return Ok(DeviceImport::Linked { book_id: id });
     }
 
-    let (book_id, added) = match library.import(&file).map_err(|e| e.to_string())? {
+    let (book_id, added) = match library.import(&file)? {
         ImportOutcome::Added { book: added, .. } => {
             // Nickel ignores series in sideloaded EPUBs, so a series shown on
             // the Kobo came from somewhere the EPUB doesn't record (calibre,
@@ -161,9 +153,7 @@ fn import_one(
                 let mut edit = added.edit();
                 edit.series = Some(series.clone());
                 edit.series_index.clone_from(&book.series_number);
-                library
-                    .update_from_import(added.id, &edit)
-                    .map_err(|e| e.to_string())?;
+                library.update_from_import(added.id, &edit)?;
             }
             (added.id, true)
         }
@@ -179,7 +169,11 @@ fn import_one(
 
 /// A plain EPUB named after the device file (`Dune.kepub.epub` →
 /// `Dune.epub`) in `dir`, with Kobo markup removed.
-fn clean_copy(source: &Path, device_path: &str, dir: &Path) -> Result<std::path::PathBuf, String> {
+fn clean_copy(
+    source: &Path,
+    device_path: &str,
+    dir: &Path,
+) -> parallax_epub::Result<std::path::PathBuf> {
     let name = device_path.rsplit('/').next().unwrap_or(device_path);
     let lower = name.to_lowercase();
     let stem = [".kepub.epub", ".epub"]
@@ -187,6 +181,6 @@ fn clean_copy(source: &Path, device_path: &str, dir: &Path) -> Result<std::path:
         .find(|ext| lower.ends_with(*ext))
         .map_or(name, |ext| &name[..name.len() - ext.len()]);
     let dest = dir.join(format!("{stem}.epub"));
-    strip_kobo_markup(source, &dest).map_err(|e| e.to_string())?;
+    strip_kobo_markup(source, &dest)?;
     Ok(dest)
 }

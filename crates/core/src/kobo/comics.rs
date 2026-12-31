@@ -3,13 +3,15 @@
 
 use parallax_comic::prepare::{Prepared, prepare};
 use parallax_convert::Converter;
-use parallax_device::ScreenSource;
+use parallax_device::{DeviceKind, ScreenSource};
 use parallax_device_kobo::KoboDevice;
 use parallax_library::{Book, Format, Library};
 use serde::Serialize;
 use sha2::{Digest, Sha256};
 
 use crate::comics::ComicTarget;
+use crate::kobo::Error;
+use crate::transfer::SendError;
 
 /// How comics are prepared for this Kobo's screen.
 pub(crate) fn target(
@@ -44,7 +46,7 @@ pub(crate) fn prepare_kepub(
     book: &Book,
     converter: &dyn Converter,
     progress: impl FnMut(usize, usize),
-) -> Result<Prepared, String> {
+) -> Result<Prepared, SendError> {
     ComicTarget::with_metadata(library, book, |metadata| {
         prepare(
             &library.book_file(book.id),
@@ -72,16 +74,15 @@ pub fn estimate(
     library: &Library,
     device: &KoboDevice,
     ids: &[i64],
-) -> Result<Option<TransferEstimate>, String> {
+) -> Result<Option<TransferEstimate>, Error> {
     let books = ids
         .iter()
         .map(|&id| library.book(id))
-        .collect::<Result<Vec<_>, _>>()
-        .map_err(|e| e.to_string())?;
+        .collect::<Result<Vec<_>, _>>()?;
     if !books.iter().any(|b| b.format == Format::Cbz) {
         return Ok(None);
     }
-    let target = target(library, device).map_err(|e| e.to_string())?;
+    let target = target(library, device)?;
     let bytes = books
         .iter()
         .map(|b| {
@@ -94,7 +95,7 @@ pub fn estimate(
         .fold(0, u64::saturating_add);
     Ok(Some(TransferEstimate {
         bytes,
-        free: device.free_bytes().map_err(|e| e.to_string())?,
+        free: device.free_bytes()?,
         width: target.profile.width,
         height: target.profile.height,
         source: target.source,
@@ -114,13 +115,15 @@ pub(crate) fn is_original_comic(book: &parallax_library::Book, device_path: &str
     book.format == parallax_library::Format::Cbz && !is_prepared_copy(device_path)
 }
 
-pub(crate) fn check_space(device: &KoboDevice, path: &std::path::Path) -> Result<u64, String> {
-    let bytes = std::fs::metadata(path).map_err(|e| e.to_string())?.len();
-    let free = device.free_bytes().map_err(|e| e.to_string())?;
+pub(crate) fn check_space(device: &KoboDevice, path: &std::path::Path) -> Result<u64, SendError> {
+    let bytes = std::fs::metadata(path)?.len();
+    let free = device.free_bytes()?;
     if bytes > free {
-        return Err(format!(
-            "Not enough free space on the Kobo ({bytes} bytes needed, {free} available)"
-        ));
+        return Err(SendError::NotEnoughSpace {
+            device: DeviceKind::Kobo,
+            needed: bytes,
+            free,
+        });
     }
     Ok(bytes)
 }

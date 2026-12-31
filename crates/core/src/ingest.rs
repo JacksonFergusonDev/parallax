@@ -13,6 +13,7 @@ use crate::export;
 mod archive;
 pub use archive::is_book_archive;
 
+/// Why a file wasn't added to the library.
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
     #[error(transparent)]
@@ -24,7 +25,10 @@ pub enum Error {
     #[error(transparent)]
     Convert(#[from] parallax_convert::Error),
     #[error(transparent)]
-    Archive(#[from] std::io::Error),
+    Epub(#[from] parallax_epub::Error),
+    /// Also why an archive of books couldn't be read, in words for the user.
+    #[error(transparent)]
+    Io(#[from] std::io::Error),
 }
 
 /// Imports each supported book in an archive. The returned paths identify
@@ -76,7 +80,7 @@ pub fn import_file(
         if let Some(book) = library.book_from_file(path)? {
             return Ok(ImportOutcome::AlreadyInLibrary { book });
         }
-        let workdir = tempfile::tempdir().map_err(parallax_convert::Error::from)?;
+        let workdir = tempfile::tempdir()?;
         let epub = workdir.path().join("book.epub");
         // An unreadable file falls through for the library to report.
         if parallax_epub::strip_kobo_markup(path, &epub).is_ok() {
@@ -91,7 +95,7 @@ pub fn import_file(
     if let Some(book) = library.book_from_file(path)? {
         return Ok(ImportOutcome::AlreadyInLibrary { book });
     }
-    let workdir = tempfile::tempdir().map_err(parallax_convert::Error::from)?;
+    let workdir = tempfile::tempdir()?;
     let epub = workdir.path().join("book.epub");
     converter.convert(path, &epub)?;
     Ok(library.import_converted(&epub, path)?)
@@ -117,7 +121,7 @@ pub fn import_comic_folder(library: &mut Library, path: &Path) -> Result<ImportO
     let name = path
         .file_name()
         .ok_or_else(|| Error::ComicFolder(path.into()))?;
-    let workdir = tempfile::tempdir().map_err(parallax_convert::Error::from)?;
+    let workdir = tempfile::tempdir()?;
     let mut file = name.to_os_string();
     file.push(".cbz");
     let cbz = workdir.path().join(file);
