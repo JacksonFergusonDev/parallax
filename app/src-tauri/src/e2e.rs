@@ -24,8 +24,9 @@ use std::time::{Duration, Instant};
 
 use tauri::{App, Context, Manager, Runtime};
 
+use crate::state::AppState;
 use crate::windows::READER_PREFIX;
-use crate::{AppState, menu, reader, settings, windows};
+use crate::{menu, reader, settings, windows};
 
 fn book() -> Option<i64> {
     std::env::var("PARALLAX_E2E_OPEN").ok()?.parse().ok()

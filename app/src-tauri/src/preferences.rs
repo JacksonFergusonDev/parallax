@@ -2,7 +2,6 @@
 //! how it's treated is in [`parallax_core::settings`].
 
 use std::collections::BTreeMap;
-use std::sync::PoisonError;
 
 use parallax_core::settings::{
     self, AppTheme, READER, ReaderSettings, SETTINGS, Setting, SettingError, THEME,
@@ -10,7 +9,9 @@ use parallax_core::settings::{
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, EventTarget};
 
-use crate::{AppState, CmdResult, err, reader_events, theme, windows};
+use crate::error::{CmdResult, err};
+use crate::state::AppState;
+use crate::{reader_events, theme, windows};
 
 /// The event main and Settings windows get when a setting changes.
 const CHANGED: &str = "setting-changed";
@@ -59,7 +60,8 @@ pub fn store(app: &AppHandle, state: &AppState, key: &str, value: Option<String>
     let setting = generic(key)?;
     let value = setting.check(value).map_err(err)?;
     state
-        .library()
+        .library
+        .lock()
         .set_setting(key, value.as_deref())
         .map_err(err)?;
     announce(app, key, setting.visible(value).as_deref());
@@ -70,7 +72,7 @@ pub fn store(app: &AppHandle, state: &AppState, key: &str, value: Option<String>
 /// reader's appearance too. Credentials stay.
 pub async fn reset(app: &AppHandle, state: &AppState) -> CmdResult<()> {
     {
-        let lib = state.library();
+        let lib = state.library.lock();
         for setting in generics().filter(|setting| setting.reset) {
             lib.set_setting(setting.key, None).map_err(err)?;
         }
@@ -116,18 +118,12 @@ pub async fn store_reader(
     from: Option<&str>,
 ) -> CmdResult<()> {
     settings.check().map_err(err)?;
-    let library = state.library.clone();
     let json = serde_json::to_string(&settings).map_err(err)?;
     let saved = json.clone();
-    tauri::async_runtime::spawn_blocking(move || {
-        library
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .set_setting(READER, Some(&saved))
-            .map_err(err)
-    })
-    .await
-    .map_err(err)??;
+    state
+        .library
+        .run_blocking(move |lib| lib.set_setting(READER, Some(&saved)).map_err(err))
+        .await?;
     let _ = app.emit_to(
         EventTarget::webview_window(windows::SETTINGS),
         "reader-settings-changed",

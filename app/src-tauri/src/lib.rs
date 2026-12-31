@@ -4,8 +4,8 @@
 #![allow(clippy::needless_pass_by_value)]
 
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard};
+use std::sync::Arc;
+use std::sync::atomic::Ordering;
 
 use parallax_convert::Kepubify;
 use parallax_convert::amazon::ChildProcess;
@@ -20,15 +20,15 @@ use parallax_core::kobo::rules::{PlannedCollection, Trigger};
 use parallax_core::kobo::send::{file_sent_books, send_library_books, update_on_device};
 use parallax_core::kobo::upkeep::{History, history};
 use parallax_core::review::{Review, ToReview, review};
-use parallax_core::settings::{AppTheme, KOBO_FIRMWARE_CHECK, is_on};
+use parallax_core::settings::{AppTheme, KINDLE_FREE_FROM_PHOTOS, KOBO_FIRMWARE_CHECK, is_on};
 use parallax_core::transfer::SendOutcome;
 use parallax_covers::Candidate;
 use parallax_device::{Collection, DeviceInfo};
 use parallax_device_kobo::{BackupInfo, KoboDevice, RestoreOutcome, tidy_apple_double};
 use parallax_epub::MetadataEdit;
 use parallax_library::{
-    Book, BookDetail, CUSTOM_COVER_MAX_HEIGHT, CoverQuality, ImportOutcome, Library,
-    ListedBookSummary, Reading, Rule, Snapshot, SnapshotRestore,
+    BookDetail, CUSTOM_COVER_MAX_HEIGHT, CoverQuality, ImportOutcome, Library, ListedBookSummary,
+    Rule, Snapshot, SnapshotRestore,
 };
 use parallax_upscale::{CoreMl, Model};
 use serde::{Deserialize, Serialize};
@@ -37,12 +37,17 @@ use tauri::{AppHandle, Emitter, Manager, State, Webview};
 use tauri_plugin_opener::OpenerExt;
 
 mod about;
+mod blocking;
 #[cfg(feature = "e2e")]
 mod e2e;
+mod error;
 mod highlights;
 mod kindle;
+mod kindle_email;
+mod library_book;
 mod menu;
 mod preferences;
+mod progress;
 mod reader;
 mod reader_events;
 #[cfg(feature = "e2e")]
@@ -50,12 +55,25 @@ mod reader_loose_csp;
 mod reader_place;
 mod search;
 mod settings;
+mod shared_library;
+mod state;
 mod theme;
 mod updates;
+mod upscale;
 mod watch;
 #[cfg(windows)]
 mod win_reader;
+mod window_size;
 mod windows;
+
+use crate::blocking::blocking;
+use crate::error::{CmdResult, err};
+use crate::library_book::{LibraryBook, with_cover, with_covers};
+use crate::progress::{BookProgress, ImportProgress};
+use crate::shared_library::SharedLibrary;
+use crate::state::AppState;
+use crate::upscale::{Upscaler, find_upscale_models};
+use crate::window_size::{WINDOW_STATE_FILE, size_first_window};
 
 /// Event carrying [`ImportProgress`] while series and genres are looked up.
 const ENHANCE_PROGRESS: &str = "enhance-progress";
@@ -63,125 +81,6 @@ const ENHANCE_PROGRESS: &str = "enhance-progress";
 const CHECK_PROGRESS: &str = "check-progress";
 /// Event carrying [`UpscaleProgress`] while a cover is upscaled.
 const UPSCALE_PROGRESS: &str = "upscale-progress";
-/// The compiled model, relative to the app's resources.
-const UPSCALE_MODELS: &str = "models";
-
-#[derive(Clone, Serialize)]
-struct ImportProgress {
-    index: usize,
-    total: usize,
-    title: String,
-}
-
-#[derive(Serialize)]
-struct BookProgress {
-    completed: usize,
-    total: usize,
-    title: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    file_fraction: Option<f64>,
-}
-
-fn report_books(
-    channel: Option<&Channel<BookProgress>>,
-    completed: usize,
-    total: usize,
-    title: Option<&str>,
-) {
-    if let Some(channel) = channel {
-        let _ = channel.send(BookProgress {
-            completed,
-            total,
-            title: title.map(str::to_owned),
-            file_fraction: None,
-        });
-    }
-}
-
-struct AppState {
-    library: Arc<Mutex<Library>>,
-    /// Pre-change backups of device databases.
-    backup_root: PathBuf,
-    upscaler: Arc<Upscaler>,
-    kindles: kindle::Shared,
-}
-
-/// Cover upscaling. Each model does one cover at a time, and the two run
-/// independently, so asking for a detailed result doesn't hold up the queue.
-struct Upscaler {
-    /// The folder holding the models, if this build has them.
-    models: Option<PathBuf>,
-    fast: UpscaleSlot,
-    detailed: UpscaleSlot,
-    /// Results waiting for the user's decision.
-    previews: PathBuf,
-    /// Numbers each result, so the webview never shows a cached earlier one.
-    runs: AtomicU64,
-}
-
-#[derive(Default)]
-struct UpscaleSlot {
-    /// Loaded on first use, as it takes a while and a lot of memory.
-    engine: Mutex<Option<CoreMl>>,
-    /// Shared by the jobs asked for since the last cancel.
-    cancelled: Mutex<Arc<AtomicBool>>,
-}
-
-impl UpscaleSlot {
-    /// The flag a new job watches. Taken when the job is asked for, so a
-    /// cancel reaches it even while it waits for the engine.
-    fn token(&self) -> Arc<AtomicBool> {
-        self.cancelled
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .clone()
-    }
-
-    fn cancel(&self) {
-        let mut current = self
-            .cancelled
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        std::mem::take(&mut *current).store(true, Ordering::Relaxed);
-    }
-}
-
-impl Upscaler {
-    fn new(models: Option<PathBuf>, previews: PathBuf) -> Self {
-        // Anything here was left undecided when the app last closed.
-        let _ = std::fs::remove_dir_all(&previews);
-        Self {
-            models,
-            fast: UpscaleSlot::default(),
-            detailed: UpscaleSlot::default(),
-            previews,
-            runs: AtomicU64::new(0),
-        }
-    }
-
-    fn slot(&self, model: Model) -> &UpscaleSlot {
-        match model {
-            Model::Fast => &self.fast,
-            Model::Detailed => &self.detailed,
-        }
-    }
-
-    fn after_file(&self, id: i64, run: u64) -> PathBuf {
-        self.previews.join(format!("{id}-{run}-after.png"))
-    }
-}
-
-/// The bundled models, or the ones `just upscale-model` built for development.
-fn find_upscale_models(app: &AppHandle) -> Option<PathBuf> {
-    let bundled = app.path().resource_dir().ok()?.join(UPSCALE_MODELS);
-    let built =
-        cfg!(debug_assertions).then(|| Path::new(env!("CARGO_MANIFEST_DIR")).join(UPSCALE_MODELS));
-    [Some(bundled), built].into_iter().flatten().find(|folder| {
-        [Model::Fast, Model::Detailed]
-            .iter()
-            .all(|model| folder.join(model.file_name()).is_dir())
-    })
-}
 
 #[derive(Serialize)]
 struct CoverInfo {
@@ -209,91 +108,38 @@ struct UpscalePreview {
     after_size: (u32, u32),
 }
 
-impl AppState {
-    fn library(&self) -> MutexGuard<'_, Library> {
-        // A panic while holding the lock can't leave the library inconsistent
-        // (every write is a single SQLite statement or transaction).
-        self.library
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-    }
-}
-
-/// A library book plus the absolute path of its cover thumbnail.
-#[derive(Serialize)]
-struct LibraryBook {
-    #[serde(flatten)]
-    book: Book,
-    cover: Option<PathBuf>,
-    /// Progress last seen on a device.
-    reading: Option<Reading>,
-    /// Highlights and notes, from devices and Parallax.
-    annotations: usize,
-}
-
-fn with_cover(lib: &Library, book: Book) -> LibraryBook {
-    LibraryBook {
-        cover: lib.cover_file(book.id),
-        reading: lib.reading(book.id).ok().flatten(),
-        annotations: lib.highlight_count(book.id).unwrap_or(0),
-        book,
-    }
-}
-
-/// [`with_cover`] for many books, without a few queries for each.
-fn with_covers(lib: &Library, books: Vec<Book>) -> CmdResult<Vec<LibraryBook>> {
-    Ok(lib
-        .listed(books)
-        .map_err(err)?
-        .into_iter()
-        .map(|b| LibraryBook {
-            book: b.book,
-            cover: b.cover,
-            reading: b.reading,
-            annotations: b.annotations,
-        })
-        .collect())
-}
-
 #[derive(Serialize)]
 struct ImportResult {
     path: PathBuf,
     outcome: Result<ImportOutcome, String>,
 }
 
-type CmdResult<T> = Result<T, String>;
-
-fn err(e: impl ToString) -> String {
-    e.to_string()
-}
-
 #[tauri::command]
 async fn list_devices(state: State<'_, AppState>) -> CmdResult<Vec<DeviceInfo>> {
     let kindles = state.kindles.clone();
-    let free_from_photos = kindle::free_from_photos(&state);
+    let free_from_photos = is_on(&state.library.lock(), KINDLE_FREE_FROM_PHOTOS);
     // Removable-media reads can stall. Never perform them on the UI thread.
-    tauri::async_runtime::spawn_blocking(move || {
+    blocking(move || {
         let mut devices: Vec<DeviceInfo> = KoboDevice::detect_mounted()
             .iter()
             .map(KoboDevice::info)
             .collect();
         devices.extend(kindle::detect(&kindles, free_from_photos));
-        devices
+        Ok(devices)
     })
     .await
-    .map_err(err)
 }
 
 // Off the main thread: a large library takes long enough to read that the
 // window would otherwise stop responding.
 #[tauri::command(async)]
 fn library_list(state: State<AppState>) -> CmdResult<Vec<ListedBookSummary>> {
-    state.library().list_summaries().map_err(err)
+    state.library.lock().list_summaries().map_err(err)
 }
 
 #[tauri::command(async)]
 fn library_book_detail(state: State<AppState>, id: i64) -> CmdResult<BookDetail> {
-    state.library().book_detail(id).map_err(err)
+    state.library.lock().book_detail(id).map_err(err)
 }
 
 #[tauri::command]
@@ -306,15 +152,13 @@ async fn library_import(
 ) -> CmdResult<Vec<ImportResult>> {
     let progress = progress.map(|id| id.channel_on(webview));
     let library = state.library.clone();
-    tauri::async_runtime::spawn_blocking(move || {
+    blocking(move || {
         let amazon = ChildProcess::current().map_err(err)?;
-        let mut lib = library
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut lib = library.lock();
         let total = paths.len();
         let mut outcomes = Vec::new();
         for (index, path) in paths.into_iter().enumerate() {
-            report_books(
+            progress::report_books(
                 progress.as_ref(),
                 index,
                 total,
@@ -325,7 +169,7 @@ async fn library_import(
             } else if is_book_archive(&path) {
                 outcomes.extend(
                     import_archive(&mut lib, &amazon, &path, |name| {
-                        report_books(progress.as_ref(), index, total, Some(name));
+                        progress::report_books(progress.as_ref(), index, total, Some(name));
                     })
                     .into_iter()
                     .map(|(path, outcome)| ImportResult {
@@ -339,16 +183,15 @@ async fn library_import(
             };
             outcomes.push(ImportResult { path, outcome });
         }
-        report_books(progress.as_ref(), total, total, None);
+        progress::report_books(progress.as_ref(), total, total, None);
         Ok(outcomes)
     })
     .await
-    .map_err(err)?
 }
 
 #[tauri::command]
 fn library_update(state: State<AppState>, id: i64, edit: MetadataEdit) -> CmdResult<LibraryBook> {
-    let mut lib = state.library();
+    let mut lib = state.library.lock();
     let book = lib.update(id, &edit).map_err(err)?;
     Ok(with_cover(&lib, book))
 }
@@ -360,23 +203,17 @@ fn library_set_comic_kind(
     kind: parallax_library::Kind,
     direction: parallax_library::Direction,
 ) -> CmdResult<LibraryBook> {
-    let mut lib = state.library();
+    let mut lib = state.library.lock();
     let book = lib.set_comic_kind(id, kind, direction).map_err(err)?;
     Ok(with_cover(&lib, book))
 }
 
 #[tauri::command]
 async fn library_comic_spreads(state: State<'_, AppState>, id: i64) -> CmdResult<usize> {
-    let library = state.library.clone();
-    tauri::async_runtime::spawn_blocking(move || {
-        library
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .comic_spreads(id)
-            .map_err(err)
-    })
-    .await
-    .map_err(err)?
+    state
+        .library
+        .run_blocking(move |lib| lib.comic_spreads(id).map_err(err))
+        .await
 }
 
 #[tauri::command]
@@ -389,27 +226,24 @@ async fn library_remove(
 ) -> CmdResult<()> {
     reader::close_windows(&app, Some(&ids));
     let progress = progress.map(|id| id.channel_on(webview));
-    let library = state.library.clone();
-    tauri::async_runtime::spawn_blocking(move || {
-        let mut lib = library
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        app.state::<reader::OpenBooks>().release(Some(&ids));
-        let detail = match ids.as_slice() {
-            [id] => lib.book(*id).map_err(err)?.title,
-            _ => format!("{} books", ids.len()),
-        };
-        lib.snapshot("remove", Some(&detail)).map_err(err)?;
-        let total = ids.len();
-        report_books(progress.as_ref(), 0, total, None);
-        for (index, id) in ids.into_iter().enumerate() {
-            lib.remove(id).map_err(err)?;
-            report_books(progress.as_ref(), index + 1, total, None);
-        }
-        Ok(())
-    })
-    .await
-    .map_err(err)?
+    state
+        .library
+        .run_blocking(move |lib| {
+            app.state::<reader::OpenBooks>().release(Some(&ids));
+            let detail = match ids.as_slice() {
+                [id] => lib.book(*id).map_err(err)?.title,
+                _ => format!("{} books", ids.len()),
+            };
+            lib.snapshot("remove", Some(&detail)).map_err(err)?;
+            let total = ids.len();
+            progress::report_books(progress.as_ref(), 0, total, None);
+            for (index, id) in ids.into_iter().enumerate() {
+                lib.remove(id).map_err(err)?;
+                progress::report_books(progress.as_ref(), index + 1, total, None);
+            }
+            Ok(())
+        })
+        .await
 }
 
 /// What importing a Goodreads export would change and what needs a decision. Writes nothing.
@@ -418,15 +252,10 @@ async fn goodreads_plan(
     state: State<'_, AppState>,
     path: PathBuf,
 ) -> CmdResult<parallax_core::goodreads::ImportPlan> {
-    let library = state.library.clone();
-    tauri::async_runtime::spawn_blocking(move || {
-        let lib = library
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        parallax_core::goodreads::plan_file(&lib, &path).map_err(err)
-    })
-    .await
-    .map_err(err)?
+    state
+        .library
+        .run_blocking(move |lib| parallax_core::goodreads::plan_file(lib, &path).map_err(err))
+        .await
 }
 
 /// Saves a Goodreads export with the user's decisions (anything undecided
@@ -438,15 +267,12 @@ async fn goodreads_import(
     path: PathBuf,
     resolutions: parallax_core::goodreads::Resolutions,
 ) -> CmdResult<parallax_core::goodreads::ImportReport> {
-    let library = state.library.clone();
-    tauri::async_runtime::spawn_blocking(move || {
-        let mut lib = library
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        parallax_core::goodreads::import_file(&mut lib, &path, &resolutions).map_err(err)
-    })
-    .await
-    .map_err(err)?
+    state
+        .library
+        .run_blocking(move |lib| {
+            parallax_core::goodreads::import_file(lib, &path, &resolutions).map_err(err)
+        })
+        .await
 }
 
 /// Which library books are on your saved Goodreads shelves, by library id.
@@ -454,7 +280,7 @@ async fn goodreads_import(
 fn goodreads_matches(
     state: State<AppState>,
 ) -> CmdResult<std::collections::HashMap<i64, parallax_core::goodreads::LibraryMatch>> {
-    let lib = state.library();
+    let lib = state.library.lock();
     let saved = parallax_core::goodreads::saved(&lib).map_err(err)?;
     let books = lib.books().map_err(err)?;
     Ok(parallax_core::goodreads::library_matches(&saved, &books))
@@ -467,7 +293,8 @@ fn goodreads_edit(
     goodreads_id: String,
     edit: parallax_core::goodreads::Edit,
 ) -> CmdResult<parallax_core::goodreads::Book> {
-    parallax_core::goodreads::edit_today(&mut state.library(), &goodreads_id, &edit).map_err(err)
+    parallax_core::goodreads::edit_today(&mut state.library.lock(), &goodreads_id, &edit)
+        .map_err(err)
 }
 
 /// What your saved Goodreads shelves say about your reading, with every book.
@@ -475,22 +302,17 @@ fn goodreads_edit(
 async fn goodreads_insights(
     state: State<'_, AppState>,
 ) -> CmdResult<parallax_core::goodreads_insights::Insights> {
-    let library = state.library.clone();
-    tauri::async_runtime::spawn_blocking(move || {
-        use parallax_core::goodreads_insights::{insights, today};
-        let lib = library
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        insights(&lib, today()).map_err(err)
-    })
-    .await
-    .map_err(err)?
+    use parallax_core::goodreads_insights::{insights, today};
+    state
+        .library
+        .run_blocking(|lib| insights(lib, today()).map_err(err))
+        .await
 }
 
 /// Points the library can go back to, newest first.
 #[tauri::command]
 fn library_snapshots(state: State<AppState>) -> Vec<Snapshot> {
-    state.library().snapshots()
+    state.library.lock().snapshots()
 }
 
 #[tauri::command]
@@ -500,27 +322,20 @@ async fn library_restore(
     file: String,
 ) -> CmdResult<SnapshotRestore> {
     reader::close_windows(&app, None);
-    let library = state.library.clone();
-    tauri::async_runtime::spawn_blocking(move || {
-        let mut lib = library
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        app.state::<reader::OpenBooks>().release(None);
-        lib.restore_snapshot(&file).map_err(err)
-    })
-    .await
-    .map_err(err)?
+    state
+        .library
+        .run_blocking(move |lib| {
+            app.state::<reader::OpenBooks>().release(None);
+            lib.restore_snapshot(&file).map_err(err)
+        })
+        .await
 }
 
 /// Database backups of a Kobo, newest first.
 #[tauri::command]
 async fn device_backups(state: State<'_, AppState>, mount: PathBuf) -> CmdResult<Vec<BackupInfo>> {
     let backups = state.backup_root.clone();
-    tauri::async_runtime::spawn_blocking(move || {
-        Ok(KoboDevice::open(&mount).map_err(err)?.backups(&backups))
-    })
-    .await
-    .map_err(err)?
+    blocking(move || Ok(KoboDevice::open(&mount).map_err(err)?.backups(&backups))).await
 }
 
 #[tauri::command]
@@ -530,12 +345,11 @@ async fn device_restore(
     file: String,
 ) -> CmdResult<RestoreOutcome> {
     let backups = state.backup_root.clone();
-    tauri::async_runtime::spawn_blocking(move || {
+    blocking(move || {
         let kobo = KoboDevice::open(&mount).map_err(err)?;
         kobo.restore_backup(&backups, Path::new(&file)).map_err(err)
     })
     .await
-    .map_err(err)?
 }
 
 /// Library books whose recorded copy is present on the mounted device.
@@ -543,18 +357,15 @@ async fn device_restore(
 async fn books_on_device(state: State<'_, AppState>, mount: PathBuf) -> CmdResult<Vec<OnDevice>> {
     let library = state.library.clone();
     let kindles = state.kindles.clone();
-    tauri::async_runtime::spawn_blocking(move || {
+    blocking(move || {
         if let Some(kindle) = kindle::open(&kindles, &mount) {
             return kindle::books_on_device(&kindles, &library, &kindle);
         }
         let kobo = KoboDevice::open(&mount).map_err(err)?;
-        let lib = library
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let lib = library.lock();
         parallax_core::kobo::catalog::books_on_device(&lib, &kobo).map_err(err)
     })
     .await
-    .map_err(err)?
 }
 
 #[derive(Serialize)]
@@ -574,15 +385,13 @@ async fn device_books(
     let cache = kindle::cover_cache(&app)?;
     let library = state.library.clone();
     let kindles = state.kindles.clone();
-    tauri::async_runtime::spawn_blocking(move || {
+    blocking(move || {
         if let Some(device) = kindle::open(&kindles, &mount) {
             let books = kindle::device_books(&kindles, &device, &cache)?;
             return serde_json::to_value(books).map_err(err);
         }
         let device = KoboDevice::open(&mount).map_err(err)?;
-        let library = library
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let library = library.lock();
         let db = device.open_db().map_err(err)?;
         let catalog = device_catalog(&library, &device, &db).map_err(err)?;
         drop(library);
@@ -599,7 +408,6 @@ async fn device_books(
         .and_then(|books| serde_json::to_value(books).map_err(err))
     })
     .await
-    .map_err(err)?
 }
 
 #[tauri::command]
@@ -615,7 +423,7 @@ async fn remove_from_device(
     let library = state.library.clone();
     let backups = state.backup_root.clone();
     let kindles = state.kindles.clone();
-    tauri::async_runtime::spawn_blocking(move || {
+    blocking(move || {
         if let Some(kindle) = kindle::open(&kindles, &mount) {
             if expected_serial.is_some_and(|serial| serial != kindle.serial()) {
                 return Err("A different Kindle is connected. Confirm the removal again.".into());
@@ -625,20 +433,19 @@ async fn remove_from_device(
                 &kindle,
                 &content_ids,
                 |completed, total| {
-                    if let Some(channel) = &progress {
-                        let _ = channel.send(BookProgress {
+                    progress::send(
+                        progress.as_ref(),
+                        BookProgress {
                             completed,
                             total,
                             title: None,
                             file_fraction: Some(0.0),
-                        });
-                    }
+                        },
+                    );
                 },
             ));
         }
-        let lib = library
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let lib = library.lock();
         let kobo = KoboDevice::open(&mount).map_err(err)?;
         if expected_serial.is_some_and(|serial| serial != kobo.version().serial) {
             return Err("A different Kobo is connected. Confirm the removal again.".into());
@@ -649,20 +456,20 @@ async fn remove_from_device(
             &backups,
             &content_ids,
             |completed, total, fraction| {
-                if let Some(channel) = &progress {
-                    let _ = channel.send(BookProgress {
+                progress::send(
+                    progress.as_ref(),
+                    BookProgress {
                         completed,
                         total,
                         title: None,
                         file_fraction: Some(fraction),
-                    });
-                }
+                    },
+                );
             },
         )
         .map_err(err)
     })
     .await
-    .map_err(err)?
 }
 
 #[tauri::command]
@@ -678,38 +485,32 @@ async fn update_books(
     let library = state.library.clone();
     let backups = state.backup_root.clone();
     let kindles = state.kindles.clone();
-    tauri::async_runtime::spawn_blocking(move || {
+    blocking(move || {
         if let Some(kindle) = kindle::open(&kindles, &mount) {
             return kindle::send(&library, &kindle, &ids, true, progress.as_ref());
         }
         let kobo = KoboDevice::open(&mount).map_err(err)?;
-        let lib = library
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let lib = library.lock();
         let converter = Kepubify::locate()
             .map_err(err)?
             .with_options(parallax_core::kobo::send::kepub_options(&lib));
         update_on_device(&lib, &kobo, &converter, &backups, &ids, |event| {
-            if let Some(channel) = &progress {
-                let _ = channel.send(event);
-            }
+            progress::send(progress.as_ref(), event);
         })
         .map_err(err)
     })
     .await
-    .map_err(err)?
 }
 
 /// Deletes macOS `._*` files from the device; returns how many.
 #[tauri::command]
 async fn tidy_device(mount: PathBuf) -> CmdResult<usize> {
-    tauri::async_runtime::spawn_blocking(move || {
+    blocking(move || {
         KoboDevice::open(&mount)
             .map(|k| tidy_apple_double(&k))
             .map_err(err)
     })
     .await
-    .map_err(err)?
 }
 
 /// Log entries the app shows; the full log stays on the device.
@@ -720,7 +521,7 @@ const HISTORY_SHOWN: usize = 200;
 #[tauri::command]
 async fn device_report(state: State<'_, AppState>, mount: PathBuf, path: PathBuf) -> CmdResult<()> {
     let kindles = state.kindles.clone();
-    tauri::async_runtime::spawn_blocking(move || {
+    blocking(move || {
         if let Some(kindle) = kindle::open(&kindles, &mount) {
             return kindle::report(&kindles, &kindle, &path);
         }
@@ -729,18 +530,16 @@ async fn device_report(state: State<'_, AppState>, mount: PathBuf, path: PathBuf
         std::fs::write(&path, json + "\n").map_err(err)
     })
     .await
-    .map_err(err)?
 }
 
 /// What Parallax's `/.parallax/` records say about the device.
 #[tauri::command]
 async fn device_history(mount: PathBuf) -> CmdResult<History> {
-    tauri::async_runtime::spawn_blocking(move || {
+    blocking(move || {
         let kobo = KoboDevice::open(&mount).map_err(err)?;
         Ok(history(&kobo, HISTORY_SHOWN))
     })
     .await
-    .map_err(err)?
 }
 
 #[tauri::command]
@@ -750,20 +549,17 @@ async fn comic_transfer_estimate(
     ids: Vec<i64>,
 ) -> CmdResult<Option<parallax_core::kobo::comics::TransferEstimate>> {
     let library = state.library.clone();
-    tauri::async_runtime::spawn_blocking(move || {
+    blocking(move || {
         // The estimate and its confirmation describe Kobo preparation;
         // comics go to a Kindle without one.
         if kindle::is_kindle(&mount) {
             return Ok(None);
         }
         let kobo = KoboDevice::open(&mount).map_err(err)?;
-        let lib = library
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let lib = library.lock();
         parallax_core::kobo::comics::estimate(&lib, &kobo, &ids).map_err(err)
     })
     .await
-    .map_err(err)?
 }
 
 #[tauri::command]
@@ -780,29 +576,24 @@ async fn send_books(
     let library = state.library.clone();
     let backups = state.backup_root.clone();
     let kindles = state.kindles.clone();
-    tauri::async_runtime::spawn_blocking(move || {
+    blocking(move || {
         // A Kindle has no collections Parallax can reach, so `collection`
         // and grouping rules don't apply.
         if let Some(kindle) = kindle::open(&kindles, &mount) {
             return kindle::send(&library, &kindle, &ids, false, progress.as_ref());
         }
         let kobo = KoboDevice::open(&mount).map_err(err)?;
-        let lib = library
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let lib = library.lock();
         let converter = Kepubify::locate()
             .map_err(err)?
             .with_options(parallax_core::kobo::send::kepub_options(&lib));
         let outcomes = send_library_books(&lib, &kobo, &converter, &ids, |event| {
-            if let Some(channel) = &progress {
-                let _ = channel.send(event);
-            }
+            progress::send(progress.as_ref(), event);
         });
         file_sent_books(&lib, &kobo, &backups, &outcomes, collection.as_deref()).map_err(err)?;
         Ok(outcomes)
     })
     .await
-    .map_err(err)?
 }
 
 /// A book's highlights, notes and bookmarks, in reading order.
@@ -811,7 +602,7 @@ fn annotations_list(
     state: State<AppState>,
     id: i64,
 ) -> CmdResult<Vec<parallax_library::Annotation>> {
-    state.library().annotations(id).map_err(err)
+    state.library.lock().annotations(id).map_err(err)
 }
 
 /// Saves a book's annotations as Markdown or JSON at `path` (chosen by the
@@ -823,7 +614,7 @@ fn annotations_export(
     format: String,
     path: PathBuf,
 ) -> CmdResult<usize> {
-    let lib = state.library();
+    let lib = state.library.lock();
     let book = lib.book(id).map_err(err)?;
     let items = lib.annotations(id).map_err(err)?;
     let own = lib.parallax_highlights(id).map_err(err)?;
@@ -841,58 +632,52 @@ async fn library_check(
     app: AppHandle,
     state: State<'_, AppState>,
 ) -> CmdResult<Vec<parallax_core::health::Finding>> {
-    let library = state.library.clone();
-    tauri::async_runtime::spawn_blocking(move || {
-        let lib = library
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        parallax_core::health::check_library(&lib, |index, total| {
-            let _ = app.emit(
-                CHECK_PROGRESS,
-                ImportProgress {
-                    index,
-                    total,
-                    title: String::new(),
-                },
-            );
+    state
+        .library
+        .run_blocking(move |lib| {
+            parallax_core::health::check_library(lib, |index, total| {
+                let _ = app.emit(
+                    CHECK_PROGRESS,
+                    ImportProgress {
+                        index,
+                        total,
+                        title: String::new(),
+                    },
+                );
+            })
+            .map_err(err)
         })
-        .map_err(err)
-    })
-    .await
-    .map_err(err)?
+        .await
 }
 
 /// "Check this Kobo": mismatches, duplicate collections, leftover covers.
 #[tauri::command]
 async fn kobo_health(mount: PathBuf) -> CmdResult<parallax_core::kobo::upkeep::Health> {
-    tauri::async_runtime::spawn_blocking(move || {
+    blocking(move || {
         parallax_core::kobo::upkeep::health(&KoboDevice::open(&mount).map_err(err)?).map_err(err)
     })
     .await
-    .map_err(err)?
 }
 
 /// Deletes cached covers of books no longer on the device; returns
 /// (files, bytes).
 #[tauri::command]
 async fn clean_images(mount: PathBuf) -> CmdResult<(usize, u64)> {
-    tauri::async_runtime::spawn_blocking(move || {
+    blocking(move || {
         parallax_device_kobo::remove_orphaned_images(&KoboDevice::open(&mount).map_err(err)?)
             .map_err(err)
     })
     .await
-    .map_err(err)?
 }
 
 #[tauri::command]
 async fn merge_collections(state: State<'_, AppState>, mount: PathBuf) -> CmdResult<usize> {
     let backups = state.backup_root.clone();
-    tauri::async_runtime::spawn_blocking(move || {
+    blocking(move || {
         let kobo = KoboDevice::open(&mount).map_err(err)?;
         parallax_core::kobo::upkeep::merge_collections(&kobo, &backups).map_err(err)
     })
     .await
-    .map_err(err)?
 }
 
 /// How the Export Library dialog asks for books to be exported.
@@ -920,62 +705,58 @@ async fn library_export(
 ) -> CmdResult<Vec<parallax_core::export::Exported>> {
     use parallax_core::export::{BookFormat, Destination, ExportOptions, export_books};
     let progress = progress.map(|id| id.channel_on(webview));
-    let library = state.library.clone();
-    tauri::async_runtime::spawn_blocking(move || {
-        let lib = library
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        let settings = if request.archive && request.settings {
-            Some(parallax_core::settings::exported(&lib).map_err(err)?)
-        } else {
-            None
-        };
-        let converter = match request.format {
-            BookFormat::Kepub => Some(
-                Kepubify::locate()
-                    .map_err(err)?
-                    .with_options(parallax_core::kobo::send::kepub_options(&lib)),
-            ),
-            BookFormat::Epub => None,
-        };
-        let destination = if request.archive {
-            Destination::Archive(destination)
-        } else {
-            Destination::Folder(destination)
-        };
-        let options = ExportOptions {
-            template: request.template,
-            format: request.format,
-            settings,
-        };
-        let total = ids.len();
-        export_books(
-            &lib,
-            &ids,
-            &options,
-            &destination,
-            converter
-                .as_ref()
-                .map(|c| c as &(dyn parallax_convert::Converter + Sync)),
-            |index, title| report_books(progress.as_ref(), index, total, Some(title)),
-        )
-        .map_err(err)
-    })
-    .await
-    .map_err(err)?
+    state
+        .library
+        .run_blocking(move |lib| {
+            let settings = if request.archive && request.settings {
+                Some(parallax_core::settings::exported(lib).map_err(err)?)
+            } else {
+                None
+            };
+            let converter = match request.format {
+                BookFormat::Kepub => Some(
+                    Kepubify::locate()
+                        .map_err(err)?
+                        .with_options(parallax_core::kobo::send::kepub_options(lib)),
+                ),
+                BookFormat::Epub => None,
+            };
+            let destination = if request.archive {
+                Destination::Archive(destination)
+            } else {
+                Destination::Folder(destination)
+            };
+            let options = ExportOptions {
+                template: request.template,
+                format: request.format,
+                settings,
+            };
+            let total = ids.len();
+            export_books(
+                lib,
+                &ids,
+                &options,
+                &destination,
+                converter
+                    .as_ref()
+                    .map(|c| c as &(dyn parallax_convert::Converter + Sync)),
+                |index, title| progress::report_books(progress.as_ref(), index, total, Some(title)),
+            )
+            .map_err(err)
+        })
+        .await
 }
 
 /// How many settings an archive exported from Parallax carries, so the
 /// import can offer to use them.
 #[tauri::command]
 async fn archive_settings(path: PathBuf) -> CmdResult<usize> {
-    tauri::async_runtime::spawn_blocking(move || {
-        parallax_core::export::read_manifest(&path)
+    blocking(move || {
+        Ok(parallax_core::export::read_manifest(&path)
             .and_then(|m| m.settings)
-            .map_or(0, |s| s.len())
+            .map_or(0, |s| s.len()))
     })
     .await
-    .map_err(err)
 }
 
 /// Uses the settings an exported archive carries in place of yours.
@@ -985,10 +766,7 @@ async fn archive_use_settings(
     state: State<'_, AppState>,
     path: PathBuf,
 ) -> CmdResult<usize> {
-    let manifest =
-        tauri::async_runtime::spawn_blocking(move || parallax_core::export::read_manifest(&path))
-            .await
-            .map_err(err)?;
+    let manifest = blocking(move || Ok(parallax_core::export::read_manifest(&path))).await?;
     let settings = manifest
         .and_then(|m| m.settings)
         .ok_or("This archive has no settings.")?;
@@ -1002,15 +780,14 @@ async fn kobo_firmware_check(
     state: State<'_, AppState>,
     mount: PathBuf,
 ) -> CmdResult<Option<parallax_core::kobo::firmware::FirmwareUpdate>> {
-    if !is_on(&state.library(), KOBO_FIRMWARE_CHECK) {
+    if !is_on(&state.library.lock(), KOBO_FIRMWARE_CHECK) {
         return Ok(None);
     }
-    tauri::async_runtime::spawn_blocking(move || {
+    blocking(move || {
         let kobo = KoboDevice::open(&mount).map_err(err)?;
         parallax_core::kobo::firmware::check_online(kobo.version()).map_err(err)
     })
     .await
-    .map_err(err)?
 }
 
 /// Sets the reading layout from Settings on these books.
@@ -1022,11 +799,9 @@ async fn set_reading_layout(
 ) -> CmdResult<usize> {
     let library = state.library.clone();
     let backups = state.backup_root.clone();
-    tauri::async_runtime::spawn_blocking(move || {
+    blocking(move || {
         let layout = {
-            let lib = library
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            let lib = library.lock();
             parallax_core::kobo::layout::saved_layout(&lib)
         };
         if layout.is_empty() {
@@ -1038,7 +813,6 @@ async fn set_reading_layout(
         parallax_core::kobo::layout::apply(&kobo, &backups, &content_ids, &layout).map_err(err)
     })
     .await
-    .map_err(err)?
 }
 
 #[tauri::command]
@@ -1052,11 +826,9 @@ async fn set_reading_status(
 ) -> CmdResult<usize> {
     let library = state.library.clone();
     let backups = state.backup_root.clone();
-    tauri::async_runtime::spawn_blocking(move || {
+    blocking(move || {
         let kobo = KoboDevice::open(&mount).map_err(err)?;
-        let lib = library
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let lib = library.lock();
         parallax_core::kobo::reading::change_reading_status(
             Some(&lib),
             &kobo,
@@ -1069,7 +841,6 @@ async fn set_reading_status(
         .map_err(err)
     })
     .await
-    .map_err(err)?
 }
 
 /// What's worth raising about books just added. Holds the library only to
@@ -1077,17 +848,14 @@ async fn set_reading_status(
 #[tauri::command]
 async fn library_review(state: State<'_, AppState>, ids: Vec<i64>) -> CmdResult<Review> {
     let library = state.library.clone();
-    tauri::async_runtime::spawn_blocking(move || {
+    blocking(move || {
         let added = {
-            let lib = library
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            let lib = library.lock();
             ToReview::read(&lib, &ids).map_err(err)?
         };
         Ok(review(added))
     })
     .await
-    .map_err(err)?
 }
 
 /// Metadata proposals for `ids`, using a connected Kobo's series and
@@ -1105,11 +873,9 @@ async fn enhance_propose(
         return Err("Select an issue for one book at a time".into());
     }
     let library = state.library.clone();
-    tauri::async_runtime::spawn_blocking(move || {
+    blocking(move || {
         let (books, options, clues, fetch) = {
-            let lib = library
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            let lib = library.lock();
             let books = ids
                 .iter()
                 .map(|&id| lib.book(id))
@@ -1149,13 +915,12 @@ async fn enhance_propose(
         ))
     })
     .await
-    .map_err(err)?
 }
 
 /// Saves accepted metadata; returns the updated books.
 #[tauri::command]
 fn enhance_apply(state: State<AppState>, accepted: Vec<Accepted>) -> CmdResult<Vec<LibraryBook>> {
-    let mut lib = state.library();
+    let mut lib = state.library.lock();
     let books = parallax_core::enhance::apply(&mut lib, &accepted).map_err(err)?;
     with_covers(&lib, books)
 }
@@ -1163,16 +928,13 @@ fn enhance_apply(state: State<AppState>, accepted: Vec<Accepted>) -> CmdResult<V
 /// Puts broken links and cover pages right in these books; returns them.
 #[tauri::command]
 async fn library_repair(state: State<'_, AppState>, ids: Vec<i64>) -> CmdResult<Vec<LibraryBook>> {
-    let library = state.library.clone();
-    tauri::async_runtime::spawn_blocking(move || {
-        let mut lib = library
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        let books = parallax_core::tune_up::repair(&mut lib, &ids).map_err(err)?;
-        with_covers(&lib, books)
-    })
-    .await
-    .map_err(err)?
+    state
+        .library
+        .run_blocking(move |lib| {
+            let books = parallax_core::tune_up::repair(lib, &ids).map_err(err)?;
+            with_covers(lib, books)
+        })
+        .await
 }
 
 /// Starts tuning up the library: saves a snapshot, then makes the fixes that
@@ -1180,23 +942,18 @@ async fn library_repair(state: State<'_, AppState>, ids: Vec<i64>) -> CmdResult<
 #[tauri::command]
 async fn tune_up_start(state: State<'_, AppState>) -> CmdResult<parallax_core::tune_up::Started> {
     let library = state.library.clone();
-    tauri::async_runtime::spawn_blocking(move || {
+    blocking(move || {
         let (books, files) = {
-            let lib = library
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            let lib = library.lock();
             let books = lib.books().map_err(err)?;
             let files: Vec<_> = books.iter().map(|b| lib.book_files(b.id)).collect();
             (books, files)
         };
         let repairable = parallax_core::tune_up::repairable(&books, &files);
-        let mut lib = library
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut lib = library.lock();
         parallax_core::tune_up::start(&mut lib, &repairable).map_err(err)
     })
     .await
-    .map_err(err)?
 }
 
 /// Saves metadata found while tuning up, under the snapshot it started with
@@ -1207,7 +964,7 @@ fn tune_up_save(
     accepted: Vec<Accepted>,
     snapshot: Option<bool>,
 ) -> CmdResult<Vec<LibraryBook>> {
-    let mut lib = state.library();
+    let mut lib = state.library.lock();
     let books = parallax_core::tune_up::save_found(&mut lib, &accepted, snapshot.unwrap_or(false))
         .map_err(err)?;
     with_covers(&lib, books)
@@ -1230,15 +987,10 @@ fn open_metadata_source(app: AppHandle, url: String) -> CmdResult<()> {
 /// Probable duplicates in the library.
 #[tauri::command]
 async fn library_duplicates(state: State<'_, AppState>) -> CmdResult<Vec<LibraryGroup>> {
-    let library = state.library.clone();
-    tauri::async_runtime::spawn_blocking(move || {
-        let lib = library
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        parallax_core::duplicates::library_duplicates(&lib).map_err(err)
-    })
-    .await
-    .map_err(err)?
+    state
+        .library
+        .run_blocking(move |lib| parallax_core::duplicates::library_duplicates(lib).map_err(err))
+        .await
 }
 
 /// Probable duplicates on the device. Only reads it.
@@ -1248,15 +1000,12 @@ async fn device_duplicates(
     mount: PathBuf,
 ) -> CmdResult<Vec<DeviceGroup>> {
     let library = state.library.clone();
-    tauri::async_runtime::spawn_blocking(move || {
+    blocking(move || {
         let kobo = KoboDevice::open(&mount).map_err(err)?;
-        let lib = library
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let lib = library.lock();
         parallax_core::duplicates::device_duplicates(&lib, &kobo).map_err(err)
     })
     .await
-    .map_err(err)?
 }
 
 /// Remembers that a group isn't duplicates: in the library, or on the
@@ -1268,20 +1017,17 @@ async fn dismiss_duplicates(
     mount: Option<PathBuf>,
 ) -> CmdResult<()> {
     let library = state.library.clone();
-    tauri::async_runtime::spawn_blocking(move || {
+    blocking(move || {
         let scope = match mount {
             Some(mount) => parallax_core::duplicates::device_scope(
                 &KoboDevice::open(&mount).map_err(err)?.version().serial,
             ),
             None => parallax_core::duplicates::LIBRARY_SCOPE.to_owned(),
         };
-        let lib = library
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let lib = library.lock();
         lib.dismiss_duplicates(&scope, &key).map_err(err)
     })
     .await
-    .map_err(err)?
 }
 
 /// Adds books from the device to the library (all when `content_ids` is
@@ -1297,7 +1043,7 @@ async fn import_from_device(
     let progress = progress.map(|id| id.channel_on(webview));
     let library = state.library.clone();
     let kindles = state.kindles.clone();
-    tauri::async_runtime::spawn_blocking(move || {
+    blocking(move || {
         if let Some(kindle) = kindle::open(&kindles, &mount) {
             let outcomes = kindle::import(
                 &kindles,
@@ -1305,30 +1051,27 @@ async fn import_from_device(
                 &kindle,
                 content_ids.as_deref(),
                 |index, total, title| {
-                    report_books(progress.as_ref(), index - 1, total, Some(title));
+                    progress::report_books(progress.as_ref(), index - 1, total, Some(title));
                 },
             )?;
-            report_books(progress.as_ref(), outcomes.len(), outcomes.len(), None);
+            progress::report_books(progress.as_ref(), outcomes.len(), outcomes.len(), None);
             return Ok(outcomes);
         }
         let kobo = KoboDevice::open(&mount).map_err(err)?;
-        let mut lib = library
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut lib = library.lock();
         let outcomes = parallax_core::kobo::import::import_from_device(
             &mut lib,
             &kobo,
             content_ids.as_deref(),
             |index, total, title| {
-                report_books(progress.as_ref(), index - 1, total, Some(title));
+                progress::report_books(progress.as_ref(), index - 1, total, Some(title));
             },
         )
         .map_err(err)?;
-        report_books(progress.as_ref(), outcomes.len(), outcomes.len(), None);
+        progress::report_books(progress.as_ref(), outcomes.len(), outcomes.len(), None);
         Ok(outcomes)
     })
     .await
-    .map_err(err)?
 }
 
 #[derive(Serialize)]
@@ -1345,30 +1088,28 @@ async fn reading_stats(
     state: State<'_, AppState>,
     mount: Option<PathBuf>,
 ) -> CmdResult<Option<SavedStats>> {
-    let library = state.library.clone();
-    tauri::async_runtime::spawn_blocking(move || {
-        let lib = library
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        if let Some(mount) = mount.filter(|m| !kindle::is_kindle(m)) {
-            let kobo = KoboDevice::open(&mount).map_err(err)?;
-            let stats =
-                parallax_core::kobo::stats::reading_stats(&kobo, Some(&lib)).map_err(err)?;
-            let json = serde_json::to_string(&stats).map_err(err)?;
-            lib.save_reading_stats(&kobo.version().serial, &json)
-                .map_err(err)?;
-        }
-        let Some((device_serial, taken_at, json)) = lib.latest_reading_stats().map_err(err)? else {
-            return Ok(None);
-        };
-        Ok(Some(SavedStats {
-            device_serial,
-            taken_at,
-            stats: serde_json::from_str(&json).map_err(err)?,
-        }))
-    })
-    .await
-    .map_err(err)?
+    state
+        .library
+        .run_blocking(move |lib| {
+            if let Some(mount) = mount.filter(|m| !kindle::is_kindle(m)) {
+                let kobo = KoboDevice::open(&mount).map_err(err)?;
+                let stats =
+                    parallax_core::kobo::stats::reading_stats(&kobo, Some(lib)).map_err(err)?;
+                let json = serde_json::to_string(&stats).map_err(err)?;
+                lib.save_reading_stats(&kobo.version().serial, &json)
+                    .map_err(err)?;
+            }
+            let Some((device_serial, taken_at, json)) = lib.latest_reading_stats().map_err(err)?
+            else {
+                return Ok(None);
+            };
+            Ok(Some(SavedStats {
+                device_serial,
+                taken_at,
+                stats: serde_json::from_str(&json).map_err(err)?,
+            }))
+        })
+        .await
 }
 
 /// Genre tags and Kobo collections not using standard names (reads only).
@@ -1379,18 +1120,15 @@ async fn genres_plan(
     mount: Option<PathBuf>,
 ) -> CmdResult<parallax_core::genres::TidyPlan> {
     let library = state.library.clone();
-    tauri::async_runtime::spawn_blocking(move || {
+    blocking(move || {
         let kobo = mount
             .map(|m| KoboDevice::open(&m))
             .transpose()
             .map_err(err)?;
-        let lib = library
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let lib = library.lock();
         parallax_core::genres::plan(&lib, kobo.as_ref()).map_err(err)
     })
     .await
-    .map_err(err)?
 }
 
 /// Renames the chosen genre tags and Kobo collections (backed up first).
@@ -1402,18 +1140,15 @@ async fn genres_apply(
 ) -> CmdResult<parallax_core::genres::TidyResult> {
     let library = state.library.clone();
     let backups = state.backup_root.clone();
-    tauri::async_runtime::spawn_blocking(move || {
+    blocking(move || {
         let kobo = mount
             .map(|m| KoboDevice::open(&m))
             .transpose()
             .map_err(err)?;
-        let mut lib = library
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut lib = library.lock();
         parallax_core::genres::apply_tidy(&mut lib, kobo.as_ref(), &backups, &choice).map_err(err)
     })
     .await
-    .map_err(err)?
 }
 
 /// calibre's current library folder, if there is one.
@@ -1429,15 +1164,12 @@ async fn calibre_preview(
     path: PathBuf,
 ) -> CmdResult<parallax_core::calibre::CalibrePreview> {
     let library = state.library.clone();
-    tauri::async_runtime::spawn_blocking(move || {
+    blocking(move || {
         let books = parallax_core::calibre::read_library(&path).map_err(err)?;
-        let lib = library
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let lib = library.lock();
         Ok(parallax_core::calibre::preview(&lib, &books))
     })
     .await
-    .map_err(err)?
 }
 
 /// Imports the calibre library at `path`; only reads it.
@@ -1450,33 +1182,29 @@ async fn calibre_import(
 ) -> CmdResult<Vec<parallax_core::calibre::CalibreImportOutcome>> {
     let progress = progress.map(|id| id.channel_on(webview));
     let library = state.library.clone();
-    tauri::async_runtime::spawn_blocking(move || {
+    blocking(move || {
         let books = parallax_core::calibre::read_library(&path).map_err(err)?;
         let amazon = ChildProcess::current().map_err(err)?;
-        let mut lib = library
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut lib = library.lock();
         let outcomes =
             parallax_core::calibre::import(&mut lib, &amazon, &books, |index, total, title| {
-                report_books(progress.as_ref(), index - 1, total, Some(title));
+                progress::report_books(progress.as_ref(), index - 1, total, Some(title));
             });
-        report_books(progress.as_ref(), outcomes.len(), outcomes.len(), None);
+        progress::report_books(progress.as_ref(), outcomes.len(), outcomes.len(), None);
         Ok(outcomes)
     })
     .await
-    .map_err(err)?
 }
 
 #[tauri::command]
 async fn list_collections(mount: PathBuf) -> CmdResult<Vec<Collection>> {
-    tauri::async_runtime::spawn_blocking(move || {
+    blocking(move || {
         KoboDevice::open(&mount)
             .and_then(|k| k.open_db())
             .and_then(|db| db.collections())
             .map_err(err)
     })
     .await
-    .map_err(err)?
 }
 
 #[tauri::command]
@@ -1486,17 +1214,16 @@ async fn change_collections(
     changes: Vec<CollectionChange>,
 ) -> CmdResult<()> {
     let backups = state.backup_root.clone();
-    tauri::async_runtime::spawn_blocking(move || {
+    blocking(move || {
         let kobo = KoboDevice::open(&mount).map_err(err)?;
         parallax_core::kobo::collections::apply(&kobo, &backups, &changes).map_err(err)
     })
     .await
-    .map_err(err)?
 }
 
 #[tauri::command]
 async fn folder_groups(mount: PathBuf) -> CmdResult<Vec<FolderGroup>> {
-    tauri::async_runtime::spawn_blocking(move || {
+    blocking(move || {
         let books = KoboDevice::open(&mount)
             .and_then(|k| k.open_db())
             .and_then(|db| db.books())
@@ -1504,7 +1231,6 @@ async fn folder_groups(mount: PathBuf) -> CmdResult<Vec<FolderGroup>> {
         Ok(parallax_core::kobo::collections::folder_groups(&books))
     })
     .await
-    .map_err(err)?
 }
 
 /// Everything that happens when a device connects, as Settings say.
@@ -1513,7 +1239,7 @@ async fn reconcile_device(state: State<'_, AppState>, mount: PathBuf) -> CmdResu
     let library = state.library.clone();
     let backups = state.backup_root.clone();
     let kindles = state.kindles.clone();
-    tauri::async_runtime::spawn_blocking(move || {
+    blocking(move || {
         if let Some(device) = kindle::open(&kindles, &mount) {
             let done = kindle::reconcile(&kindles, &library, &device)?;
             return Ok(Reconciled {
@@ -1523,28 +1249,25 @@ async fn reconcile_device(state: State<'_, AppState>, mount: PathBuf) -> CmdResu
             });
         }
         let kobo = KoboDevice::open(&mount).map_err(err)?;
-        let mut lib = library
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut lib = library.lock();
         reconcile(&mut lib, &kobo, &backups, |_| {}).map_err(err)
     })
     .await
-    .map_err(err)?
 }
 
 #[tauri::command]
 fn rules_list(state: State<AppState>) -> CmdResult<Vec<Rule>> {
-    state.library().rules().map_err(err)
+    state.library.lock().rules().map_err(err)
 }
 
 #[tauri::command]
 fn rules_save(state: State<AppState>, rule: Rule) -> CmdResult<Rule> {
-    state.library().save_rule(&rule).map_err(err)
+    state.library.lock().save_rule(&rule).map_err(err)
 }
 
 #[tauri::command]
 fn rules_delete(state: State<AppState>, id: i64) -> CmdResult<()> {
-    state.library().delete_rule(id).map_err(err)
+    state.library.lock().delete_rule(id).map_err(err)
 }
 
 /// What enabled rules would add on the device (read-only).
@@ -1554,36 +1277,30 @@ async fn rules_preview(
     mount: PathBuf,
 ) -> CmdResult<Vec<PlannedCollection>> {
     let library = state.library.clone();
-    tauri::async_runtime::spawn_blocking(move || {
+    blocking(move || {
         let kobo = KoboDevice::open(&mount).map_err(err)?;
-        let lib = library
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let lib = library.lock();
         parallax_core::kobo::rules::plan(&lib.rules().map_err(err)?, &lib, &kobo).map_err(err)
     })
     .await
-    .map_err(err)?
 }
 
 #[tauri::command]
 async fn rules_apply(state: State<'_, AppState>, mount: PathBuf) -> CmdResult<usize> {
     let library = state.library.clone();
     let backups = state.backup_root.clone();
-    tauri::async_runtime::spawn_blocking(move || {
+    blocking(move || {
         let kobo = KoboDevice::open(&mount).map_err(err)?;
-        let lib = library
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let lib = library.lock();
         parallax_core::kobo::rules::run(&lib, &kobo, &backups, Trigger::User).map_err(err)
     })
     .await
-    .map_err(err)?
 }
 
 #[tauri::command]
 async fn eject_device(state: State<'_, AppState>, mount: PathBuf) -> CmdResult<()> {
     let kindles = state.kindles.clone();
-    tauri::async_runtime::spawn_blocking(move || {
+    blocking(move || {
         if let Some(device) = kindle::open(&kindles, &mount) {
             return kindle::eject(&kindles, &device);
         }
@@ -1592,45 +1309,39 @@ async fn eject_device(state: State<'_, AppState>, mount: PathBuf) -> CmdResult<(
             .map_err(err)
     })
     .await
-    .map_err(err)?
 }
 
 /// Cover candidates from online providers for a library book.
 #[tauri::command]
 async fn cover_search(state: State<'_, AppState>, id: i64) -> CmdResult<Vec<Candidate>> {
-    let book = state.library().book(id).map_err(err)?;
+    let book = state.library.lock().book(id).map_err(err)?;
     let query = parallax_core::covers::query(&book);
-    tauri::async_runtime::spawn_blocking(move || parallax_covers::search(&query))
-        .await
-        .map_err(err)
+    blocking(move || Ok(parallax_covers::search(&query))).await
 }
 
 #[tauri::command]
 async fn cover_set_url(state: State<'_, AppState>, id: i64, url: String) -> CmdResult<LibraryBook> {
     let library = state.library.clone();
-    tauri::async_runtime::spawn_blocking(move || {
+    blocking(move || {
         let image = parallax_covers::download(&url).map_err(err)?;
-        let mut lib = library
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut lib = library.lock();
         let book = lib.set_cover(id, &image).map_err(err)?;
         Ok(with_cover(&lib, book))
     })
     .await
-    .map_err(err)?
 }
 
 #[tauri::command]
 fn cover_set_file(state: State<AppState>, id: i64, path: PathBuf) -> CmdResult<LibraryBook> {
     let image = std::fs::read(&path).map_err(err)?;
-    let mut lib = state.library();
+    let mut lib = state.library.lock();
     let book = lib.set_cover(id, &image).map_err(err)?;
     Ok(with_cover(&lib, book))
 }
 
 #[tauri::command]
 fn cover_reset(state: State<AppState>, id: i64) -> CmdResult<LibraryBook> {
-    let mut lib = state.library();
+    let mut lib = state.library.lock();
     let book = lib.reset_cover(id).map_err(err)?;
     Ok(with_cover(&lib, book))
 }
@@ -1645,38 +1356,33 @@ fn cover_upscale_available(state: State<AppState>) -> bool {
 /// than stored: it takes about a millisecond, and can't go stale.
 #[tauri::command]
 async fn cover_info(state: State<'_, AppState>, id: i64) -> CmdResult<Option<CoverInfo>> {
-    let library = state.library.clone();
-    tauri::async_runtime::spawn_blocking(move || {
-        let lib = library
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        lib.cover_size(id).map(|(width, height)| CoverInfo {
-            width,
-            height,
-            quality: CoverQuality::of_height(height),
+    state
+        .library
+        .run_blocking(move |lib| {
+            Ok(lib.cover_size(id).map(|(width, height)| CoverInfo {
+                width,
+                height,
+                quality: CoverQuality::of_height(height),
+            }))
         })
-    })
-    .await
-    .map_err(err)
+        .await
 }
 
 /// How many tiles upscaling these books' covers will run, for estimating the
 /// time left. Covers that are already full size cost nothing.
 #[tauri::command]
 async fn cover_upscale_tiles(state: State<'_, AppState>, ids: Vec<i64>) -> CmdResult<usize> {
-    let library = state.library.clone();
-    tauri::async_runtime::spawn_blocking(move || {
-        let lib = library
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        ids.iter()
-            .filter_map(|&id| lib.cover_size(id))
-            .filter(|&(_, height)| height < CUSTOM_COVER_MAX_HEIGHT)
-            .map(|(width, height)| parallax_upscale::tile_count(width, height))
-            .sum()
-    })
-    .await
-    .map_err(err)
+    state
+        .library
+        .run_blocking(move |lib| {
+            Ok(ids
+                .iter()
+                .filter_map(|&id| lib.cover_size(id))
+                .filter(|&(_, height)| height < CUSTOM_COVER_MAX_HEIGHT)
+                .map(|(width, height)| parallax_upscale::tile_count(width, height))
+                .sum())
+        })
+        .await
 }
 
 /// Upscales a book's cover without changing the book. `None` means the cover
@@ -1697,14 +1403,13 @@ async fn cover_upscale_preview(
         Model::Fast
     };
     let cancelled = upscaler.slot(model).token();
-    tauri::async_runtime::spawn_blocking(move || {
+    blocking(move || {
         let folder = upscaler
             .models
             .as_ref()
             .ok_or("cover upscaling isn't available")?;
         let cover = library
             .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
             .cover_source(id)
             .map_err(err)?
             .ok_or("this book has no cover")?;
@@ -1757,14 +1462,13 @@ async fn cover_upscale_preview(
         }))
     })
     .await
-    .map_err(err)?
 }
 
 /// Makes a preview the book's cover.
 #[tauri::command]
 fn cover_upscale_apply(state: State<AppState>, id: i64, run: u64) -> CmdResult<LibraryBook> {
     let image = std::fs::read(state.upscaler.after_file(id, run)).map_err(err)?;
-    let mut lib = state.library();
+    let mut lib = state.library.lock();
     let book = lib.set_upscaled_cover(id, &image).map_err(err)?;
     Ok(with_cover(&lib, book))
 }
@@ -1797,7 +1501,7 @@ async fn cover_colors(app: AppHandle, paths: Vec<PathBuf>) -> CmdResult<Vec<Opti
             .join("device-covers"),
     ]
     .map(|root| root.canonicalize().unwrap_or(root));
-    tauri::async_runtime::spawn_blocking(move || {
+    blocking(move || {
         // Anything outside those folders becomes a path that reads as nothing.
         let allowed: Vec<PathBuf> = paths
             .iter()
@@ -1808,56 +1512,9 @@ async fn cover_colors(app: AppHandle, paths: Vec<PathBuf>) -> CmdResult<Vec<Opti
                     .unwrap_or_default()
             })
             .collect();
-        parallax_library::dominant_colors(&allowed)
+        Ok(parallax_library::dominant_colors(&allowed))
     })
     .await
-    .map_err(err)
-}
-
-/// Versioned saved geometry: existing installs get the fitted width once,
-/// then subsequent launches restore the user's chosen size and position.
-const WINDOW_STATE_FILE: &str = ".window-state-v3.json";
-
-/// Fit complete Library cover columns beside the permanent details panel.
-/// Keep these dimensions aligned with .grid, .scroll and .panel-slot in styles.css.
-fn first_window_size(screen_width: f64, screen_height: f64) -> (f64, f64) {
-    let max_width = (screen_width * 0.9).min(1680.0);
-    let panel = 320.0;
-    let shelf_padding = 40.0;
-    let scrollbar = 15.0;
-    let card = 148.0;
-    let gap = 18.0;
-    let fixed = panel + shelf_padding + scrollbar;
-    let columns = ((max_width - fixed + gap) / (card + gap)).floor().max(1.0);
-    let width = (fixed + columns * (card + gap) - gap).max(800.0);
-    (width, (screen_height * 0.9).min(1080.0))
-}
-
-/// Sizes and centres the window on first launch; later launches restore the
-/// saved geometry instead.
-fn size_first_window(app: &tauri::App) -> tauri::Result<()> {
-    if app
-        .path()
-        .app_config_dir()?
-        .join(WINDOW_STATE_FILE)
-        .exists()
-    {
-        return Ok(());
-    }
-    let Some(window) = app.get_webview_window(windows::MAIN) else {
-        return Ok(());
-    };
-    let monitor = match window.current_monitor()? {
-        Some(monitor) => Some(monitor),
-        None => window.primary_monitor()?,
-    };
-    if let Some(monitor) = monitor {
-        let screen = monitor.size().to_logical::<f64>(monitor.scale_factor());
-        let (width, height) = first_window_size(screen.width, screen.height);
-        window.set_size(tauri::LogicalSize::new(width, height))?;
-        window.center()?;
-    }
-    Ok(())
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -1900,14 +1557,14 @@ pub fn run() {
             let previews = app.path().app_cache_dir()?.join("upscale-previews");
             let models = find_upscale_models(app.handle());
             app.manage(AppState {
-                library: Arc::new(Mutex::new(library)),
+                library: SharedLibrary::new(library),
                 backup_root: data.join("device-backups"),
                 upscaler: Arc::new(Upscaler::new(models, previews)),
                 kindles: kindle::Shared::default(),
             });
             app.manage(reader::OpenBooks::default());
             // On its own line, so the library is free again before windows change.
-            let theme = AppTheme::saved(&app.state::<AppState>().library());
+            let theme = AppTheme::saved(&app.state::<AppState>().library.lock());
             theme::apply(app.handle(), theme);
             app.manage(menu::MenuState::default());
             app.manage(updates::Pending::default());
@@ -1926,9 +1583,9 @@ pub fn run() {
             about::about_info,
             about::about_open_repository,
             list_devices,
-            kindle::kindle_email_settings,
-            kindle::kindle_email_settings_set,
-            kindle::kindle_email_send,
+            kindle_email::kindle_email_settings,
+            kindle_email::kindle_email_settings_set,
+            kindle_email::kindle_email_send,
             library_list,
             library_book_detail,
             library_import,
@@ -2060,33 +1717,13 @@ pub fn run() {
 
 #[cfg(test)]
 mod tests {
-    use super::first_window_size;
-
-    #[test]
-    fn first_window_fills_most_of_a_laptop_screen() {
-        assert_eq!(first_window_size(1500.0, 1000.0), (1187.0, 900.0));
-    }
-
-    #[test]
-    fn first_window_stops_growing_on_large_displays() {
-        assert_eq!(first_window_size(3840.0, 2160.0), (1519.0, 1080.0));
-    }
-
-    #[test]
-    fn first_window_fits_whole_columns_and_respects_minimum_width() {
-        for screen in [1280.0, 1440.0, 1512.0, 1728.0, 1920.0, 2560.0] {
-            let (width, _) = first_window_size(screen, 1000.0);
-            assert!(width <= (screen * 0.9).min(1680.0));
-            assert_eq!((width - 320.0 - 40.0 - 15.0 + 18.0) % 166.0, 0.0);
-        }
-        assert_eq!(first_window_size(800.0, 600.0).0, 800.0);
-    }
+    use super::*;
 
     /// `library_list` itself, asked over IPC: its queries mustn't grow with
     /// the library, as a few for each book did.
     #[test]
     fn listing_the_library_takes_the_same_queries_however_many_books() {
-        use std::sync::{Arc, Mutex};
+        use std::sync::Arc;
 
         use tauri::ipc::{CallbackFn, InvokeBody};
         use tauri::test::{INVOKE_KEY, get_ipc_response, mock_builder};
@@ -2097,12 +1734,12 @@ mod tests {
             let dir = tempfile::tempdir().unwrap();
             let library = parallax_library::Library::open(dir.path()).unwrap();
             library.add_placeholder_books(books).unwrap();
-            let library = Arc::new(Mutex::new(library));
+            let library = SharedLibrary::new(library);
             let app = mock_builder()
-                .manage(super::AppState {
-                    library: Arc::clone(&library),
+                .manage(AppState {
+                    library: library.clone(),
                     backup_root: dir.path().to_path_buf(),
-                    upscaler: Arc::new(super::Upscaler::new(None, dir.path().join("previews"))),
+                    upscaler: Arc::new(Upscaler::new(None, dir.path().join("previews"))),
                     kindles: Arc::default(),
                 })
                 .invoke_handler(tauri::generate_handler![super::library_list])
@@ -2111,7 +1748,7 @@ mod tests {
             let window = WebviewWindowBuilder::new(&app, "main", WebviewUrl::default())
                 .build()
                 .unwrap();
-            let count = library.lock().unwrap().count_queries().unwrap();
+            let count = library.lock().count_queries().unwrap();
             let listed = get_ipc_response(
                 &window,
                 InvokeRequest {

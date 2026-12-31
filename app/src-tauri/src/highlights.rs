@@ -8,7 +8,9 @@ use parallax_library::{Highlight, ReaderHighlight};
 use serde::Serialize;
 use tauri::State;
 
-use crate::{AppState, CmdResult, err};
+use crate::blocking::blocking;
+use crate::error::{CmdResult, err};
+use crate::state::AppState;
 
 /// A highlight with its key, which only this window gets: written out, it
 /// would give away the device's serial number.
@@ -22,25 +24,22 @@ pub struct Listed {
 /// Every highlight and note, from devices and Parallax.
 #[tauri::command]
 pub async fn highlights_list(state: State<'_, AppState>) -> CmdResult<Vec<Listed>> {
-    let library = state.library.clone();
-    tauri::async_runtime::spawn_blocking(move || {
-        library
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .highlights()
-            .map(|items| {
-                items
-                    .into_iter()
-                    .map(|highlight| Listed {
-                        key: highlight.key.clone(),
-                        highlight,
-                    })
-                    .collect()
-            })
-            .map_err(err)
-    })
-    .await
-    .map_err(err)?
+    state
+        .library
+        .run_blocking(|lib| {
+            lib.highlights()
+                .map(|items| {
+                    items
+                        .into_iter()
+                        .map(|highlight| Listed {
+                            key: highlight.key.clone(),
+                            highlight,
+                        })
+                        .collect()
+                })
+                .map_err(err)
+        })
+        .await
 }
 
 /// Saves the highlights named by `keys`, or all of them, at `path` (chosen by
@@ -53,12 +52,10 @@ pub async fn highlights_export(
     keys: Option<Vec<String>>,
 ) -> CmdResult<Exported> {
     let library = state.library.clone();
-    tauri::async_runtime::spawn_blocking(move || {
+    blocking(move || {
         // Held only while collecting: the folder may be on a slow drive.
         let job = {
-            let lib = library
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            let lib = library.lock();
             let mut items = lib.highlights().map_err(err)?;
             if let Some(keys) = keys {
                 let keys: HashSet<String> = keys.into_iter().collect();
@@ -69,11 +66,10 @@ pub async fn highlights_export(
         job.write(&path).map_err(err)
     })
     .await
-    .map_err(err)?
 }
 
 /// One book's highlights made in Parallax.
 #[tauri::command]
 pub fn book_highlights(state: State<AppState>, id: i64) -> CmdResult<Vec<ReaderHighlight>> {
-    state.library().parallax_highlights(id).map_err(err)
+    state.library.lock().parallax_highlights(id).map_err(err)
 }

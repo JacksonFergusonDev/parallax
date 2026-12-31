@@ -24,8 +24,10 @@ use tauri::{AppHandle, Emitter, EventTarget, Manager, State};
 use tauri_plugin_dialog::{DialogExt, MessageDialogKind};
 use tauri_plugin_updater::{Update, UpdaterExt};
 
+use crate::error::{CmdResult, err};
+use crate::preferences;
+use crate::state::AppState;
 use crate::windows::{self, MAIN};
-use crate::{AppState, CmdResult, err, preferences};
 
 /// The event the main window gets when an update is found.
 const AVAILABLE: &str = "update-available";
@@ -108,7 +110,7 @@ pub fn start(app: &AppHandle) {
 }
 
 fn is_on(app: &AppHandle, key: &str) -> bool {
-    core_settings::is_on(&app.state::<AppState>().library(), key)
+    core_settings::is_on(&app.state::<AppState>().library.lock(), key)
 }
 
 /// Whether an automatic check should stay quiet about `version`.
@@ -132,7 +134,8 @@ pub async fn check(app: &AppHandle, manual: bool) {
     };
     match found {
         Ok(Some(update)) => {
-            let skip = core_settings::read(&app.state::<AppState>().library(), UPDATES_SKIPPED);
+            let skip =
+                core_settings::read(&app.state::<AppState>().library.lock(), UPDATES_SKIPPED);
             if skipped(skip.as_deref(), &update.version, manual) {
                 return;
             }

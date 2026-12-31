@@ -10,14 +10,18 @@ use parallax_device_kobo::{BackupPolicy, backups_size, delete_all_backups};
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Manager, State, WebviewUrl, WebviewWindowBuilder};
 
+use crate::blocking::blocking;
+use crate::error::{CmdResult, err};
+use crate::preferences;
+use crate::state::AppState;
 use crate::windows::SETTINGS;
-use crate::{AppState, CmdResult, err, preferences};
 
 #[tauri::command]
 pub fn setting_get(state: State<AppState>, key: String) -> CmdResult<Option<String>> {
     let setting = preferences::generic(&key)?;
     state
-        .library()
+        .library
+        .lock()
         .setting(setting.key)
         .map(|value| setting.visible(value))
         .map_err(err)
@@ -36,7 +40,7 @@ pub fn setting_set(
 /// Every setting, for the Settings window to start from.
 #[tauri::command]
 pub fn settings_all(state: State<AppState>) -> CmdResult<BTreeMap<String, Option<String>>> {
-    let lib = state.library();
+    let lib = state.library.lock();
     preferences::generics()
         .map(|setting| {
             Ok((
@@ -53,10 +57,7 @@ pub fn settings_all(state: State<AppState>) -> CmdResult<BTreeMap<String, Option
 pub async fn settings_reset(app: AppHandle, state: State<'_, AppState>) -> CmdResult<()> {
     preferences::reset(&app, &state).await?;
     let root = state.backup_root.clone();
-    tauri::async_runtime::spawn_blocking(move || BackupPolicy::default().save(&root))
-        .await
-        .map_err(err)?
-        .map_err(err)
+    blocking(move || BackupPolicy::default().save(&root).map_err(err)).await
 }
 
 #[derive(Serialize)]
@@ -76,9 +77,7 @@ fn backup_settings_at(root: PathBuf) -> BackupSettings {
 #[tauri::command]
 pub async fn backup_settings(state: State<'_, AppState>) -> CmdResult<BackupSettings> {
     let root = state.backup_root.clone();
-    tauri::async_runtime::spawn_blocking(move || backup_settings_at(root))
-        .await
-        .map_err(err)
+    blocking(move || Ok(backup_settings_at(root))).await
 }
 
 /// Saves the policy and applies it now, which may delete older backups.
@@ -91,24 +90,22 @@ pub async fn backup_settings_set(
         return Err("the backup limit must be at least 1 MB".to_owned());
     }
     let root = state.backup_root.clone();
-    tauri::async_runtime::spawn_blocking(move || {
+    blocking(move || {
         policy.save(&root).map_err(err)?;
         Ok(backup_settings_at(root))
     })
     .await
-    .map_err(err)?
 }
 
 /// Deletes every backup. The Settings window confirms first.
 #[tauri::command]
 pub async fn backup_delete_all(state: State<'_, AppState>) -> CmdResult<BackupSettings> {
     let root = state.backup_root.clone();
-    tauri::async_runtime::spawn_blocking(move || {
+    blocking(move || {
         delete_all_backups(&root).map_err(err)?;
         Ok(backup_settings_at(root))
     })
     .await
-    .map_err(err)?
 }
 
 #[derive(Debug, Clone, Copy, Deserialize)]
@@ -136,7 +133,7 @@ pub fn show_folder(state: State<AppState>, folder: Folder) -> CmdResult<()> {
 /// The appearance new and open books use.
 #[tauri::command]
 pub fn reader_settings_get(state: State<AppState>) -> ReaderSettings {
-    ReaderSettings::saved(&state.library())
+    ReaderSettings::saved(&state.library.lock())
 }
 
 #[tauri::command]

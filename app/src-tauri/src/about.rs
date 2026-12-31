@@ -3,8 +3,9 @@ use serde::Serialize;
 use tauri::{AppHandle, Manager, State, WebviewUrl, WebviewWindowBuilder};
 use tauri_plugin_opener::OpenerExt;
 
+use crate::error::{CmdResult, err};
+use crate::state::AppState;
 use crate::windows::ABOUT;
-use crate::{AppState, CmdResult, err};
 
 pub const REPOSITORY: &str = "https://github.com/JacksonFergusonDev/parallax";
 
@@ -40,7 +41,7 @@ pub struct AboutInfo {
 pub fn about_info(app: AppHandle, state: State<AppState>) -> AboutInfo {
     AboutInfo {
         version: app.package_info().version.to_string(),
-        theme: AppTheme::saved(&state.library()),
+        theme: AppTheme::saved(&state.library.lock()),
     }
 }
 

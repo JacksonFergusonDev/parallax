@@ -14,6 +14,7 @@ use tauri::{AppHandle, Emitter, EventTarget, Manager, State};
 use tauri_plugin_opener::OpenerExt;
 
 use crate::about::REPOSITORY;
+use crate::error::CmdResult;
 use crate::windows::{MAIN, READER_PREFIX, show_library};
 use crate::{about, reader_events, settings, updates};
 
@@ -683,7 +684,7 @@ pub fn build(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
 
 /// Opens a Help page from the main window, as its Help menu item does.
 #[tauri::command]
-pub fn open_help(app: AppHandle, page: &str) -> crate::CmdResult<()> {
+pub fn open_help(app: AppHandle, page: &str) -> CmdResult<()> {
     match page {
         "devices" | "issue" | "releases" => {
             run(&app, &format!("help.{page}"));
