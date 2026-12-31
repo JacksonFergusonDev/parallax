@@ -1620,17 +1620,14 @@ fn library_command(lib: &mut Library, command: LibraryCommand, json: bool) -> Re
             }
         }
         LibraryCommand::Setting { key, value, clear } => {
+            let setting = parallax_core::settings::find(&key)?;
             if clear {
-                lib.set_setting(&key, None)?;
-            } else if let Some(v) = value {
-                lib.set_setting(&key, Some(&v))?;
+                lib.set_setting(setting.key, None)?;
+            } else if value.is_some() {
+                lib.set_setting(setting.key, setting.check(value)?.as_deref())?;
             } else {
-                let value = lib.setting(&key)?;
-                if key == parallax_core::settings::METRON_TOKEN && value.is_some() {
-                    println!("configured");
-                } else {
-                    println!("{}", value.unwrap_or_default());
-                }
+                let value = setting.visible(lib.setting(setting.key)?);
+                println!("{}", value.unwrap_or_default());
             }
         }
         LibraryCommand::Check => {
