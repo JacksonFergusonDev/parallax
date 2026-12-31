@@ -22,15 +22,15 @@ use parallax_core::duplicates::{Reason, device_duplicates, library_duplicates};
 use parallax_core::enhance;
 use parallax_core::health::check_library;
 use parallax_core::ingest::import_file;
-use parallax_core::kobo::annotations::sync_annotations;
 use parallax_core::kobo::catalog::remove_from_device;
-use parallax_core::kobo::collections::{self, CollectionChange, folder_groups, reconcile_series};
+use parallax_core::kobo::collections::{self, CollectionChange, folder_groups};
+use parallax_core::kobo::connect::{Done, reconcile};
 use parallax_core::kobo::import::import_from_device;
-use parallax_core::kobo::reading::{
-    change_reading_status, restore_positions, sync_reader_places, sync_reading,
-};
+use parallax_core::kobo::reading::change_reading_status;
 use parallax_core::kobo::rules;
-use parallax_core::kobo::send::{kepub_options, send_books, send_library_books, update_on_device};
+use parallax_core::kobo::send::{
+    file_sent_books, kepub_options, send_books, send_library_books, update_on_device,
+};
 use parallax_core::kobo::stats::KoReaderStats;
 use parallax_core::kobo::upkeep::{health, merge_collections};
 use parallax_core::transfer::SendOutcome;
@@ -412,14 +412,18 @@ enum LibraryCommand {
         #[arg(long)]
         dry_run: bool,
     },
-    /// Apply series to books the Kobo has imported since they were sent (writes,
-    /// with a backup), copy reading progress into the library, and keep each
-    /// book's place the same on the Kobo and in the desktop reader.
+    /// Do what the app does when a Kobo connects. Applies series, grouping
+    /// rules, saved places and the reading layout to books on the Kobo, copies
+    /// reading progress and highlights into the library, and keeps each book's
+    /// place the same on the Kobo and in the desktop reader. Leaves out what's
+    /// turned off in the app's Settings. Writes, with a backup.
     Reconcile {
         #[arg(long)]
         mount: Option<PathBuf>,
     },
-    /// Send books to the Kobo with their edited metadata, then eject. Writes files.
+    /// Send books to the Kobo with their edited metadata, add them to
+    /// collections by your grouping rules (unless turned off in the app's
+    /// Settings), then eject. Writes files, and collections with a backup.
     Send {
         #[arg(required = true)]
         ids: Vec<i64>,
@@ -1928,27 +1932,7 @@ fn library_command(lib: &mut Library, command: LibraryCommand, json: bool) -> Re
         }
         LibraryCommand::Reconcile { mount } => {
             let kobo = find_kobo(mount.as_deref())?;
-            println!(
-                "applied series to {} books",
-                reconcile_series(lib, &kobo, &backup_root()?)?
-            );
-            println!(
-                "put back the place in {} books sent again",
-                restore_positions(lib, &kobo, &backup_root()?)?
-            );
-            println!(
-                "updated reading progress for {} books",
-                sync_reading(lib, &kobo)?
-            );
-            let places = sync_reader_places(lib, &kobo, &backup_root()?)?;
-            println!(
-                "moved the place in {} books to the Kobo's and {} to the desktop reader's",
-                places.to_reader, places.to_kobo
-            );
-            println!(
-                "copied {} new or changed highlights, notes and bookmarks",
-                sync_annotations(lib, &kobo)?
-            );
+            reconcile(lib, &kobo, &backup_root()?, print_reconciled)?;
         }
         LibraryCommand::Send {
             ids,
@@ -1966,21 +1950,29 @@ fn library_command(lib: &mut Library, command: LibraryCommand, json: bool) -> Re
                 |p| progress.send(p),
             );
             drop(progress);
-            if let Some(name) = collection {
-                let content_ids: Vec<String> = outcomes
-                    .iter()
-                    .filter_map(|o| o.result.as_ref().ok().map(|s| s.content_id.clone()))
-                    .collect();
-                if !content_ids.is_empty() {
-                    collections::apply(
-                        &kobo,
-                        &backup_root()?,
-                        &[CollectionChange::Add {
-                            name: name.clone(),
-                            content_ids,
-                        }],
-                    )?;
-                    eprintln!("added to collection “{name}”");
+            let filed = file_sent_books(
+                lib,
+                &kobo,
+                &backup_root()?,
+                &outcomes,
+                collection.as_deref(),
+            );
+            match filed {
+                Ok(filed) => {
+                    if let Some(name) = collection.filter(|_| filed.collected > 0) {
+                        eprintln!("added to collection “{name}”");
+                    }
+                    if filed.grouped > 0 {
+                        eprintln!(
+                            "grouping rules added {} books to collections",
+                            filed.grouped
+                        );
+                    }
+                }
+                // The books are on the Kobo either way, so still say which.
+                Err(e) => {
+                    print_sent(&outcomes, json)?;
+                    return Err(e.into());
                 }
             }
             finish_send(&kobo, &outcomes, no_eject, json)?;
@@ -2121,13 +2113,25 @@ fn content_id_for(book: &str) -> String {
     }
 }
 
-fn finish_send(
-    kobo: &KoboDevice,
-    outcomes: &[SendOutcome],
-    no_eject: bool,
-    json: bool,
-) -> Result<()> {
-    let failed = outcomes.iter().filter(|o| o.result.is_err()).count();
+/// What a finished step of `library reconcile` did.
+fn print_reconciled(step: Done) {
+    match step {
+        Done::Series(n) => println!("applied series to {n} books"),
+        Done::Grouped(n) => println!("grouping rules added {n} books to collections"),
+        Done::Positions(n) => println!("put back the place in {n} books sent again"),
+        Done::Layout(n) => println!("set the reading layout on {n} books"),
+        Done::Reading(n) => println!("updated reading progress for {n} books"),
+        Done::Places(places) => println!(
+            "moved the place in {} books to the Kobo's and {} to the desktop reader's",
+            places.to_reader, places.to_kobo
+        ),
+        Done::Annotations(n) => {
+            println!("copied {n} new or changed highlights, notes and bookmarks");
+        }
+    }
+}
+
+fn print_sent(outcomes: &[SendOutcome], json: bool) -> Result<()> {
     if json {
         print_json(&outcomes)?;
     } else if !outcomes.is_empty() {
@@ -2158,6 +2162,17 @@ fn finish_send(
         }
         println!("{rows}");
     }
+    Ok(())
+}
+
+fn finish_send(
+    kobo: &KoboDevice,
+    outcomes: &[SendOutcome],
+    no_eject: bool,
+    json: bool,
+) -> Result<()> {
+    let failed = outcomes.iter().filter(|o| o.result.is_err()).count();
+    print_sent(outcomes, json)?;
     if !no_eject && failed < outcomes.len() {
         kobo.eject()?;
         eprintln!("Ejected. Unplug the Kobo and let it import the new books.");

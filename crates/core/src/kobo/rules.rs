@@ -2,7 +2,7 @@
 //!
 //! Rules only ever add books to collections; they never remove books or
 //! delete collections, so they can't undo organising done by hand. Runs
-//! the app starts by itself (after a send, on connect) only file books into
+//! Parallax starts by itself (after a send, on connect) only file books into
 //! collections that already exist: new collections are made only when the
 //! user applies the rules after seeing the preview, so a broad rule (a
 //! collection per tag, at least 1 book) can't fill the Kobo unasked. Books the
@@ -217,7 +217,7 @@ pub fn apply_plan(
 /// Who started a run, which decides whether it may create collections.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Trigger {
-    /// The app, after a send or on connect: existing collections only.
+    /// Parallax, after a send or on connect: existing collections only.
     Automatic,
     /// The user, after the preview: everything planned.
     User,

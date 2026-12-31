@@ -1,4 +1,8 @@
 //! Reading progress and places, kept the same on a Kobo and in the library.
+//!
+//! The order matters: [`restore_positions`], then [`sync_reading`], then
+//! [`sync_reader_places`]. [`reconcile`](crate::kobo::connect::reconcile) runs
+//! them that way.
 
 use std::path::Path;
 

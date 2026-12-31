@@ -3743,6 +3743,7 @@ dependencies = [
  "parallax-library",
  "parallax-search",
  "parallax-upscale",
+ "rusqlite",
  "serde",
  "serde_json",
  "tempfile",

@@ -16,9 +16,11 @@ use parallax_epub::positions::{KoboSpanPoint, kobo_locations_match};
 use parallax_library::{Book, Format, Library};
 
 use crate::comics::ComicTarget;
+use crate::kobo::collections::{self, CollectionChange};
 use crate::kobo::comics::{self, check_space, is_original_comic};
+use crate::kobo::rules::{self, Trigger};
 use crate::settings::{
-    self, KEPUB_CSS, KEPUB_FULLSCREEN_FIXES, KEPUB_HYPHENATION, KEPUB_SMART_PUNCTUATION,
+    self, KEPUB_CSS, KEPUB_FULLSCREEN_FIXES, KEPUB_HYPHENATION, KEPUB_SMART_PUNCTUATION, KOBO_RULES,
 };
 use crate::transfer::{Progress, SendOutcome, SentInfo, Stage, copy_progress, run_batch};
 
@@ -107,7 +109,8 @@ pub fn send_books(
 }
 
 /// Exports each library book with its edited metadata, converts it, copies it
-/// to `device`, and records the copy in the library.
+/// to `device`, and records the copy in the library. [`file_sent_books`] comes
+/// next.
 pub fn send_library_books(
     library: &Library,
     device: &KoboDevice,
@@ -176,6 +179,49 @@ pub fn send_library_books(
             result,
         }
     })
+}
+
+/// What [`file_sent_books`] did.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub struct Filed {
+    /// Books just sent that were added to the chosen collection.
+    pub collected: usize,
+    /// Books added to collections by grouping rules.
+    pub grouped: usize,
+}
+
+/// Files books after [`send_library_books`]: adds the ones that were sent to
+/// `collection`, if it has a name, then runs enabled grouping rules unless
+/// they're turned off in Settings. Collection rows can be written before
+/// Nickel imports the books.
+pub fn file_sent_books(
+    library: &Library,
+    device: &KoboDevice,
+    backup_root: &Path,
+    outcomes: &[SendOutcome],
+    collection: Option<&str>,
+) -> parallax_device_kobo::Result<Filed> {
+    let mut filed = Filed::default();
+    if let Some(name) = collection.filter(|n| !n.trim().is_empty()) {
+        let content_ids: Vec<String> = outcomes
+            .iter()
+            .filter_map(|o| o.result.as_ref().ok().map(|s| s.content_id.clone()))
+            .collect();
+        filed.collected = content_ids.len();
+        if !content_ids.is_empty() {
+            let name = name.to_owned();
+            collections::apply(
+                device,
+                backup_root,
+                &[CollectionChange::Add { name, content_ids }],
+            )?;
+        }
+    }
+    // Rules file the new books into existing collections only.
+    if settings::is_on(library, KOBO_RULES) {
+        filed.grouped = rules::run(library, device, backup_root, Trigger::Automatic)?;
+    }
+    Ok(filed)
 }
 
 /// Re-sends library books that are already on the device, replacing each
