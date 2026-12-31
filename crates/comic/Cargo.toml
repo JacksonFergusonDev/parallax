@@ -7,19 +7,24 @@ publish.workspace = true
 license.workspace = true
 
 [dependencies]
-compress-tools.workspace = true
+sevenz-rust2.workspace = true
 parallax-convert.workspace = true
 parallax-device.workspace = true
 fast_image_resize = "6.1"
-hayro = "0.9"
+hayro = "0.10"
 png = "0.18"
 rayon.workspace = true
 serde.workspace = true
+serde_json.workspace = true
 image.workspace = true
 roxmltree.workspace = true
 tempfile.workspace = true
 thiserror.workspace = true
 zip.workspace = true
+memory-stats = "1.2.0"
+
+[dev-dependencies]
+parallax-testkit.workspace = true
 
 [lints]
 workspace = true

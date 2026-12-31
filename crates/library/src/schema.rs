@@ -180,6 +180,10 @@ const MIGRATIONS: &[&str] = &[
     "ALTER TABLE annotations ADD COLUMN reader_cfi TEXT;
      ALTER TABLE annotations ADD COLUMN reader_href TEXT;
      ALTER TABLE annotations ADD COLUMN reader_fraction REAL;",
+    // 22: put broken links and cover pages right in the copies read and sent.
+    "ALTER TABLE books ADD COLUMN repaired INTEGER NOT NULL DEFAULT 0;",
+    // 23: look up or count one book's annotations without scanning every row.
+    "CREATE INDEX annotations_book ON annotations(book_id);",
 ];
 
 /// The schema version this build creates.

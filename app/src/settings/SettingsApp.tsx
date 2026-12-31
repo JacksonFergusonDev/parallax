@@ -9,6 +9,7 @@ import {
   Tablet,
   Wrench,
 } from "lucide-react";
+import { tabList } from "../a11y/roving";
 import { appTheme, followTheme } from "../design/theme";
 import { BackupsPane } from "./BackupsPane";
 import {
@@ -54,7 +55,6 @@ export function SettingsApp() {
   const { values, set, reader, setAppearance } = useSettings(onError);
   const theme = useRef<ReturnType<typeof followTheme> | null>(null);
   const shown = useRef(false);
-  const tabs = useRef<(HTMLButtonElement | null)[]>([]);
 
   const ready = values !== null && reader !== null;
   const themeValue = values?.theme;
@@ -81,38 +81,31 @@ export function SettingsApp() {
     }
   };
 
-  const onTabKey = (event: React.KeyboardEvent, index: number) => {
-    const step =
-      event.key === "ArrowRight" ? 1 : event.key === "ArrowLeft" ? -1 : 0;
-    if (!step) return;
-    event.preventDefault();
-    const next = (index + step + TABS.length) % TABS.length;
-    choose(TABS[next].id);
-    tabs.current[next]?.focus();
-  };
-
   return (
     <div className="settings">
-      <nav className="settings-tabs" role="tablist" aria-label="Settings">
-        {TABS.map(({ id, label, icon: Icon }, index) => (
-          <button
-            key={id}
-            ref={(el) => {
-              tabs.current[index] = el;
-            }}
-            role="tab"
-            id={`tab-${id}`}
-            aria-selected={tab === id}
-            aria-controls="settings-pane"
-            tabIndex={tab === id ? 0 : -1}
-            onClick={() => choose(id)}
-            onKeyDown={(e) => onTabKey(e, index)}
-          >
-            <Icon aria-hidden="true" />
-            <span>{label}</span>
-          </button>
-        ))}
-      </nav>
+      <header>
+        <h1 className="sr-only">Settings</h1>
+        <div
+          className="settings-tabs"
+          role="tablist"
+          aria-label="Settings"
+          ref={tabList}
+        >
+          {TABS.map(({ id, label, icon: Icon }) => (
+            <button
+              key={id}
+              role="tab"
+              id={`tab-${id}`}
+              aria-selected={tab === id}
+              aria-controls="settings-pane"
+              onClick={() => choose(id)}
+            >
+              <Icon aria-hidden="true" />
+              <span>{label}</span>
+            </button>
+          ))}
+        </div>
+      </header>
       {error && (
         <p className="settings-error" role="alert">
           {error}
@@ -121,26 +114,23 @@ export function SettingsApp() {
           </button>
         </p>
       )}
-      <main
-        className="settings-pane"
-        id="settings-pane"
-        role="tabpanel"
-        aria-labelledby={`tab-${tab}`}
-      >
-        {ready && (
-          <>
-            {tab === "general" && <GeneralPane values={values} set={set} />}
-            {tab === "library" && <LibraryPane values={values} set={set} />}
-            {tab === "kobo" && <KoboPane values={values} set={set} />}
-            {tab === "kindle" && <KindlePane values={values} set={set} />}
-            {tab === "comics" && <ComicsPane values={values} set={set} />}
-            {tab === "backups" && <BackupsPane onError={onError} />}
-            {tab === "reader" && (
-              <ReaderPane settings={reader} onChange={setAppearance} />
-            )}
-            {tab === "advanced" && <AdvancedPane onError={onError} />}
-          </>
-        )}
+      <main className="settings-pane">
+        <div id="settings-pane" role="tabpanel" aria-labelledby={`tab-${tab}`}>
+          {ready && (
+            <>
+              {tab === "general" && <GeneralPane values={values} set={set} />}
+              {tab === "library" && <LibraryPane values={values} set={set} />}
+              {tab === "kobo" && <KoboPane values={values} set={set} />}
+              {tab === "kindle" && <KindlePane values={values} set={set} />}
+              {tab === "comics" && <ComicsPane values={values} set={set} />}
+              {tab === "backups" && <BackupsPane onError={onError} />}
+              {tab === "reader" && (
+                <ReaderPane settings={reader} onChange={setAppearance} />
+              )}
+              {tab === "advanced" && <AdvancedPane onError={onError} />}
+            </>
+          )}
+        </div>
       </main>
     </div>
   );

@@ -190,11 +190,13 @@ export async function anyBetterCover(review: Review) {
   return false;
 }
 
-/** Books whose details need typing in: nothing online can supply these. */
+/** Books whose details need typing in: nothing online can supply these.
+ *  `asks` says whether to ask for missing genres, or only names. */
 export function manualIds(
   review: Review,
   lookup: Lookup,
   removed = new Set<number>(),
+  asks: "all" | "names" = "all",
 ) {
   const named = withIssue(review, removed, "no_author", "title_from_file");
   const proposed =
@@ -206,7 +208,7 @@ export function manualIds(
         )
       : new Set<number>();
   const genreless =
-    lookup.kind === "running"
+    lookup.kind === "running" || asks === "names"
       ? []
       : lacksGenre(review, removed).filter((id) => !proposed.has(id));
   return [...new Set([...named, ...genreless])];
@@ -221,6 +223,7 @@ export function reviewSteps(
   coversToOffer: boolean | null,
   /** Whether there are books to offer sending to a connected Kobo. */
   sendable = false,
+  asks: "all" | "names" = "all",
 ): Step[] {
   const { review } = batch;
   const steps: Step[] = [];
@@ -232,7 +235,7 @@ export function reviewSteps(
   if (
     lookup.kind === "running" ||
     proposals.length > 0 ||
-    manualIds(review, lookup, removed).length > 0
+    manualIds(review, lookup, removed, asks).length > 0
   )
     steps.push("metadata");
   if (coverIds(review, removed).length > 0 && coversToOffer !== false)

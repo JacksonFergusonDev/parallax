@@ -4,7 +4,7 @@ import { invoke } from "@tauri-apps/api/core";
 import type { BookLoader } from "foliate-js/epub.js";
 import { appTheme, type AppTheme } from "../design/theme";
 
-export type Theme = "auto" | "light" | "sepia" | "dark" | "contrast";
+export type Theme = "auto" | Exclude<AppTheme, "system">;
 
 export type Flow = "paginated" | "scrolled";
 export type Measure = "narrow" | "medium" | "wide";
@@ -66,6 +66,16 @@ export interface Position {
   quote: string | null;
 }
 
+/** Somewhere to open a book. The reader takes the first that works: the CFI,
+ * then the quote within `href`, then the fraction of the whole book, then the
+ * start of `href`. In a comic, `href` is a `comic-page/N`. */
+export interface ReaderPlace {
+  href: string;
+  cfi?: string;
+  quote?: string;
+  fraction?: number;
+}
+
 export interface ComicBook {
   direction: "ltr" | "rtl";
   cover: number;
@@ -73,11 +83,46 @@ export interface ComicBook {
   chapters: { page: number; title: string }[];
 }
 
+export interface SectionExtent {
+  href: string;
+  words: number;
+  is_image_page: boolean;
+  linear: boolean;
+}
+
+export type PartOfSpeech = "noun" | "verb" | "adjective" | "adverb";
+
+export interface DictionarySense {
+  definition: string;
+  examples: string[];
+  synonyms: string[];
+}
+
+export interface DictionaryPosGroup {
+  partOfSpeech: PartOfSpeech;
+  senses: DictionarySense[];
+}
+
+export interface DictionaryEntry {
+  lemma: string;
+  displayLemma: string;
+  groups: DictionaryPosGroup[];
+}
+
+export interface DictionaryLookup {
+  query: string;
+  matched: string;
+  entries: DictionaryEntry[];
+}
+
 export interface OpenedBook {
   title: string;
   entries: { name: string; size: number }[];
+  sections?: SectionExtent[];
   comic?: ComicBook;
   position: Position | null;
+  /** Where the window was asked to open, ahead of `position`. */
+  place?: ReaderPlace;
   settings: Settings;
   appTheme: AppTheme;
 }
@@ -198,6 +243,10 @@ export const saveHighlight = async (
 
 export const deleteHighlight = (id: number) =>
   invoke<void>("reader_delete_highlight", { id });
+
+/** Looks up a word or short phrase in the bundled offline English dictionary. */
+export const defineWord = (query: string) =>
+  invoke<DictionaryLookup | null>("reader_define", { query });
 
 /** The reader window can only request raster pages from its own comic. */
 export const comicPage = async (index: number) =>

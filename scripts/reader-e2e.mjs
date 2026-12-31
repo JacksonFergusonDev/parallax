@@ -242,6 +242,28 @@ scenario("epub", "a hostile book runs no scripts and reaches no network", async 
   assert.equal(position(ids.Hostile)?.href, "c3.xhtml", "the reader did not save the final section");
 });
 
+scenario("epub", "the reader's own font loads under its CSP", async () => {
+  // load() rejects a face the CSP blocks, which would otherwise only fall back.
+  await read(
+    ids.Long,
+    [
+      `void (async () => {
+        await Promise.all(['DM Sans', 'JetBrains Mono'].map(async (family) => {
+          const faces = [...document.fonts].filter((f) => f.family.replace(/["']/g, '') === family);
+          if (!faces.length) throw new Error(family + ' is not declared');
+          await Promise.all(faces.map((f) => f.load().catch(() => {
+            throw new Error(family + ' ' + f.weight + ' was blocked');
+          })));
+        }));
+        location.hash = 'e2e-done';
+      })().catch((error) => {
+        location.hash = 'e2e-failed:' + encodeURIComponent(error?.message ?? String(error));
+      })`,
+    ],
+    { PARALLAX_E2E_WAIT: "1", PARALLAX_E2E_SECS: "30" },
+  );
+});
+
 scenario("epub", "control: with the CSP loosened, the same scripts are caught", async () => {
   requests = [];
   await read(ids.Hostile, everySection, { PARALLAX_E2E_LOOSE: "1" });
@@ -279,6 +301,20 @@ scenario("epub", "searching for a line goes to it", async () => {
   assert.ok(Number(from) <= 16 && 16 <= Number(to), `page ${found.cfi} doesn't show the line`);
 });
 
+scenario("epub", "opening at a passage keeps the saved place until you move on", async () => {
+  const before = position(ids.Long);
+  assert.ok(before, "no saved place to keep");
+  const env = {
+    PARALLAX_E2E_PLACE: JSON.stringify({ href: "c2.xhtml", quote: "Paragraph 3.5." }),
+  };
+  await new Promise((resolve) => setTimeout(resolve, 1100));
+  await read(ids.Long, [], env);
+  assert.deepEqual(position(ids.Long), before, "opening at a passage saved a place");
+
+  await read(ids.Long, [`document.getElementById('next').click()`], env);
+  assert.equal(position(ids.Long).href, "c2.xhtml", "turning from the passage saved nothing");
+});
+
 scenario("epub", "a highlight with a note is kept for its book", async () => {
   const page = `${view}.renderer.getContents()[0].doc`;
   await read(ids.Long, [
@@ -300,6 +336,225 @@ scenario("epub", "a highlight with a note is kept for its book", async () => {
   assert.equal(
     query("SELECT id FROM reader_highlights WHERE book_id = ?", ids.Hostile).length,
     0,
+  );
+});
+
+scenario("epub", "offline dictionary defines inflected words without reaching the network", async () => {
+  requests = [];
+  await read(
+    ids.Long,
+    [
+      `void (async () => {
+        const deadline = performance.now() + 25000;
+        async function waitFor(find, label) {
+          while (performance.now() < deadline) {
+            const val = find();
+            if (val) return val;
+            await new Promise((r) => setTimeout(r, 50));
+          }
+          throw new Error('Timed out waiting for ' + label);
+        }
+        await waitFor(() => document.getElementById('progress')?.textContent, 'the reader');
+        const doc = await waitFor(() => ${view}?.renderer?.getContents?.()?.[0]?.doc, 'book frame');
+        const p = await waitFor(() => doc.querySelector('p'), 'first paragraph');
+        const textNode = p.firstChild;
+        const idx = textNode.data.indexOf('repeats');
+        if (idx < 0) throw new Error('expected word "repeats" in paragraph');
+        const range = doc.createRange();
+        range.setStart(textNode, idx);
+        range.setEnd(textNode, idx + 'repeats'.length);
+        doc.getSelection().removeAllRanges();
+        doc.getSelection().addRange(range);
+        doc.dispatchEvent(new PointerEvent('pointerup'));
+        const defineBtn = await waitFor(
+          () => {
+            const b = document.getElementById('marker-define');
+            return b && !b.hidden ? b : null;
+          },
+          'Define button',
+        );
+        defineBtn.click();
+        await waitFor(
+          () => {
+            const dict = document.getElementById('dictionary');
+            const def = document.querySelector('#dictionary-body .dictionary-def');
+            return dict && !dict.hidden && def ? def : null;
+          },
+          'dictionary definition',
+        );
+        const word = document.getElementById('dictionary-word').textContent.trim();
+        if (word !== 'repeat') throw new Error('expected lemma "repeat", got ' + word);
+        window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+        await waitFor(() => document.getElementById('dictionary').hidden, 'dictionary close');
+        location.hash = 'e2e-done';
+      })().catch((error) => {
+        location.hash = 'e2e-failed:' + encodeURIComponent(error?.message ?? String(error));
+      })`,
+    ],
+    { PARALLAX_E2E_WAIT: "1", PARALLAX_E2E_SECS: "35" },
+  );
+  assert.deepEqual(requests, [], "dictionary lookup reached the network");
+});
+
+scenario("epub", "footer shows chapter and book reading-time and remaining-page estimates", async () => {
+  await read(
+    ids.Long,
+    [
+      `void (async () => {
+        const deadline = performance.now() + 25000;
+        async function waitFor(find, label) {
+          while (performance.now() < deadline) {
+            const val = find();
+            if (val) return val;
+            await new Promise((r) => setTimeout(r, 50));
+          }
+          throw new Error('Timed out waiting for ' + label);
+        }
+        await waitFor(() => document.querySelector('#progress .progress-chapter')?.textContent, 'chapter estimate');
+        const book = ${view};
+        await book.goTo(0);
+        await waitFor(() => book.lastLocation?.section?.current === 0, 'chapter 1');
+        const initialChapter = document.querySelector('#progress .progress-chapter')?.textContent ?? '';
+        const initialBook = document.querySelector('#progress .progress-book')?.textContent ?? '';
+        const initialTitle = document.getElementById('progress')?.title ?? '';
+        if (!/left in chapter/.test(initialChapter)) throw new Error('missing chapter time: ' + initialChapter);
+        if (!/left in book/.test(initialBook)) throw new Error('missing book time: ' + initialBook);
+        if (!/pages left in book/.test(initialTitle)) throw new Error('missing remaining pages tooltip: ' + initialTitle);
+
+        // Turn several pages forward inside chapter 1 and verify chapter time updates immediately (no 1-page lag).
+        for (let i = 0; i < 4; i++) {
+          const prevCfi = book.lastLocation?.cfi;
+          await book.next();
+          await waitFor(() => book.lastLocation?.cfi && book.lastLocation.cfi !== prevCfi, 'page turn ' + i);
+        }
+        const midChapter = document.querySelector('#progress .progress-chapter')?.textContent ?? '';
+        const midTitle = document.getElementById('progress')?.title ?? '';
+        if (midChapter === initialChapter && midTitle === initialTitle) {
+          throw new Error('chapter estimate did not update after turning pages: ' + midChapter + ' / ' + midTitle);
+        }
+
+        await book.goTo(4);
+        await waitFor(() => book.lastLocation?.section?.current === 4, 'chapter 5');
+        const laterBook = document.querySelector('#progress .progress-book')?.textContent ?? '';
+        if (laterBook === initialBook) throw new Error('book reading time did not update on chapter navigation: ' + laterBook);
+        location.hash = 'e2e-done';
+      })().catch((error) => {
+        location.hash = 'e2e-failed:' + encodeURIComponent(error?.message ?? String(error));
+      })`,
+    ],
+    { PARALLAX_E2E_WAIT: "1", PARALLAX_E2E_SECS: "35" },
+  );
+});
+
+scenario("epub", "keyboard highlight mode selects visible text on page 2+, extends and saves without a pointer", async () => {
+  const beforeCount = query("SELECT id FROM reader_highlights WHERE book_id = ?", ids.Long).length;
+  await read(
+    ids.Long,
+    [
+      `void (async () => {
+        const deadline = performance.now() + 25000;
+        async function waitFor(find, label) {
+          while (performance.now() < deadline) {
+            const val = find();
+            if (val) return val;
+            await new Promise((r) => setTimeout(r, 50));
+          }
+          throw new Error('Timed out waiting for ' + label);
+        }
+        await waitFor(() => document.getElementById('progress')?.textContent, 'the reader');
+        const book = ${view};
+        await book.goTo(0);
+        await waitFor(() => book.lastLocation?.section?.current === 0, 'chapter 1');
+        // Turn forward two pages so page 1 ("Chapter 1", "Paragraph 1.1.") is off-screen.
+        for (let i = 0; i < 2; i++) {
+          const prevCfi = book.lastLocation?.cfi;
+          await book.next();
+          await waitFor(() => book.lastLocation?.cfi && book.lastLocation.cfi !== prevCfi, 'page turn ' + i);
+        }
+        window.dispatchEvent(new KeyboardEvent('keydown', { key: 'h', bubbles: true }));
+        await waitFor(() => !document.getElementById('kb-highlight').hidden, 'keyboard highlight bar');
+        const firstPreview = document.getElementById('kb-highlight-preview').textContent.trim();
+        if (firstPreview.includes('Chapter 1') || firstPreview.includes('Paragraph 1.1.')) {
+          throw new Error('keyboard highlight selected off-screen page 1 text: ' + firstPreview);
+        }
+        window.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }));
+        window.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', shiftKey: true, bubbles: true }));
+        window.dispatchEvent(new KeyboardEvent('keydown', { key: '2', bubbles: true }));
+        window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+        await waitFor(() => document.getElementById('kb-highlight').hidden, 'keyboard highlight close');
+        location.hash = 'e2e-done';
+      })().catch((error) => {
+        location.hash = 'e2e-failed:' + encodeURIComponent(error?.message ?? String(error));
+      })`,
+    ],
+    { PARALLAX_E2E_WAIT: "1", PARALLAX_E2E_SECS: "35" },
+  );
+  const saved = query(
+    "SELECT * FROM reader_highlights WHERE book_id = ? ORDER BY id DESC",
+    ids.Long,
+  );
+  assert.equal(saved.length, beforeCount + 1, "keyboard highlight was not saved");
+  assert.equal(saved[0].color, "green");
+  assert.match(saved[0].cfi, /^epubcfi\(/);
+  assert.ok(
+    !saved[0].text.includes("Chapter 1") && !saved[0].text.includes("Paragraph 1.1."),
+    `saved off-screen page 1 text: ${saved[0].text}`,
+  );
+  assert.ok(saved[0].text.length > 10, `unexpected keyboard highlight text: ${saved[0].text}`);
+});
+
+scenario("epub", "illustration lightbox opens, zooms, drag-pans without closing, and closes with Escape", async () => {
+  const id = await addIllustratedEpub("Illustrated Test");
+  await read(
+    id,
+    [
+      `void (async () => {
+        const deadline = performance.now() + 25000;
+        async function waitFor(find, label) {
+          while (performance.now() < deadline) {
+            const val = find();
+            if (val) return val;
+            await new Promise((r) => setTimeout(r, 50));
+          }
+          throw new Error('Timed out waiting for ' + label);
+        }
+        await waitFor(() => document.getElementById('progress')?.textContent, 'the reader');
+        const doc = await waitFor(() => ${view}?.renderer?.getContents?.()?.[0]?.doc, 'book frame');
+        const img = await waitFor(() => {
+          const el = doc.getElementById('map-img');
+          return el && el.complete && el.naturalWidth > 0 ? el : null;
+        }, 'illustration image');
+        img.click();
+        await waitFor(() => !document.getElementById('lightbox').hidden, 'lightbox open');
+        const caption = document.getElementById('lightbox-caption').textContent.trim();
+        if (caption !== 'Harbor approach map') throw new Error('unexpected caption: ' + caption);
+        document.getElementById('lightbox-200').click();
+        if (document.getElementById('lightbox-zoom-label').textContent.trim() !== '200%') {
+          throw new Error('expected 200% zoom');
+        }
+        // Wait past the initial open click guard, then drag-pan the zoomed image and verify it stays open.
+        await new Promise((r) => setTimeout(r, 350));
+        const stage = document.getElementById('lightbox-stage');
+        const lbImg = document.getElementById('lightbox-image');
+        const rect = lbImg.getBoundingClientRect();
+        const cx = rect.left + rect.width / 2;
+        const cy = rect.top + rect.height / 2;
+        lbImg.dispatchEvent(new PointerEvent('pointerdown', { pointerId: 1, button: 0, clientX: cx, clientY: cy, bubbles: true }));
+        stage.dispatchEvent(new PointerEvent('pointermove', { pointerId: 1, button: 0, clientX: cx + 40, clientY: cy + 20, bubbles: true }));
+        stage.dispatchEvent(new PointerEvent('pointerup', { pointerId: 1, button: 0, clientX: cx + 40, clientY: cy + 20, bubbles: true }));
+        stage.dispatchEvent(new MouseEvent('click', { clientX: cx + 40, clientY: cy + 20, bubbles: true }));
+        if (document.getElementById('lightbox').hidden) {
+          throw new Error('dragging zoomed image closed the lightbox');
+        }
+        window.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }));
+        window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+        await waitFor(() => document.getElementById('lightbox').hidden, 'lightbox close');
+        location.hash = 'e2e-done';
+      })().catch((error) => {
+        location.hash = 'e2e-failed:' + encodeURIComponent(error?.message ?? String(error));
+      })`,
+    ],
+    { PARALLAX_E2E_WAIT: "1", PARALLAX_E2E_SECS: "35" },
   );
 });
 
@@ -429,6 +684,69 @@ function storeZip(entries) {
   eocd.writeUInt32LE(offset, 16);
 
   return Buffer.concat([...localParts, centralDir, eocd]);
+}
+
+/** Creates a tiny illustrated EPUB fixture with a PNG figure for lightbox tests. */
+async function addIllustratedEpub(title) {
+  const dir = await mkdtemp(join(home, "illustrated-"));
+  const archive = join(dir, `${title}.epub`);
+  const width = 240;
+  const height = 160;
+  const chunk = (type, data) => {
+    const body = Buffer.concat([Buffer.from(type), data]);
+    const size = Buffer.alloc(4);
+    size.writeUInt32BE(data.length);
+    const crc = Buffer.alloc(4);
+    crc.writeUInt32BE(crc32(body));
+    return Buffer.concat([size, body, crc]);
+  };
+  const header = Buffer.alloc(13);
+  header.writeUInt32BE(width, 0);
+  header.writeUInt32BE(height, 4);
+  header[8] = 8;
+  const raster = Buffer.alloc((width + 1) * height, 120);
+  for (let y = 0; y < height; y++) raster[y * (width + 1)] = 0;
+  const png = Buffer.concat([
+    Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]),
+    chunk("IHDR", header),
+    chunk("IDAT", deflateSync(raster)),
+    chunk("IEND", Buffer.alloc(0)),
+  ]);
+  const entries = [
+    { name: "mimetype", data: Buffer.from("application/epub+zip", "utf8") },
+    {
+      name: "META-INF/container.xml",
+      data: Buffer.from(
+        '<?xml version="1.0"?><container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container"><rootfiles><rootfile full-path="book.opf" media-type="application/oebps-package+xml"/></rootfiles></container>',
+        "utf8",
+      ),
+    },
+    {
+      name: "book.opf",
+      data: Buffer.from(
+        `<?xml version="1.0"?><package xmlns="http://www.idpf.org/2007/opf" version="3.0" unique-identifier="id"><metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:identifier id="id">illustrated</dc:identifier><dc:title>${title}</dc:title><dc:language>en</dc:language></metadata><manifest><item id="nav" href="nav.xhtml" media-type="application/xhtml+xml" properties="nav"/><item id="c0" href="c0.xhtml" media-type="application/xhtml+xml"/><item id="map" href="map.png" media-type="image/png"/></manifest><spine><itemref idref="c0"/></spine></package>`,
+        "utf8",
+      ),
+    },
+    {
+      name: "nav.xhtml",
+      data: Buffer.from(
+        '<?xml version="1.0" encoding="utf-8"?><html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops"><head><title>Contents</title></head><body><nav epub:type="toc"><ol><li><a href="c0.xhtml">Maps</a></li></ol></nav></body></html>',
+        "utf8",
+      ),
+    },
+    {
+      name: "c0.xhtml",
+      data: Buffer.from(
+        '<?xml version="1.0" encoding="utf-8"?><html xmlns="http://www.w3.org/1999/xhtml"><head><title>Maps</title></head><body><h1>Maps</h1><figure><img id="map-img" src="map.png" alt="Harbor map" width="240" height="160"/><figcaption>Harbor approach map</figcaption></figure><p>Inspect this map in the viewer.</p></body></html>',
+        "utf8",
+      ),
+    },
+    { name: "map.png", data: png },
+  ];
+  await writeFile(archive, storeZip(entries));
+  await run(cliBin, ["library", "add", archive], { env: appEnv() });
+  return query("SELECT id FROM books WHERE title = ?", title)[0].id;
 }
 
 /** Creates a tiny raster-only fixture without checking generated books into Git. */

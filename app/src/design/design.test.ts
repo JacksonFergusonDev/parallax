@@ -188,3 +188,16 @@ describe("Parallax design contract", () => {
     }
   });
 });
+
+describe("styles the markup depends on", () => {
+  const main = styles["styles.css"];
+
+  it("leaves the window's title to .brand, though it's a heading", () => {
+    expect(main).not.toMatch(/\.topbar h1/);
+    expect(main).toMatch(/\n\.brand \{\n {2}margin: 0;/);
+  });
+
+  it("keeps Tune up's progress line to one line", () => {
+    expect(main).toMatch(/\.tune-up-progress \{[^}]*white-space: nowrap/);
+  });
+});

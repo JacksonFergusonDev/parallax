@@ -29,7 +29,10 @@ export class UpscaleEstimate {
 
   constructor(private readonly planned: number) {}
 
-  record(progress: UpscaleProgress, now: number): UpscaleStatus {
+  record(
+    progress: Pick<UpscaleProgress, "id" | "done" | "total">,
+    now: number,
+  ): UpscaleStatus {
     if (progress.id !== this.id) {
       this.earlier += this.total;
       this.id = progress.id;

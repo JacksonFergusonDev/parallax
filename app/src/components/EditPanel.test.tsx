@@ -202,4 +202,24 @@ describe("EditPanel book details", () => {
     expect(text?.className).toBe("");
     expect(toggle?.textContent).toBe("Show less");
   });
+
+  it("disables adding contributors while details are still loading, then syncs cleanly", async () => {
+    await show({ contributors: undefined });
+    const addBtn = [...host.querySelectorAll<HTMLButtonElement>("button")].find(
+      (b) => b.textContent?.includes("Add translator"),
+    )!;
+    expect(addBtn.disabled).toBe(true);
+
+    await show({ contributors: [{ name: "Ann Tr", role: "trl" }] });
+    expect(addBtn.disabled).toBe(false);
+    expect(
+      host.querySelector<HTMLInputElement>(
+        '.contributors input[aria-label="Name"]',
+      )?.value,
+    ).toBe("Ann Tr");
+    const saveBtn = [
+      ...host.querySelectorAll<HTMLButtonElement>("button"),
+    ].find((b) => b.textContent === "Save")!;
+    expect(saveBtn.disabled).toBe(true);
+  });
 });

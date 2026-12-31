@@ -554,3 +554,22 @@ mod saved {
         assert!(matches!(err, GoodreadsError::NotSaved(_)));
     }
 }
+
+#[test]
+fn a_cell_listing_hundreds_of_thousands_of_names_is_read_quickly() {
+    let names: Vec<String> = (0..400_000).map(|i| format!("n{i}")).collect();
+    let names = names.join(",");
+    let csv =
+        format!("Title,Author,Additional Authors,Bookshelves\nDune,H,\"{names}\",\"{names}\"\n");
+    // Comparing every name with every other one takes many minutes, so the
+    // deadline is far from both.
+    let (done, result) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let books = parallax_core::goodreads::parse(csv.as_bytes()).unwrap();
+        done.send((books[0].authors.len(), books[0].shelves.len()))
+    });
+    let counts = result
+        .recv_timeout(std::time::Duration::from_secs(60))
+        .expect("still reading after a minute");
+    assert_eq!(counts, (400_001, 400_000));
+}

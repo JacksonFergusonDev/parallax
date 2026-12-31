@@ -10,6 +10,7 @@ import {
   type ExportChoices,
   type OrganizeId,
 } from "../exportOptions";
+import { Dialog } from "./Dialog";
 
 interface Props {
   /** How many books will be exported. */
@@ -37,13 +38,10 @@ export function ExportLibrary({ count, selection, onExport, onClose }: Props) {
     getSetting("export_options")
       .then((saved) => alive && setChoices(parseChoices(saved)))
       .catch(() => undefined);
-    const onKey = (e: KeyboardEvent) => e.key === "Escape" && onClose();
-    window.addEventListener("keydown", onKey);
     return () => {
       alive = false;
-      window.removeEventListener("keydown", onKey);
     };
-  }, [onClose]);
+  }, []);
 
   const change = (next: Partial<ExportChoices>) =>
     setChoices((prev) => ({ ...prev, ...next }));
@@ -68,164 +66,164 @@ export function ExportLibrary({ count, selection, onExport, onClose }: Props) {
     });
   };
 
+  const heading = selection
+    ? `Export ${books}`
+    : `Export your library (${books})`;
+
   return (
-    <div className="modal-backdrop" onClick={onClose}>
-      <form
-        className="modal export"
-        onSubmit={submit}
-        onClick={(e) => e.stopPropagation()}
-        aria-labelledby={`${organizeId}-title`}
+    <Dialog
+      label={heading}
+      className="export"
+      onClose={onClose}
+      onSubmit={submit}
+    >
+      <h2>{heading}</h2>
+      <p className="muted">
+        Your books with your edits and covers, ready to share or keep as a
+        backup. Parallax can import the file again.
+      </p>
+      <p className="export-summary">{describeChoices(choices)}</p>
+      <button
+        type="button"
+        className="link export-toggle"
+        aria-expanded={customize}
+        onClick={() => setCustomize((open) => !open)}
       >
-        <h2 id={`${organizeId}-title`}>
-          {selection ? `Export ${books}` : `Export your library (${books})`}
-        </h2>
-        <p className="muted">
-          Your books with your edits and covers, ready to share or keep as a
-          backup. Parallax can import the file again.
-        </p>
-        <p className="export-summary">{describeChoices(choices)}</p>
-        <button
-          type="button"
-          className="link export-toggle"
-          aria-expanded={customize}
-          onClick={() => setCustomize((open) => !open)}
-        >
-          {customize ? "Hide options" : "Customise…"}
-        </button>
-        {customize && (
-          <div className="export-options">
-            <div className="export-field" role="group" aria-label="Save as">
-              <span className="export-label">Save as</span>
-              <div className="segmented">
-                {[true, false].map((archive) => (
-                  <button
-                    key={String(archive)}
-                    type="button"
-                    className={choices.archive === archive ? "active" : ""}
-                    aria-pressed={choices.archive === archive}
-                    onClick={() => change({ archive })}
-                  >
-                    {archive ? "ZIP file" : "Folder"}
-                  </button>
-                ))}
-              </div>
-            </div>
-            <div className="export-field">
-              <label className="export-label" htmlFor={organizeId}>
-                Organise by
-              </label>
-              <select
-                id={organizeId}
-                value={choices.organize}
-                onChange={(e) =>
-                  change({ organize: e.target.value as OrganizeId })
-                }
-              >
-                {ORGANIZE.map((o) => (
-                  <option key={o.id} value={o.id}>
-                    {o.label}
-                  </option>
-                ))}
-                <option value="custom">Custom</option>
-              </select>
-            </div>
-            {choices.organize === "custom" && (
-              <div className="export-field">
-                <label className="export-label" htmlFor={templateId}>
-                  Template
-                </label>
-                <input
-                  id={templateId}
-                  aria-describedby={templateHint}
-                  aria-invalid={problem !== null}
-                  spellCheck={false}
-                  autoCapitalize="off"
-                  autoCorrect="off"
-                  value={choices.template}
-                  onChange={(e) => change({ template: e.target.value })}
-                />
-                <p
-                  className={problem ? "hint export-problem" : "hint"}
-                  id={templateHint}
+        {customize ? "Hide options" : "Customise…"}
+      </button>
+      {customize && (
+        <div className="export-options">
+          <div className="export-field" role="group" aria-label="Save as">
+            <span className="export-label">Save as</span>
+            <div className="segmented">
+              {[true, false].map((archive) => (
+                <button
+                  key={String(archive)}
+                  type="button"
+                  className={choices.archive === archive ? "active" : ""}
+                  aria-pressed={choices.archive === archive}
+                  onClick={() => change({ archive })}
                 >
-                  {problem ??
-                    "Use {title}, {author}, {authors}, {series}, {series_index}, {genre}, {publisher}, {year}, {language} and {id}. A / starts a folder. Text in [ ] is left out when a field in it is empty."}
-                </p>
-              </div>
-            )}
-            <div
-              className="export-field"
-              role="group"
-              aria-label="Format"
-              aria-describedby={formatHint}
-            >
-              <span className="export-label">Format</span>
-              <div className="segmented">
-                {(["epub", "kepub"] as const).map((format) => (
-                  <button
-                    key={format}
-                    type="button"
-                    className={choices.format === format ? "active" : ""}
-                    aria-pressed={choices.format === format}
-                    onClick={() => change({ format })}
-                  >
-                    {format === "epub" ? "EPUB" : "KEPUB"}
-                  </button>
-                ))}
-              </div>
-              <p className="hint" id={formatHint}>
-                {choices.format === "epub"
-                  ? "Opens in any reading app or e-reader."
-                  : "Kobo's format, converted as books sent to a Kobo are. Best when the books are going onto a Kobo."}{" "}
-                Comics stay CBZ.
-              </p>
-            </div>
-            <div className="export-field">
-              <label className="export-check">
-                <input
-                  type="checkbox"
-                  checked={choices.archive && settings}
-                  disabled={!choices.archive}
-                  aria-describedby={settingsHint}
-                  onChange={(e) => setSettings(e.target.checked)}
-                />
-                Include my Parallax settings
-              </label>
-              <p className="hint" id={settingsHint}>
-                {choices.archive
-                  ? "Importing the file into Parallax offers to use them. Reading history, passwords and keys are never included."
-                  : "Only a ZIP file can include settings."}
-              </p>
+                  {archive ? "ZIP file" : "Folder"}
+                </button>
+              ))}
             </div>
           </div>
-        )}
-        <div className="form-actions">
-          <button
-            type="button"
-            className="link export-reset"
-            hidden={
-              !customize ||
-              JSON.stringify(choices) === JSON.stringify(DEFAULT_CHOICES)
-            }
-            onClick={() => {
-              setChoices(DEFAULT_CHOICES);
-              setSettings(false);
-            }}
+          <div className="export-field">
+            <label className="export-label" htmlFor={organizeId}>
+              Organise by
+            </label>
+            <select
+              id={organizeId}
+              value={choices.organize}
+              onChange={(e) =>
+                change({ organize: e.target.value as OrganizeId })
+              }
+            >
+              {ORGANIZE.map((o) => (
+                <option key={o.id} value={o.id}>
+                  {o.label}
+                </option>
+              ))}
+              <option value="custom">Custom</option>
+            </select>
+          </div>
+          {choices.organize === "custom" && (
+            <div className="export-field">
+              <label className="export-label" htmlFor={templateId}>
+                Template
+              </label>
+              <input
+                id={templateId}
+                aria-describedby={templateHint}
+                aria-invalid={problem !== null}
+                spellCheck={false}
+                autoCapitalize="off"
+                autoCorrect="off"
+                value={choices.template}
+                onChange={(e) => change({ template: e.target.value })}
+              />
+              <p
+                className={problem ? "hint export-problem" : "hint"}
+                id={templateHint}
+              >
+                {problem ??
+                  "Use {title}, {author}, {authors}, {series}, {series_index}, {genre}, {publisher}, {year}, {language} and {id}. A / starts a folder. Text in [ ] is left out when a field in it is empty."}
+              </p>
+            </div>
+          )}
+          <div
+            className="export-field"
+            role="group"
+            aria-label="Format"
+            aria-describedby={formatHint}
           >
-            Use defaults
-          </button>
-          <button type="button" className="secondary" onClick={onClose}>
-            Cancel
-          </button>
-          <button
-            type="submit"
-            className="primary"
-            disabled={count === 0 || (customize && problem !== null)}
-          >
-            Export…
-          </button>
+            <span className="export-label">Format</span>
+            <div className="segmented">
+              {(["epub", "kepub"] as const).map((format) => (
+                <button
+                  key={format}
+                  type="button"
+                  className={choices.format === format ? "active" : ""}
+                  aria-pressed={choices.format === format}
+                  onClick={() => change({ format })}
+                >
+                  {format === "epub" ? "EPUB" : "KEPUB"}
+                </button>
+              ))}
+            </div>
+            <p className="hint" id={formatHint}>
+              {choices.format === "epub"
+                ? "Opens in any reading app or e-reader."
+                : "Kobo's format, converted as books sent to a Kobo are. Best when the books are going onto a Kobo."}{" "}
+              Comics stay CBZ.
+            </p>
+          </div>
+          <div className="export-field">
+            <label className="export-check">
+              <input
+                type="checkbox"
+                checked={choices.archive && settings}
+                disabled={!choices.archive}
+                aria-describedby={settingsHint}
+                onChange={(e) => setSettings(e.target.checked)}
+              />
+              Include my Parallax settings
+            </label>
+            <p className="hint" id={settingsHint}>
+              {choices.archive
+                ? "Importing the file into Parallax offers to use them. Reading history, passwords and keys are never included."
+                : "Only a ZIP file can include settings."}
+            </p>
+          </div>
         </div>
-      </form>
-    </div>
+      )}
+      <div className="form-actions">
+        <button
+          type="button"
+          className="link export-reset"
+          hidden={
+            !customize ||
+            JSON.stringify(choices) === JSON.stringify(DEFAULT_CHOICES)
+          }
+          onClick={() => {
+            setChoices(DEFAULT_CHOICES);
+            setSettings(false);
+          }}
+        >
+          Use defaults
+        </button>
+        <button type="button" className="secondary" onClick={onClose}>
+          Cancel
+        </button>
+        <button
+          type="submit"
+          className="primary"
+          disabled={count === 0 || (customize && problem !== null)}
+        >
+          Export…
+        </button>
+      </div>
+    </Dialog>
   );
 }

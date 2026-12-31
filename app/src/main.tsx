@@ -5,7 +5,10 @@ import App from "./App";
 import { BookWarpFilter } from "./components/BookWarpFilter";
 
 async function start() {
-  if (import.meta.env.DEV && !isTauri()) {
+  // VITE_MOCK builds the mock into a production bundle, so `just bench-ui` can
+  // time React as it ships. Release builds leave it unset and drop the mock.
+  const mocked = import.meta.env.DEV || import.meta.env.VITE_MOCK === "1";
+  if (mocked && !isTauri()) {
     const { installMockBackend } = await import("./dev/mockBackend");
     installMockBackend();
   }

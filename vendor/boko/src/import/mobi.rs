@@ -202,6 +202,7 @@ impl MobiImporter {
         let header_size = 78 + num_records * 8;
         let header_bytes = source.read_at(0, header_size)?;
         let (pdb, _) = PdbInfo::parse(&header_bytes)?;
+        pdb.check_overlap(file_len)?;
 
         if pdb.num_records < 2 {
             return Err(crate::Error::Malformed {
@@ -416,7 +417,9 @@ fn extract_text_from_source(
         if mobi.compression == Compression::Huffman && mobi.huff_record_index != NULL_INDEX {
             let huff_data = read_record(mobi.huff_record_index as usize)?;
             let mut cdics = Vec::new();
-            for i in 0..mobi.huff_record_count.saturating_sub(1) {
+            // The count is untrusted; there can't be more than there are records.
+            let count = mobi.huff_record_count.min(pdb.num_records.into());
+            for i in 0..count.saturating_sub(1) {
                 let cdic_idx = mobi.huff_record_index as usize + 1 + i as usize;
                 if let Ok(cdic) = read_record(cdic_idx) {
                     cdics.push(cdic);

@@ -42,15 +42,24 @@ export function sendStatusLabel(status: SendStatus): string {
     : STATUS_LABEL[status.stage];
 }
 
+/** What a search looks in, kept per book: every keystroke reads them all.
+ * A changed book is a new object, so entries never go stale. */
+const haystacks = new WeakMap<Book, string>();
+function haystack(b: Book): string {
+  let text = haystacks.get(b);
+  if (text === undefined) {
+    text = [b.title, ...b.authors, b.series ?? "", ...b.tags]
+      .join(" ")
+      .toLowerCase();
+    haystacks.set(b, text);
+  }
+  return text;
+}
+
 export function filterBooks(books: Book[], query: string): Book[] {
   const terms = query.toLowerCase().split(/\s+/).filter(Boolean);
   if (terms.length === 0) return books;
-  return books.filter((b) => {
-    const haystack = [b.title, ...b.authors, b.series ?? "", ...b.tags]
-      .join(" ")
-      .toLowerCase();
-    return terms.every((t) => haystack.includes(t));
-  });
+  return books.filter((b) => terms.every((t) => haystack(b).includes(t)));
 }
 
 /** Applies a progress event; `batch` is the id list passed to send. */
@@ -166,8 +175,11 @@ export const fromForm = (f: EditForm): MetadataEdit => ({
       : null,
 });
 
-const ARCHIVE_EXTENSIONS = ["zip", "rar", "7z"];
-const BOOK_ARCHIVE = new RegExp(`\\.(${ARCHIVE_EXTENSIONS.join("|")})$`, "i");
+const ARCHIVE_EXTENSIONS = ["zip", "7z"];
+const BOOK_ARCHIVE = new RegExp(
+  `\\.(${[...ARCHIVE_EXTENSIONS, "rar", "cbr"].join("|")})$`,
+  "i",
+);
 
 /** Files accepted by Add Books, including archives containing books. */
 export const BOOK_EXTENSIONS = [
@@ -179,13 +191,17 @@ export const BOOK_EXTENSIONS = [
   "prc",
   "kfx",
   "cbz",
-  "cbr",
   "cb7",
   "pdf",
   ...ARCHIVE_EXTENSIONS,
 ];
 
-const BOOK_FILE = new RegExp(`\\.(${BOOK_EXTENSIONS.join("|")})$`, "i");
+// Dropped .rar and .cbr files still reach the backend so it can import
+// renamed-ZIP .cbr files and show a clear error for real RAR archives.
+const BOOK_FILE = new RegExp(
+  `\\.(${[...BOOK_EXTENSIONS, "cbr", "rar"].join("|")})$`,
+  "i",
+);
 
 export const isBookFile = (path: string) => BOOK_FILE.test(path);
 
@@ -221,10 +237,10 @@ export const seriesValue = (
 
 /** The library's default order: by title, ignoring leading articles. */
 export const defaultOrder = (books: Book[]) =>
-  [...books].sort(
-    (a, b) =>
-      collator.compare(titleKey(a.title), titleKey(b.title)) || a.id - b.id,
-  );
+  books
+    .map((book) => ({ book, key: titleKey(book.title) }))
+    .sort((a, b) => collator.compare(a.key, b.key) || a.book.id - b.book.id)
+    .map((x) => x.book);
 
 /** Group in current shelf order, with numbered volumes in reading order. */
 export function seriesGroups(books: Book[]) {
@@ -364,7 +380,7 @@ export function languageLabel(code: string): string {
 
 /** The book's ISBN, given as an identifier scheme or a prefix on the value. */
 export function isbnOf(b: Book): string | null {
-  for (const { scheme, value } of b.identifiers) {
+  for (const { scheme, value } of b.identifiers ?? []) {
     if (scheme?.toLowerCase() === "isbn") return value;
     const prefixed = !scheme && /^isbn:\s*(.+)/i.exec(value);
     if (prefixed) return prefixed[1];

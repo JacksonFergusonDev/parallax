@@ -1,6 +1,6 @@
 //! Cover upscaling and compression clean-up with a neural network.
 //!
-//! The model takes fixed-size tiles, so a cover is cut into overlapping tiles,
+//! There are two models, see [`Model`]. Each takes fixed-size tiles, so a cover is cut into overlapping tiles,
 //! each is run through an [`Engine`], and the middles are stitched back
 //! together. The overlap gives the network context at tile edges, which keeps
 //! seams out of the result. Only [`coreml`] talks to the model.
@@ -16,7 +16,28 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use image::imageops::FilterType;
 use image::{DynamicImage, ImageFormat, Rgb, RgbImage};
 
-/// Tile side the model was converted with (scripts/convert_upscale_model.py).
+/// Which of the two models to run (scripts/build_upscale_model.py builds them).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Model {
+    /// realesr-general-x4v3, a small network that runs on the Neural Engine
+    /// and takes under a second for a cover.
+    Fast,
+    /// 4xBHI_dat2_real, a transformer that keeps a little more detail on the
+    /// GPU and is about a hundred times slower.
+    Detailed,
+}
+
+impl Model {
+    /// The compiled model's folder name.
+    pub const fn file_name(self) -> &'static str {
+        match self {
+            Self::Fast => "cover-upscaler.mlmodelc",
+            Self::Detailed => "cover-upscaler-detailed.mlmodelc",
+        }
+    }
+}
+
+/// Tile side both models were converted with (scripts/convert_upscale_model.py).
 pub const TILE: u32 = 288;
 /// Context kept around each tile's middle and thrown away afterwards.
 const OVERLAP: u32 = 16;
@@ -115,6 +136,9 @@ pub fn upscale(
                 return Err(Error::Cancelled);
             }
             let tile = engine.run(&cut_tile(image, left, top))?;
+            if cancelled.load(Ordering::Relaxed) {
+                return Err(Error::Cancelled);
+            }
             let wanted = (TILE * SCALE) as usize;
             if tile.len() != 3 * wanted * wanted {
                 return Err(Error::Model(format!(
@@ -198,7 +222,7 @@ pub struct CoreMl;
 
 #[cfg(not(target_os = "macos"))]
 impl CoreMl {
-    pub fn load(_path: &std::path::Path) -> Result<Self> {
+    pub fn load(_path: &std::path::Path, _model: Model) -> Result<Self> {
         Err(Error::Unavailable("it needs macOS".into()))
     }
 }
@@ -304,6 +328,28 @@ mod tests {
         );
         assert!(matches!(result, Err(Error::Cancelled)));
         assert_eq!(tiles, 1);
+    }
+
+    #[test]
+    fn cancelling_mid_tile_skips_progress_even_on_the_last_tile() {
+        struct CancelMidRun<'a>(&'a AtomicBool);
+        impl Engine for CancelMidRun<'_> {
+            fn run(&self, tile: &[f32]) -> Result<Vec<f32>> {
+                self.0.store(true, Ordering::Relaxed);
+                Nearest.run(tile)
+            }
+        }
+        let image = gradient(8, 8);
+        let cancelled = AtomicBool::new(false);
+        let mut reported = 0;
+        let result = upscale(
+            &CancelMidRun(&cancelled),
+            &image,
+            |_, _| reported += 1,
+            &cancelled,
+        );
+        assert!(matches!(result, Err(Error::Cancelled)));
+        assert_eq!(reported, 0);
     }
 
     #[test]

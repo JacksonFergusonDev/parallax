@@ -75,9 +75,14 @@ export function placeNear(
 
 /** A range's box in the reader window, from inside a page's frame. */
 export function boxInWindow(range: Range): Box {
-  const rect = range.getBoundingClientRect();
+  const rect = range.getBoundingClientRect?.() ?? {
+    left: 0,
+    top: 0,
+    right: 0,
+    bottom: 0,
+  };
   const frame = range.startContainer.ownerDocument?.defaultView?.frameElement;
-  const offset = frame?.getBoundingClientRect() ?? { left: 0, top: 0 };
+  const offset = frame?.getBoundingClientRect?.() ?? { left: 0, top: 0 };
   return {
     left: rect.left + offset.left,
     top: rect.top + offset.top,

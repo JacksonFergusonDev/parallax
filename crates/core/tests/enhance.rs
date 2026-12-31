@@ -55,7 +55,7 @@ fn a_book_without_a_description_gets_one() {
         Some("<b>A test.</b> Of descriptions.")
     );
     // Nothing else is proposed from a book's details.
-    assert!(details.values.authors.is_empty() && details.values.publisher.is_none());
+    assert!(proposal.authors.is_none() && details.values.publisher.is_none());
 
     let applied = enhance::apply(
         &mut library,
@@ -215,8 +215,8 @@ fn applying_a_catalog_record_saves_identifiers_when_other_fields_are_filled() {
         &mut library,
         &[Accepted {
             book_id: comic.id,
+            authors: vec!["Other Writer".into()],
             details: Some(enhance::Details {
-                authors: vec!["Other Writer".into()],
                 contributors: Vec::new(),
                 publisher: Some("Other Publisher".into()),
                 description: Some("Other Synopsis".into()),

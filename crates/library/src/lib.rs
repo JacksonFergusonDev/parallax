@@ -14,16 +14,24 @@
 //! ```
 
 mod authors;
+mod catalogue;
+mod cfi;
 mod color;
 mod comics;
 mod format;
 mod goodreads;
+mod highlights;
+mod listing;
 mod metadata_origins;
+#[cfg(any(test, feature = "test-support"))]
+mod query_count;
 mod rules;
 mod schema;
+mod similar;
 mod snapshots;
 mod stores;
 
+use std::cell::RefCell;
 use std::fs;
 use std::io::{self, Read};
 use std::path::{Path, PathBuf};
@@ -36,11 +44,18 @@ use serde::Serialize;
 use sha2::{Digest, Sha256};
 
 pub use authors::normalize_authors;
+pub use catalogue::{CatalogueEntry, catalogue, setting_at};
 pub use color::{dominant_color, dominant_colors};
 pub use comics::COMICS_KIND;
 pub use format::{Direction, Format, Kind};
 pub use goodreads::{GoodreadsImport, GoodreadsImportRecord, GoodreadsRow, GoodreadsWrite};
+pub use highlights::{
+    Highlight, HighlightFilter, HighlightPlace, HighlightSort, Source, is_page, select_highlights,
+};
+pub use listing::{BookDetail, BookSummary, ListedBook, ListedBookSummary};
 pub use metadata_origins::{MetadataField, MetadataOrigin, MetadataOrigins, MetadataSources};
+#[cfg(any(test, feature = "test-support"))]
+pub use query_count::QueryCount;
 pub use rules::{Rule, RuleKind};
 pub use snapshots::{REMOVED_KEPT_DAYS, SNAPSHOTS_KEPT, Snapshot, SnapshotRestore};
 pub use stores::{
@@ -143,6 +158,9 @@ pub struct Book {
     pub custom_cover: bool,
     /// The custom cover came from the upscaler.
     pub cover_upscaled: bool,
+    /// Broken links and cover pages are put right in the copies that are read,
+    /// sent and exported. The stored original stays as it was.
+    pub repaired: bool,
     pub added_at: String,
     pub modified_at: String,
 }
@@ -176,21 +194,25 @@ impl Book {
     /// The first identifier with one of these schemes, given either as the
     /// scheme or as a `scheme:` prefix on the value (how calibre writes some).
     fn identifier(&self, schemes: &[&str]) -> Option<&str> {
-        self.identifiers.iter().find_map(|i| {
-            if let Some(s) = i.scheme.as_deref() {
-                schemes
-                    .iter()
-                    .any(|w| s.eq_ignore_ascii_case(w))
-                    .then_some(i.value.as_str())
-            } else {
-                let (s, value) = i.value.split_once(':')?;
-                schemes
-                    .iter()
-                    .any(|w| s.eq_ignore_ascii_case(w))
-                    .then_some(value.trim())
-            }
-        })
+        identifier_in(&self.identifiers, schemes)
     }
+}
+
+fn identifier_in<'a>(identifiers: &'a [Identifier], schemes: &[&str]) -> Option<&'a str> {
+    identifiers.iter().find_map(|i| {
+        if let Some(s) = i.scheme.as_deref() {
+            schemes
+                .iter()
+                .any(|w| s.eq_ignore_ascii_case(w))
+                .then_some(i.value.as_str())
+        } else {
+            let (s, value) = i.value.split_once(':')?;
+            schemes
+                .iter()
+                .any(|w| s.eq_ignore_ascii_case(w))
+                .then_some(value.trim())
+        }
+    })
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -219,6 +241,7 @@ pub struct DeviceCopy {
 pub struct Library {
     root: PathBuf,
     conn: Connection,
+    similar: RefCell<Option<similar::SimilarIndex>>,
 }
 
 impl Library {
@@ -227,7 +250,11 @@ impl Library {
         fs::create_dir_all(root.join("books")).map_err(|e| io_err(&root, e))?;
         let conn = Connection::open(root.join("library.sqlite"))?;
         schema::migrate(&conn)?;
-        let library = Self { root, conn };
+        let library = Self {
+            root,
+            conn,
+            similar: RefCell::default(),
+        };
         library.backfill_contributors();
         library.backfill_extents();
         Ok(library)
@@ -301,7 +328,7 @@ impl Library {
         &self.root
     }
 
-    /// Imports an EPUB, or a comic (CBZ, or CBR, CB7 or PDF, which are kept
+    /// Imports an EPUB, or a comic (CBZ, or CB7 or PDF, which are kept
     /// as CBZ).
     pub fn import(&mut self, path: &Path) -> Result<ImportOutcome> {
         if parallax_comic::is_pdf(path) {
@@ -678,7 +705,10 @@ impl Library {
             self.export_comic(&book, out)?;
             return Ok(book);
         }
-        let epub = Epub::open(self.book_file(id))?;
+        let mut epub = Epub::open(self.book_file(id))?;
+        if book.repaired {
+            epub = epub.repaired()?;
+        }
         let custom = if book.custom_cover {
             let jpeg = fs::read(self.custom_cover_file(id))
                 .map_err(|e| io_err(&self.custom_cover_file(id), e))?;
@@ -709,6 +739,17 @@ impl Library {
         };
         epub.write(&book.edit(), cover.as_ref(), out)?;
         Ok(book)
+    }
+
+    /// Puts the book's broken links and cover page right from now on, or goes
+    /// back to the book as it was imported. Copies on devices count as out of
+    /// date either way.
+    pub fn set_repaired(&mut self, id: i64, repaired: bool) -> Result<Book> {
+        self.conn.execute(
+            "UPDATE books SET repaired = ?1, modified_at = ?2 WHERE id = ?3 AND repaired != ?1",
+            params![repaired, now(), id],
+        )?;
+        self.book(id)
     }
 
     /// Uses `image` (any common format) as the book's cover from now on.
@@ -883,25 +924,6 @@ impl Library {
         let title = meta.title.as_deref().unwrap_or_default();
         self.find_matching(title, &normalize_authors(&meta.authors), isbn, None)
     }
-
-    fn find_matching(
-        &self,
-        title: &str,
-        authors: &[String],
-        isbn: Option<&str>,
-        exclude: Option<i64>,
-    ) -> Result<Option<i64>> {
-        let key = similarity_key(title, authors);
-        Ok(self
-            .books()?
-            .into_iter()
-            .filter(|other| Some(other.id) != exclude)
-            .find(|other| {
-                (isbn.is_some() && isbn == other.isbn())
-                    || similarity_key(&other.title, &other.authors) == key
-            })
-            .map(|other| other.id))
-    }
 }
 
 fn book_dir(root: &Path, id: i64) -> PathBuf {
@@ -955,6 +977,7 @@ fn book_from_row(row: &Row) -> rusqlite::Result<Book> {
         has_cover: row.get("has_cover")?,
         custom_cover: row.get("custom_cover")?,
         cover_upscaled: row.get("cover_upscaled")?,
+        repaired: row.get("repaired")?,
         added_at: row.get("added_at")?,
         modified_at: row.get("modified_at")?,
     })
@@ -1013,6 +1036,11 @@ fn reencode(data: &[u8], format: image::ImageFormat) -> Result<Vec<u8>> {
     img.write_to(&mut out, format)
         .map_err(|e| Error::BadImage(e.to_string()))?;
     Ok(out.into_inner())
+}
+
+/// The hash a book's row holds for the file at `path`.
+pub fn file_hash(path: &Path) -> Result<String> {
+    hash_file(path).map(|(hash, _)| hash)
 }
 
 fn hash_file(path: &Path) -> Result<(String, u64)> {
@@ -1087,6 +1115,7 @@ mod tests {
             has_cover: false,
             custom_cover: false,
             cover_upscaled: false,
+            repaired: false,
             added_at: String::new(),
             modified_at: String::new(),
         }

@@ -68,7 +68,11 @@ export function GoodreadsView({ stamp, onImport }: Props) {
   if (!insights || insights.totals.books === 0)
     return (
       <div className="reading-empty">
-        {error && <p className="notice notice-error wrap">{error}</p>}
+        {error && (
+          <p className="notice notice-error wrap" role="alert">
+            {error}
+          </p>
+        )}
         <ShelfArt />
         <p className="dropzone-title">No Goodreads books yet</p>
         <p className="muted">

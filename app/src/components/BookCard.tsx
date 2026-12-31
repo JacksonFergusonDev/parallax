@@ -38,9 +38,17 @@ export const BookCard = memo(function BookCard({
       aria-label={`${book.title}${book.authors[0] ? ` by ${book.authors[0]}` : ""}`}
       onClick={(e) => onSelect(book.id, e)}
       aria-description={
-        status
-          ? sendStatusLabel(status)
-          : deviceState && deviceStateLabels(deviceName)[deviceState]
+        // The name is title and author; this says what the badges show.
+        [
+          status
+            ? status.stage === "failed"
+              ? `${sendStatusLabel(status)}: ${status.error}`
+              : sendStatusLabel(status)
+            : deviceState && deviceStateLabels(deviceName)[deviceState],
+          readState(book) !== "unread" && progressLabel(book),
+        ]
+          .filter(Boolean)
+          .join(", ") || undefined
       }
       title={status?.stage === "failed" ? status.error : undefined}
     >

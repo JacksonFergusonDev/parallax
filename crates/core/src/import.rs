@@ -6,6 +6,7 @@
 //! it shows as "On Kobo" without being sent again. Store books are skipped:
 //! they're DRM-protected and Kobo keeps them in its cloud.
 
+use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
 use parallax_device::DeviceBook;
@@ -37,6 +38,14 @@ pub struct DeviceImportOutcome {
     pub result: Result<DeviceImport, String>,
 }
 
+#[derive(Debug, thiserror::Error)]
+pub enum Error {
+    #[error(transparent)]
+    Device(#[from] parallax_device_kobo::Error),
+    #[error(transparent)]
+    Library(#[from] parallax_library::Error),
+}
+
 /// Imports `content_ids` (all books when `None`) from `device` into
 /// `library`. `on_progress(index, total, title)` is called before each book.
 pub fn import_from_device(
@@ -44,7 +53,7 @@ pub fn import_from_device(
     device: &KoboDevice,
     content_ids: Option<&[String]>,
     mut on_progress: impl FnMut(usize, usize, &str),
-) -> parallax_device_kobo::Result<Vec<DeviceImportOutcome>> {
+) -> Result<Vec<DeviceImportOutcome>, Error> {
     let books: Vec<DeviceBook> = device
         .open_db()?
         .books()?
@@ -53,6 +62,16 @@ pub fn import_from_device(
         .collect();
     let serial = device.version().serial.clone();
     let state = device.parallax_state();
+    let managed_ids: HashMap<&str, i64> = state
+        .books
+        .iter()
+        .filter_map(|b| Some((b.content_id.as_str(), b.library_book?)))
+        .collect();
+    let mut existing_content_ids: HashSet<String> = library
+        .device_copies(&serial)?
+        .into_iter()
+        .map(|c| c.content_id)
+        .collect();
     let total = books.len();
     // Only adds books, so worth doing without a snapshot if one can't be made.
     if total > 0 {
@@ -63,12 +82,15 @@ pub fn import_from_device(
         .enumerate()
         .map(|(i, book)| {
             on_progress(i + 1, total, &book.title);
-            let managed_id = state
-                .books
-                .iter()
-                .find(|b| b.content_id == book.id)
-                .and_then(|b| b.library_book);
-            let result = import_one(library, device, &serial, &book, managed_id);
+            let managed_id = managed_ids.get(book.id.as_str()).copied();
+            let result = import_one(
+                library,
+                device,
+                &serial,
+                &book,
+                managed_id,
+                &mut existing_content_ids,
+            );
             DeviceImportOutcome {
                 content_id: book.id,
                 title: book.title,
@@ -90,9 +112,9 @@ fn import_one(
     serial: &str,
     book: &DeviceBook,
     managed_id: Option<i64>,
+    existing_content_ids: &mut HashSet<String>,
 ) -> Result<DeviceImport, String> {
-    let copies = library.device_copies(serial).map_err(|e| e.to_string())?;
-    if copies.iter().any(|c| c.content_id == book.id) {
+    if existing_content_ids.contains(&book.id) {
         return Ok(skip("already in your library"));
     }
     let Some(path) = book.path.as_deref().filter(|_| book.sideloaded) else {
@@ -110,10 +132,12 @@ fn import_one(
         let ext = path.rsplit('.').next().unwrap_or_default();
         return Ok(skip(&format!("not an EPUB or comic (.{ext})")));
     }
-    let link = |library: &Library, book_id: i64| {
+    let mut link = |library: &Library, book_id: i64| -> Result<(), String> {
         library
             .record_device_copy(book_id, serial, path, &book.id)
-            .map_err(|e| e.to_string())
+            .map_err(|e| e.to_string())?;
+        existing_content_ids.insert(book.id.clone());
+        Ok(())
     };
     // Comics carry no Kobo markup, so the file is imported as it is.
     if is_comic {

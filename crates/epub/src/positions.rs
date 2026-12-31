@@ -13,9 +13,10 @@
 //! point at the element holding the text, so the reader opens at the start of
 //! its paragraph.
 
+use std::collections::HashMap;
 use std::path::Path;
 
-use roxmltree::{Document, Node, ParsingOptions};
+use roxmltree::{Document, Node};
 
 use crate::{Error, Result, open_zip, opf, read_entry, resolve_href};
 
@@ -356,47 +357,46 @@ fn read_chapter(book: &Path, chapter: &str) -> Result<Option<String>> {
 }
 
 fn parse(text: &str) -> Result<Document<'_>> {
-    Document::parse_with_options(
-        text,
-        ParsingOptions {
-            allow_dtd: true,
-            ..ParsingOptions::default()
-        },
-    )
-    .map_err(|e| Error::Invalid(e.to_string()))
+    crate::xml::parse_with_dtd(text).map_err(Error::Invalid)
 }
 
 /// The CFI step to `href`'s spine item, as foliate builds it from the
 /// package document, and the chapter's path in the zip.
 fn spine_step(package: &Document, opf_path: &str, href: &str) -> Option<(String, String)> {
     let root = package.root_element();
-    let items: Vec<Node> = root
-        .descendants()
-        .filter(|n| n.has_tag_name("item"))
-        .collect();
+    let mut items = HashMap::new();
+    for item in root.descendants().filter(|n| n.has_tag_name("item")) {
+        if let Some(id) = item.attribute("id") {
+            items.entry(id).or_insert(item);
+        }
+    }
     let spine = root.children().find(|n| n.has_tag_name("spine"))?;
     let wanted = href.rsplit('/').next().unwrap_or(href);
     let mut by_name = None;
     let mut ambiguous = false;
+    let mut found = None;
     for itemref in spine.children().filter(Node::is_element) {
         let idref = itemref.attribute("idref")?;
         let Some(path) = items
-            .iter()
-            .find(|i| i.attribute("id") == Some(idref))
+            .get(idref)
             .and_then(|i| i.attribute("href"))
             .map(|h| resolve_href(opf_path, h))
         else {
             continue;
         };
-        let step = format!("{}{}", element_step(spine), element_step_with_id(itemref));
         if path == href {
-            return Some((step, path));
+            found = Some((itemref, path));
+            break;
         }
         if path.rsplit('/').next() == Some(wanted) {
-            ambiguous |= by_name.replace((step, path)).is_some();
+            ambiguous |= by_name.replace((itemref, path)).is_some();
         }
     }
-    if ambiguous { None } else { by_name }
+    // Finding a step counts the siblings before it, so only the one that
+    // matched is worked out: a spine can be very long.
+    let (itemref, path) = found.or_else(|| by_name.filter(|_| !ambiguous))?;
+    let step = format!("{}{}", element_step(spine), element_step_with_id(itemref));
+    Some((step, path))
 }
 
 /// Steps from `<html>` down to `node`: `/4/2/6`.

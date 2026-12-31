@@ -20,7 +20,7 @@
 
 Import books, improve their metadata and covers, convert them to KEPUB, and manage the Kobo’s own collections. You can import DRM-free Kindle-format books, and send books to a Kindle by cable or email. Kindle support is new and [hasn't been tested on a Kindle yet](docs/device-support.md#kindle).
 
-Licensed under GPLv3. Device logic is ported from [calibre](https://calibre-ebook.com)'s Kobo, Kindle and MTP drivers; EPUB to KEPUB conversion uses [kepubify](https://pgaskin.net/kepubify/), Amazon formats are read and written with [boko](https://github.com/zacharydenton/boko), and Kindles that don't appear as a drive are reached with [mtp-rs](https://github.com/vdavid/mtp-rs).
+Licensed under GPLv3. Device logic is ported from [calibre](https://calibre-ebook.com)'s Kobo, Kindle and MTP drivers; EPUB to KEPUB conversion uses [kepubify](https://pgaskin.net/kepubify/), Amazon formats are read and written with [boko](https://github.com/zacharydenton/boko), Kindles that don't appear as a drive are reached with [mtp-rs](https://github.com/vdavid/mtp-rs), and the bundled offline English dictionary uses [Princeton WordNet 3.1](https://wordnet.princeton.edu/) under the [Princeton WordNet License](app/src-tauri/licenses/WordNet-3.1.txt).
 
 ## Installing it
 
@@ -54,14 +54,14 @@ cargo install --locked --git https://github.com/JacksonFergusonDev/parallax para
 
 Shortcuts below use `⌘` on macOS and `Ctrl` on Windows and Linux (for example, `⌘O` / `Ctrl+O`).
 
-1. Drop EPUBs, DRM-free Kindle books (AZW3, MOBI, AZW, PRC, KFX), comic archives (CBZ, CBR, CB7), PDF comics, or ZIP, RAR and 7z bundles of books onto the window (or **Add Books…**, `⌘O` / `Ctrl+O`). Bundles can contain folders of books. Edit title, authors, series, tags and cover in the side panel. Parallax leaves the original files untouched.
+1. Drop EPUBs, DRM-free Kindle books (AZW3, MOBI, AZW, PRC, KFX), comic archives (CBZ, CB7), PDF comics, or ZIP and 7z bundles of books onto the window (or **Add Books…**, `⌘O` / `Ctrl+O`). Bundles can contain folders of books. Edit title, authors, series, tags and cover in the side panel. Parallax leaves the original files untouched.
 2. Connect your Kobo by USB and tap **Connect** on its screen.
 3. Select books and **Send to Kobo**, optionally straight into a collection. Then **Eject Kobo** and unplug it so it imports them.
-4. **Read** in the side panel opens a book in its own window and remembers where you stopped. **Search** (`⌘F` / `Ctrl+F`) finds a word or line in it. Select text to highlight it or add a note, listed under the pen button with **Copy all**; footnotes open over the page; **Back** (`⌘[` / `Ctrl+[`) returns after a jump; the speaker button reads aloud; **Aa** sets theme, size, pages or scrolling, line length, margins and spacing. Books are shown with their scripts blocked and no internet access.
+4. **Read** in the side panel opens a book in its own window and remembers where you stopped. **Search** (`⌘F` / `Ctrl+F`) finds a word or line in it. Select text (or press `H` to select from the keyboard) to highlight it, add a note, or choose **Define** to look up a word offline. Highlights are listed under the pen button with **Copy all**, and with every other book's under **Reading → Highlights**, where you can search and export them. Click or press Enter on an illustration or map to zoom and pan it in the lightbox. Footnotes open over the page; the footer estimates remaining time and pages for the chapter and book; **Back** (`⌘[` / `Ctrl+[`) returns after a jump; the speaker button reads aloud; **Aa** sets theme, size, pages or scrolling, line length, margins and spacing. Books are shown with their scripts blocked and no internet access.
 5. The **On Kobo** tab (`⌘2` / `Ctrl+2`) shows what's on the device, with reading progress, and lets you manage collections, remove books, and turn folders into collections.
 6. With a Kindle, connect it by USB and unlock it, then **Send to Kindle**. Or set up Send to Kindle by email in **Settings › Kindle** and choose **Email to Kindle**, which needs no cable. See [Kindle](docs/device-support.md#kindle) for what works.
 
-Choose **Library tools › Add comic folder…** to bundle pages or chapter archives as a volume. The comic reader supports spreads, vertical scroll, zoom and bookmarks. Parallax prepares comic pages for the Kobo screen when sending. See [device support](docs/device-support.md) for hardware verification and compatibility.
+Choose **Library tools › Add comic folder** to bundle pages or chapter archives as a volume. The comic reader supports spreads, vertical scroll, zoom and bookmarks. Parallax prepares comic pages for the Kobo screen when sending. See [device support](docs/device-support.md) for hardware verification and compatibility.
 
 Every change to the Kobo's database is backed up first, compressed, in your app data folder:
 
@@ -79,8 +79,7 @@ Requires Rust (stable), Node and pnpm, [just](https://github.com/casey/just), an
 
 Platform-specific prerequisites:
 
-- **Linux:** install the Tauri and libarchive development libraries (`sudo apt-get install libarchive-dev libwebkit2gtk-4.1-dev libxdo-dev libayatana-appindicator3-dev librsvg2-dev`).
-- **Windows:** install static `libarchive` with `vcpkg` (`vcpkg install "libarchive[core,bzip2,lz4,lzma,zstd]:x64-windows-static-md" --classic`, or `arm64-windows-static-md` on arm64) and set `VCPKG_ROOT` and `VCPKGRS_TRIPLET`.
+- **Linux:** install the Tauri development libraries (`sudo apt-get install libwebkit2gtk-4.1-dev libxdo-dev libayatana-appindicator3-dev librsvg2-dev`).
 
 Run `just sync` to set up the checkout and `prek install` to enable the Git hooks. Commits run formatting and quick checks on changed files. Pushes run the slower builds, linters, type checks and tests. Run `just sync` after changing dependencies so the push hooks can verify the pnpm lockfiles offline.
 
@@ -100,9 +99,9 @@ The Python project and lockfile live in `scripts/`. uv selects Python 3.12 and i
 
 Run `uv run --directory scripts --locked python make_reader_fixtures.py` to regenerate the reader EPUBs. Run `uv run --directory scripts --locked python make_amazon_fixtures.py` with calibre's `ebook-convert` on your PATH to regenerate the Amazon-format books. Both commands write into `tests/fixtures/`.
 
-CI builds and tests the frontend, scripts, and site on Ubuntu. Native Rust checks, tests, and desktop/CLI builds run across all six targets: macOS arm64 and x64, Linux x64 and arm64, and Windows x64 and arm64. Desktop WebView E2E tests exercise the production reader, Settings, menus, and comics on macOS WKWebView (split across two parallel Apple silicon jobs), Linux WebKitGTK, and Windows WebView2. Locally, `just test-reader` runs all 11 cases. The manual **Portability** workflow in the Actions tab runs the Linux and Windows native matrix on its own when needed. The Kobo tests use fixtures and temporary directories.
+CI builds and tests the frontend, scripts, and site on Ubuntu. Native Rust checks, tests, and desktop/CLI builds run across all six targets: macOS arm64 and x64, Linux x64 and arm64, and Windows x64 and arm64. Desktop WebView E2E tests exercise the production reader, Settings, menus, and comics on macOS WKWebView (split across two parallel Apple silicon jobs), Linux WebKitGTK, and Windows WebView2. Locally, `just test-reader` runs all 17 cases. The manual **Portability** workflow in the Actions tab runs the Linux and Windows native matrix on its own when needed. The Kobo tests use fixtures and temporary directories.
 
-`just dev` prompts before stopping processes that occupy Vite’s port (1420). Accepting retries app startup without repeating setup; declining or closing input leaves those processes running.
+`just dev` checks the dev ports (1420 and 1421) and Vite's project lock before starting. If another server is running, choose a free alternate port (1422, 1424, 1426 or 1428) to leave it running, stop the conflicting processes after confirming their identities, or quit. Without a terminal, the launcher uses the first free alternate port. If a port is taken during startup, the launcher still asks before stopping its listener.
 
 `parallax-cli` is a command-line companion for scripting: `cargo run -p parallax-cli -- --help`. It shares the desktop app’s library and core operations.
 
@@ -122,6 +121,6 @@ Install Inkscape and the Space Grotesk font (including Bold), then run `scripts/
 
 ## Cover upscaling
 
-"Upscale cover…" enlarges a cover and removes compression noise with [4xBHI_dat2_real](https://huggingface.co/Phips/4xBHI_dat2_real) by Philip Hofmann, used under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). The weights are converted to Core ML at half precision with a fixed tile size. Every result is reviewed before and after, and nothing changes until it's kept. It's offered for covers under 1680 pixels tall, needs macOS 15 or later, and is hidden on Linux and Windows.
+"Upscale cover…" enlarges a cover and removes compression noise in under a second, using [realesr-general-x4v3](https://github.com/xinntao/Real-ESRGAN) from Real-ESRGAN by Xintao Wang and others, under the [BSD 3-Clause license](app/src-tauri/licenses/Real-ESRGAN.txt). When a cover needs more, "Try detailed model" runs it through [4xBHI_dat2_real](https://huggingface.co/Phips/4xBHI_dat2_real) by Philip Hofmann, used under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/), which can take up to a minute. Both are converted to Core ML at half precision with a fixed tile size. Every result is reviewed before and after, and nothing changes until it's kept. It's offered for covers under 1680 pixels tall, needs macOS 15 or later, and is hidden on Linux and Windows.
 
-The model isn't in the repository. `just upscale-model` builds it on Apple Silicon from the pinned upstream weights (about five minutes and 9 GB of memory, once), and `just build`, `just dev` and `just dev-optimized` run that for you. The app hides the feature when the model is missing.
+The models aren't in the repository. `just upscale-model` builds them on Apple Silicon from the pinned upstream weights (about five minutes and 9 GB of memory, once), and `just build`, `just dev` and `just dev-optimized` run that for you. The app hides the feature when either model is missing.

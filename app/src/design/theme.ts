@@ -1,20 +1,22 @@
 // The app's theme, shared by every window. tokens.css holds each palette
-// under `:root[data-theme=…]`; this decides which one a window shows.
+// under `[data-theme=…]`; this decides which one a window shows.
 
 /** What the user picks in Settings. */
-export type AppTheme = "system" | "light" | "dark" | "sepia" | "contrast";
+export type AppTheme = (typeof APP_THEMES)[number]["value"];
 
 /** The palette a window actually shows. */
-export type ShownTheme =
-  "light" | "dark" | "sepia" | "contrast" | "contrast-dark";
+export type ShownTheme = Exclude<AppTheme, "system"> | "contrast-dark";
 
-export const APP_THEMES: { value: AppTheme; label: string }[] = [
+export const APP_THEMES = [
   { value: "system", label: "System" },
   { value: "light", label: "Light" },
   { value: "dark", label: "Dark" },
   { value: "sepia", label: "Sepia" },
+  { value: "mist", label: "Mist" },
+  { value: "pine", label: "Pine" },
+  { value: "dusk", label: "Dusk" },
   { value: "contrast", label: "High contrast" },
-];
+] as const;
 
 /** The saved setting as a theme; anything unknown is the system's. */
 export const appTheme = (value: string | null | undefined): AppTheme =>
@@ -33,7 +35,10 @@ export function shownTheme(theme: AppTheme, systemDark: boolean): ShownTheme {
 }
 
 export const isDark = (theme: ShownTheme) =>
-  theme === "dark" || theme === "contrast-dark";
+  theme === "dark" ||
+  theme === "pine" ||
+  theme === "dusk" ||
+  theme === "contrast-dark";
 
 const systemDark = () =>
   typeof window.matchMedia === "function" &&

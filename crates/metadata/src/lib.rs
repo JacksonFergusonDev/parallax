@@ -101,8 +101,19 @@ pub struct DescriptionFound {
     pub confidence: Confidence,
 }
 
+/// Who wrote a book whose authors aren't known.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct AuthorsFound {
+    pub names: Vec<String>,
+    /// Sources that name them.
+    pub sources: Vec<Source>,
+    pub confidence: Confidence,
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Serialize)]
 pub struct Lookup {
+    /// Only looked for when the query names none.
+    pub authors: Option<AuthorsFound>,
     pub series: Option<SeriesFound>,
     /// Best first; at most two specific genres, or one broad one.
     pub genres: Vec<GenreFound>,
@@ -159,17 +170,73 @@ pub fn lookup(fetch: &dyn Fetch, query: &Query, options: &Options) -> Lookup {
     for (source, result) in results {
         absorb(query, source, result, &mut matched, &mut out);
     }
-    if !has_specific_genre(&matched) || (query.description && !has_description(&matched)) {
+    if !has_specific_genre(&matched)
+        || (query.description && !has_description(&matched))
+        || query.authors.is_empty()
+    {
         let result = ask(Source::AppleBooks);
         absorb(query, Source::AppleBooks, result, &mut matched, &mut out);
     }
 
+    if query.authors.is_empty() {
+        out.authors = pick_authors(query, &matched);
+    }
     out.series = pick_series(fetch, &matched);
     out.genres = pick_genres(&matched);
     if query.description {
         out.description = pick_description(&matched);
     }
     out
+}
+
+/// The authors most sources give for this title. With only a title to go on,
+/// they're sure when the ISBN matches, or when two sources agree and no other
+/// author has as many.
+fn pick_authors(query: &Query, matched: &[(Source, Confidence, Hit)]) -> Option<AuthorsFound> {
+    struct Vote<'a> {
+        surname: String,
+        names: &'a [String],
+        sources: Vec<Source>,
+        isbn: bool,
+    }
+    let mut votes: Vec<Vote> = Vec::new();
+    for (source, _, hit) in matched {
+        let isbn = same_isbn(query, hit);
+        let Some(first) = hit.authors.first().map(|a| surname(a)) else {
+            continue;
+        };
+        if first.is_empty() || !(isbn || title_similarity(query, hit) >= SAME_TITLE) {
+            continue;
+        }
+        if let Some(vote) = votes.iter_mut().find(|v| v.surname == first) {
+            vote.isbn |= isbn;
+            if !vote.sources.contains(source) {
+                vote.sources.push(*source);
+            }
+        } else {
+            votes.push(Vote {
+                surname: first,
+                names: &hit.authors,
+                sources: vec![*source],
+                isbn,
+            });
+        }
+    }
+    votes.sort_by_key(|v| std::cmp::Reverse((v.isbn, v.sources.len())));
+    let best = votes.first()?;
+    let rivalled = votes
+        .get(1)
+        .is_some_and(|other| other.sources.len() >= best.sources.len());
+    let sure = best.isbn || (best.sources.len() > 1 && !rivalled);
+    Some(AuthorsFound {
+        names: best.names.to_vec(),
+        sources: best.sources.clone(),
+        confidence: if sure {
+            Confidence::High
+        } else {
+            Confidence::Low
+        },
+    })
 }
 
 fn has_description(matched: &[(Source, Confidence, Hit)]) -> bool {
@@ -428,11 +495,32 @@ fn isbn_key(s: &str) -> String {
         .collect()
 }
 
-/// `None` when the hit isn't this book.
+/// Titles at least this alike are the same title.
+const SAME_TITLE: f64 = 0.9;
+
+fn same_isbn(query: &Query, hit: &Hit) -> bool {
+    query
+        .isbn
+        .as_deref()
+        .map(isbn_key)
+        .is_some_and(|isbn| hit.isbns.iter().any(|i| isbn_key(i) == isbn))
+}
+
+fn title_similarity(query: &Query, hit: &Hit) -> f64 {
+    title_keys(&query.title)
+        .iter()
+        .flat_map(|q| {
+            title_keys(&hit.title)
+                .into_iter()
+                .map(move |h| similarity(q, &h))
+        })
+        .fold(0.0, f64::max)
+}
+
+/// `None` when the hit isn't this book. A title alone never makes a match
+/// sure: different authors share titles.
 pub fn match_confidence(query: &Query, hit: &Hit) -> Option<Confidence> {
-    if let Some(isbn) = query.isbn.as_deref().map(isbn_key)
-        && hit.isbns.iter().any(|i| isbn_key(i) == isbn)
-    {
+    if same_isbn(query, hit) {
         return Some(Confidence::High);
     }
     if let Some(author) = query.authors.first() {
@@ -441,15 +529,8 @@ pub fn match_confidence(query: &Query, hit: &Hit) -> Option<Confidence> {
             return None;
         }
     }
-    let best = title_keys(&query.title)
-        .iter()
-        .flat_map(|q| {
-            title_keys(&hit.title)
-                .into_iter()
-                .map(move |h| similarity(q, &h))
-        })
-        .fold(0.0, f64::max);
-    if best >= 0.9 {
+    let best = title_similarity(query, hit);
+    if best >= SAME_TITLE && !query.authors.is_empty() {
         Some(Confidence::High)
     } else if best >= 0.75 {
         Some(Confidence::Low)

@@ -107,12 +107,20 @@
     <section id="notes" aria-label="Highlights and notes" hidden>
       <div class="panel-head">
         <h2>Highlights</h2>
-        <button
-          id="copy-notes"
-          title="Copy every highlight and note as Markdown"
-        >
-          Copy all
-        </button>
+        <div class="panel-actions">
+          <button
+            id="start-keyboard-highlight"
+            title="Select and highlight text with the keyboard (H)"
+          >
+            Highlight
+          </button>
+          <button
+            id="copy-notes"
+            title="Copy every highlight and note as Markdown"
+          >
+            Copy all
+          </button>
+        </div>
       </div>
       <p id="notes-status" aria-live="polite"></p>
       <div id="notes-list"></div>
@@ -185,23 +193,64 @@
             data-setting="theme"
             data-value="auto"
             role="radio"
+            aria-checked="false"
             title="As the app is, in Settings"
           >
             Auto
           </button>
-          <button data-setting="theme" data-value="light" role="radio">
+          <button
+            data-setting="theme"
+            data-value="light"
+            role="radio"
+            aria-checked="false"
+          >
             Light
           </button>
-          <button data-setting="theme" data-value="sepia" role="radio">
+          <button
+            data-setting="theme"
+            data-value="sepia"
+            role="radio"
+            aria-checked="false"
+          >
             Sepia
           </button>
-          <button data-setting="theme" data-value="dark" role="radio">
+          <button
+            data-setting="theme"
+            data-value="dark"
+            role="radio"
+            aria-checked="false"
+          >
             Dark
+          </button>
+          <button
+            data-setting="theme"
+            data-value="mist"
+            role="radio"
+            aria-checked="false"
+          >
+            Mist
+          </button>
+          <button
+            data-setting="theme"
+            data-value="pine"
+            role="radio"
+            aria-checked="false"
+          >
+            Pine
+          </button>
+          <button
+            data-setting="theme"
+            data-value="dusk"
+            role="radio"
+            aria-checked="false"
+          >
+            Dusk
           </button>
           <button
             data-setting="theme"
             data-value="contrast"
             role="radio"
+            aria-checked="false"
             title="High contrast"
           >
             Contrast
@@ -211,10 +260,20 @@
       <div class="field">
         <span id="flow-label">Layout</span>
         <div class="row choices" role="radiogroup" aria-labelledby="flow-label">
-          <button data-setting="flow" data-value="paginated" role="radio">
+          <button
+            data-setting="flow"
+            data-value="paginated"
+            role="radio"
+            aria-checked="false"
+          >
             Pages
           </button>
-          <button data-setting="flow" data-value="scrolled" role="radio">
+          <button
+            data-setting="flow"
+            data-value="scrolled"
+            role="radio"
+            aria-checked="false"
+          >
             Scroll
           </button>
         </div>
@@ -226,10 +285,20 @@
           role="radiogroup"
           aria-labelledby="spread-label"
         >
-          <button data-setting="spread" data-value="auto" role="radio">
+          <button
+            data-setting="spread"
+            data-value="auto"
+            role="radio"
+            aria-checked="false"
+          >
             When wide
           </button>
-          <button data-setting="spread" data-value="single" role="radio">
+          <button
+            data-setting="spread"
+            data-value="single"
+            role="radio"
+            aria-checked="false"
+          >
             Never
           </button>
         </div>
@@ -241,13 +310,28 @@
           role="radiogroup"
           aria-labelledby="width-label"
         >
-          <button data-setting="width" data-value="narrow" role="radio">
+          <button
+            data-setting="width"
+            data-value="narrow"
+            role="radio"
+            aria-checked="false"
+          >
             Short
           </button>
-          <button data-setting="width" data-value="medium" role="radio">
+          <button
+            data-setting="width"
+            data-value="medium"
+            role="radio"
+            aria-checked="false"
+          >
             Medium
           </button>
-          <button data-setting="width" data-value="wide" role="radio">
+          <button
+            data-setting="width"
+            data-value="wide"
+            role="radio"
+            aria-checked="false"
+          >
             Long
           </button>
         </div>
@@ -259,13 +343,28 @@
           role="radiogroup"
           aria-labelledby="margins-label"
         >
-          <button data-setting="margins" data-value="narrow" role="radio">
+          <button
+            data-setting="margins"
+            data-value="narrow"
+            role="radio"
+            aria-checked="false"
+          >
             Narrow
           </button>
-          <button data-setting="margins" data-value="medium" role="radio">
+          <button
+            data-setting="margins"
+            data-value="medium"
+            role="radio"
+            aria-checked="false"
+          >
             Medium
           </button>
-          <button data-setting="margins" data-value="wide" role="radio">
+          <button
+            data-setting="margins"
+            data-value="wide"
+            role="radio"
+            aria-checked="false"
+          >
             Wide
           </button>
         </div>
@@ -277,13 +376,28 @@
           role="radiogroup"
           aria-labelledby="spacing-label"
         >
-          <button data-setting="spacing" data-value="book" role="radio">
+          <button
+            data-setting="spacing"
+            data-value="book"
+            role="radio"
+            aria-checked="false"
+          >
             Book
           </button>
-          <button data-setting="spacing" data-value="relaxed" role="radio">
+          <button
+            data-setting="spacing"
+            data-value="relaxed"
+            role="radio"
+            aria-checked="false"
+          >
             Relaxed
           </button>
-          <button data-setting="spacing" data-value="loose" role="radio">
+          <button
+            data-setting="spacing"
+            data-value="loose"
+            role="radio"
+            aria-checked="false"
+          >
             Loose
           </button>
         </div>
@@ -291,12 +405,29 @@
     </section>
     <div id="marker" role="dialog" aria-label="Highlight" hidden>
       <div class="row">
-        <div class="swatches" role="radiogroup" aria-label="Highlight colour">
-          <button data-color="yellow" role="radio" aria-label="Yellow"></button>
-          <button data-color="green" role="radio" aria-label="Green"></button>
-          <button data-color="blue" role="radio" aria-label="Blue"></button>
-          <button data-color="pink" role="radio" aria-label="Pink"></button>
+        <div class="swatches" role="group" aria-label="Highlight colour">
+          <button
+            data-color="yellow"
+            aria-pressed="false"
+            aria-label="Yellow"
+          ></button>
+          <button
+            data-color="green"
+            aria-pressed="false"
+            aria-label="Green"
+          ></button>
+          <button
+            data-color="blue"
+            aria-pressed="false"
+            aria-label="Blue"
+          ></button>
+          <button
+            data-color="pink"
+            aria-pressed="false"
+            aria-label="Pink"
+          ></button>
         </div>
+        <button id="marker-define" hidden>Define</button>
         <button id="marker-note">Note</button>
         <button id="marker-speak" title="Read aloud from here">Read</button>
         <button id="marker-remove">Remove</button>
@@ -324,11 +455,178 @@
       </div>
       <div id="footnote-body"></div>
     </section>
-    <div id="speech" role="toolbar" aria-label="Reading aloud" hidden>
+    <section id="speech" aria-label="Reading aloud" hidden>
       <button id="speech-toggle">Pause</button>
       <button id="speech-rate" title="Speed">1×</button>
       <button id="speech-stop">Stop</button>
+    </section>
+    <div id="dictionary" role="dialog" aria-label="Dictionary" hidden>
+      <div class="panel-head">
+        <div class="dictionary-title">
+          <button
+            id="dictionary-back"
+            type="button"
+            aria-label="Previous word"
+            hidden
+          >
+            ‹ Back
+          </button>
+          <h2 id="dictionary-word">Dictionary</h2>
+        </div>
+        <button
+          id="dictionary-close"
+          type="button"
+          aria-label="Close definition"
+        >
+          ×
+        </button>
+      </div>
+      <p id="dictionary-meta" class="dictionary-meta" hidden></p>
+      <div id="dictionary-body"></div>
     </div>
+    <section id="kb-highlight" aria-label="Keyboard highlight" hidden>
+      <p id="kb-highlight-preview" class="kb-highlight-preview"></p>
+      <div class="kb-highlight-controls">
+        <button
+          id="kb-highlight-unit"
+          type="button"
+          title="Switch between sentence and word selection (S)"
+        >
+          Sentence
+        </button>
+        <div class="swatches" role="group" aria-label="Highlight colour">
+          <button
+            type="button"
+            data-color="yellow"
+            data-kb-color="yellow"
+            aria-pressed="true"
+            aria-label="Yellow (1)"
+          ></button>
+          <button
+            type="button"
+            data-color="green"
+            data-kb-color="green"
+            aria-pressed="false"
+            aria-label="Green (2)"
+          ></button>
+          <button
+            type="button"
+            data-color="blue"
+            data-kb-color="blue"
+            aria-pressed="false"
+            aria-label="Blue (3)"
+          ></button>
+          <button
+            type="button"
+            data-color="pink"
+            data-kb-color="pink"
+            aria-pressed="false"
+            aria-label="Pink (4)"
+          ></button>
+        </div>
+        <button
+          id="kb-highlight-define"
+          type="button"
+          title="Define selected word (D)"
+          hidden
+        >
+          Define
+        </button>
+        <button
+          id="kb-highlight-note"
+          type="button"
+          title="Save highlight and add a note (N)"
+        >
+          Note
+        </button>
+        <button
+          id="kb-highlight-save"
+          type="button"
+          class="primary"
+          title="Save highlight (Enter)"
+        >
+          Save
+        </button>
+        <button
+          id="kb-highlight-cancel"
+          type="button"
+          title="Cancel highlight mode (Escape)"
+        >
+          Cancel
+        </button>
+      </div>
+    </section>
+    <div
+      id="lightbox"
+      role="dialog"
+      aria-modal="true"
+      aria-label="Illustration viewer"
+      hidden
+    >
+      <div class="lightbox-bar">
+        <div class="lightbox-zoom-controls">
+          <button
+            id="lightbox-zoom-out"
+            type="button"
+            aria-label="Zoom out"
+            title="Zoom out (−)"
+          >
+            −
+          </button>
+          <output id="lightbox-zoom-label" aria-live="off">Fit</output>
+          <button
+            id="lightbox-zoom-in"
+            type="button"
+            aria-label="Zoom in"
+            title="Zoom in (+)"
+          >
+            +
+          </button>
+          <button
+            id="lightbox-fit"
+            type="button"
+            aria-pressed="true"
+            title="Fit to window (0)"
+          >
+            Fit
+          </button>
+          <button
+            id="lightbox-100"
+            type="button"
+            aria-pressed="false"
+            title="Actual size (1)"
+          >
+            100%
+          </button>
+          <button
+            id="lightbox-200"
+            type="button"
+            aria-pressed="false"
+            title="Double size (2)"
+          >
+            200%
+          </button>
+        </div>
+        <button
+          id="lightbox-close"
+          type="button"
+          aria-label="Close illustration"
+          title="Close (Escape)"
+        >
+          ×
+        </button>
+      </div>
+      <div id="lightbox-stage">
+        <img id="lightbox-image" alt="Book illustration" draggable="false" />
+      </div>
+      <p id="lightbox-caption" hidden></p>
+    </div>
+    <p
+      id="reader-announce"
+      class="sr-only"
+      aria-live="polite"
+      aria-atomic="true"
+    ></p>
     <p id="message" role="alert" hidden></p>
     <script type="module" src="/src/reader/main.ts"></script>
   </body>

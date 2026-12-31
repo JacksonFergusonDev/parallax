@@ -1,7 +1,7 @@
 /* Themes, each drawn in its own palette. */
 .theme-picker {
-  display: flex;
-  flex-wrap: wrap;
+  display: grid;
+  grid-template-columns: repeat(4, 68px);
   gap: var(--space-3);
 }
 
@@ -27,7 +27,7 @@
   height: 48px;
   overflow: hidden;
   border: 1px solid var(--border);
-  border-radius: var(--radius-small);
+  border-radius: var(--radius-default);
 }
 
 .theme-option[aria-checked="true"] .theme-preview {
@@ -73,4 +73,50 @@
   margin-top: 2px;
   border-radius: 999px;
   background: var(--accent);
+}
+
+/* Show each interface's shape even when a different theme is active. */
+.theme-preview:has([data-theme="mist"]) {
+  border-radius: 2px;
+}
+.theme-sample[data-theme="mist"] {
+  padding-left: 18px;
+  background: linear-gradient(to right, var(--fg) 12px, var(--surface) 12px);
+}
+.theme-sample[data-theme="mist"] .theme-sample-bar {
+  left: 12px;
+}
+.theme-sample[data-theme="mist"] .theme-sample-accent {
+  border-radius: 0;
+  background: var(--fg);
+}
+.theme-sample[data-theme="pine"] {
+  justify-items: center;
+  box-shadow:
+    inset 0 0 0 2px var(--bg),
+    inset 0 0 0 3px var(--accent);
+}
+.theme-sample[data-theme="pine"] .theme-sample-text:not(.short) {
+  width: 85%;
+}
+.theme-sample[data-theme="pine"] .theme-sample-bar {
+  inset: 5px 6px auto;
+  height: 5px;
+  background: none;
+  border-bottom: 3px double var(--accent);
+}
+.theme-preview:has([data-theme="dusk"]) {
+  border-radius: 13px;
+}
+.theme-sample[data-theme="dusk"] {
+  background: linear-gradient(130deg, var(--surface), var(--bg));
+}
+.theme-sample[data-theme="dusk"] .theme-sample-bar {
+  inset: 4px 6px auto;
+  height: 6px;
+  border-radius: 999px;
+  background: linear-gradient(to right, var(--accent) 30%, var(--border) 30%);
+}
+.theme-sample[data-theme="dusk"] .theme-sample-text {
+  border-radius: 999px;
 }

@@ -11,7 +11,11 @@ mod kepub;
 mod opf;
 pub mod positions;
 mod reading;
+mod repair;
+mod text;
+mod xml;
 
+use std::collections::HashSet;
 use std::fs::File;
 use std::io::{BufReader, BufWriter, Read, Write};
 use std::path::{Path, PathBuf};
@@ -20,11 +24,13 @@ use serde::{Deserialize, Serialize};
 use zip::write::SimpleFileOptions;
 use zip::{CompressionMethod, ZipArchive, ZipWriter};
 
-pub use extent::Extent;
+pub use extent::{Extent, SectionExtent};
 pub use inspect::{Inspection, inspect, is_clutter};
 pub use kepub::{StripReport, has_drm, strip_kobo_markup};
 pub use opf::{Contributor, Identifier};
 pub use reading::{BookFile, Entry};
+pub use repair::{RepairCounts, Repairs, repairs};
+pub use text::{TextSection, each_section, section_text, text};
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
@@ -40,6 +46,10 @@ pub enum Error {
 }
 
 pub type Result<T> = std::result::Result<T, Error>;
+
+/// The largest entry read whole. A damaged or hostile archive can expand
+/// without end.
+const MAX_ENTRY: u64 = 64 << 20;
 
 /// Metadata this app reads. Only the fields in [`MetadataEdit`] are written.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -84,6 +94,8 @@ pub struct Epub {
     path: PathBuf,
     opf_path: String,
     opf: String,
+    /// Applied to copies written; see [`Epub::repaired`].
+    repairs: Repairs,
 }
 
 impl Epub {
@@ -94,12 +106,20 @@ impl Epub {
         let opf_path = opf::rootfile_path(&container)?;
         let opf = read_entry(&mut zip, &opf_path)?;
         // Fail early on unparsable package documents.
-        roxmltree::Document::parse(&opf).map_err(|e| Error::Invalid(format!("{opf_path}: {e}")))?;
+        xml::parse_package(&opf).map_err(|e| Error::Invalid(format!("{opf_path}: {e}")))?;
         Ok(Self {
             path,
             opf_path,
             opf,
+            repairs: Repairs::default(),
         })
+    }
+
+    /// Puts broken links and cover pages right in the copies written from now
+    /// on. The file itself isn't changed.
+    pub fn repaired(mut self) -> Result<Self> {
+        self.repairs = repairs(&self.path)?;
+        Ok(self)
     }
 
     pub fn metadata(&self) -> Metadata {
@@ -159,7 +179,7 @@ impl Epub {
             }
         }
 
-        let manifest_names: Vec<String> = self
+        let manifest_names: HashSet<String> = self
             .doc()
             .descendants()
             .filter(|n| n.tag_name().name() == "item")
@@ -195,6 +215,10 @@ impl Epub {
                 dst.start_file(name, deflated)?;
                 dst.write_all(new_opf.as_bytes())
                     .map_err(|e| io_err(out, e))?;
+            } else if let Some(text) = self.repairs.documents.get(&name) {
+                drop(entry);
+                dst.start_file(name, deflated)?;
+                dst.write_all(text.as_bytes()).map_err(|e| io_err(out, e))?;
             } else {
                 dst.raw_copy_file(entry)?;
             }
@@ -212,7 +236,7 @@ impl Epub {
     }
 
     fn doc(&self) -> roxmltree::Document<'_> {
-        roxmltree::Document::parse(&self.opf).expect("validated in open()")
+        xml::parse_package(&self.opf).expect("validated in open()")
     }
 }
 
@@ -226,10 +250,23 @@ fn read_entry_bytes(zip: &mut ZipArchive<BufReader<File>>, name: &str) -> Result
     let mut entry = zip
         .by_name(name)
         .map_err(|_| Error::Invalid(format!("missing {name}")))?;
-    let mut buf = Vec::with_capacity(usize::try_from(entry.size()).unwrap_or(0));
+    read_limited(&mut entry, name)
+}
+
+fn read_limited(
+    entry: &mut zip::read::ZipFile<'_, BufReader<File>>,
+    name: &str,
+) -> Result<Vec<u8>> {
+    // The declared size is only a hint, and may be a lie.
+    let size = entry.size().min(MAX_ENTRY);
+    let mut buf = Vec::with_capacity(usize::try_from(size.min(1 << 20)).unwrap_or(0));
     entry
+        .take(MAX_ENTRY + 1)
         .read_to_end(&mut buf)
         .map_err(|e| Error::Invalid(format!("{name}: {e}")))?;
+    if buf.len() as u64 > MAX_ENTRY {
+        return Err(Error::Invalid(format!("{name} is too large to read")));
+    }
     Ok(buf)
 }
 

@@ -6,7 +6,8 @@ import { invoke } from "@tauri-apps/api/core";
 import { ask, open } from "@tauri-apps/plugin-dialog";
 import { setPlatformForTest, type Platform } from "../platform";
 import { DEFAULT_SETTINGS } from "../reader/backend";
-import { deletesNow, formatBytes } from "./BackupsPane";
+import { formatBytes } from "../formatBytes";
+import { deletesNow } from "./BackupsPane";
 import { SettingsApp } from "./SettingsApp";
 
 vi.mock("@tauri-apps/api/core", () => ({
@@ -160,12 +161,18 @@ describe("Settings window", () => {
 
   it("changes the theme at once, and System clears it", async () => {
     expect(document.documentElement.dataset.theme).toBe("light");
-    await click(button("Sepia"));
-    expect(calls("setting_set").at(-1)?.[1]).toEqual({
-      key: "theme",
-      value: "sepia",
-    });
-    expect(document.documentElement.dataset.theme).toBe("sepia");
+    for (const [label, scheme] of [
+      ["Sepia", "light"],
+      ["Mist", "light"],
+      ["Pine", "dark"],
+      ["Dusk", "dark"],
+    ]) {
+      await click(button(label));
+      const value = label.toLowerCase();
+      expect(calls("setting_set").at(-1)?.[1]).toEqual({ key: "theme", value });
+      expect(document.documentElement.dataset.theme).toBe(value);
+      expect(document.documentElement.style.colorScheme).toBe(scheme);
+    }
     await click(button("System"));
     expect(calls("setting_set").at(-1)?.[1]).toEqual({
       key: "theme",

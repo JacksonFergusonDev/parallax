@@ -1,0 +1,213 @@
+//! Finding a book the library probably already has. Importing many files asks
+//! this once or twice per file, so the answer comes from an index in memory
+//! rather than by reading every book each time.
+//!
+//! Temporary triggers note which rows this connection changed, so the index
+//! only rereads those. A change by another connection (the CLI beside the app)
+//! moves `data_version`, and the index is built again.
+
+use std::collections::{HashMap, HashSet};
+
+use parallax_epub::Identifier;
+use rusqlite::{OptionalExtension, Row, params};
+
+use crate::{Library, Result, identifier_in, similarity_key};
+
+const WATCH: &str = "
+    CREATE TEMP TABLE IF NOT EXISTS similar_stale (id INTEGER PRIMARY KEY);
+    CREATE TEMP TRIGGER IF NOT EXISTS similar_insert AFTER INSERT ON main.books
+        BEGIN INSERT OR IGNORE INTO similar_stale VALUES (new.id); END;
+    CREATE TEMP TRIGGER IF NOT EXISTS similar_update
+        AFTER UPDATE OF id, title, authors, identifiers ON main.books
+        BEGIN INSERT OR IGNORE INTO similar_stale VALUES (old.id), (new.id); END;
+    CREATE TEMP TRIGGER IF NOT EXISTS similar_delete AFTER DELETE ON main.books
+        BEGIN INSERT OR IGNORE INTO similar_stale VALUES (old.id); END;";
+
+/// What matching needs of one book.
+struct Entry {
+    /// The title as the library orders it (`COLLATE NOCASE`).
+    order: String,
+    isbn: Option<String>,
+    key: String,
+}
+
+#[derive(Default)]
+pub(crate) struct SimilarIndex {
+    data_version: i64,
+    books: HashMap<i64, Entry>,
+    by_isbn: HashMap<String, HashSet<i64>>,
+    by_key: HashMap<String, HashSet<i64>>,
+}
+
+impl SimilarIndex {
+    fn remove(&mut self, id: i64) {
+        let Some(old) = self.books.remove(&id) else {
+            return;
+        };
+        if let Some(ids) = old.isbn.and_then(|isbn| self.by_isbn.get_mut(&isbn)) {
+            ids.remove(&id);
+        }
+        if let Some(ids) = self.by_key.get_mut(&old.key) {
+            ids.remove(&id);
+        }
+    }
+
+    fn insert(&mut self, row: &Row) -> rusqlite::Result<()> {
+        let id: i64 = row.get(0)?;
+        let title: String = row.get(1)?;
+        let authors: Vec<String> =
+            serde_json::from_str(&row.get::<_, String>(2)?).unwrap_or_default();
+        let identifiers: Vec<Identifier> =
+            serde_json::from_str(&row.get::<_, String>(3)?).unwrap_or_default();
+        let entry = Entry {
+            order: title.to_ascii_lowercase(),
+            isbn: identifier_in(&identifiers, &["isbn"]).map(str::to_owned),
+            key: similarity_key(&title, &authors),
+        };
+        self.remove(id);
+        if let Some(isbn) = &entry.isbn {
+            self.by_isbn.entry(isbn.clone()).or_default().insert(id);
+        }
+        self.by_key.entry(entry.key.clone()).or_default().insert(id);
+        self.books.insert(id, entry);
+        Ok(())
+    }
+
+    /// The first match in the library's order, as a scan of it would find.
+    fn first(&self, isbn: Option<&str>, key: &str, exclude: Option<i64>) -> Option<i64> {
+        isbn.and_then(|isbn| self.by_isbn.get(isbn))
+            .into_iter()
+            .chain(self.by_key.get(key))
+            .flatten()
+            .copied()
+            .filter(|&id| Some(id) != exclude)
+            .min_by_key(|id| (self.books.get(id).map(|b| b.order.as_str()), *id))
+    }
+}
+
+const COLUMNS: &str = "SELECT id, title, authors, identifiers FROM books";
+
+impl Library {
+    /// Another book with this ISBN, or this title and first author.
+    pub(crate) fn find_matching(
+        &self,
+        title: &str,
+        authors: &[String],
+        isbn: Option<&str>,
+        exclude: Option<i64>,
+    ) -> Result<Option<i64>> {
+        let version: i64 = self
+            .conn
+            .pragma_query_value(None, "data_version", |r| r.get(0))?;
+        // Inside a transaction the rows may yet be rolled back, taking the
+        // triggers' notes with them, so nothing learned from them is kept.
+        if !self.conn.is_autocommit() {
+            self.similar.take();
+            let index = self.build_similar(version)?;
+            return Ok(index.first(isbn, &similarity_key(title, authors), exclude));
+        }
+        let mut cached = self.similar.borrow_mut();
+        // Taken out while it's brought up to date, so a failure rebuilds it.
+        let index = match cached.take() {
+            Some(mut index) if index.data_version == version => {
+                self.reread_stale(&mut index)?;
+                index
+            }
+            _ => self.build_similar(version)?,
+        };
+        let found = index.first(isbn, &similarity_key(title, authors), exclude);
+        *cached = Some(index);
+        Ok(found)
+    }
+
+    fn build_similar(&self, data_version: i64) -> Result<SimilarIndex> {
+        self.conn.execute_batch(WATCH)?;
+        self.conn.execute("DELETE FROM similar_stale", [])?;
+        let mut index = SimilarIndex {
+            data_version,
+            ..SimilarIndex::default()
+        };
+        let mut stmt = self.conn.prepare(COLUMNS)?;
+        let mut rows = stmt.query([])?;
+        while let Some(row) = rows.next()? {
+            index.insert(row)?;
+        }
+        Ok(index)
+    }
+
+    fn reread_stale(&self, index: &mut SimilarIndex) -> Result<()> {
+        let stale: Vec<i64> = self
+            .conn
+            .prepare_cached("SELECT id FROM similar_stale")?
+            .query_map([], |r| r.get(0))?
+            .collect::<rusqlite::Result<_>>()?;
+        if stale.is_empty() {
+            return Ok(());
+        }
+        let mut one = self.conn.prepare(&format!("{COLUMNS} WHERE id = ?1"))?;
+        for id in stale {
+            if one
+                .query_row(params![id], |row| index.insert(row))
+                .optional()?
+                .is_none()
+            {
+                index.remove(id);
+            }
+        }
+        self.conn.execute("DELETE FROM similar_stale", [])?;
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use parallax_epub::Metadata;
+
+    use crate::Library;
+    use crate::query_count::tests::with_books;
+
+    fn find(lib: &Library, title: &str) -> Option<i64> {
+        lib.find_similar_to(&Metadata {
+            title: Some(title.to_owned()),
+            ..Metadata::default()
+        })
+        .unwrap()
+    }
+
+    #[test]
+    fn a_lookup_in_a_rolled_back_change_leaves_nothing_behind() {
+        let (_dir, lib) = with_books(2);
+        assert_eq!(find(&lib, "book-0"), Some(1));
+        let tx = lib.conn.unchecked_transaction().unwrap();
+        tx.execute("UPDATE books SET title = 'Renamed' WHERE id = 1", [])
+            .unwrap();
+        assert_eq!(find(&lib, "Renamed"), Some(1));
+        tx.rollback().unwrap();
+        assert_eq!(find(&lib, "Renamed"), None);
+        assert_eq!(find(&lib, "book-0"), Some(1));
+    }
+
+    #[test]
+    fn a_restore_that_fails_partway_forgets_the_old_index() {
+        let (_dir, mut lib) = with_books(1);
+        let snapshot = lib.snapshot("test", None).unwrap();
+        // An old version number on a current database: migrating it fails,
+        // after the rows have been put back.
+        rusqlite::Connection::open(&snapshot)
+            .unwrap()
+            .pragma_update(None, "user_version", 1)
+            .unwrap();
+        lib.conn
+            .execute(
+                "INSERT INTO books (title, authors, file_hash, file_size, original_name,
+                                    added_at, modified_at)
+                 VALUES ('Later', '[]', 'later', 1, 'later', '', '')",
+                [],
+            )
+            .unwrap();
+        assert_eq!(find(&lib, "Later"), Some(2));
+        let name = snapshot.file_name().unwrap().to_str().unwrap().to_owned();
+        assert!(lib.restore_snapshot(&name).is_err());
+        assert_eq!(find(&lib, "Later"), None);
+    }
+}

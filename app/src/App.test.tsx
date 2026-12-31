@@ -4,6 +4,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ask, message, open, save } from "@tauri-apps/plugin-dialog";
 import { invoke, isTauri } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
 import App from "./App";
 import { setPlatformForTest } from "./platform";
 import { readCache } from "./readCache";
@@ -601,65 +602,144 @@ describe("read-only Kobos", () => {
     );
     expect(menus.map((b) => b.disabled)).toEqual([true, true]);
     expect(button("Add 1 to library").disabled).toBe(false);
+    await click(button("Kobo tools"));
+    const card = (name: string) =>
+      [...container.querySelectorAll<HTMLButtonElement>(".tool-card")].find(
+        (el) => el.querySelector(".tool-card-name")?.textContent === name,
+      )!;
+    expect(card("Enhance and organise").disabled).toBe(true);
+    expect(card("Automatic collections").disabled).toBe(true);
+    expect(card("Folders to collections").disabled).toBe(true);
+    expect(card("Add all to library").disabled).toBe(false);
+    expect(card("About this Kobo").disabled).toBe(false);
   });
 });
 
 describe("library toolbar", () => {
-  it("groups library tools and opens an action from the menu", async () => {
+  const card = (name: string) =>
+    [...container.querySelectorAll<HTMLButtonElement>(".tool-card")].find(
+      (el) => el.querySelector(".tool-card-name")?.textContent === name,
+    )!;
+
+  it("explains the library tools and opens the one you pick", async () => {
     await render();
     expect(
       panel("Library").querySelector('[aria-label="Library controls"]'),
     ).not.toBeNull();
-    expect(panel("Library").querySelector('[role="menu"]')).toBeNull();
-    const tools = button("Library tools ▾");
+    const tools = button("Library tools");
     await click(tools);
     expect(tools.getAttribute("aria-expanded")).toBe("true");
     expect(
-      [...panel("Library").querySelectorAll('[role="menuitem"]')].map(
+      [...container.querySelectorAll(".tool-card-name")].map(
         (el) => el.textContent,
       ),
     ).toEqual([
-      "Add comic folder…",
-      "Find duplicates…",
-      "Check library…",
-      "Revert changes…",
-      "Import from calibre…",
-      "Import from Goodreads…",
-      "Tidy genres…",
-      "Export library…",
-      "Find metadata…",
+      "Tune up library",
+      "Find metadata",
+      "Find duplicates",
+      "Tidy genres",
+      "Check library",
+      "Export library",
+      "Revert changes",
+      "Import from calibre",
+      "Import from Goodreads",
+      "Add comic folder",
     ]);
     await act(async () => {
-      tools.dispatchEvent(
+      document.body.dispatchEvent(
         new KeyboardEvent("keydown", { key: "Escape", bubbles: true }),
       );
     });
     expect(tools.getAttribute("aria-expanded")).toBe("false");
     expect(document.activeElement).toBe(tools);
     await click(tools);
-    await click(
-      [
-        ...panel("Library").querySelectorAll<HTMLButtonElement>(
-          '[role="menuitem"]',
-        ),
-      ].find((el) => el.textContent === "Revert changes…")!,
-    );
-    expect(panel("Library").querySelector('[role="menu"]')).toBeNull();
+    await click(card("Revert changes"));
+    expect(container.querySelector(".library-tools")).toBeNull();
     // StrictMode runs the dialog's mount effect twice.
     expect(calls("library_snapshots")).toHaveLength(2);
+  });
+
+  it("asks before tuning up the library, from the toolbar or the tools", async () => {
+    await render();
+    await click(button("Tune up library"));
+    expect(
+      container.querySelector('[aria-label="Tune up library"]'),
+    ).not.toBeNull();
+    expect(calls("tune_up_start")).toHaveLength(0);
+    await click(button("Cancel"));
+    await click(button("Library tools"));
+    await click(card("Tune up library"));
+    expect(
+      container.querySelector('[aria-label="Tune up library"]'),
+    ).not.toBeNull();
+  });
+
+  it("explains the Kobo tools in a dialog and opens the one you pick", async () => {
+    connected = [device];
+    await render();
+    await click(button("On Kobo"));
+    expect(panel("On Kobo").querySelector(".sidebar-foot")).toBeNull();
+    const tools = button("Kobo tools");
+    await click(tools);
+    expect(tools.getAttribute("aria-expanded")).toBe("true");
+    expect(container.querySelector('[aria-label="Kobo tools"]')).not.toBeNull();
+    expect(
+      [...container.querySelectorAll(".tool-card-name")].map(
+        (el) => el.textContent,
+      ),
+    ).toEqual([
+      "Enhance and organise",
+      "Add all to library",
+      "Automatic collections",
+      "Folders to collections",
+      "Find duplicates",
+      "Revert changes",
+      "Remove macOS clutter",
+      "Check this Kobo",
+      "About this Kobo",
+    ]);
+    await act(async () => {
+      document.body.dispatchEvent(
+        new KeyboardEvent("keydown", { key: "Escape", bubbles: true }),
+      );
+    });
+    expect(tools.getAttribute("aria-expanded")).toBe("false");
+    expect(document.activeElement).toBe(tools);
+    await click(tools);
+    await click(button("Library"));
+    expect(container.querySelector('[aria-label="Kobo tools"]')).toBeNull();
+    await click(button("On Kobo"));
+    expect(container.querySelector('[aria-label="Kobo tools"]')).toBeNull();
+    await click(tools);
+    await click(card("About this Kobo"));
+    expect(container.querySelector('[aria-label="Kobo tools"]')).toBeNull();
+    expect(document.body.textContent).toContain("About this Kobo");
+  });
+
+  it("keeps Kindle tools inline in the sidebar instead of a Kobo tools dialog", async () => {
+    connected = [{ ...device, kind: "kindle", model: "Kindle Paperwhite" }];
+    await render();
+    await click(button("On Kindle"));
+    expect(
+      [...panel("On Kindle").querySelectorAll("button")].find((b) =>
+        b.textContent?.includes("Kobo tools"),
+      ),
+    ).toBeUndefined();
+    const foot = panel("On Kindle").querySelector(".sidebar-foot");
+    expect(foot).not.toBeNull();
+    expect(foot?.textContent).toContain("Add all to library");
+    expect(foot?.textContent).toContain("About this Kindle");
   });
 });
 
 describe("exporting the library", () => {
   async function openExport() {
     await render();
-    await click(button("Library tools ▾"));
+    await click(button("Library tools"));
     await click(
-      [
-        ...panel("Library").querySelectorAll<HTMLButtonElement>(
-          '[role="menuitem"]',
-        ),
-      ].find((el) => el.textContent === "Export library…")!,
+      [...container.querySelectorAll<HTMLButtonElement>(".tool-card")].find(
+        (el) => el.textContent?.includes("Export library"),
+      )!,
     );
   }
 
@@ -964,6 +1044,39 @@ describe("selection and collections", () => {
       );
     });
     expect(panel("On Kobo").hidden).toBe(false);
+  });
+
+  it("doesn't search inside books on the Enter that ends composing", async () => {
+    const normal = vi.mocked(invoke).getMockImplementation()!;
+    vi.mocked(invoke).mockImplementation(async (command, args) =>
+      command === "search_info"
+        ? { enabled: false, books: 1, estimate_bytes: 1, index_bytes: 0 }
+        : normal(command, args),
+    );
+    await render();
+    const search = container.querySelector<HTMLInputElement>("input.search")!;
+    const enter = (init: KeyboardEventInit) =>
+      act(async () => {
+        search.dispatchEvent(
+          new KeyboardEvent("keydown", {
+            key: "Enter",
+            bubbles: true,
+            ...init,
+          }),
+        );
+      });
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(
+        HTMLInputElement.prototype,
+        "value",
+      )!.set!.call(search, "sea");
+      search.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await enter({ isComposing: true });
+    await enter({ keyCode: 229 });
+    expect(container.querySelector(".search-inside")).toBeNull();
+    await enter({});
+    expect(container.querySelector(".search-inside")).not.toBeNull();
   });
 
   it("filters the Library by what's on the Kobo and drops hidden selections", async () => {
@@ -1287,4 +1400,36 @@ it("reveals the native window once the initial library has settled and painted",
   });
   expect(calls("show_window")).toHaveLength(1);
   expect(panel("Library").textContent).toContain("Local book");
+});
+
+describe("highlights made while the window is open", () => {
+  it("reads the library again after a device brings some in", async () => {
+    const before = vi.mocked(invoke).getMockImplementation()!;
+    vi.mocked(invoke).mockImplementation(async (command, args, options) =>
+      command === "reconcile_device"
+        ? {
+            series: 0,
+            grouped: 0,
+            places: { to_reader: 0, to_kobo: 0 },
+            annotations: 2,
+          }
+        : before(command, args, options),
+    );
+    await render();
+    expect(calls("library_list").length).toBeGreaterThan(1);
+  });
+
+  it("reads the library again when a reader changes one", async () => {
+    connected = [];
+    vi.mocked(listen).mockClear();
+    await render();
+    const read = calls("library_list").length;
+    const [, handler] = vi
+      .mocked(listen)
+      .mock.calls.find(([name]) => name === "highlights-changed")!;
+    await act(async () =>
+      handler({ event: "highlights-changed", id: 1, payload: null }),
+    );
+    expect(calls("library_list")).toHaveLength(read + 1);
+  });
 });
