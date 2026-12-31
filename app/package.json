@@ -28,8 +28,9 @@
     "@tauri-apps/cli": "^2",
     "@types/react": "^19.1.8",
     "@types/react-dom": "^19.1.6",
-    "@typescript/native": "npm:typescript@~7.0.2",
+    "@typescript/native": "npm:typescript@~7.1.0",
     "@vitejs/plugin-react": "^6.0.2",
+    "axe-core": "^4.14.1",
     "eslint": "^10.0.0",
     "eslint-plugin-react-hooks": "^7.1.1",
     "globals": "^17.13.0",
@@ -41,5 +42,5 @@
     "vitest": "^5.0.5"
   },
   "license": "GPL-3.0-only",
-  "packageManager": "pnpm@12.28.0"
+  "packageManager": "pnpm@12.30.1"
 }

@@ -67,10 +67,13 @@ import { DuplicateReview, type ReviewGroup } from "./DuplicateReview";
 import { EnhanceReview } from "./EnhanceReview";
 import { CollectionMenu } from "./CollectionMenu";
 import { DeviceCard } from "./DeviceCard";
+import { BookGrid, BookRows } from "./BookWindow";
+import { only } from "../selection";
 import { FolderImport } from "./FolderImport";
 import { BookProgressBar } from "./BookProgressBar";
 import { useBookProgress, type PrepareRemoval } from "../bookProgress";
 import { sortCommands, useMenuCommands } from "../menu";
+import { useAnnounce } from "../a11y/announce";
 import { NameDialog } from "./NameDialog";
 import { RulesDialog } from "./RulesDialog";
 import {
@@ -165,6 +168,8 @@ function useHasLayout() {
   return parts.size > 0;
 }
 
+const deviceBookId = (b: DeviceBook) => b.id;
+
 export function DeviceView({
   device,
   revision,
@@ -213,6 +218,11 @@ export function DeviceView({
   const name = brand(device);
   const hasLayout = useHasLayout();
   const anchor = useRef<string | null>(null);
+  const rangeBase = useRef<ReadonlySet<string> | null>(null);
+  const clearSelectionAnchor = useCallback(() => {
+    anchor.current = null;
+    rangeBase.current = null;
+  }, []);
   const request = useRef({ generation: 0 });
   const { mode, setMode, sort, setSort } = useViewState<DeviceKey>(
     "device",
@@ -287,6 +297,12 @@ export function DeviceView({
   );
   // A dialog left open when the Kobo goes away shouldn't return with it.
   useEffect(() => () => onAboutChange(false), [onAboutChange]);
+  useAnnounce(
+    active && books && query.trim()
+      ? `${visible.length} of ${inShelf.length} books shown`
+      : null,
+    { delay: 700 },
+  );
   const chosen = visible.filter((b) => selected.has(b.id));
   const removable = chosen.filter((b) => b.sideloaded);
   const importable = chosen.filter(
@@ -308,10 +324,35 @@ export function DeviceView({
           visible.map((b) => b.id),
           anchor,
           e,
+          rangeBase,
         ),
       ),
     [visible],
   );
+  const onShiftSelect = useCallback(
+    (from: DeviceBook, to: DeviceBook) => {
+      if (anchor.current === null) {
+        anchor.current = from.id;
+        rangeBase.current = null;
+      }
+      setSelected((prev) =>
+        clickSelect(
+          prev,
+          to.id,
+          visible.map((b) => b.id),
+          anchor,
+          { shiftKey: true, metaKey: false, ctrlKey: false },
+          rangeBase,
+        ),
+      );
+    },
+    [visible],
+  );
+  const onNavigate = useCallback(() => {
+    clearSelectionAnchor();
+  }, [clearSelectionAnchor]);
+
+  useAnnounce(notice?.text, { urgent: notice?.kind === "error", key: notice });
 
   /** Runs a device change with busy state, notices and a reload. */
   const run = async (action: () => Promise<string>) => {
@@ -617,9 +658,10 @@ export function DeviceView({
   return (
     <>
       <div className="body">
-        <nav className="sidebar">
+        <nav className="sidebar" aria-label="Collections">
           <button
             className={`shelf ${shelf === null ? "active" : ""}`}
+            aria-current={shelf === null || undefined}
             onClick={() => setShelf(null)}
           >
             All books
@@ -631,6 +673,7 @@ export function DeviceView({
               <button
                 className="icon"
                 title="New collection"
+                aria-label="New collection"
                 disabled={readOnly !== null}
                 onClick={() => setDialog({ kind: "new", addSelected: false })}
               >
@@ -650,10 +693,12 @@ export function DeviceView({
               <button
                 key={c.name}
                 className={`shelf ${shelf === c.name ? "active" : ""}`}
+                aria-current={shelf === c.name || undefined}
                 title={c.name}
                 onClick={() => {
                   setShelf(c.name);
                   setSelected(new Set());
+                  clearSelectionAnchor();
                 }}
               >
                 <span className="shelf-name">{c.name}</span>
@@ -662,12 +707,16 @@ export function DeviceView({
             ))}
           </div>
           {kindle && (
-            <div className="sidebar-foot" aria-label={`${name} tools`}>
+            <div
+              className="sidebar-foot"
+              role="group"
+              aria-label={`${name} tools`}
+            >
               <section
                 className="sidebar-tool-group"
                 aria-labelledby="device-book-tools"
               >
-                <h3 id="device-book-tools">Books</h3>
+                <h2 id="device-book-tools">Books</h2>
                 <button
                   className="link"
                   onClick={() => addToLibrary(null)}
@@ -682,7 +731,7 @@ export function DeviceView({
                 className="sidebar-tool-group"
                 aria-labelledby="device-care-tools"
               >
-                <h3 id="device-care-tools">Device care</h3>
+                <h2 id="device-care-tools">Device care</h2>
                 <button className="link" onClick={() => onAboutChange(true)}>
                   <Info />
                   About this {name}…
@@ -766,8 +815,14 @@ export function DeviceView({
                 </p>
               </div>
             ) : mode === "grid" ? (
-              <div className="grid">
-                {visible.map((b) => {
+              <BookGrid
+                items={visible}
+                keyOf={deviceBookId}
+                size={books?.length ?? 0}
+                keep={only(selected)}
+                onShiftSelect={onShiftSelect}
+                onNavigate={onNavigate}
+                render={(b) => {
                   const lib = libraryByContentId.get(b.id);
                   return (
                     <DeviceCard
@@ -779,12 +834,13 @@ export function DeviceView({
                       onSelect={toggle}
                     />
                   );
-                })}
-              </div>
+                }}
+              />
             ) : (
               <div
                 className="book-list device-list"
-                role="table"
+                role="group"
+                aria-label="Books"
                 style={
                   {
                     "--tracks": listTracks(deviceColumns),
@@ -796,64 +852,72 @@ export function DeviceView({
                   sort={sort}
                   onSort={setSort}
                 />
-                {visible.map((b) => {
-                  const lib = libraryByContentId.get(b.id);
-                  const src = deviceCoverSrc(b, lib);
-                  const pending = pendingState(b);
-                  return (
-                    <button
-                      key={b.id}
-                      className={`list-row ${selected.has(b.id) ? "selected" : ""}`}
-                      aria-pressed={selected.has(b.id)}
-                      onClick={(e) => toggle(b.id, e)}
-                    >
-                      <span className="thumb">
-                        {src ? (
-                          <img
-                            src={src}
-                            alt=""
-                            loading="eager"
-                            decoding="sync"
-                          />
-                        ) : (
-                          <GeneratedCover title={b.title} size="mini" />
-                        )}
-                      </span>
-                      <span className="row-main">
-                        <span className="row-title">{b.title}</span>
-                        {pending && (
-                          <span
-                            className={`row-sub kobo-status kobo-${pending}`}
-                          >
-                            {deviceStateLabel[pending]}
-                          </span>
-                        )}
-                        {b.collections.length > 0 && (
-                          <span className="row-sub">
-                            {b.collections.join(", ")}
-                          </span>
-                        )}
-                      </span>
-                      <span className="cell muted">
-                        {b.author ?? "Unknown author"}
-                      </span>
-                      <span className="cell muted">
-                        {b.series
-                          ? `${b.series}${b.series_number ? ` #${b.series_number}` : ""}`
-                          : ""}
-                      </span>
-                      <span className={`cell end status-${b.read_status}`}>
-                        {!b.pending_import && statusLabel(b)}
-                      </span>
-                      <span className="cell end" data-column="last_read">
-                        {shortDate(b.last_read)}
-                      </span>
-                      <span className="cell end muted" data-column="added">
-                        {shortDate(b.added)}
-                      </span>
-                    </button>
-                  );
-                })}
+                <BookRows
+                  groups={[{ name: null, members: visible }]}
+                  keyOf={deviceBookId}
+                  size={books?.length ?? 0}
+                  keep={only(selected)}
+                  onShiftSelect={onShiftSelect}
+                  onNavigate={onNavigate}
+                  render={(b) => {
+                    const lib = libraryByContentId.get(b.id);
+                    const src = deviceCoverSrc(b, lib);
+                    const pending = pendingState(b);
+                    return (
+                      <button
+                        key={b.id}
+                        className={`list-row ${selected.has(b.id) ? "selected" : ""}`}
+                        aria-pressed={selected.has(b.id)}
+                        onClick={(e) => toggle(b.id, e)}
+                      >
+                        <span className="thumb">
+                          {src ? (
+                            <img
+                              src={src}
+                              alt=""
+                              loading="eager"
+                              decoding="sync"
+                            />
+                          ) : (
+                            <GeneratedCover title={b.title} size="mini" />
+                          )}
+                        </span>
+                        <span className="row-main">
+                          <span className="row-title">{b.title}</span>
+                          {pending && (
+                            <span
+                              className={`row-sub kobo-status kobo-${pending}`}
+                            >
+                              {deviceStateLabel[pending]}
+                            </span>
+                          )}
+                          {b.collections.length > 0 && (
+                            <span className="row-sub">
+                              {b.collections.join(", ")}
+                            </span>
+                          )}
+                        </span>
+                        <span className="cell muted">
+                          {b.author ?? "Unknown author"}
+                        </span>
+                        <span className="cell muted">
+                          {b.series
+                            ? `${b.series}${b.series_number ? ` #${b.series_number}` : ""}`
+                            : ""}
+                        </span>
+                        <span className={`cell end status-${b.read_status}`}>
+                          {!b.pending_import && statusLabel(b)}
+                        </span>
+                        <span className="cell end" data-column="last_read">
+                          {shortDate(b.last_read)}
+                        </span>
+                        <span className="cell end muted" data-column="added">
+                          {shortDate(b.added)}
+                        </span>
+                      </button>
+                    );
+                  }}
+                />
               </div>
             )}
           </div>

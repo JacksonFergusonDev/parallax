@@ -4,6 +4,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ask, message, open, save } from "@tauri-apps/plugin-dialog";
 import { invoke, isTauri } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
 import App from "./App";
 import { setPlatformForTest } from "./platform";
 import { readCache } from "./readCache";
@@ -1045,6 +1046,39 @@ describe("selection and collections", () => {
     expect(panel("On Kobo").hidden).toBe(false);
   });
 
+  it("doesn't search inside books on the Enter that ends composing", async () => {
+    const normal = vi.mocked(invoke).getMockImplementation()!;
+    vi.mocked(invoke).mockImplementation(async (command, args) =>
+      command === "search_info"
+        ? { enabled: false, books: 1, estimate_bytes: 1, index_bytes: 0 }
+        : normal(command, args),
+    );
+    await render();
+    const search = container.querySelector<HTMLInputElement>("input.search")!;
+    const enter = (init: KeyboardEventInit) =>
+      act(async () => {
+        search.dispatchEvent(
+          new KeyboardEvent("keydown", {
+            key: "Enter",
+            bubbles: true,
+            ...init,
+          }),
+        );
+      });
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(
+        HTMLInputElement.prototype,
+        "value",
+      )!.set!.call(search, "sea");
+      search.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await enter({ isComposing: true });
+    await enter({ keyCode: 229 });
+    expect(container.querySelector(".search-inside")).toBeNull();
+    await enter({});
+    expect(container.querySelector(".search-inside")).not.toBeNull();
+  });
+
   it("filters the Library by what's on the Kobo and drops hidden selections", async () => {
     const normal = vi.mocked(invoke).getMockImplementation()!;
     vi.mocked(invoke).mockImplementation(async (command, args) =>
@@ -1366,4 +1400,36 @@ it("reveals the native window once the initial library has settled and painted",
   });
   expect(calls("show_window")).toHaveLength(1);
   expect(panel("Library").textContent).toContain("Local book");
+});
+
+describe("highlights made while the window is open", () => {
+  it("reads the library again after a device brings some in", async () => {
+    const before = vi.mocked(invoke).getMockImplementation()!;
+    vi.mocked(invoke).mockImplementation(async (command, args, options) =>
+      command === "reconcile_device"
+        ? {
+            series: 0,
+            grouped: 0,
+            places: { to_reader: 0, to_kobo: 0 },
+            annotations: 2,
+          }
+        : before(command, args, options),
+    );
+    await render();
+    expect(calls("library_list").length).toBeGreaterThan(1);
+  });
+
+  it("reads the library again when a reader changes one", async () => {
+    connected = [];
+    vi.mocked(listen).mockClear();
+    await render();
+    const read = calls("library_list").length;
+    const [, handler] = vi
+      .mocked(listen)
+      .mock.calls.find(([name]) => name === "highlights-changed")!;
+    await act(async () =>
+      handler({ event: "highlights-changed", id: 1, payload: null }),
+    );
+    expect(calls("library_list")).toHaveLength(read + 1);
+  });
 });

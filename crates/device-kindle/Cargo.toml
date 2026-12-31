@@ -20,6 +20,7 @@ sha1_smol = { version = "1", features = ["std"] }
 thiserror.workspace = true
 
 [dev-dependencies]
+parallax-testkit.workspace = true
 mtp-rs = { version = "0.41", features = ["virtual-device"] }
 futures-lite = "2"
 image.workspace = true

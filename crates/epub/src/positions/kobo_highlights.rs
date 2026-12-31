@@ -89,17 +89,7 @@ pub fn kobo_highlight_locations(
         {
             continue;
         }
-        let Some(section) = spine
-            .children()
-            .filter(|n| n.has_tag_name("itemref"))
-            .position(|item| {
-                base == format!(
-                    "{}{}",
-                    super::element_step(spine),
-                    super::element_step_with_id(item)
-                )
-            })
-        else {
+        let Some(section) = section_of(spine, &base) else {
             continue;
         };
         for index in indices {
@@ -116,6 +106,30 @@ pub fn kobo_highlight_locations(
         }
     }
     Ok(results)
+}
+
+/// Which of the spine's chapters the CFI step `base` points at.
+fn section_of(spine: Node, base: &str) -> Option<usize> {
+    let spine_step = super::element_step(spine);
+    let base = base.strip_prefix(&spine_step)?;
+    // Count siblings once, in order, instead of once for each chapter.
+    let mut before = 0;
+    let mut section = 0;
+    for child in spine.children().filter(Node::is_element) {
+        if child.has_tag_name("itemref") {
+            let step = format!("/{}", 2 * (before + 1));
+            let step = match child.attribute("id") {
+                Some(id) if !id.is_empty() => format!("{step}[{}]", super::escape(id)),
+                _ => step,
+            };
+            if step == base {
+                return Some(section);
+            }
+            section += 1;
+        }
+        before += usize::from(child.attribute("cfi-inert").is_none());
+    }
+    None
 }
 
 struct Chapter<'a, 'input> {

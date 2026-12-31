@@ -25,7 +25,14 @@ export const DeviceCard = memo(function DeviceCard({
       className={`card ${selected ? "selected" : ""}`}
       aria-pressed={selected}
       aria-label={`${book.title}${book.author ? ` by ${book.author}` : ""}`}
-      aria-description={pending && deviceStateLabel[pending]}
+      aria-description={
+        [
+          pending && deviceStateLabel[pending],
+          book.read_status !== "unread" && statusLabel(book),
+        ]
+          .filter(Boolean)
+          .join(", ") || undefined
+      }
       onClick={(e) => onSelect(book.id, e)}
     >
       <div className="cover">

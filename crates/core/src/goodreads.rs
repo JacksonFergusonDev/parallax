@@ -14,7 +14,7 @@
 //! - `Bookshelves` lists every shelf, including the exclusive one, and
 //!   `Bookshelves with positions` adds each book's place on it (`favorites (#2)`).
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::io::Read;
 use std::path::Path;
 
@@ -187,11 +187,12 @@ impl Columns {
     fn book(&self, record: &StringRecord) -> Option<Book> {
         let (title, series) = split_series(self.some(record, "Title")?);
         let mut authors: Vec<String> = Vec::new();
+        let mut seen = HashSet::new();
         for name in std::iter::once(self.get(record, "Author"))
             .chain(self.get(record, "Additional Authors").split(','))
         {
             let name = name.trim();
-            if !name.is_empty() && !authors.iter().any(|a| a == name) {
+            if !name.is_empty() && seen.insert(name) {
                 authors.push(name.to_owned());
             }
         }
@@ -306,8 +307,10 @@ fn shelves(names: &str, with_positions: &str) -> Vec<OnShelf> {
             })
         })
         .collect();
+    // A set, because a damaged cell can list hundreds of thousands of shelves.
+    let mut seen: HashSet<String> = out.iter().map(|s| s.name.clone()).collect();
     for name in names.split(',').map(str::trim).filter(|n| !n.is_empty()) {
-        if !out.iter().any(|s| s.name == name) {
+        if seen.insert(name.to_owned()) {
             out.push(OnShelf {
                 name: name.to_owned(),
                 position: None,

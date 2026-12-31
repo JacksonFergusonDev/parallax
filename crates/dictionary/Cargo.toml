@@ -1,0 +1,17 @@
+[package]
+name = "parallax-dictionary"
+description = "Bundled offline English dictionary built from Princeton WordNet 3.1"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+license.workspace = true
+
+[dependencies]
+serde.workspace = true
+zstd.workspace = true
+
+[dev-dependencies]
+parallax-testkit.workspace = true
+
+[lints]
+workspace = true

@@ -1,5 +1,5 @@
 import { ChevronRight, Library } from "lucide-react";
-import { Fragment, useMemo, useState } from "react";
+import { Fragment, useCallback, useMemo, useState } from "react";
 import {
   dateFmt,
   firstDir,
@@ -12,7 +12,14 @@ import {
   type TableFilter,
   type TableSort,
 } from "../goodreadsInsights";
+import { useWindowing } from "../useWindowing";
 import { num } from "./charts";
+
+const bookId = (b: InsightBook) => b.goodreads_id;
+const detailHeight = (el: Element) =>
+  el.nextElementSibling?.matches(".gr-detail")
+    ? el.nextElementSibling.getBoundingClientRect().height
+    : 0;
 
 /** Rows shown before "Show all". */
 export const COLLAPSED_ROWS = 25;
@@ -53,16 +60,31 @@ export function GoodreadsTable({ books, filter, onFilter }: Props) {
     () => tableRows(books, filter, query, sort),
     [books, filter, query, sort],
   );
-  const shown = all ? rows : rows.slice(0, COLLAPSED_ROWS);
+  const shown = useMemo(
+    () => (all ? rows : rows.slice(0, COLLAPSED_ROWS)),
+    [all, rows],
+  );
+  const expandedKeys = useMemo(() => [...open], [open]);
+  const sections = useMemo(() => [shown], [shown]);
+  const { windowed, parts, start, onFocus } = useWindowing(sections, bookId, {
+    size: all ? rows.length : 0,
+    extraPins: expandedKeys,
+    itemSelector: "[data-window-item]",
+    extraHeight: detailHeight,
+  });
   const count = (s: StatusFilter) =>
     s === "all" ? books.length : books.filter((b) => b.shelf === s).length;
 
-  const toggle = (id: string) =>
-    setOpen((o) => {
-      const next = new Set(o);
-      if (!next.delete(id)) next.add(id);
-      return next;
-    });
+  const toggle = useCallback(
+    (id: string) =>
+      setOpen((o) => {
+        const next = new Set(o);
+        if (!next.delete(id)) next.add(id);
+        return next;
+      }),
+    [],
+  );
+  const sectionPart = parts.find((p) => p.kind === "section");
   const sortBy = (key: SortKey) =>
     setSort((s) =>
       s.key === key
@@ -111,9 +133,15 @@ export function GoodreadsTable({ books, filter, onFilter }: Props) {
           Only books in your library
         </label>
       )}
-      <table className="gr-table">
+      <table
+        className="gr-table"
+        aria-rowcount={windowed ? rows.length + 1 : undefined}
+        aria-label={
+          windowed ? `Goodreads books, ${num(rows.length)} shown` : undefined
+        }
+      >
         <thead>
-          <tr>
+          <tr aria-rowindex={windowed ? 1 : undefined}>
             {COLUMNS.map(([key, label]) => (
               <th
                 key={key}
@@ -136,75 +164,103 @@ export function GoodreadsTable({ books, filter, onFilter }: Props) {
             ))}
           </tr>
         </thead>
-        <tbody>
-          {shown.map((b) => {
-            const expanded = open.has(b.goodreads_id);
-            return (
-              <Fragment key={b.goodreads_id}>
-                <tr className={expanded ? "open" : ""}>
-                  <td data-column="title">
-                    <button
-                      className="gr-expand"
-                      aria-expanded={expanded}
-                      onClick={() => toggle(b.goodreads_id)}
-                    >
-                      <ChevronRight
-                        size={16}
-                        aria-hidden
-                        className="gr-chevron"
-                      />
-                      <span className="gr-title">
-                        <span className="stat-title">{b.title}</span>
-                        {b.series && (
-                          <span className="muted">
-                            {" "}
-                            ({b.series.name} #{b.series.number})
-                          </span>
-                        )}
-                      </span>
-                      {b.library.length > 0 && (
-                        <Library
-                          size={16}
-                          className="gr-in-library"
-                          aria-label="In your library"
-                        />
-                      )}
-                    </button>
-                  </td>
-                  <td data-column="author" className="muted">
-                    {b.authors[0]}
-                  </td>
-                  <td data-column="status">{statusLabel(b.shelf)}</td>
+        <tbody
+          ref={start}
+          onFocus={(e) => onFocus(e, 0)}
+          data-window-section={0}
+          data-window-rows=""
+        >
+          {(sectionPart?.rows ?? []).flatMap((part) => {
+            if (part.kind === "space") {
+              return [
+                <tr
+                  key={part.key}
+                  aria-hidden="true"
+                  data-window-space=""
+                  className="window-space-row"
+                >
                   <td
-                    data-column="rating"
-                    aria-label={b.rating ? `${b.rating} stars` : "Not rated"}
+                    colSpan={COLUMNS.length}
+                    style={{ height: part.height }}
+                  />
+                </tr>,
+              ];
+            }
+            return shown.slice(part.from, part.to).map((b, idx) => {
+              const expanded = open.has(b.goodreads_id);
+              return (
+                <Fragment key={b.goodreads_id}>
+                  <tr
+                    data-window-item=""
+                    aria-rowindex={windowed ? part.from + idx + 2 : undefined}
+                    className={expanded ? "open" : ""}
                   >
-                    {b.rating ? (
-                      <span className="gr-stars">{"★".repeat(b.rating)}</span>
-                    ) : (
-                      <span className="muted">—</span>
-                    )}
-                  </td>
-                  <td data-column="date" className="muted">
-                    {dateFmt(rowDate(b))}
-                    {!b.date_read && b.date_added && " (added)"}
-                  </td>
-                  <td data-column="pages" className="num">
-                    {b.pages ? num(b.pages) : ""}
-                  </td>
-                  <td data-column="year" className="num muted">
-                    {yearLabel(b.original_year ?? b.year_published)}
-                  </td>
-                </tr>
-                {expanded && (
-                  <tr className="gr-detail">
-                    <td colSpan={COLUMNS.length}>
-                      <BookDetails book={b} />
+                    <td data-column="title">
+                      <button
+                        className="gr-expand"
+                        aria-expanded={expanded}
+                        onClick={() => toggle(b.goodreads_id)}
+                      >
+                        <ChevronRight
+                          size={16}
+                          aria-hidden
+                          className="gr-chevron"
+                        />
+                        <span className="gr-title">
+                          <span className="stat-title">{b.title}</span>
+                          {b.series && (
+                            <span className="muted">
+                              {" "}
+                              ({b.series.name} #{b.series.number})
+                            </span>
+                          )}
+                        </span>
+                        {b.library.length > 0 && (
+                          <Library
+                            size={16}
+                            className="gr-in-library"
+                            role="img"
+                            aria-label="In your library"
+                          />
+                        )}
+                      </button>
+                    </td>
+                    <td data-column="author" className="muted">
+                      {b.authors[0]}
+                    </td>
+                    <td data-column="status">{statusLabel(b.shelf)}</td>
+                    <td data-column="rating">
+                      <span className="sr-only">
+                        {b.rating ? `${b.rating} stars` : "Not rated"}
+                      </span>
+                      <span
+                        className={b.rating ? "gr-stars" : "muted"}
+                        aria-hidden="true"
+                      >
+                        {b.rating ? "★".repeat(b.rating) : "—"}
+                      </span>
+                    </td>
+                    <td data-column="date" className="muted">
+                      {dateFmt(rowDate(b))}
+                      {!b.date_read && b.date_added && " (added)"}
+                    </td>
+                    <td data-column="pages" className="num">
+                      {b.pages ? num(b.pages) : ""}
+                    </td>
+                    <td data-column="year" className="num muted">
+                      {yearLabel(b.original_year ?? b.year_published)}
                     </td>
                   </tr>
-                )}
-              </Fragment>
-            );
+                  {expanded && (
+                    <tr className="gr-detail">
+                      <td colSpan={COLUMNS.length}>
+                        <BookDetails book={b} />
+                      </td>
+                    </tr>
+                  )}
+                </Fragment>
+              );
+            });
           })}
         </tbody>
       </table>

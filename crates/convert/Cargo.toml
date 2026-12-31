@@ -13,6 +13,7 @@ thiserror.workspace = true
 
 
 [dev-dependencies]
+parallax-testkit.workspace = true
 parallax-epub.workspace = true
 zip.workspace = true
 

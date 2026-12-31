@@ -3,6 +3,7 @@ import type { ReaderSettings } from "../api";
 import { FONT_SIZES, resized } from "../reader/appearance";
 import { RATES } from "../reader/speech";
 import { Row } from "./panes";
+import { radioGroup } from "../a11y/roving";
 
 type Key = "theme" | "flow" | "spread" | "width" | "margins" | "spacing";
 
@@ -161,7 +162,12 @@ export function ReaderPane({
               : undefined
           }
         >
-          <div className="segmented" role="radiogroup" aria-label={label}>
+          <div
+            className="segmented"
+            role="radiogroup"
+            aria-label={label}
+            ref={radioGroup}
+          >
             {options.map(([value, text]) => (
               <button
                 key={value}

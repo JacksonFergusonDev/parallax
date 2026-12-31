@@ -1,7 +1,7 @@
 // Typed wrappers over the Tauri commands in src-tauri/src/lib.rs. Shapes
 // mirror the serde output of the Rust types.
 import { Channel, convertFileSrc, invoke } from "@tauri-apps/api/core";
-import type { Settings as ReaderSettings } from "./reader/backend";
+import type { ReaderPlace, Settings as ReaderSettings } from "./reader/backend";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import { readCache } from "./readCache";
 
@@ -67,20 +67,24 @@ export interface Book {
   goodreads?: GoodreadsMatch;
   title: string;
   authors: string[];
-  /** Translators, illustrators…; null when not read from the EPUB yet. */
+  /** Translators, illustrators…; loaded on demand when book details open. */
   contributors?: Contributor[] | null;
   series: string | null;
   series_index: string | null;
   tags: string[];
-  language: string | null;
-  publisher: string | null;
-  /** ISO 8601, to whatever precision the EPUB gives. */
-  published: string | null;
-  description: string | null;
-  identifiers: Identifier[];
+  /** Loaded on demand when book details open. */
+  language?: string | null;
+  /** Loaded on demand when book details open. */
+  publisher?: string | null;
+  /** ISO 8601, to whatever precision the EPUB gives. Loaded on demand. */
+  published?: string | null;
+  /** Loaded on demand when book details open. */
+  description?: string | null;
+  /** Loaded on demand when book details open. */
+  identifiers?: Identifier[];
   metadata_origins?: Partial<Record<MetadataField, MetadataOrigin>>;
-  /** Null when the EPUB couldn't be measured. */
-  words: number | null;
+  /** Null when the EPUB couldn't be measured. Loaded on demand. */
+  words?: number | null;
   pages: number | null;
   /** Worked out from the words, rather than listed by the publisher. */
   pages_estimated: boolean;
@@ -104,8 +108,20 @@ export interface Book {
   cover: string | null;
   /** Progress last seen on a Kobo. */
   reading?: Reading | null;
-  /** Highlights and notes copied from a Kobo. */
+  /** Highlights and notes, from a Kobo or Kindle and from Parallax. */
   annotations?: number;
+}
+
+/** Detail-only fields omitted from `library_list` and loaded on demand. */
+export interface BookDetail {
+  contributors: Contributor[] | null;
+  language: string | null;
+  publisher: string | null;
+  published: string | null;
+  description: string | null;
+  identifiers: Identifier[];
+  metadata_origins?: Partial<Record<MetadataField, MetadataOrigin>>;
+  words: number | null;
 }
 
 /** A highlight, note or bookmark copied from a Kobo. */
@@ -561,6 +577,20 @@ function read<T>(
   );
 }
 
+/** For commands that run off the main thread, whose replies can overtake a
+ * later change's: never answers with what was asked for before one. */
+function readCurrent<T>(
+  command: string,
+  tags: string[],
+  args: Record<string, unknown> = {},
+): Promise<T> {
+  return readCache.getCurrent(
+    [command, args],
+    () => invoke<T>(command, args),
+    tags,
+  );
+}
+
 async function write<T>(
   command: string,
   args: Record<string, unknown>,
@@ -608,7 +638,13 @@ export async function listDevices(): Promise<DeviceInfo[]> {
   return devices;
 }
 
-export const listBooks = () => read<Book[]>("library_list", {}, ["library"]);
+export const listBooks = () => readCurrent<Book[]>("library_list", ["library"]);
+export const bookDetail = (id: number) =>
+  readCurrent<BookDetail>("library_book_detail", ["library"], { id });
+export const peekBookDetail = (id: number) =>
+  readCache.peek<BookDetail>(["library_book_detail", { id }]);
+export const putBookDetail = (id: number, detail: BookDetail) =>
+  readCache.put(["library_book_detail", { id }], detail, ["library"]);
 export const importBooks = (
   paths: string[],
   comicFolder?: boolean,
@@ -784,7 +820,7 @@ export interface GoodreadsMatch {
 }
 /** Library book ids on your saved Goodreads shelves. */
 export const goodreadsMatches = () =>
-  read<Record<string, GoodreadsMatch>>("goodreads_matches", {}, [
+  readCurrent<Record<string, GoodreadsMatch>>("goodreads_matches", [
     "library",
     "goodreads",
   ]);
@@ -900,7 +936,81 @@ export const peekGoodreadsInsights = () =>
 export function prefetchReading() {
   void savedReadingStats().catch(() => undefined);
   void goodreadsInsights().catch(() => undefined);
+  void highlightsList().catch(() => undefined);
 }
+
+export type HighlightSource = "kobo" | "kindle" | "parallax";
+
+/** A highlight or note, from a device or made in Parallax. */
+export interface Highlight {
+  /** Stable while the highlight is. */
+  key: string;
+  book_id: number;
+  text: string | null;
+  note: string | null;
+  chapter: string | null;
+  /** Only highlights made in Parallax have a colour. */
+  color: string | null;
+  sources: HighlightSource[];
+  created: string | null;
+  modified: string | null;
+  /** Whether a device still has it; null if none ever did. */
+  on_device: boolean | null;
+  /** Where it comes among its book's highlights, from 0. */
+  position: number;
+  /** Null when the passage can't be found, so only the book can be opened. */
+  place: {
+    href: string;
+    cfi: string | null;
+    quote: string | null;
+    fraction: number | null;
+  } | null;
+}
+
+const HIGHLIGHTS = ["highlights_list", {}] as const;
+export const highlightsList = () =>
+  read<Highlight[]>(...HIGHLIGHTS, ["library", "highlights"]);
+export const peekHighlights = () => readCache.peek<Highlight[]>(HIGHLIGHTS);
+/** Reads them again: reader windows make highlights this window can't see. */
+export const refreshHighlights = () => {
+  readCache.invalidate("highlights");
+  return highlightsList();
+};
+
+export type HighlightFormat = "folder" | "markdown" | "json" | "csv";
+export interface HighlightsExported {
+  highlights: number;
+  books: number;
+  /** Set for a folder export; file names. */
+  folder: {
+    created: string[];
+    updated: string[];
+    unchanged: string[];
+    kept: { file: string; written_as: string }[];
+  } | null;
+}
+/** Writes the highlights named by `keys`, or all of them, to `path`. */
+export const highlightsExport = (
+  format: HighlightFormat,
+  path: string,
+  keys: string[] | null,
+) => invoke<HighlightsExported>("highlights_export", { format, path, keys });
+
+/** A reader window made, changed or removed a highlight. */
+export const onHighlightsChanged = (handler: () => void): Promise<UnlistenFn> =>
+  listen("highlights-changed", () => {
+    readCache.invalidate("library", "highlights");
+    handler();
+  });
+
+/** A highlight made in the reader. */
+export interface ParallaxHighlight {
+  id: number;
+  text: string;
+  note: string | null;
+}
+export const bookHighlights = (id: number) =>
+  invoke<ParallaxHighlight[]>("book_highlights", { id });
 export const librarySnapshots = () => invoke<Snapshot[]>("library_snapshots");
 export const libraryRestore = (file: string) =>
   write<{
@@ -1066,6 +1176,7 @@ export type SettingKey =
   | "kepub_fullscreen_fixes"
   | "kepub_css"
   | "library_saved_searches"
+  | "search_inside"
   | "saved_searches"
   | "export_options"
   | "watch_folder"
@@ -1198,7 +1309,7 @@ export const deleteAllBackups = () =>
 export const showFolder = (folder: "library" | "backups" | "data") =>
   invoke<void>("show_folder", { folder });
 
-export type { Settings as ReaderSettings } from "./reader/backend";
+export type { ReaderPlace, Settings as ReaderSettings } from "./reader/backend";
 export const readerSettings = () =>
   invoke<ReaderSettings>("reader_settings_get");
 export const setReaderSettings = (settings: ReaderSettings) =>
@@ -1443,7 +1554,8 @@ export interface UpscaleProgress {
 }
 
 /** Opens the book in its own reader window, or brings that window forward. */
-export const openReader = (id: number) => invoke<void>("reader_open", { id });
+export const openReader = (id: number, place?: ReaderPlace) =>
+  invoke<void>("reader_open", { id, place });
 
 /** The size and rating of the cover sent to devices; null if there is none. */
 export const coverInfo = (id: number) =>

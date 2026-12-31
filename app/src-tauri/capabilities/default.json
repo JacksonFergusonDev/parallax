@@ -17,6 +17,7 @@
     "allow-kindle-email-settings-set",
     "allow-kindle-email-send",
     "allow-library-list",
+    "allow-library-book-detail",
     "allow-library-import",
     "allow-goodreads-plan",
     "allow-goodreads-import",
@@ -57,6 +58,9 @@
     "allow-tune-up-save",
     "allow-annotations-list",
     "allow-annotations-export",
+    "allow-highlights-list",
+    "allow-highlights-export",
+    "allow-book-highlights",
     "allow-device-report",
     "allow-clean-images",
     "allow-merge-collections",
@@ -107,6 +111,11 @@
     "allow-cover-upscale-cancel",
     "allow-cover-upscale-cancel-detailed",
     "allow-cover-colors",
-    "allow-reader-open"
+    "allow-reader-open",
+    "allow-search-books",
+    "allow-search-activity",
+    "allow-search-pause",
+    "allow-search-info",
+    "allow-search-set-enabled"
   ]
 }

@@ -5,9 +5,11 @@
 ## Maintained references
 
 - [Design system](design-system.md) covers shared UI tokens, identity, layout, and visual verification.
+- [Keyboard and screen reader support](accessibility.md) records the expected keyboard patterns, how to test a new view, and the VoiceOver checklist.
 - [App caching](app-caching.md) covers retained views, cache invalidation, and asynchronous refresh.
 - [Kobo engineering notes](device-notes.md) cover the database, device writes, backups, and how to add a device report.
 - [Goodreads import](goodreads.md) covers the export format, re-import merging and how saved books link to the library.
+- [Fuzzing](fuzzing.md) covers how the file parsers are tested against damaged and hostile files, and how to add a format.
 - [Releasing](releasing.md) covers cutting a release, signing keys and secrets, the site's deployment, and how the CLI is distributed.
 - [Hardware checks](hardware-checks.md) provide repeatable procedures for Kobos, and [Kindle hardware checks](kindle-hardware-checks.md) for Kindles. [Hardware results](hardware-results.md) record which device, firmware, and workflows were actually tested.
 - [December 10 verification](verification-2026-12-10.md) records the PR and release checks, Kobo reading-place results, and the sideloaded book that disappeared after eject.
@@ -22,8 +24,10 @@ CI validates edited EPUB 2 and EPUB 3 exports with [W3C EPUBCheck](https://githu
 - [Comic preparation for Kobo](decisions/kobo-comics.md)
 - [Kindle support: drive and MTP storage, sending, sidecars and email](decisions/kindle.md)
 - [Retained views and prefetched data](decisions/retained-views.md)
+- [Searching inside books](decisions/library-text-search.md)
 - [Cover upscaler models: why these two, with benchmarks](decisions/cover-upscaler-models.md)
 - [Archive reader benchmark on Apple Silicon](benchmarks/archive-reader-benchmark.md)
+- [Large libraries: benchmarks and how lists render](benchmarks/large-libraries.md)
 
 ## Plans
 

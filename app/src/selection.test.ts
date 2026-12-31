@@ -33,6 +33,21 @@ describe("clickSelect", () => {
     s = clickSelect(s, "c", order, anchor, { ...plain, ctrlKey: true });
     expect([...s].sort()).toEqual(["b", "d"]);
   });
+
+  it("shrinks a Shift range when reversing direction with rangeBase", () => {
+    const anchor = { current: null as string | null };
+    const base = { current: null as ReadonlySet<string> | null };
+    let s = clickSelect(new Set<string>(), "b", order, anchor, plain, base);
+    expect([...s]).toEqual(["b"]);
+    s = clickSelect(s, "d", order, anchor, shift, base);
+    expect([...s].sort()).toEqual(["b", "c", "d"]);
+    s = clickSelect(s, "c", order, anchor, shift, base);
+    expect([...s].sort()).toEqual(["b", "c"]);
+    s = clickSelect(s, "b", order, anchor, shift, base);
+    expect([...s]).toEqual(["b"]);
+    s = clickSelect(s, "a", order, anchor, shift, base);
+    expect([...s].sort()).toEqual(["a", "b"]);
+  });
 });
 
 describe("selectionHint", () => {

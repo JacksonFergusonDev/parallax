@@ -122,7 +122,11 @@ export function ReadingView({ mount, library, active }: Props) {
   if (!stats)
     return (
       <div className="reading-empty">
-        {error && <p className="notice notice-error wrap">{error}</p>}
+        {error && (
+          <p className="notice notice-error wrap" role="alert">
+            {error}
+          </p>
+        )}
         <ShelfArt />
         <p className="dropzone-title">No reading stats yet</p>
         <p className="muted">

@@ -3,8 +3,10 @@
 //! write; database writes go through the backed-up write session.
 //! `library` commands share the desktop app's library and backups.
 
+mod highlights;
 mod kindle;
 mod output;
+mod search;
 
 use std::path::{Path, PathBuf};
 
@@ -231,6 +233,8 @@ enum LibraryCommand {
     },
     /// List books.
     Ls,
+    /// Search inside every book for words or a phrase.
+    Search(search::SearchArgs),
     /// Edit a book's metadata. Unspecified fields keep their values.
     Edit {
         id: i64,
@@ -326,8 +330,8 @@ enum LibraryCommand {
     Rules(RulesCommand),
     /// List probable duplicate books in the library.
     Duplicates,
-    /// Print or save a book's highlights and notes (copied from the Kobo by
-    /// `reconcile` or when the app sees it).
+    /// Print or save one book's highlights and notes (made in Parallax, or
+    /// copied from a device by `reconcile` or when the app sees it).
     Annotations {
         id: i64,
         /// Markdown (default) or JSON.
@@ -337,6 +341,9 @@ enum LibraryCommand {
         #[arg(long)]
         out: Option<PathBuf>,
     },
+    /// List, search and export every highlight and note in the library, made
+    /// in Parallax or copied from a Kobo or Kindle.
+    Highlights(highlights::Args),
     /// Find broken links and cover pages that can be put right. Originals are
     /// never changed: repairs are made in the copies read, sent and exported.
     Repair {
@@ -586,6 +593,7 @@ fn find_kobo(mount: Option<&Path>) -> Result<KoboDevice> {
 
 fn main() -> Result<()> {
     parallax_convert::amazon::run_child_if_asked();
+    parallax_comic::run_child_if_asked();
     let cli = Cli::parse();
     if cli.json {
         console::set_colors_enabled(false);
@@ -1168,6 +1176,7 @@ fn library_command(lib: &mut Library, command: LibraryCommand, json: bool) -> Re
                 }
             }
         }
+        LibraryCommand::Search(args) => search::run(lib, &args, json)?,
         LibraryCommand::Ls => {
             let books = lib.books()?;
             if json {
@@ -1675,9 +1684,12 @@ fn library_command(lib: &mut Library, command: LibraryCommand, json: bool) -> Re
         LibraryCommand::Annotations { id, format, out } => {
             let book = lib.book(id)?;
             let items = lib.annotations(id)?;
+            let own = lib.parallax_highlights(id)?;
             let text = match format {
-                AnnotationFormat::Markdown => parallax_core::annotations::markdown(&book, &items),
-                AnnotationFormat::Json => parallax_core::annotations::json(&book, &items),
+                AnnotationFormat::Markdown => {
+                    parallax_core::annotations::markdown(&book, &items, &own)
+                }
+                AnnotationFormat::Json => parallax_core::annotations::json(&book, &items, &own),
             };
             match out {
                 Some(path) => {
@@ -1685,13 +1697,14 @@ fn library_command(lib: &mut Library, command: LibraryCommand, json: bool) -> Re
                     println!(
                         "{} {} annotations to {}",
                         success("saved"),
-                        items.len(),
+                        items.len() + own.len(),
                         path.display()
                     );
                 }
                 None => print!("{text}"),
             }
         }
+        LibraryCommand::Highlights(args) => highlights::run(lib, args, json)?,
         LibraryCommand::Duplicates => {
             let groups = library_duplicates(lib)?;
             if json {

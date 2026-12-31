@@ -12,6 +12,7 @@ const COMMANDS: &[&str] = &[
     "kindle_email_settings_set",
     "kindle_email_send",
     "library_list",
+    "library_book_detail",
     "library_import",
     "library_review",
     "library_update",
@@ -52,6 +53,9 @@ const COMMANDS: &[&str] = &[
     "tune_up_save",
     "annotations_list",
     "annotations_export",
+    "highlights_list",
+    "highlights_export",
+    "book_highlights",
     "device_report",
     "clean_images",
     "merge_collections",
@@ -110,6 +114,12 @@ const COMMANDS: &[&str] = &[
     "reader_highlights",
     "reader_save_highlight",
     "reader_delete_highlight",
+    "reader_define",
+    "search_books",
+    "search_activity",
+    "search_pause",
+    "search_info",
+    "search_set_enabled",
 ];
 
 fn main() {

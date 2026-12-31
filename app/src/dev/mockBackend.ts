@@ -20,6 +20,9 @@ import type {
 } from "../api";
 import { DEFAULT_SETTINGS } from "../reader/backend";
 import { emptyInsights, mockInsights } from "./goodreadsMock";
+import { mockHighlights } from "./highlightsMock";
+import { mockSearch } from "./mockSearch";
+import { syntheticBooks } from "./syntheticLibrary";
 
 const PALETTE = [
   "#2f6f5e",
@@ -246,6 +249,9 @@ if (showcase) {
           },
   }));
 }
+// `?books=10000` swaps in a generated library of that many books.
+const synthetic = Number(params.get("books"));
+if (synthetic > 0) books = syntheticBooks(synthetic, bookTemplate);
 // `?kobo=later` connects the Kobo a few seconds in; `?kobo=none` never does.
 const koboFrom =
   params.get("kobo") === "none"
@@ -428,6 +434,19 @@ function mockPlan() {
 }
 const contentId = (id: number) =>
   `file:///mnt/onboard/KEpub/book-${id}.kepub.epub`;
+// `?onkobo=N` puts the first N books on the mock device. Some await import and
+// are in a collection, which makes their list rows taller than the rest.
+for (
+  let id = 1;
+  id <= Number(new URLSearchParams(location.search).get("onkobo"));
+  id++
+) {
+  onDevice.set(id, "2026-10-01T00:00:00Z");
+  if (id % 150 === 0) {
+    pendingImport.add(id);
+    shelves.get("Favourites")!.add(contentId(id));
+  }
+}
 let storeBooks: DeviceBook[] = [
   ["Endurance", "Alfred Lansing", "reading", 63, "2026-10-29T20:00:00Z"],
   ["What If?", "Randall Munroe", "reading", 8, "2024-10-11T10:00:00Z"],
@@ -515,6 +534,7 @@ export function installMockBackend(label = "main") {
     }
   ).__TAURI_INTERNALS__.convertFileSrc = (p) => p;
 
+  const inside = mockSearch(() => books, params);
   mockIPC(
     async (cmd, args) => {
       const a = (args ?? {}) as Record<string, unknown>;
@@ -536,7 +556,31 @@ export function installMockBackend(label = "main") {
         case "list_devices":
           return Date.now() >= koboFrom ? [device] : [];
         case "library_list":
-          return books;
+          return books.map((book) => {
+            const summary: Book = { ...book };
+            delete summary.contributors;
+            delete summary.language;
+            delete summary.publisher;
+            delete summary.published;
+            delete summary.description;
+            delete summary.identifiers;
+            delete summary.words;
+            return summary;
+          });
+        case "library_book_detail": {
+          const book = books.find((b) => b.id === a.id);
+          if (!book) throw `no book with id ${String(a.id)}`;
+          return {
+            contributors: book.contributors ?? null,
+            language: book.language ?? null,
+            publisher: book.publisher ?? null,
+            published: book.published ?? null,
+            description: book.description ?? null,
+            identifiers: book.identifiers ?? [],
+            metadata_origins: book.metadata_origins,
+            words: book.words ?? null,
+          };
+        }
         case "books_on_device":
           return books.flatMap((book) => {
             const sentAt = onDevice.get(book.id);
@@ -998,6 +1042,8 @@ export function installMockBackend(label = "main") {
             took_goodreads: 0,
           };
         case "plugin:dialog|open":
+          if ((a.options as { directory?: boolean } | undefined)?.directory)
+            return "/Users/you/Documents/Highlights";
           if (
             (
               a.options as { filters?: { extensions: string[] }[] } | undefined
@@ -1464,6 +1510,37 @@ export function installMockBackend(label = "main") {
             : [];
         case "annotations_export":
           return 4;
+        case "highlights_list":
+          return mockHighlights(location.search);
+        case "highlights_export": {
+          const exported =
+            (a.keys as string[] | null)?.length ??
+            mockHighlights(location.search).length;
+          await sleep(300);
+          return {
+            highlights: exported,
+            books: 3,
+            folder:
+              a.format === "folder"
+                ? {
+                    created: ["Dune - Frank Herbert.md"],
+                    updated: ["Pride and Prejudice - Jane Austen.md"],
+                    unchanged: [],
+                    kept: [
+                      {
+                        file: "Warbreaker - Brandon Sanderson.md",
+                        written_as:
+                          "Warbreaker - Brandon Sanderson (new export).md",
+                      },
+                    ],
+                  }
+                : null,
+          };
+        }
+        case "book_highlights":
+          return mockHighlights(location.search)
+            .filter((h) => h.book_id === a.id && h.sources[0] === "parallax")
+            .map((h, id) => ({ id, text: h.text, note: h.note }));
         case "device_report":
           await sleep(300);
           return null;
@@ -1690,7 +1767,7 @@ export function installMockBackend(label = "main") {
               publisher: b.publisher ?? acc.details?.publisher ?? null,
               identifiers: acc.record
                 ? [
-                    ...b.identifiers,
+                    ...(b.identifiers ?? []),
                     {
                       scheme: `${acc.record.catalog}-url`,
                       value: acc.record.url,
@@ -1853,9 +1930,13 @@ export function installMockBackend(label = "main") {
           return true;
         case "cover_upscale_tiles":
           return (a.ids as number[]).length * 12;
-        case "reader_open":
-          window.open("/reader.html", `reader-${a.id}`);
+        case "reader_open": {
+          const place = a.place
+            ? `?place=${encodeURIComponent(JSON.stringify(a.place))}`
+            : "";
+          window.open(`/reader.html${place}`, `reader-${a.id}`);
           return null;
+        }
         case "cover_info": {
           // About what the real round trip takes, so the UI has to cope.
           await sleep(12);
@@ -1952,6 +2033,12 @@ export function installMockBackend(label = "main") {
             ? ok
             : "No";
         }
+        case "search_books":
+        case "search_activity":
+        case "search_info":
+        case "search_set_enabled":
+        case "search_pause":
+          return inside(cmd, a);
         default:
           // Plugin and event-system calls the UI doesn't depend on.
           return null;

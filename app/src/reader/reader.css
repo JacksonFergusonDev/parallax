@@ -39,8 +39,13 @@ button {
   cursor: pointer;
 }
 
-button:hover {
+button:not(:disabled):hover {
   background: var(--line);
+}
+
+button:disabled {
+  opacity: 0.4;
+  cursor: default;
 }
 
 button:focus-visible {
@@ -139,10 +144,31 @@ footer.bar {
 
 #progress {
   grid-row: 2;
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
   overflow: hidden;
   font-variant-numeric: tabular-nums;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+#progress .progress-sep {
+  opacity: 0.6;
+}
+
+@media (max-width: 680px) {
+  #progress .progress-book,
+  #progress .progress-book-sep {
+    display: none;
+  }
+}
+
+@media (max-width: 460px) {
+  #progress .progress-chapter,
+  #progress .progress-chapter-sep {
+    display: none;
+  }
 }
 
 .slider {
@@ -214,6 +240,8 @@ foliate-view {
 #settings,
 #footnote,
 #marker,
+#dictionary,
+#kb-highlight,
 #speech {
   position: fixed;
   z-index: 2;
@@ -231,6 +259,9 @@ foliate-view {
 #footnote[hidden],
 #marker[hidden],
 #note-form[hidden],
+#dictionary[hidden],
+#kb-highlight[hidden],
+#lightbox[hidden],
 #speech[hidden],
 #message[hidden] {
   display: none;
@@ -426,6 +457,12 @@ foliate-view {
   font-weight: 600;
 }
 
+.panel-actions {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+}
+
 #notes {
   left: var(--space-3);
   display: grid;
@@ -526,7 +563,11 @@ foliate-view {
   content: "";
 }
 
-.swatches button[aria-checked="true"]::before {
+.swatches button[aria-pressed="true"] {
+  background: none;
+}
+
+.swatches button[aria-pressed="true"]::before {
   outline: 2px solid var(--ink);
   outline-offset: 2px;
 }
@@ -704,4 +745,254 @@ button.primary:hover {
 
 .comic-reader #toc p {
   margin: var(--space-2);
+}
+
+/* Focused after choosing a place, so keys turn pages again. The page itself is
+   what has focus, so it needs no ring. */
+#book:focus {
+  outline: none;
+}
+
+/* Offline dictionary popover. */
+#dictionary {
+  z-index: 4;
+  display: grid;
+  grid-template-rows: auto auto minmax(0, 1fr);
+  gap: var(--space-2);
+  width: min(400px, calc(100vw - 24px));
+  max-height: min(460px, calc(100vh - 96px));
+  padding: var(--space-3);
+}
+
+.dictionary-title {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+#dictionary-back[hidden],
+#dictionary-meta[hidden],
+#marker-define[hidden],
+#kb-highlight-define[hidden],
+#lightbox-caption[hidden] {
+  display: none;
+}
+
+#dictionary-back {
+  flex: none;
+  padding-inline: var(--space-2);
+  color: var(--link);
+}
+
+#dictionary-word {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.dictionary-meta {
+  margin: 0;
+  color: var(--faint);
+  font-size: var(--text-small);
+}
+
+#dictionary-body {
+  display: grid;
+  gap: var(--space-3);
+  overflow-y: auto;
+  min-height: 0;
+}
+
+.dictionary-status {
+  margin: 0;
+  color: var(--faint);
+}
+
+.dictionary-entry {
+  display: grid;
+  gap: var(--space-2);
+}
+
+.dictionary-lemma-note,
+.dictionary-related {
+  margin: 0;
+  color: var(--faint);
+  font-size: var(--text-small);
+  font-weight: 600;
+}
+
+.dictionary-group {
+  display: grid;
+  gap: var(--space-1);
+}
+
+.dictionary-pos {
+  margin: 0;
+  color: var(--link);
+  font-size: var(--text-small);
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.dictionary-senses {
+  display: grid;
+  gap: var(--space-2);
+  margin: 0;
+  padding-left: var(--space-4);
+}
+
+.dictionary-def {
+  margin: 0;
+}
+
+.dictionary-example {
+  margin: var(--space-1) 0 0;
+  color: var(--faint);
+  font-size: var(--text-small);
+}
+
+.dictionary-synonyms {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1);
+  margin-top: var(--space-1);
+}
+
+.dictionary-syn-label {
+  color: var(--faint);
+  font-size: var(--text-small);
+}
+
+.dictionary-synonym {
+  min-height: var(--control-compact);
+  min-width: var(--control-compact);
+  padding: 2px var(--space-3);
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  font-size: var(--text-small);
+}
+
+.dictionary-more {
+  justify-self: start;
+  padding-inline: var(--space-2);
+  color: var(--link);
+  font-size: var(--text-small);
+}
+
+/* Keyboard highlight mode bar. */
+#kb-highlight {
+  z-index: 4;
+  top: auto;
+  bottom: 64px;
+  left: 50%;
+  display: grid;
+  gap: var(--space-2);
+  width: min(560px, calc(100vw - 24px));
+  padding: var(--space-2) var(--space-3);
+  transform: translateX(-50%);
+}
+
+#kb-highlight:focus {
+  outline: 2px solid var(--link);
+  outline-offset: 2px;
+}
+
+.kb-highlight-preview {
+  overflow: hidden;
+  margin: 0;
+  color: var(--faint);
+  font-size: var(--text-small);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.kb-highlight-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1);
+}
+
+/* Full-window illustration and map lightbox. */
+#lightbox {
+  position: fixed;
+  z-index: 10;
+  inset: 0;
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr) auto;
+  background: color-mix(in srgb, var(--bg) 94%, transparent);
+  color: var(--ink);
+}
+
+.lightbox-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  padding: var(--space-2) var(--space-3);
+  border-bottom: 1px solid var(--line);
+  background: var(--raised);
+}
+
+.lightbox-zoom-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1);
+}
+
+#lightbox-zoom-label {
+  min-width: 48px;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+
+#lightbox-stage {
+  display: grid;
+  place-items: center;
+  overflow: hidden;
+  min-height: 0;
+  padding: var(--space-4);
+  user-select: none;
+  touch-action: none;
+}
+
+#lightbox-stage.can-pan {
+  cursor: grab;
+}
+
+#lightbox-stage.panning {
+  cursor: grabbing;
+}
+
+#lightbox-image {
+  display: block;
+  max-width: 100%;
+  max-height: 100%;
+  object-fit: contain;
+  transform-origin: center center;
+  transition: transform var(--duration-fast) var(--ease-out);
+}
+
+#lightbox-stage.panning #lightbox-image {
+  transition: none;
+}
+
+#lightbox-caption {
+  margin: 0;
+  padding: var(--space-2) var(--space-4);
+  border-top: 1px solid var(--line);
+  background: var(--raised);
+  color: var(--faint);
+  font-size: var(--text-small);
+  text-align: center;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  #lightbox-image {
+    transition: none;
+  }
 }

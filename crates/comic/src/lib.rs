@@ -21,6 +21,7 @@ mod error;
 mod filename;
 mod natural;
 mod pdf;
+mod pdf_child;
 pub mod prepare;
 pub mod shape;
 
@@ -33,3 +34,4 @@ pub use error::{Error, Result};
 pub use filename::{NameInfo, parse_file_name};
 pub use natural::natural_cmp;
 pub use pdf::{is_pdf, pdf_to_cbz};
+pub use pdf_child::run_child_if_asked;

@@ -46,7 +46,8 @@ export type Key =
   | "findNext"
   | "findPrevious"
   | "back"
-  | "forward";
+  | "forward"
+  | "highlight";
 
 interface KeyPress {
   key: string;
@@ -87,6 +88,9 @@ export function keyAction(event: KeyPress): Key | null {
       return event.shiftKey ? "previous" : "next";
     case "Escape":
       return "close";
+    case "h":
+    case "H":
+      return event.shiftKey ? null : "highlight";
     default:
       return null;
   }

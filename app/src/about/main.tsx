@@ -42,7 +42,8 @@ function AboutApp({ info }: { info: AboutInfo | null }) {
           </p>
           <p>
             Built with Tauri, foliate-js for reading, boko for Amazon formats,
-            and kepubify for Kobo books.
+            kepubify for Kobo books, and Princeton WordNet 3.1 for the offline
+            English dictionary.
           </p>
           <p>
             Kobo device support draws on calibre. Parts of the comic processing

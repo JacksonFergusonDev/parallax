@@ -56,7 +56,7 @@ pub fn inspect(path: &Path) -> Result<Inspection> {
     let container = read_entry(&mut zip, "META-INF/container.xml")?;
     let opf_path = opf::rootfile_path(&container)?;
     let opf_text = read_entry(&mut zip, &opf_path)?;
-    let doc = roxmltree::Document::parse(&opf_text)
+    let doc = crate::xml::parse_package(&opf_text)
         .map_err(|e| crate::Error::Invalid(format!("{opf_path}: {e}")))?;
 
     let mut out = Inspection {
@@ -84,7 +84,8 @@ pub fn inspect(path: &Path) -> Result<Inspection> {
         {
             out.fonts.push(name.clone());
         }
-        if matches!(media, "application/xhtml+xml" | "text/html") {
+        // Listed twice, a document is still checked once.
+        if matches!(media, "application/xhtml+xml" | "text/html") && !manifested.contains(&name) {
             documents.push(name.clone());
         }
         manifested.insert(name);

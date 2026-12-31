@@ -66,7 +66,7 @@ enum Allowed {
 }
 
 /// Settings the app may read and change, and what each may be.
-const SETTINGS: [(&str, Allowed); 50] = [
+const SETTINGS: [(&str, Allowed); 51] = [
     (parallax_core::enhance::GOOGLE_BOOKS_KEY, Allowed::Text(200)),
     (parallax_core::enhance::METRON_TOKEN, Allowed::Text(256)),
     (
@@ -120,6 +120,7 @@ const SETTINGS: [(&str, Allowed); 50] = [
     (KEPUB_CSS, Allowed::Text(4000)),
     (SAVED_SEARCHES_ON, Allowed::OneOf(&["on"])),
     (SAVED_SEARCHES, Allowed::Text(20_000)),
+    (parallax_search::SETTING, Allowed::OneOf(&["on", "off"])),
     (parallax_core::export::EXPORT_OPTIONS, Allowed::Text(1000)),
     (parallax_core::watch::WATCH_FOLDER, Allowed::Text(1024)),
     (
@@ -147,7 +148,8 @@ const SETTINGS: [(&str, Allowed); 50] = [
 ];
 
 /// Settings that are preferences, which Reset puts back. Credentials stay.
-const PREFERENCES: [&str; 37] = [
+const PREFERENCES: [&str; 38] = [
+    parallax_search::SETTING,
     parallax_core::review::REVIEW_ON_ADD,
     THEME,
     OPEN_VIEW,
@@ -365,7 +367,11 @@ pub async fn settings_reset(app: AppHandle, state: State<'_, AppState>) -> CmdRe
 /// folder on this Mac or which view was open last. Credentials aren't
 /// preferences, so they never leave.
 fn portable(key: &str) -> bool {
-    (PREFERENCES.contains(&key) && key != parallax_core::watch::WATCH_FOLDER && key != LAST_VIEW)
+    // Whether to spend disk space on a search index is each computer's choice.
+    (PREFERENCES.contains(&key)
+        && key != parallax_core::watch::WATCH_FOLDER
+        && key != LAST_VIEW
+        && key != parallax_search::SETTING)
         || key == SAVED_SEARCHES
         || key == reader::SETTINGS_KEY
 }

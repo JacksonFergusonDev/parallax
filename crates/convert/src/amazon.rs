@@ -13,7 +13,9 @@ use std::env;
 use std::fs::{self, File};
 use std::io::{self, Read};
 use std::path::{Path, PathBuf};
-use std::process::{self, Command};
+use std::process::{self, Command, ExitStatus, Stdio};
+use std::thread;
+use std::time::{Duration, Instant};
 
 use boko::{Book, Format};
 
@@ -28,6 +30,9 @@ const CHILD_ARG: &str = "--parallax-amazon-to-epub";
 const CHILD_ARG_AZW3: &str = "--parallax-epub-to-azw3";
 const EXIT_DRM: i32 = 3;
 const EXIT_FAILED: i32 = 4;
+/// Far longer than the largest real book takes. A damaged one could otherwise
+/// keep a child busy, and the app waiting, for ever.
+const TIME_LIMIT: Duration = Duration::from_mins(10);
 
 const PDB_TYPE_OFFSET: usize = 60;
 const MOBI_MAGIC: &[u8] = b"BOOKMOBI";
@@ -144,6 +149,7 @@ fn open_mobi(input: &Path) -> boko::Result<Book> {
 pub struct ChildProcess {
     exe: PathBuf,
     arg: &'static str,
+    time_limit: Duration,
 }
 
 impl ChildProcess {
@@ -152,6 +158,7 @@ impl ChildProcess {
         Self {
             exe: exe.into(),
             arg: CHILD_ARG,
+            time_limit: TIME_LIMIT,
         }
     }
 
@@ -177,7 +184,8 @@ impl Converter for ChildProcess {
             const CREATE_NO_WINDOW: u32 = 0x0800_0000;
             command.creation_flags(CREATE_NO_WINDOW);
         }
-        let out = command.arg(self.arg).arg(input).arg(output).output()?;
+        command.arg(self.arg).arg(input).arg(output);
+        let finished = run_for(&mut command, self.time_limit)?;
         let failed = |message: String| {
             let _ = fs::remove_file(output);
             Error::Amazon {
@@ -185,15 +193,49 @@ impl Converter for ChildProcess {
                 message,
             }
         };
-        match out.status.code() {
+        let Some((status, stderr)) = finished else {
+            return Err(failed("the converter took too long".to_owned()));
+        };
+        match status.code() {
             Some(0) if output.is_file() => Ok(()),
             Some(EXIT_DRM) => Err(Error::DrmProtected(input.to_path_buf())),
-            Some(EXIT_FAILED) => Err(failed(
-                String::from_utf8_lossy(&out.stderr).trim().to_owned(),
-            )),
+            Some(EXIT_FAILED) => Err(failed(String::from_utf8_lossy(&stderr).trim().to_owned())),
             // The parser crashed; the app carries on without this book.
-            _ => Err(failed(format!("the converter crashed ({})", out.status))),
+            _ => Err(failed(format!("the converter crashed ({status})"))),
         }
+    }
+}
+
+/// Runs `command` and collects what it writes to stderr. `None` if it was
+/// still running after `limit` and had to be stopped.
+fn run_for(command: &mut Command, limit: Duration) -> io::Result<Option<(ExitStatus, Vec<u8>)>> {
+    let mut child = command
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped())
+        .spawn()?;
+    let pipe = child.stderr.take();
+    // Read as it goes: a child writing more than the pipe holds would block.
+    let reader = thread::spawn(move || {
+        let mut text = Vec::new();
+        if let Some(mut pipe) = pipe {
+            let _ = pipe.read_to_end(&mut text);
+        }
+        text
+    });
+    let started = Instant::now();
+    let mut pause = Duration::from_millis(1);
+    loop {
+        if let Some(status) = child.try_wait()? {
+            return Ok(Some((status, reader.join().unwrap_or_default())));
+        }
+        if started.elapsed() > limit {
+            child.kill()?;
+            child.wait()?;
+            return Ok(None);
+        }
+        thread::sleep(pause);
+        pause = (pause * 2).min(Duration::from_millis(50));
     }
 }
 
@@ -221,5 +263,24 @@ pub fn run_child_if_asked() {
             eprintln!("{e}");
             process::exit(EXIT_FAILED);
         }
+    }
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_converter_that_never_finishes_is_stopped() {
+        // Runs `sh -c "exec sleep 60" OUTPUT`.
+        let converter = ChildProcess {
+            exe: "/bin/sh".into(),
+            arg: "-c",
+            time_limit: Duration::from_millis(100),
+        };
+        let error = converter
+            .convert(Path::new("exec sleep 60"), Path::new("never-written.epub"))
+            .unwrap_err();
+        assert!(error.to_string().contains("took too long"), "{error}");
     }
 }

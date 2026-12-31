@@ -1,6 +1,7 @@
 import { Info, TriangleAlert, X } from "lucide-react";
 import { openHelp } from "../api";
 import type { KoboStanding } from "../koboNotice";
+import { useAnnounce } from "../a11y/announce";
 
 interface Props {
   notice: { title: string; body: string };
@@ -11,6 +12,7 @@ interface Props {
 
 /** A banner under the toolbar about an untested or read-only device. */
 export function KoboNotice({ notice, standing, onClose, onDismiss }: Props) {
+  useAnnounce(`${notice.title}. ${notice.body}`);
   const Icon = standing === "read_only" ? TriangleAlert : Info;
   return (
     <section

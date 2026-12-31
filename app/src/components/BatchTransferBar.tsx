@@ -1,6 +1,7 @@
 import type { BatchTransferProgress } from "../transferEstimate";
 import { sendStatusLabel } from "../library";
 import { timeLeft } from "../upscaleEstimate";
+import { useAnnounce } from "../a11y/announce";
 
 export function BatchTransferBar({
   progress,
@@ -8,10 +9,12 @@ export function BatchTransferBar({
   progress: BatchTransferProgress;
 }) {
   const { completed, total, value, secondsLeft, activeComic } = progress;
+  // The start is announced and the notice says how it ended.
+  useAnnounce(`Transferring ${total} ${total === 1 ? "book" : "books"}…`);
   return (
     <div className="book-operation batch-transfer">
       <div className="batch-transfer-summary">
-        <span role="status">
+        <span>
           {completed} of {total} books finished
         </span>
         <span className="muted">{timeLeft(secondsLeft)}</span>

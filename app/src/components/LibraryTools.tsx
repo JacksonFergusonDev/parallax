@@ -1,5 +1,5 @@
-import { useEffect, useRef } from "react";
 import { ToolArt, type ToolDrawing } from "./ToolArt";
+import { Dialog } from "./Dialog";
 
 export interface LibraryTool {
   name: string;
@@ -30,15 +30,6 @@ export function LibraryTools({
   groups,
   onClose,
 }: Props) {
-  const dialog = useRef<HTMLDivElement>(null);
-
-  useEffect(() => {
-    dialog.current?.focus();
-    const onKey = (e: KeyboardEvent) => e.key === "Escape" && onClose();
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [onClose]);
-
   const card = (tool: LibraryTool, wide = false) => (
     <button
       key={tool.name}
@@ -59,36 +50,24 @@ export function LibraryTools({
   );
 
   return (
-    <div className="modal-backdrop" onClick={onClose}>
-      <div
-        className="modal library-tools"
-        role="dialog"
-        aria-modal="true"
-        aria-label={title}
-        tabIndex={-1}
-        ref={dialog}
-        onClick={(e) => e.stopPropagation()}
-      >
-        <div className="modal-head">
-          <h2>{title}</h2>
-          <button className="icon" aria-label="Close" onClick={onClose}>
-            ×
-          </button>
-        </div>
-        {card(featured, true)}
-        {groups.map((group) => (
-          <section key={group.name} aria-label={group.name}>
-            <h3>{group.name}</h3>
-            <div
-              className={
-                group.tools.length === 4 ? "tool-grid two" : "tool-grid"
-              }
-            >
-              {group.tools.map((tool) => card(tool))}
-            </div>
-          </section>
-        ))}
+    <Dialog label={title} className="library-tools" onClose={onClose}>
+      <div className="modal-head">
+        <h2>{title}</h2>
+        <button className="icon" aria-label="Close" onClick={onClose}>
+          ×
+        </button>
       </div>
-    </div>
+      {card(featured, true)}
+      {groups.map((group) => (
+        <section key={group.name} aria-label={group.name}>
+          <h3>{group.name}</h3>
+          <div
+            className={group.tools.length === 4 ? "tool-grid two" : "tool-grid"}
+          >
+            {group.tools.map((tool) => card(tool))}
+          </div>
+        </section>
+      ))}
+    </Dialog>
   );
 }
