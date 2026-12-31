@@ -22,6 +22,7 @@ parallax-metadata.workspace = true
 image.workspace = true
 keyring = "4.1"
 lettre = { version = "0.11", default-features = false, features = ["smtp-transport", "builder", "hostname", "rustls-tls"] }
+md-5 = "0.11"
 rayon.workspace = true
 rusqlite.workspace = true
 serde.workspace = true
