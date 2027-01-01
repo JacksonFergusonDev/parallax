@@ -36,7 +36,7 @@ What changed in each release of Parallax, for people using it. The release workf
 - **Adding books from your Kobo no longer mixes up two books.** If you had removed a book from your library but kept it on your Kobo, Parallax could take it for a book you added later, and updating that one replaced the wrong file on your Kobo.
 - Books added while others are being sent, such as from your watched folder, no longer turn **Send** and **Remove** back on before the send is done.
 - **Files you drop while Parallax is busy adding, removing or exporting books are added once it's done.** They used to be lost without a message, and so were new ones from your watched folder. If anything goes wrong in the meantime, you're told about that as well as what was added.
-- **You can remove books while your Kobo or Kindle is busy.** Choosing **Remove** while reviewing new books or duplicates used to do nothing you could see until a send was done. Parallax now asks right away. Until your device is free it can't check for copies there, so it says so and removes only the ones in your library.
+- **Remove no longer seems stuck while your Kobo or Kindle is busy.** If Parallax hadn't already read which of your books are on it, choosing **Remove** while reviewing new books or duplicates could do nothing you could see until a send was done. It now asks within two seconds. You can still remove the copies it knows about, once your device is free. If it couldn't check for others, it says so and leaves them there.
 
 ## 0.2.0 (2026-12-14)
 

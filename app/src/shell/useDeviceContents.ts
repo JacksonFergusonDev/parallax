@@ -196,6 +196,8 @@ export function useDeviceContents(device: DeviceInfo | null, books: Book[]) {
   return {
     /** Copies of library books, by library id. */
     onDevice,
+    /** They've been read since the device connected. */
+    copiesRead: device !== null && copies?.device === device,
     /** What was done to copies since the device connected, by library id. */
     changes,
     /** Ejecting would show something new on the device. */

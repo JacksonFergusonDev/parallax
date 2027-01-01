@@ -1,7 +1,7 @@
 // Connected devices: what's on them, and looking after them.
 import { readCache } from "../readCache";
 import type { DeviceInfo } from "./bindings";
-import { deviceTag, read, write } from "./cached";
+import { deviceTag, peek, read, write } from "./cached";
 import { call, progressArgs, type ReportBookProgress } from "./ipc";
 
 let connectedDevices = new Map<string, string>();
@@ -37,6 +37,10 @@ export const booksOnDevice = (mount: string, refresh = false) => {
   if (refresh) readCache.invalidate(deviceTag(mount));
   return read("books_on_device", { mount }, [deviceTag(mount), "library"]);
 };
+/** The copies read last, if nothing has changed them since. Doesn't wait for
+ * the device. */
+export const knownBooksOnDevice = (mount: string) =>
+  peek("books_on_device", { mount });
 export const deviceBooks = (mount: string) =>
   read("device_books", { mount }, [deviceTag(mount), "library"]);
 export const removeFromDevice = (

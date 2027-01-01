@@ -166,6 +166,7 @@ export default function App() {
     writable,
     working,
     contents,
+    transfers,
     changes,
     onRemoved: deselect,
     refresh,
