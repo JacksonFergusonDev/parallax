@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 use parallax_device_kobo::{
     BACKUPS_KEPT, BackupPolicy, BookCheck, DisplayMetadata, Error, Keep, KoboDevice, LOG_KEPT,
     LogEntry, PARALLAX_VERSION, Record, backups_size, delete_all_backups, image_id_for, qhash,
-    remove_book, replace_book, restore, tidy_apple_double,
+    remove_book, remove_book_with_progress, replace_book, restore, tidy_apple_double,
 };
 use rusqlite::Connection;
 
@@ -1174,4 +1174,23 @@ fn an_unsafe_line_height_never_reaches_the_kobo() {
         ),
         1
     );
+}
+
+#[test]
+fn a_removal_stops_if_the_kobo_is_swapped_while_the_book_is_held() {
+    let dir = tempfile::tempdir().unwrap();
+    let (kobo, db) = fake_kobo(dir.path());
+    let mut writer = kobo.open_writer(&dir.path().join("backups")).unwrap();
+    let version = kobo.mount().join(".kobo/version");
+    let removed = remove_book_with_progress(&mut writer, &cid(BOOK), |_, _| {
+        fs::write(&version, VERSION.replace("N000000000001", "N000000000009")).unwrap();
+    });
+    assert!(matches!(removed, Err(Error::Disconnected)), "{removed:?}");
+    drop(writer);
+    assert!(kobo.mount().join(BOOK).is_file());
+    let rows = format!(
+        "SELECT count(*) FROM content WHERE ContentID = '{}'",
+        cid(BOOK)
+    );
+    assert_eq!(count(&db, &rows), 1);
 }

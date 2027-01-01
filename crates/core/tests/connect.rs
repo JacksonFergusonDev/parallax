@@ -252,6 +252,30 @@ fn sent_books_are_filed_by_rules_unless_turned_off() {
 }
 
 #[test]
+fn unplugging_after_a_send_only_matters_if_there_is_something_to_file() {
+    let mut setup = Setup::new();
+    let sent = setup.send();
+    std::fs::remove_dir_all(setup.kobo.mount()).unwrap();
+    let file = |setup: &mut Setup, collection| {
+        let (library, kobo) = (&mut setup.library, &setup.kobo);
+        file_sent_books(library, kobo, &setup.backups, &sent, collection)
+    };
+    let gone = |filed| matches!(filed, Err(parallax_device_kobo::Error::Disconnected));
+    assert!(gone(file(&mut setup, None)), "there's a rule");
+
+    setup.library.set_setting(KOBO_RULES, Some("off")).unwrap();
+    assert_eq!(file(&mut setup, None).unwrap(), Filed::default());
+    assert!(gone(file(&mut setup, Some("Saga"))));
+
+    // Nor if rules are on but there are none.
+    setup.library.set_setting(KOBO_RULES, None).unwrap();
+    for rule in setup.library.rules().unwrap() {
+        setup.library.delete_rule(rule.id).unwrap();
+    }
+    assert_eq!(file(&mut setup, None).unwrap(), Filed::default());
+}
+
+#[test]
 fn a_chosen_collection_is_used_whatever_the_rules_setting() {
     let mut setup = Setup::new();
     let sent = setup.send();

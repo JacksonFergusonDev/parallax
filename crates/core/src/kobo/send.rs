@@ -215,7 +215,6 @@ pub fn file_sent_books(
     outcomes: &[SendOutcome],
     collection: Option<&str>,
 ) -> parallax_device_kobo::Result<Filed> {
-    device.check_connected()?;
     let mut filed = Filed::default();
     if let Some(name) = collection.filter(|n| !n.trim().is_empty()) {
         let content_ids: Vec<String> = outcomes
@@ -224,6 +223,7 @@ pub fn file_sent_books(
             .collect();
         filed.collected = content_ids.len();
         if !content_ids.is_empty() {
+            device.check_connected()?;
             let name = name.to_owned();
             collections::apply(
                 device,
@@ -233,7 +233,15 @@ pub fn file_sent_books(
         }
     }
     // Rules file the new books into existing collections only.
-    if library.with(|library| settings::is_on(library, KOBO_RULES)) {
+    // If they can't be read, running them says why.
+    let has_rules = library.with(|library| {
+        settings::is_on(library, KOBO_RULES)
+            && library
+                .rules()
+                .map_or(true, |rules| rules.iter().any(|rule| rule.enabled))
+    });
+    if has_rules {
+        device.check_connected()?;
         filed.grouped = rules::run(library, device, backup_root, Trigger::Automatic)?;
     }
     Ok(filed)
@@ -350,7 +358,8 @@ pub fn update_on_device(
             Err(SendError::Kobo(parallax_device_kobo::Error::Disconnected))
         )
     };
-    if !outcomes.iter().any(gone) {
+    // If it's back, closing may have failed for another reason.
+    if !outcomes.iter().any(gone) || device.check_connected().is_ok() {
         closed?;
     }
     Ok(outcomes)

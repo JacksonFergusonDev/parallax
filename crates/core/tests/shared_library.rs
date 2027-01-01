@@ -692,3 +692,46 @@ fn a_batch_stops_if_its_kobo_is_swapped_for_another() {
         }
     });
 }
+
+/// If a Kobo is back by the end of an update, a database that couldn't be
+/// closed properly is reported, though a book says it was unplugged.
+#[test]
+fn an_update_reports_a_damaged_database_once_its_kobo_is_back() {
+    for damaged in [false, true] {
+        let two = Two::new(Job::KoboUpdate);
+        let kobo = &two.setup.kobo;
+        let version = kobo.mount().join(".kobo/version");
+        let database = kobo.mount().join(".kobo/KoboReader.sqlite");
+        let report = |progress| match progress {
+            Progress::Preparing { .. } => {
+                fs::write(&version, VERSION.replace(SERIAL, "N000000000009")).unwrap();
+            }
+            Progress::Failed { .. } => {
+                fs::write(&version, VERSION).unwrap();
+                if damaged {
+                    // Loses a table's page, which the closing check finds.
+                    let lose = "CREATE TABLE lost (x); PRAGMA writable_schema = ON;
+                                DELETE FROM sqlite_master WHERE name = 'lost';";
+                    let other = rusqlite::Connection::open(&database).unwrap();
+                    other.execute_batch(lose).unwrap();
+                }
+            }
+            _ => {}
+        };
+        let updated = update_on_device(
+            &mut two.setup.library.clone(),
+            kobo,
+            &ConvertFor(Job::KoboUpdate, None),
+            &two.setup.dir.path().join("backups"),
+            &[two.setup.id],
+            report,
+        );
+        if damaged {
+            let rolled_back = matches!(updated, Err(parallax_device_kobo::Error::RolledBack(_)));
+            assert!(rolled_back, "{updated:?}");
+        } else {
+            let error = updated.unwrap().remove(0).result.unwrap_err();
+            assert!(error.to_string().contains("isn't connected any more"));
+        }
+    }
+}
