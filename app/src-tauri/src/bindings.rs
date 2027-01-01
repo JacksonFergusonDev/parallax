@@ -336,7 +336,7 @@ fn rename(types: &mut Types) -> Result<(), Error> {
     }
 }
 
-/// Marks each type that's only text or a number by another name, as the ids
+/// Marks each type that's only text, a number or a flag by another name, as the ids
 /// are. To TypeScript an alias is the same as what it stands for, so without
 /// this a window could still pass one kind of id for another.
 fn brand(types: &mut Types) {
@@ -350,10 +350,13 @@ fn brand(types: &mut Types) {
         let [only] = wrapped.fields.as_slice() else {
             return;
         };
-        let plain = match only.ty.as_ref().map(underneath) {
-            Some(DataType::Primitive(Primitive::str)) => "string",
-            Some(DataType::Primitive(_)) => "number",
-            _ => return,
+        let Some(DataType::Primitive(primitive)) = only.ty.as_ref().map(underneath) else {
+            return;
+        };
+        let plain = match primitive {
+            Primitive::str | Primitive::char => "string",
+            Primitive::bool => "boolean",
+            _ => "number",
         };
         let branded = format!("{plain} & Brand<\"{}\">", declared.name);
         declared.ty = Some(define(branded).into());
@@ -454,6 +457,38 @@ fn answer<'a>(types: &'a Types, result: &'a DataType) -> &'a DataType {
     match named(types, result) {
         Some((declared, [(_, ok), _])) if declared.name == "Result" => ok,
         _ => result,
+    }
+}
+
+#[test]
+fn types_are_branded_as_what_they_hold() {
+    #[derive(Type)]
+    struct Text(#[expect(dead_code)] String);
+    #[derive(Type)]
+    struct Letter(#[expect(dead_code)] char);
+    #[derive(Type)]
+    struct Flag(#[expect(dead_code)] bool);
+    #[derive(Type)]
+    struct Whole(#[expect(dead_code)] u32);
+    #[derive(Type)]
+    struct Several(#[expect(dead_code)] Vec<u32>);
+
+    let mut types = Types::default()
+        .register::<Text>()
+        .register::<Letter>()
+        .register::<Flag>()
+        .register::<Whole>()
+        .register::<Several>();
+    brand(&mut types);
+    let written = primitives::export(&exporter(), &types, types.iter_sorted(), "").unwrap();
+    for declared in [
+        "type Text = string & Brand<\"Text\">",
+        "type Letter = string & Brand<\"Letter\">",
+        "type Flag = boolean & Brand<\"Flag\">",
+        "type Whole = number & Brand<\"Whole\">",
+        "type Several = number[]",
+    ] {
+        assert!(written.contains(declared), "no `{declared}` in:\n{written}");
     }
 }
 

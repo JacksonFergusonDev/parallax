@@ -5,7 +5,7 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use parallax_types::{ContentId, DevicePath};
+use parallax_types::{ContentId, DevicePath, ImageId};
 use rusqlite::{OptionalExtension, params};
 
 use crate::KoboDevice;
@@ -37,13 +37,16 @@ pub fn qhash(s: &str) -> u32 {
 }
 
 /// calibre's `imageid_from_contentid` for Kobo (non-Tolino) devices.
-pub fn image_id_for(content_id: &ContentId) -> String {
-    content_id.as_str().replace(['/', ' ', ':', '.'], "_")
+pub fn image_id_for(content_id: &ContentId) -> ImageId {
+    content_id
+        .as_str()
+        .replace(['/', ' ', ':', '.'], "_")
+        .into()
 }
 
 impl KoboDevice {
-    pub(crate) fn cover_cache_dir(&self, image_id: &str) -> PathBuf {
-        let h = qhash(image_id);
+    pub(crate) fn cover_cache_dir(&self, image_id: &ImageId) -> PathBuf {
+        let h = qhash(image_id.as_str());
         self.mount()
             .join(".kobo-images")
             .join((h & 0xFF).to_string())
@@ -52,7 +55,7 @@ impl KoboDevice {
 
     /// Deletes Nickel's cached thumbnails for a book (`<ImageId> - N3_*.parsed`)
     /// so it regenerates them from the book. Returns how many were removed.
-    pub fn clear_cover_cache(&self, image_id: &str) -> usize {
+    pub fn clear_cover_cache(&self, image_id: &ImageId) -> usize {
         let dir = self.cover_cache_dir(image_id);
         let prefix = format!("{image_id} - ");
         let Ok(entries) = fs::read_dir(&dir) else {
@@ -98,7 +101,7 @@ pub fn remove_book_with_progress(
     // Holding a large book for undoing this takes a while.
     writer.device().check_connected()?;
     let image_id = writer.transaction(|tx| {
-        let image_id: Option<String> = tx
+        let image_id: Option<ImageId> = tx
             .query_row(
                 "SELECT ImageId FROM content WHERE ContentID = ?1 AND BookID IS NULL",
                 [content_id],

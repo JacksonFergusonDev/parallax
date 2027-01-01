@@ -9,7 +9,7 @@ use std::path::Path;
 
 use chrono::{DateTime, NaiveDateTime, Utc};
 use parallax_device::{Collection, DeviceBook, ReadStatus};
-use parallax_types::{ContentId, DevicePath};
+use parallax_types::{ContentId, DevicePath, ImageId};
 use rusqlite::{Connection, OpenFlags, Row};
 
 use crate::error::{Error, Result};
@@ -119,7 +119,7 @@ impl KoboDb {
     }
 
     /// Nickel's cover cache identifiers, which can differ from the ContentID.
-    pub fn image_ids(&self) -> Result<HashMap<ContentId, String>> {
+    pub fn image_ids(&self) -> Result<HashMap<ContentId, ImageId>> {
         let mut stmt = self.conn.prepare(
             "SELECT ContentID, ImageId FROM content WHERE BookID IS NULL AND ImageId IS NOT NULL AND ImageId != ''",
         )?;

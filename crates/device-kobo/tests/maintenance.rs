@@ -8,7 +8,7 @@ use parallax_device_kobo::{
     merge_duplicate_collections, missing_files, onboard_content_id, orphaned_images, qhash,
     remove_orphaned_images, set_read_status,
 };
-use parallax_types::{ContentId, DevicePath};
+use parallax_types::{ContentId, DevicePath, ImageId};
 use rusqlite::{Connection, params};
 
 const SCHEMA: &str = include_str!("../../../tests/fixtures/kobo/schema-db174.sql");
@@ -159,8 +159,8 @@ fn duplicate_collections_keep_the_oldest_copy() {
 fn only_covers_of_vanished_books_are_cleaned() {
     let dir = tempfile::tempdir().unwrap();
     let (kobo, _db) = fake_kobo(dir.path());
-    let cache = |id: &str| {
-        let h = qhash(id);
+    let cache = |id: &ImageId| {
+        let h = qhash(id.as_str());
         kobo.mount()
             .join(".kobo-images")
             .join((h & 0xFF).to_string())

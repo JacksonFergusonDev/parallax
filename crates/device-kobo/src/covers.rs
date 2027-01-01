@@ -3,6 +3,7 @@
 use std::fs;
 use std::path::{Component, Path, PathBuf};
 
+use parallax_types::ImageId;
 use sha2::{Digest, Sha256};
 
 use crate::KoboDevice;
@@ -11,9 +12,9 @@ impl KoboDevice {
     /// Copy a cached cover into the host cache. Content-addressed names keep
     /// webview URLs fresh when Nickel regenerates a cover. Missing or unreadable
     /// thumbnails are optional and must not prevent listing the device's books.
-    pub fn cache_cover(&self, image_id: &str, host_cache: &Path) -> Option<PathBuf> {
-        // ImageId is database input, not a trusted path component.
-        let mut components = Path::new(image_id).components();
+    pub fn cache_cover(&self, image_id: &ImageId, host_cache: &Path) -> Option<PathBuf> {
+        // It is database input, not a trusted path component.
+        let mut components = Path::new(image_id.as_str()).components();
         if !matches!(components.next(), Some(Component::Normal(_))) || components.next().is_some() {
             return None;
         }
@@ -66,7 +67,7 @@ mod tests {
         .unwrap();
         let device = KoboDevice::open(&mount).unwrap();
         let cache = dir.path().join("host-cache");
-        let id = "custom-image-id";
+        let id = &ImageId::from("custom-image-id");
         let source_dir = device.cover_cache_dir(id);
         fs::create_dir_all(&source_dir).unwrap();
         let source = source_dir.join(format!("{id} - N3_LIBRARY_FULL.parsed"));
@@ -84,8 +85,8 @@ mod tests {
         let fallback = source_dir.join(format!("{id} - N3_LIBRARY_GRID.parsed"));
         fs::write(fallback, first).unwrap();
         assert_eq!(device.cache_cover(id, &cache), Some(cover));
-        assert!(device.cache_cover("missing", &cache).is_none());
-        assert!(device.cache_cover("../escape", &cache).is_none());
-        assert!(device.cache_cover("/absolute", &cache).is_none());
+        assert!(device.cache_cover(&"missing".into(), &cache).is_none());
+        assert!(device.cache_cover(&"../escape".into(), &cache).is_none());
+        assert!(device.cache_cover(&"/absolute".into(), &cache).is_none());
     }
 }

@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 
 use chrono::Utc;
 use parallax_device::ReadStatus;
-use parallax_types::{ContentId, DevicePath};
+use parallax_types::{ContentId, DevicePath, ImageId};
 use rusqlite::{Transaction, params};
 use serde::Serialize;
 
@@ -153,7 +153,7 @@ const IMAGE_MARKERS: [&str; 2] = [" - N3_", " - AndroidBookLoadTablet_Aspect"];
 /// would only happen if reading it went wrong.
 pub fn orphaned_images(device: &KoboDevice) -> Result<Vec<PathBuf>> {
     let db = device.open_db()?;
-    let known: HashSet<ContentId> = {
+    let known: HashSet<ImageId> = {
         let mut stmt = db.connection().prepare(
             "SELECT DISTINCT ImageId FROM content WHERE ContentType IN (6, 901) AND ImageId IS NOT NULL",
         )?;

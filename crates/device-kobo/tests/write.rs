@@ -7,7 +7,7 @@ use parallax_device_kobo::{
     onboard_content_id, qhash, remove_book, remove_book_with_progress, replace_book, restore,
     tidy_apple_double,
 };
-use parallax_types::{BookId, ContentId};
+use parallax_types::{BookId, ContentId, ImageId};
 use rusqlite::Connection;
 
 const SCHEMA: &str = include_str!("../../../tests/fixtures/kobo/schema-db174.sql");
@@ -27,8 +27,8 @@ fn count(db: &Path, sql: &str) -> i64 {
         .unwrap()
 }
 
-fn cache_dir(mount: &Path, image_id: &str) -> PathBuf {
-    let h = qhash(image_id);
+fn cache_dir(mount: &Path, image_id: &ImageId) -> PathBuf {
+    let h = qhash(image_id.as_str());
     mount
         .join(".kobo-images")
         .join((h & 0xFF).to_string())

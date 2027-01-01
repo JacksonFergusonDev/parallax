@@ -110,6 +110,12 @@ text_id! {
 }
 
 text_id! {
+    /// What a Kobo calls a book's cover, and names its cached copies after: the
+    /// database's `ImageId`.
+    ImageId
+}
+
+text_id! {
     /// The SHA-256 of a whole book file, in lowercase hex.
     FileHash
 }
@@ -146,6 +152,38 @@ impl FileHash {
 
 /// Defines the id of a database's rows: a number that isn't any other id, nor
 /// any other number.
+///
+/// ```
+/// parallax_types::int_id!(ShelfId);
+/// parallax_types::int_id!(LoanId);
+/// fn open(_: ShelfId) {}
+/// open(ShelfId::new(1));
+/// ```
+///
+/// Another id doesn't compile in its place:
+///
+/// ```compile_fail,E0308
+/// parallax_types::int_id!(ShelfId);
+/// parallax_types::int_id!(LoanId);
+/// fn open(_: ShelfId) {}
+/// open(LoanId::new(1));
+/// ```
+///
+/// nor does a plain number:
+///
+/// ```compile_fail,E0308
+/// parallax_types::int_id!(ShelfId);
+/// parallax_types::int_id!(LoanId);
+/// fn open(_: ShelfId) {}
+/// open(1);
+/// ```
+///
+/// nor does an id pass for a number:
+///
+/// ```compile_fail,E0308
+/// parallax_types::int_id!(ShelfId);
+/// let row: i64 = ShelfId::new(1);
+/// ```
 ///
 /// The crate calling this needs `serde`, and `specta` for its own `bindings`
 /// feature.
