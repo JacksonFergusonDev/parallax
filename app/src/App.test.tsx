@@ -652,6 +652,25 @@ describe("book operation progress", () => {
       expect(revert().disabled).toBe(false);
     });
 
+    it("removes books once an import that began behind the question ends", async () => {
+      let answer!: (yes: boolean) => void;
+      vi.mocked(ask).mockReturnValueOnce(
+        new Promise((resolve) => (answer = resolve)),
+      );
+      await click(button("Remove"));
+      expect(ask).toHaveBeenCalledTimes(1);
+      await found(["/w/added.epub"]);
+      expect(adding()?.textContent).toContain("Adding");
+
+      await act(async () => answer(true));
+      expect(calls("library_remove")).toHaveLength(0);
+      expect(button("Remove").disabled).toBe(true);
+      await act(async () => finishImport());
+      expect(calls("library_remove")).toHaveLength(1);
+      expect(calls("library_remove")[0][1]).toMatchObject({ ids: [1] });
+      expect(container.textContent).not.toContain("already running");
+    });
+
     it("keeps adding when the send ends first", async () => {
       await click(button("Send 1 to Kobo"));
       await found(["/w/added.epub"]);

@@ -31,7 +31,7 @@ export function useImports({
   runInTurn: RunBookOperation;
   refresh: () => Promise<void>;
   review: ReviewQueue["add"];
-  /** What's shown now, as something else can go wrong meanwhile. */
+  /** What's shown now: other work can have its say meanwhile. */
   notice: Notice | null;
   notify: Notify;
 }) {
@@ -42,6 +42,14 @@ export function useImports({
   useEffect(() => {
     latestNotice.current = notice;
   });
+
+  const tell = useCallback(
+    (notice: Notice | null) => {
+      latestNotice.current = notice;
+      notify(notice);
+    },
+    [notify],
+  );
 
   /** Adds one batch and returns what came of each file. */
   const importBatch = useCallback(
@@ -69,32 +77,37 @@ export function useImports({
     waiting: [],
     adding: false,
   });
+  /** Settled once every question about an archive's settings is answered: they
+   * come one at a time, and adding books doesn't wait for them. */
+  const questions = useRef(Promise.resolve());
   const add = useCallback(
     async (batch: Batch) => {
       const { waiting } = queue.current;
       const last = waiting.at(-1);
-      if (last?.from === batch.from && batch.from !== "comic folder")
+      // Files that can't be added stay apart, so you're told.
+      if (
+        last?.from === batch.from &&
+        batch.from !== "comic folder" &&
+        batch.paths.some(isBookFile)
+      )
         last.paths.push(...batch.paths);
       else waiting.push({ ...batch, paths: [...batch.paths] });
       if (queue.current.adding) return;
       queue.current.adding = true;
-      const tell = (notice: Notice | null) => {
-        latestNotice.current = notice;
-        notify(notice);
-      };
       tell(null);
       // Said together, as each batch's progress covers what was said before it.
       const added: ImportResult[] = [];
-      const problems: string[] = [];
+      const others: Notice[] = [];
       let said: Notice | null = null;
       const say = () => {
         const other = latestNotice.current;
-        if (other && other !== said && other.kind === "error")
-          problems.push(other.text);
+        if (other && other !== said) others.push(other);
         const summary = added.length ? [summarizeImport(added)] : [];
         said = {
-          kind: problems.length ? "error" : "info",
-          text: [...problems, ...summary].join(" · ").replaceAll(". · ", ". "),
+          kind: others.some((o) => o.kind === "error") ? "error" : "info",
+          text: [...new Set([...others.map((o) => o.text), ...summary])]
+            .join(" · ")
+            .replaceAll(". · ", ". "),
         };
         tell(said);
       };
@@ -106,7 +119,19 @@ export function useImports({
             say();
             await refresh();
             void review(addedIds(results), failedFiles(results));
-            if (next.from === "files") void offerArchiveSettings(files, notify);
+            if (next.from === "files")
+              questions.current = questions.current.then(async () => {
+                const used = await offerArchiveSettings(files).catch(
+                  (e): Notice => ({ kind: "error", text: String(e) }),
+                );
+                if (!used) return;
+                // Alongside what was added, unless something else has been
+                // said since.
+                if (latestNotice.current === said) {
+                  others.push(used);
+                  say();
+                } else tell(used);
+              });
             if (next.from === "watched folder") {
               const done = results.flatMap((r) =>
                 "Ok" in r.outcome ? [r.path] : [],
@@ -115,7 +140,7 @@ export function useImports({
                 await watchFolderAdded(done).catch(console.error);
             }
           } catch (e) {
-            problems.push(String(e));
+            others.push({ kind: "error", text: String(e) });
             say();
           }
         }
@@ -123,7 +148,7 @@ export function useImports({
         queue.current.adding = false;
       }
     },
-    [importBatch, notify, refresh, review],
+    [importBatch, tell, refresh, review],
   );
 
   useEffect(() => {

@@ -2,6 +2,8 @@
 import { act, useState } from "react";
 import { beforeEach, expect, it, vi } from "vitest";
 import type { ImportResult } from "../api/bindings";
+import { ask } from "@tauri-apps/plugin-dialog";
+import { applyArchiveSettings, archiveSettings } from "../api/exports";
 import {
   importBooks,
   onWatchFolderFound,
@@ -24,7 +26,8 @@ vi.mock("@tauri-apps/api/webview", () => ({
   }),
 }));
 vi.mock("../api/imports");
-vi.mock("../api/exports", () => ({ archiveSettings: async () => 0 }));
+vi.mock("../api/exports");
+vi.mock("@tauri-apps/plugin-dialog");
 
 const added = (path: string, id: number) =>
   ({
@@ -41,6 +44,8 @@ const failed = (path: string): ImportResult => ({
 let found: (paths: string[]) => void;
 
 beforeEach(() => {
+  vi.mocked(archiveSettings).mockReset().mockResolvedValue(0);
+  vi.mocked(ask).mockReset();
   vi.mocked(importBooks).mockReset();
   vi.mocked(watchFolderAdded).mockReset().mockResolvedValue(undefined);
   vi.mocked(onWatchFolderFound).mockImplementation(async (handler) => {
@@ -147,4 +152,55 @@ it("says what it couldn't add along with what it did", async () => {
   await drop("b.epub");
   expect(result.current.notice?.text).toBe("Library unavailable");
   expect(result.current.importing).toBe(false);
+});
+
+it("keeps what other work said, and names files it can't add", async () => {
+  const { result } = await imports();
+  const finish = holdImports();
+  await drop("a.epub");
+  await drop("b.epub");
+  await drop("notes.txt");
+  await act(async () =>
+    result.current.notify({
+      kind: "info",
+      text: "Exported 5 books to the folder.",
+    }),
+  );
+  await finish(0, added("a.epub", 1));
+  expect(result.current.notice).toEqual({
+    kind: "info",
+    text: "Exported 5 books to the folder. Added 1 book",
+  });
+  await finish(1, added("b.epub", 2));
+  expect(result.current.notice).toEqual({
+    kind: "error",
+    text: "Exported 5 books to the folder. Choose an EPUB, Kindle book, comic, or ZIP or 7z archive. Added 2 books",
+  });
+});
+
+it("asks about one archive's settings at a time, adding books meanwhile", async () => {
+  const { result } = await imports();
+  const finish = holdImports();
+  vi.mocked(archiveSettings).mockResolvedValue(3);
+  vi.mocked(applyArchiveSettings).mockResolvedValue(3);
+  const answers = [later<boolean>(), later<boolean>()];
+  vi.mocked(ask)
+    .mockReturnValueOnce(answers[0].promise)
+    .mockReturnValueOnce(answers[1].promise);
+  await drop("one.zip");
+  await drop("two.zip");
+  await finish(0, added("a.epub", 1));
+  expect(ask).toHaveBeenCalledTimes(1);
+  await finish(1, added("b.epub", 2));
+  // The first question is still open, and didn't hold up the second archive.
+  expect(result.current.importing).toBe(false);
+  expect(ask).toHaveBeenCalledTimes(1);
+
+  await act(async () => answers[0].reject("No window"));
+  expect(ask).toHaveBeenCalledTimes(2);
+  await act(async () => answers[1].resolve(true));
+  expect(applyArchiveSettings).toHaveBeenCalledWith("two.zip");
+  expect(result.current.notice?.text).toBe(
+    "No window · Using 3 settings from the file. Added 2 books",
+  );
 });
