@@ -7,7 +7,9 @@ use std::io::{Cursor, Write};
 use std::path::{Path, PathBuf};
 
 use parallax_comic::{Cbz, Manga};
-use parallax_library::{COMICS_KIND, Direction, Error, Format, ImportOutcome, Kind, Library};
+use parallax_library::{
+    COMICS_KIND, Direction, Error, Format, ImportOutcome, Kind, Library, SnapshotOp,
+};
 use zip::ZipWriter;
 use zip::write::SimpleFileOptions;
 
@@ -205,7 +207,7 @@ fn comics_survive_remove_and_snapshot_restore() {
     let dir = tempfile::tempdir().unwrap();
     let mut lib = Library::open(dir.path().join("lib")).unwrap();
     let book = added(lib.import(&cbz(dir.path(), "keep v2.cbz", None)).unwrap());
-    let snapshot = lib.snapshot("remove", Some("keep")).unwrap();
+    let snapshot = lib.snapshot(SnapshotOp::Remove, Some("keep")).unwrap();
     lib.remove(book.id).unwrap();
     assert!(lib.book(book.id).is_err());
 

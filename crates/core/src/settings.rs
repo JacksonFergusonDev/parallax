@@ -258,7 +258,7 @@ pub const SETTINGS: &[Setting] = {
         kept(SETUP, OneOf(&["started", "skipped", "done"])),
         kept(KOBO_NOTICES, Text(2000)),
         preference(UPDATES_AUTO, OnUnlessOff),
-        kept(UPDATES_DOWNLOAD, OffUnlessOn),
+        preference(UPDATES_DOWNLOAD, OffUnlessOn),
         kept(UPDATES_SKIPPED, Text(64)),
         kept(GOOGLE_BOOKS_KEY, Text(200)),
         Setting {
@@ -465,7 +465,6 @@ mod tests {
             [
                 "setup",
                 "kobo_notices",
-                "updates_download",
                 "updates_skipped",
                 "google_books_key",
                 "metron_token",

@@ -796,8 +796,7 @@ export function installMockBackend(label = "main") {
     },
 
     async rules_save(a) {
-      const rule = { ...a.rule };
-      if (rule.id === 0) rule.id = nextRuleId++;
+      const rule = { ...a.rule, id: a.id ?? nextRuleId++ };
       rules = [...rules.filter((r) => r.id !== rule.id), rule].sort(
         (x, y) => x.id - y.id,
       );
@@ -1555,6 +1554,7 @@ export function installMockBackend(label = "main") {
             {
               id: "a1",
               device_serial: "N000000000001",
+              source: "kobo",
               kind: "highlight",
               text: "I must not fear. Fear is the mind-killer.",
               note: null,
@@ -1567,6 +1567,7 @@ export function installMockBackend(label = "main") {
             {
               id: "a2",
               device_serial: "N000000000001",
+              source: "kobo",
               kind: "note",
               text: "The spice must flow.",
               note: "Compare with the film.",
@@ -1579,6 +1580,7 @@ export function installMockBackend(label = "main") {
             {
               id: "a3",
               device_serial: "N000000000001",
+              source: "kobo",
               kind: "highlight",
               text: "He who controls the spice controls the universe.",
               note: null,
@@ -1591,6 +1593,7 @@ export function installMockBackend(label = "main") {
             {
               id: "a4",
               device_serial: "N000000000001",
+              source: "kobo",
               kind: "bookmark",
               text: null,
               note: null,

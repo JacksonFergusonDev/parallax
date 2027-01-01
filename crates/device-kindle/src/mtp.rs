@@ -18,6 +18,7 @@ use std::time::{Duration, Instant};
 
 use futures_lite::future::{self, block_on};
 use mtp_rs::{MtpDevice, NewObjectInfo, ObjectHandle, ObjectInfo, Storage as MtpStore};
+use parallax_types::DeviceSerial;
 
 use crate::storage::{Entry, Progress, Storage, split};
 use crate::{AMAZON_VENDOR_ID, Error, Result};
@@ -33,7 +34,7 @@ pub const KNOWN_MTP_PIDS: &[(u16, u16)] = &[(AMAZON_VENDOR_ID, 0x9981)];
 /// A Kindle on USB that offers MTP, found without opening it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MtpCandidate {
-    pub serial: String,
+    pub serial: DeviceSerial,
     pub product_id: u16,
     pub product: Option<String>,
     pub location_id: u64,
@@ -48,7 +49,7 @@ pub fn candidates() -> Vec<MtpCandidate> {
         .filter(|d| d.vendor_id == AMAZON_VENDOR_ID)
         .filter_map(|d| {
             Some(MtpCandidate {
-                serial: d.serial_number?,
+                serial: d.serial_number?.into(),
                 product_id: d.product_id,
                 product: d.product,
                 location_id: d.location_id,

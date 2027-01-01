@@ -10,7 +10,7 @@ use rusqlite::{OptionalExtension, params};
 use crate::KoboDevice;
 use crate::db::{ONBOARD_PREFIX, columns};
 use crate::error::{Error, Result};
-use crate::state::{BookChange, LogEntry, Record};
+use crate::state::{BookChange, DeviceOp, LogEntry, Record};
 use crate::writer::DeviceWriter;
 
 /// Metadata Nickel shows for a book, written straight into `content` when a
@@ -156,9 +156,9 @@ pub fn remove_book_with_progress(
     device.clear_cover_cache(&image_id.unwrap_or_else(|| image_id_for(content_id)));
     remove_empty_parents(device.mount(), &path);
     writer.track(BookChange::Removed {
-        content_id: content_id.to_owned(),
+        content_id: content_id.into(),
     });
-    writer.log(LogEntry::new("remove").ids([content_id]));
+    writer.log(LogEntry::new(DeviceOp::Remove).ids([content_id]));
     Ok(())
 }
 
@@ -202,7 +202,7 @@ pub fn replace_book_with_progress(
         writer.track(change);
     }
     writer.log(
-        LogEntry::new("replace")
+        LogEntry::new(DeviceOp::Replace)
             .ids([content_id])
             .detail(&meta.title),
     );
@@ -223,7 +223,7 @@ pub fn update_details(
     let updated = writer.transaction(|tx| write_display_metadata(tx, &content_id, meta))?;
     if updated {
         writer.log(
-            LogEntry::new("update_details")
+            LogEntry::new(DeviceOp::UpdateDetails)
                 .ids([content_id])
                 .detail(&meta.title),
         );
@@ -325,7 +325,9 @@ pub fn tidy_apple_double(device: &KoboDevice) -> usize {
     walk(device.mount(), &mut removed);
     if removed > 0 {
         device.record(Record {
-            entries: vec![LogEntry::new("tidy").detail(format!("removed {removed} ._ files"))],
+            entries: vec![
+                LogEntry::new(DeviceOp::Tidy).detail(format!("removed {removed} ._ files")),
+            ],
             books: Vec::new(),
         });
     }

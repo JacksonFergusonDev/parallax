@@ -3,8 +3,10 @@ import { ask } from "@tauri-apps/plugin-dialog";
 import type {
   BackupInfo,
   DeviceInfo,
+  DeviceOp,
   LogEntry,
   Snapshot,
+  SnapshotOp,
 } from "../api/bindings";
 import { deviceBackups, deviceRestore } from "../api/devices";
 import { libraryRestore, librarySnapshots } from "../api/library";
@@ -43,14 +45,19 @@ const when = (iso: string) =>
 const bookName = (contentId: string) =>
   (contentId.split("/").pop() ?? contentId).replace(/(\.kepub)?\.epub$/i, "");
 
-const KOBO_OPS: Record<string, string> = {
+const KOBO_OPS: Record<Exclude<DeviceOp, "restore">, string> = {
   send: "Sent",
   replace: "Updated",
   update_details: "Updated details of",
   remove: "Removed",
   collection: "Changed collections for",
   series: "Changed series for",
+  tidy: "Tidied",
   "reading status": "Changed reading status for",
+  "reading layout": "Changed reading layout for",
+  "restore positions": "Restored your place in",
+  "move positions": "Moved your place in",
+  "clean images": "Cleared old covers",
 };
 
 /** One line for the change a Kobo backup was taken before. */
@@ -63,7 +70,9 @@ export function describeEntries(entries: LogEntry[]): string {
       const ids = entries
         .filter((e) => e.op === op)
         .flatMap((e) => e.content_ids ?? []);
-      const label = KOBO_OPS[op] ?? `Changed ${op} for`;
+      const label =
+        (KOBO_OPS as Partial<Record<string, string>>)[op] ??
+        `Changed ${op} for`;
       const books = new Set(ids);
       if (books.size === 0) return label.replace(/ for$/, "");
       return books.size === 1
@@ -74,7 +83,7 @@ export function describeEntries(entries: LogEntry[]): string {
   return entries.every((e) => e.error) ? `${text} (failed)` : text;
 }
 
-const LIBRARY_OPS: Record<string, string> = {
+const LIBRARY_OPS: Record<Exclude<SnapshotOp, "restore">, string> = {
   remove: "Removed",
   tidy: "Tidied genres",
   enhance: "Added details to",
@@ -82,11 +91,12 @@ const LIBRARY_OPS: Record<string, string> = {
   tune_up: "Tuned up the library",
   calibre: "Imported from calibre:",
   "kobo-import": "Added from Kobo:",
+  "kindle-import": "Added from Kindle:",
 };
 
 export function describeSnapshot(s: Snapshot): string {
   if (s.op === "restore") return "Reverting changes";
-  const label = LIBRARY_OPS[s.op] ?? s.op;
+  const label = (LIBRARY_OPS as Partial<Record<string, string>>)[s.op] ?? s.op;
   return s.detail ? `${label} ${s.detail}` : label;
 }
 

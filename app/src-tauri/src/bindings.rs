@@ -14,8 +14,6 @@ use std::fmt::Write as _;
 use std::io;
 use std::path::Path;
 
-use parallax_device::ReadStatus;
-use parallax_device_kobo::AnnotationKind;
 use specta::datatype::{
     DataType, Fields, Generic, NamedDataType, NamedReferenceType, Primitive, Reference,
 };
@@ -193,23 +191,11 @@ impl LanguageExt for Bindings<'_> {
 /// Fields kept as text by a crate that doesn't know the type they're written
 /// from, and that type.
 fn narrow(types: &mut Types) -> Result<(), Error> {
-    let mut fields = vec![
-        (
-            "parallax_library::stores::Reading",
-            "status",
-            ReadStatus::definition(types),
-        ),
-        (
-            "parallax_library::stores::Annotation",
-            "kind",
-            AnnotationKind::definition(types),
-        ),
-        (
-            "parallax_app_lib::preferences::Changed",
-            "key",
-            define("SettingKey").into(),
-        ),
-    ];
+    let mut fields = vec![(
+        "parallax_app_lib::preferences::Changed",
+        "key",
+        define("SettingKey").into(),
+    )];
     types.for_each_named_mut(|declared| {
         let rust = format!("{}::{}", declared.module_path, declared.name);
         if let Some(DataType::Struct(body)) = &mut declared.ty

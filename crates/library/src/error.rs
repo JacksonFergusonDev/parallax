@@ -17,6 +17,10 @@ pub enum Error {
     NotAComic(i64),
     #[error("no book with id {0}")]
     NotFound(i64),
+    #[error("no highlight with id {0} in this book")]
+    HighlightNotFound(i64),
+    #[error("no grouping rule with id {0}")]
+    RuleNotFound(i64),
     #[error("metadata for book {0} changed while the lookup was being applied")]
     MetadataChanged(i64),
     #[error("title can't be empty")]

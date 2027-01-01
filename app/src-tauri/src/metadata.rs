@@ -1,8 +1,7 @@
 //! Looking up metadata and saving what you accept.
 
-use std::path::PathBuf;
-
 use parallax_core::enhance::{Accepted, DeviceClues, Proposal};
+use parallax_device::DeviceAddress;
 use parallax_library::LibraryHandle;
 use tauri::{AppHandle, State};
 use tauri_plugin_opener::OpenerExt;
@@ -24,7 +23,7 @@ pub async fn enhance_propose(
     app: AppHandle,
     state: State<'_, AppState>,
     ids: Vec<i64>,
-    mount: Option<PathBuf>,
+    mount: Option<DeviceAddress>,
     metron_issue: Option<u64>,
 ) -> CmdResult<Vec<Proposal>> {
     if metron_issue.is_some() && ids.len() != 1 {
@@ -35,7 +34,7 @@ pub async fn enhance_propose(
     blocking(move || {
         let hold = library.hold_ids();
         // The device is free again during the lookups.
-        let clues = devices.with_any_kobo(mount.as_deref(), |kobo| match kobo {
+        let clues = devices.with_any_kobo(mount.as_ref(), |kobo| match kobo {
             Some(kobo) => DeviceClues::read(&mut library, kobo).map_err(err),
             None => Ok(DeviceClues::default()),
         })?;

@@ -75,11 +75,14 @@ pub use listing::{BookDetail, BookSummary, ListedBook, ListedBookSummary};
 pub use metadata_origins::{MetadataField, MetadataOrigin, MetadataOrigins, MetadataSources};
 #[cfg(any(test, feature = "test-support"))]
 pub use query_count::QueryCount;
-pub use rules::{Rule, RuleKind};
-pub use snapshots::{REMOVED_KEPT_DAYS, SNAPSHOTS_KEPT, Snapshot, SnapshotRestore, snapshots};
+pub use rules::{Rule, RuleDraft, RuleKind};
+pub use snapshots::{
+    REMOVED_KEPT_DAYS, SNAPSHOTS_KEPT, Snapshot, SnapshotOp, SnapshotRestore, snapshots,
+};
 pub use source::{AdjustCover, BookKey, BookSource, BookVersion};
 pub use stores::{
-    Annotation, DeviceReaderHighlight, HighlightDraft, ReaderHighlight, ReaderPosition, Reading,
+    Annotation, DeviceReaderHighlight, HighlightColor, HighlightDraft, ReaderHighlight,
+    ReaderPosition, Reading,
 };
 
 pub struct Library {

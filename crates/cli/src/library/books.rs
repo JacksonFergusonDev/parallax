@@ -7,7 +7,7 @@ use clap::Args;
 use parallax_convert::amazon::ChildProcess;
 use parallax_core::ingest::import_file;
 use parallax_epub::{Contributor, MetadataEdit};
-use parallax_library::{ImportOutcome, Library};
+use parallax_library::{ImportOutcome, Library, SnapshotOp};
 use serde::Serialize;
 
 use crate::output::{failure, print_json, success, table};
@@ -147,7 +147,7 @@ pub fn edit(lib: &mut Library, args: EditArgs, json: bool) -> Result<()> {
 
 pub fn rm(lib: &mut Library, id: i64, json: bool) -> Result<()> {
     let book = lib.book(id)?;
-    lib.snapshot("remove", Some(&book.title))?;
+    lib.snapshot(SnapshotOp::Remove, Some(&book.title))?;
     lib.remove(id)?;
     if json {
         return print_json(&book);

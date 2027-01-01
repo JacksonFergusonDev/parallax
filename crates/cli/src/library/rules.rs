@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use anyhow::{Context, Result, bail};
 use clap::Subcommand;
 use parallax_core::kobo::rules;
-use parallax_library::{Library, Rule, RuleKind};
+use parallax_library::{Library, RuleDraft, RuleKind};
 
 use crate::kobo::find_kobo;
 use crate::output::{print_json, success, table, warning};
@@ -71,7 +71,7 @@ fn ls(lib: &Library, json: bool) -> Result<()> {
         for r in rules {
             rows.add_row([
                 r.id.to_string(),
-                format!("{:?}", r.kind).to_lowercase(),
+                r.kind.to_string(),
                 r.min_books.to_string(),
                 r.prefix,
                 if r.enabled {
@@ -90,13 +90,15 @@ fn add(lib: &Library, kind: &str, min: usize, prefix: String, json: bool) -> Res
     let Some(kind) = RuleKind::parse(kind) else {
         bail!("unknown rule kind {kind:?}; use series, tag, author or genre");
     };
-    let rule = lib.save_rule(&Rule {
-        id: 0,
-        kind,
-        enabled: true,
-        min_books: min,
-        prefix,
-    })?;
+    let rule = lib.save_rule(
+        None,
+        &RuleDraft {
+            kind,
+            enabled: true,
+            min_books: min,
+            prefix,
+        },
+    )?;
     if json {
         return print_json(&rule);
     }
@@ -110,7 +112,15 @@ fn set_enabled(lib: &Library, id: i64, enabled: bool, json: bool) -> Result<()> 
         .into_iter()
         .find(|r| r.id == id)
         .context("no such rule")?;
-    let rule = lib.save_rule(&Rule { enabled, ..rule })?;
+    let rule = lib.save_rule(
+        Some(id),
+        &RuleDraft {
+            kind: rule.kind,
+            enabled,
+            min_books: rule.min_books,
+            prefix: rule.prefix,
+        },
+    )?;
     if json {
         return print_json(&rule);
     }

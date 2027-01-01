@@ -1,0 +1,24 @@
+[package]
+name = "parallax-types"
+description = "The vocabulary the library and device crates share: statuses, identifiers and ISBNs"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+license.workspace = true
+
+[features]
+# Describes the types the app's windows see, for app/src/api/bindings.ts.
+bindings = ["dep:specta"]
+# Reads and writes the types as SQLite text.
+sqlite = ["dep:rusqlite"]
+
+[dependencies]
+rusqlite = { workspace = true, optional = true }
+serde.workspace = true
+specta = { workspace = true, optional = true }
+
+[dev-dependencies]
+serde_json.workspace = true
+
+[lints]
+workspace = true

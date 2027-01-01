@@ -5,6 +5,7 @@
 use std::collections::HashSet;
 
 use parallax_epub::positions::HighlightLocation;
+use parallax_types::{AnnotationKind, DeviceKind, DeviceSerial, ReadStatus, text_enum};
 use rusqlite::{OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 
@@ -17,9 +18,10 @@ use crate::{Library, Result};
 pub struct Annotation {
     /// The device's id for it (Kobo `BookmarkID`).
     pub id: String,
-    pub device_serial: String,
-    /// "highlight", "note", "bookmark" or "markup".
-    pub kind: String,
+    pub device_serial: DeviceSerial,
+    /// The make of device it was copied from.
+    pub source: DeviceKind,
+    pub kind: AnnotationKind,
     pub text: Option<String>,
     pub note: Option<String>,
     pub chapter: Option<String>,
@@ -48,9 +50,8 @@ pub struct DeviceReaderHighlight {
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[cfg_attr(feature = "bindings", derive(specta::Type))]
 pub struct Reading {
-    pub device_serial: String,
-    /// "unread", "reading" or "finished".
-    pub status: String,
+    pub device_serial: DeviceSerial,
+    pub status: ReadStatus,
     pub percent: u8,
     pub last_read: Option<String>,
     pub time_spent_secs: Option<u64>,
@@ -91,6 +92,24 @@ pub struct ReaderPosition {
     pub quote: Option<String>,
 }
 
+/// The colour of a highlight made in the in-app reader.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "bindings", derive(specta::Type))]
+#[serde(rename_all = "lowercase")]
+pub enum HighlightColor {
+    Yellow,
+    Green,
+    Blue,
+    Pink,
+}
+
+text_enum!(HighlightColor {
+    Yellow = "yellow",
+    Green = "green",
+    Blue = "blue",
+    Pink = "pink",
+});
+
 /// A highlight, with an optional note, made in the in-app reader.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "bindings", derive(specta::Type))]
@@ -104,7 +123,7 @@ pub struct ReaderHighlight {
     /// The highlighted text.
     pub text: String,
     pub note: Option<String>,
-    pub color: String,
+    pub color: HighlightColor,
     pub created_at: String,
     pub updated_at: String,
 }
@@ -117,7 +136,20 @@ pub struct HighlightDraft {
     pub fraction: f64,
     pub text: String,
     pub note: Option<String>,
-    pub color: String,
+    pub color: HighlightColor,
+}
+
+/// A highlight's colour. One this version doesn't know is shown as yellow,
+/// rather than stopping the others from listing.
+pub(crate) fn color_at(r: &rusqlite::Row, column: usize) -> rusqlite::Result<HighlightColor> {
+    let text: String = r.get(column)?;
+    Ok(HighlightColor::parse(&text).unwrap_or(HighlightColor::Yellow))
+}
+
+/// An annotation's kind, in the same way: an unknown one is a highlight.
+pub(crate) fn kind_at(r: &rusqlite::Row, column: usize) -> rusqlite::Result<AnnotationKind> {
+    let text: String = r.get(column)?;
+    Ok(AnnotationKind::parse(&text).unwrap_or(AnnotationKind::Highlight))
 }
 
 fn highlight_row(r: &rusqlite::Row) -> rusqlite::Result<ReaderHighlight> {
@@ -128,7 +160,7 @@ fn highlight_row(r: &rusqlite::Row) -> rusqlite::Result<ReaderHighlight> {
         fraction: r.get(3)?,
         text: r.get(4)?,
         note: r.get(5)?,
-        color: r.get(6)?,
+        color: color_at(r, 6)?,
         created_at: r.get(7)?,
         updated_at: r.get(8)?,
     })
@@ -264,7 +296,7 @@ impl Library {
                 ],
             )?;
             if changed == 0 {
-                return Err(crate::Error::NotFound(id));
+                return Err(crate::Error::HighlightNotFound(id));
             }
             id
         } else {
@@ -367,7 +399,11 @@ impl Library {
     }
 
     /// What `device_serial` last reported about `book_id`.
-    pub fn reading_on(&self, book_id: i64, device_serial: &str) -> Result<Option<Reading>> {
+    pub fn reading_on(
+        &self,
+        book_id: i64,
+        device_serial: &DeviceSerial,
+    ) -> Result<Option<Reading>> {
         Ok(self
             .conn
             .query_row(
@@ -385,7 +421,7 @@ impl Library {
     pub fn sync_annotations(
         &mut self,
         book_id: i64,
-        device_serial: &str,
+        device_serial: &DeviceSerial,
         items: &[Annotation],
     ) -> Result<usize> {
         type StoredAnnotation = (Option<String>, Option<String>, bool, Option<String>);
@@ -414,8 +450,8 @@ impl Library {
             tx.execute(
                 "INSERT OR REPLACE INTO annotations
                      (device_serial, bookmark_id, book_id, kind, text, note, chapter, position,
-                      created, modified, on_device, reader_cfi, reader_href, reader_fraction)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, 1, ?11, ?12, ?13)",
+                      created, modified, on_device, reader_cfi, reader_href, reader_fraction, source)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, 1, ?11, ?12, ?13, ?14)",
                 params![
                     device_serial,
                     a.id,
@@ -429,7 +465,8 @@ impl Library {
                     a.modified,
                     cfi,
                     href,
-                    fraction
+                    fraction,
+                    a.source
                 ],
             )?;
         }
@@ -456,7 +493,7 @@ impl Library {
     pub fn annotations(&self, book_id: i64) -> Result<Vec<Annotation>> {
         let mut stmt = self.conn.prepare(
             "SELECT bookmark_id, device_serial, kind, text, note, chapter, position, created,
-                    modified, on_device, reader_cfi, reader_href, reader_fraction
+                    modified, on_device, reader_cfi, reader_href, reader_fraction, source
              FROM annotations WHERE book_id = ?1
              ORDER BY position, coalesce(created, '')",
         )?;
@@ -465,7 +502,8 @@ impl Library {
                 Ok(Annotation {
                     id: r.get(0)?,
                     device_serial: r.get(1)?,
-                    kind: r.get(2)?,
+                    source: r.get(13)?,
+                    kind: kind_at(r, 2)?,
                     text: r.get(3)?,
                     note: r.get(4)?,
                     chapter: r.get(5)?,
@@ -530,7 +568,7 @@ impl Library {
     }
 
     /// Stores the latest reading statistics for a device (any JSON value).
-    pub fn save_reading_stats(&self, device_serial: &str, stats: &str) -> Result<()> {
+    pub fn save_reading_stats(&self, device_serial: &DeviceSerial, stats: &str) -> Result<()> {
         self.conn.execute(
             "INSERT OR REPLACE INTO reading_stats (device_serial, taken_at, stats)
              VALUES (?1, ?2, ?3)",
@@ -540,7 +578,7 @@ impl Library {
     }
 
     /// The most recently saved reading statistics: (device serial, when, JSON).
-    pub fn latest_reading_stats(&self) -> Result<Option<(String, String, String)>> {
+    pub fn latest_reading_stats(&self) -> Result<Option<(DeviceSerial, String, String)>> {
         Ok(self
             .conn
             .query_row(
@@ -550,5 +588,30 @@ impl Library {
                 |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
             )
             .optional()?)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::query_count::tests::with_books;
+
+    #[test]
+    fn an_unknown_colour_or_kind_doesnt_stop_the_rest_from_listing() {
+        let (_dir, lib) = with_books(1);
+        lib.conn
+            .execute_batch(
+                "INSERT INTO reader_highlights
+                     (book_id, cfi, href, fraction, text, color, created_at, updated_at)
+                 VALUES (1, 'c', 'c1.xhtml', 0.1, 'Mine.', 'orange', '', '');
+                 INSERT INTO annotations (book_id, device_serial, bookmark_id, kind, text, position)
+                 VALUES (1, 's', 'a', 'underline', 'Theirs.', 1);",
+            )
+            .unwrap();
+        let made = lib.reader_highlights(1).unwrap();
+        assert_eq!(made[0].color, HighlightColor::Yellow);
+        let copied = lib.annotations(1).unwrap();
+        assert_eq!(copied[0].kind, AnnotationKind::Highlight);
+        assert_eq!(lib.highlights().unwrap().len(), 2);
     }
 }

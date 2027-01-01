@@ -1,5 +1,6 @@
 //! Copying highlights, notes and bookmarks from a Kobo into the library.
 
+use parallax_device::DeviceKind;
 use parallax_device_kobo::{AnnotationKind, KoboDevice};
 use parallax_library::LibraryHandle;
 
@@ -75,13 +76,8 @@ pub fn sync_annotations(
             .map(|(a, reader_location)| parallax_library::Annotation {
                 id: a.id.clone(),
                 device_serial: serial.clone(),
-                kind: match a.kind {
-                    AnnotationKind::Highlight => "highlight",
-                    AnnotationKind::Note => "note",
-                    AnnotationKind::Bookmark => "bookmark",
-                    AnnotationKind::Markup => "markup",
-                }
-                .to_owned(),
+                source: DeviceKind::Kobo,
+                kind: a.kind,
                 text: a.text.clone(),
                 note: a.note.clone(),
                 chapter: a.chapter.clone(),

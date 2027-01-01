@@ -19,7 +19,8 @@ use std::time::{Duration, Instant};
 use parallax_convert::Converter;
 use parallax_epub::{Epub, Identifier, Metadata, has_drm, strip_kobo_markup};
 use parallax_library::{
-    CoverImage, ImportOutcome, Library, LibraryHandle, file_hash, stage, stage_converted,
+    CoverImage, ImportOutcome, Library, LibraryHandle, SnapshotOp, file_hash, stage,
+    stage_converted,
 };
 use rusqlite::config::DbConfig;
 use rusqlite::limits::Limit;
@@ -552,7 +553,7 @@ pub fn import(
     let total = books.len();
     // Only adds books, so worth doing without a snapshot if one can't be made.
     if total > 0 {
-        let _ = library.with(|l| l.snapshot("calibre", Some(&format!("{total} books"))));
+        let _ = library.with(|l| l.snapshot(SnapshotOp::Calibre, Some(&format!("{total} books"))));
     }
     books
         .iter()

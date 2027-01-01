@@ -40,6 +40,14 @@ What changed in each release of Parallax, for people using it. The release workf
 - Books added while others are being sent, such as from your watched folder, no longer turn **Send** and **Remove** back on before the send is done.
 - **Files you drop while Parallax is busy adding, removing or exporting books are added once it's done.** They used to be lost without a message, and so were new ones from your watched folder. You're told how the other work went as well as what was added, and which files were skipped because Parallax can't add them. If you add several archives with settings in them, Parallax asks about one at a time.
 - **Remove no longer seems stuck while your Kobo or Kindle is busy.** If Parallax hadn't already read which of your books are on it, choosing **Remove** while reviewing new books or duplicates could do nothing you could see until a send was done. It now asks within two seconds. You can still remove the copies it knows about, once your device is free. If it couldn't check for others, it says so and leaves them there.
+- **Books with the same ISBN are recognized however it's written.** Adding a book now finds the copy you have even if one of them writes its ISBN with hyphens, a label or a note such as "(pbk)". Text that isn't an ISBN or a comic's barcode no longer makes two books look alike.
+- **Revert changes** and your Kobo's activity list now name every kind of change, such as books added from a Kindle and reading places moved to your Kobo.
+- Resetting your settings now also resets whether Parallax downloads updates for you, and that choice is included when you export your settings with your library.
+- **Find metadata** and **Tidy genres** now work while a Kindle is connected. They used to stop with an error that it isn't a Kobo.
+- A JSON export of a book's highlights and notes now says whether each came from a Kobo or a Kindle, in `source`.
+- Notes you export from a Kindle book now say "Removed from the Kindle" instead of "Removed from the Kobo" for ones you've deleted there.
+- If a highlight or grouping rule you're changing has been deleted, the error now says so.
+- If you unplug a Kindle connected without a drive letter or folder, Parallax now says to plug it back in instead of saying it isn't a Kobo.
 - **Going back to a snapshot no longer puts the wrong file under a book.** This could happen after an older version of Parallax gave a removed book's number to another book with a file of the same size.
 
 ## 0.2.0 (2026-12-14)

@@ -1,7 +1,6 @@
 //! Reading statistics, and how books on a Kobo are marked and laid out.
 
-use std::path::PathBuf;
-
+use parallax_device::{ContentId, DeviceAddress, DeviceSerial};
 use serde::Serialize;
 use tauri::State;
 
@@ -16,7 +15,7 @@ type Stats = parallax_core::kobo::stats::ReadingStats;
 #[derive(Serialize)]
 #[cfg_attr(test, derive(specta::Type))]
 pub struct SavedStats {
-    device_serial: String,
+    device_serial: DeviceSerial,
     taken_at: String,
     /// As saved, so stats from an older version lack what was added since.
     #[cfg_attr(test, specta(type = Stats))]
@@ -28,7 +27,7 @@ pub struct SavedStats {
 #[tauri::command]
 pub async fn reading_stats(
     state: State<'_, AppState>,
-    mount: Option<PathBuf>,
+    mount: Option<DeviceAddress>,
 ) -> CmdResult<Option<SavedStats>> {
     let mut library = state.library.clone();
     let devices = state.devices.clone();
@@ -61,8 +60,8 @@ pub async fn reading_stats(
 #[tauri::command]
 pub async fn set_reading_status(
     state: State<'_, AppState>,
-    mount: PathBuf,
-    content_ids: Vec<String>,
+    mount: DeviceAddress,
+    content_ids: Vec<ContentId>,
     status: parallax_device::ReadStatus,
     reset_position: bool,
     reset_time: bool,
@@ -91,8 +90,8 @@ pub async fn set_reading_status(
 #[tauri::command]
 pub async fn set_reading_layout(
     state: State<'_, AppState>,
-    mount: PathBuf,
-    content_ids: Vec<String>,
+    mount: DeviceAddress,
+    content_ids: Vec<ContentId>,
 ) -> CmdResult<usize> {
     let library = state.library.clone();
     let backups = state.backup_root.clone();

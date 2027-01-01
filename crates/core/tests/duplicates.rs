@@ -53,9 +53,9 @@ fn library_groups_suggest_keeping_the_richer_copy() {
     library
         .record_device_copy(
             plain,
-            "N1",
-            "KEpub/a.kepub.epub",
-            "file:///mnt/onboard/KEpub/a.kepub.epub",
+            &"N1".into(),
+            &"KEpub/a.kepub.epub".into(),
+            &"file:///mnt/onboard/KEpub/a.kepub.epub".into(),
         )
         .unwrap();
     let groups = library_duplicates(&library).unwrap();

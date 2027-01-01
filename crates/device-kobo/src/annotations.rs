@@ -6,31 +6,20 @@ use std::collections::HashMap;
 use std::fs;
 use std::path::PathBuf;
 
+pub use parallax_types::AnnotationKind;
+use parallax_types::ContentId;
 use serde::Serialize;
 
 use crate::KoboDevice;
 use crate::db::{KoboDb, columns};
 use crate::error::Result;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
-#[cfg_attr(feature = "bindings", derive(specta::Type))]
-#[serde(rename_all = "snake_case")]
-pub enum AnnotationKind {
-    Highlight,
-    /// A highlight with a note.
-    Note,
-    /// A dog-ear: a marked page with no text.
-    Bookmark,
-    /// Handwriting on stylus models.
-    Markup,
-}
-
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Annotation {
     /// Nickel's `BookmarkID`.
     pub id: String,
     /// The book's ContentID.
-    pub book: String,
+    pub book: ContentId,
     pub kind: AnnotationKind,
     /// The highlighted passage.
     pub text: Option<String>,
@@ -287,7 +276,7 @@ impl KoboDb {
                     };
                     Annotation {
                         id,
-                        book: volume,
+                        book: volume.into(),
                         kind,
                         text,
                         note,

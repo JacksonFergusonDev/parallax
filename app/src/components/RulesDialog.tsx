@@ -1,5 +1,10 @@
 import { useCallback, useEffect, useState } from "react";
-import type { PlannedCollection, Rule, RuleKind } from "../api/bindings";
+import type {
+  PlannedCollection,
+  Rule,
+  RuleDraft,
+  RuleKind,
+} from "../api/bindings";
 import {
   rulesApply,
   rulesDelete,
@@ -51,10 +56,10 @@ export function RulesDialog({ mount, onApplied, onClose }: Props) {
     refresh();
   }, [refresh]);
 
-  const save = async (rule: Rule) => {
+  const save = async ({ id, ...rule }: RuleDraft & { id: number | null }) => {
     setError(null);
     try {
-      await rulesSave(rule);
+      await rulesSave(id, rule);
       await refresh();
     } catch (e) {
       setError(String(e));
@@ -158,7 +163,7 @@ export function RulesDialog({ mount, onApplied, onClose }: Props) {
               className="secondary"
               onClick={() =>
                 save({
-                  id: 0,
+                  id: null,
                   kind: k,
                   enabled: true,
                   min_books: DEFAULT_MIN[k],

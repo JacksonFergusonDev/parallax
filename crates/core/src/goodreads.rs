@@ -952,15 +952,15 @@ pub fn library_matches(
     saved: &[Book],
     books: &[parallax_library::Book],
 ) -> std::collections::HashMap<i64, LibraryMatch> {
-    use crate::duplicates::{normalise_isbn, title_author_key};
+    use crate::duplicates::title_author_key;
+    use parallax_types::Isbn;
     use std::collections::HashMap;
-    let mut by_isbn: HashMap<String, &Book> = HashMap::new();
+    let mut by_isbn: HashMap<Isbn, &Book> = HashMap::new();
     let mut by_title: HashMap<String, &Book> = HashMap::new();
     for g in saved {
         for isbn in [&g.isbn, &g.isbn13].into_iter().flatten() {
-            let key = normalise_isbn(isbn);
-            if !key.is_empty() {
-                by_isbn.entry(key).or_insert(g);
+            if let Some(isbn) = Isbn::parse(isbn) {
+                by_isbn.entry(isbn).or_insert(g);
             }
         }
         if let Some(key) = title_author_key(&g.title, &g.authors) {
@@ -972,8 +972,8 @@ pub fn library_matches(
         let by_number = b
             .identifiers
             .iter()
-            .map(|i| normalise_isbn(i.value.trim_start_matches("urn:isbn:")))
-            .find_map(|k| by_isbn.get(&k).copied());
+            .filter_map(|i| Isbn::parse(&i.value))
+            .find_map(|isbn| by_isbn.get(&isbn).copied());
         let found = by_number.or_else(|| {
             title_author_key(&b.title, &b.authors).and_then(|k| by_title.get(&k).copied())
         });

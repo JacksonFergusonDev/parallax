@@ -1,11 +1,9 @@
 //! Collections on a Kobo, and the rules that fill them.
 
-use std::path::PathBuf;
-
 use parallax_core::kobo::collections::{CollectionChange, FolderGroup};
 use parallax_core::kobo::rules::{PlannedCollection, Trigger};
-use parallax_device::Collection;
-use parallax_library::Rule;
+use parallax_device::{Collection, DeviceAddress};
+use parallax_library::{Rule, RuleDraft};
 use tauri::State;
 
 use crate::blocking::blocking;
@@ -15,7 +13,7 @@ use crate::state::AppState;
 #[tauri::command]
 pub async fn list_collections(
     state: State<'_, AppState>,
-    mount: PathBuf,
+    mount: DeviceAddress,
 ) -> CmdResult<Vec<Collection>> {
     let devices = state.devices.clone();
     blocking(move || {
@@ -29,7 +27,7 @@ pub async fn list_collections(
 #[tauri::command]
 pub async fn change_collections(
     state: State<'_, AppState>,
-    mount: PathBuf,
+    mount: DeviceAddress,
     changes: Vec<CollectionChange>,
 ) -> CmdResult<()> {
     let backups = state.backup_root.clone();
@@ -45,7 +43,7 @@ pub async fn change_collections(
 #[tauri::command]
 pub async fn folder_groups(
     state: State<'_, AppState>,
-    mount: PathBuf,
+    mount: DeviceAddress,
 ) -> CmdResult<Vec<FolderGroup>> {
     let devices = state.devices.clone();
     blocking(move || {
@@ -58,7 +56,10 @@ pub async fn folder_groups(
 }
 
 #[tauri::command]
-pub async fn merge_collections(state: State<'_, AppState>, mount: PathBuf) -> CmdResult<usize> {
+pub async fn merge_collections(
+    state: State<'_, AppState>,
+    mount: DeviceAddress,
+) -> CmdResult<usize> {
     let backups = state.backup_root.clone();
     let devices = state.devices.clone();
     blocking(move || {
@@ -77,11 +78,16 @@ pub async fn rules_list(state: State<'_, AppState>) -> CmdResult<Vec<Rule>> {
         .await
 }
 
+/// Adds a rule, or with `id` changes that one.
 #[tauri::command]
-pub async fn rules_save(state: State<'_, AppState>, rule: Rule) -> CmdResult<Rule> {
+pub async fn rules_save(
+    state: State<'_, AppState>,
+    id: Option<i64>,
+    rule: RuleDraft,
+) -> CmdResult<Rule> {
     state
         .library
-        .run_blocking(move |lib| lib.save_rule(&rule).map_err(err))
+        .run_blocking(move |lib| lib.save_rule(id, &rule).map_err(err))
         .await
 }
 
@@ -97,7 +103,7 @@ pub async fn rules_delete(state: State<'_, AppState>, id: i64) -> CmdResult<()> 
 #[tauri::command]
 pub async fn rules_preview(
     state: State<'_, AppState>,
-    mount: PathBuf,
+    mount: DeviceAddress,
 ) -> CmdResult<Vec<PlannedCollection>> {
     let mut library = state.library.clone();
     let devices = state.devices.clone();
@@ -111,7 +117,7 @@ pub async fn rules_preview(
 }
 
 #[tauri::command]
-pub async fn rules_apply(state: State<'_, AppState>, mount: PathBuf) -> CmdResult<usize> {
+pub async fn rules_apply(state: State<'_, AppState>, mount: DeviceAddress) -> CmdResult<usize> {
     let mut library = state.library.clone();
     let backups = state.backup_root.clone();
     let devices = state.devices.clone();

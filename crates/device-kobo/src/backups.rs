@@ -35,7 +35,7 @@ use sha2::{Digest, Sha256};
 use crate::KoboDevice;
 use crate::db::open_immutable;
 use crate::error::{Error, Result};
-use crate::state::{BookChange, LogEntry, Record};
+use crate::state::{BookChange, DeviceOp, LogEntry, Record};
 use crate::writer::restore;
 
 /// The newest backups always kept per device.
@@ -348,7 +348,7 @@ impl KoboDevice {
 
         let safety = save_current(&db, &dir)?;
         let safety_name = file_name(&safety);
-        let mut entry = LogEntry::new("restore").detail(name.clone());
+        let mut entry = LogEntry::new(DeviceOp::Restore).detail(name.clone());
         entry.backup = Some(safety_name.clone());
         self.write_sidecar(&safety, std::slice::from_ref(&entry), current);
 
@@ -698,7 +698,7 @@ fn limit_size(root: &Path, policy: &BackupPolicy) {
 }
 
 fn was_removal(backup: &Path) -> bool {
-    read_sidecar(backup).is_some_and(|s| s.entries.iter().any(|e| e.op == "remove"))
+    read_sidecar(backup).is_some_and(|s| s.entries.iter().any(|e| e.op == DeviceOp::Remove))
 }
 
 fn is_backup(name: &str) -> bool {

@@ -101,7 +101,7 @@ pub async fn annotations_list(
 pub async fn annotations_export(
     state: State<'_, AppState>,
     id: i64,
-    format: String,
+    format: parallax_core::annotations::AnnotationFormat,
     path: PathBuf,
 ) -> CmdResult<usize> {
     let (book, items, own) = state
@@ -115,10 +115,7 @@ pub async fn annotations_export(
         })
         .await?;
     blocking(move || {
-        let text = match format.as_str() {
-            "json" => parallax_core::annotations::json(&book, &items, &own),
-            _ => parallax_core::annotations::markdown(&book, &items, &own),
-        };
+        let text = format.write(&book, &items, &own);
         std::fs::write(&path, text).map_err(|e| format!("{}: {e}", path.display()))?;
         Ok(items.len() + own.len())
     })

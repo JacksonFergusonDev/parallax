@@ -7,6 +7,7 @@
 //! The format is undocumented and changes between firmware releases, so
 //! anything not understood is skipped rather than failing the whole file.
 
+use parallax_types::{AnnotationKind, text_enum};
 use std::collections::BTreeMap;
 
 const SIGNATURE: &[u8] = b"\x00\x00\x00\x00\x00\x1A\xB1\x26";
@@ -190,8 +191,7 @@ pub struct ReadingData {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Annotation {
-    /// "bookmark", "highlight", "note" or another Kindle class name.
-    pub kind: String,
+    pub kind: Kind,
     pub start: String,
     pub end: String,
     /// Milliseconds since the Unix epoch.
@@ -211,15 +211,56 @@ impl Annotation {
     }
 }
 
-const ANNOTATION_KINDS: &[(i64, &str)] = &[
-    (0, "bookmark"),
-    (1, "highlight"),
-    (2, "note"),
-    (3, "clip_article"),
-    (10, "handwritten_note"),
-    (11, "sticky_note"),
-    (13, "underline"),
-];
+/// What a Kindle calls an annotation. The names are part of [`Annotation::id`],
+/// so they never change.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Kind {
+    Bookmark,
+    Highlight,
+    Note,
+    ClipArticle,
+    HandwrittenNote,
+    StickyNote,
+    Underline,
+    /// One this version doesn't know.
+    Other,
+}
+
+text_enum!(Kind {
+    Bookmark = "bookmark",
+    Highlight = "highlight",
+    Note = "note",
+    ClipArticle = "clip_article",
+    HandwrittenNote = "handwritten_note",
+    StickyNote = "sticky_note",
+    Underline = "underline",
+    Other = "annotation",
+});
+
+impl Kind {
+    fn from_code(code: Option<i64>) -> Self {
+        match code {
+            Some(0) => Self::Bookmark,
+            Some(1) => Self::Highlight,
+            Some(2) => Self::Note,
+            Some(3) => Self::ClipArticle,
+            Some(10) => Self::HandwrittenNote,
+            Some(11) => Self::StickyNote,
+            Some(13) => Self::Underline,
+            _ => Self::Other,
+        }
+    }
+
+    /// What the library keeps it as, for the kinds it keeps.
+    pub fn in_library(self) -> Option<AnnotationKind> {
+        match self {
+            Self::Bookmark => Some(AnnotationKind::Bookmark),
+            Self::Highlight => Some(AnnotationKind::Highlight),
+            Self::Note => Some(AnnotationKind::Note),
+            _ => None,
+        }
+    }
+}
 
 fn annotations(values: &[Value]) -> Vec<Annotation> {
     // A count, then for each kind its code and a `saved.avl.interval.tree`
@@ -227,10 +268,7 @@ fn annotations(values: &[Value]) -> Vec<Annotation> {
     let mut out = Vec::new();
     let mut it = values.iter().skip(1);
     while let (Some(code), Some(Value::Object(_, tree))) = (it.next(), it.next()) {
-        let kind = code
-            .as_i64()
-            .and_then(|c| ANNOTATION_KINDS.iter().find(|(k, _)| *k == c))
-            .map_or("annotation", |(_, name)| name);
+        let kind = Kind::from_code(code.as_i64());
         for item in tree.iter().skip(1) {
             let Value::Object(_, fields) = item else {
                 continue;
@@ -242,11 +280,11 @@ fn annotations(values: &[Value]) -> Vec<Annotation> {
                 continue;
             };
             out.push(Annotation {
-                kind: kind.to_owned(),
+                kind,
                 start: start.to_owned(),
                 end: end.to_owned(),
                 created_ms: fields.get(2).and_then(Value::as_i64),
-                note: (kind == "note")
+                note: (kind == Kind::Note)
                     .then(|| fields.get(5).and_then(Value::as_text).map(str::to_owned))
                     .flatten()
                     .filter(|n| !n.is_empty()),
@@ -412,9 +450,9 @@ pub(crate) mod tests {
         assert_eq!(data.total_time_ms, Some(600_000));
         assert_eq!(data.total_percent, Some(0.35));
         assert_eq!(data.annotations.len(), 2);
-        assert_eq!(data.annotations[0].kind, "highlight");
+        assert_eq!(data.annotations[0].kind, Kind::Highlight);
         assert_eq!(data.annotations[0].start, "100");
-        assert_eq!(data.annotations[1].kind, "note");
+        assert_eq!(data.annotations[1].kind, Kind::Note);
         assert_eq!(data.annotations[1].note.as_deref(), Some("A thought"));
     }
 

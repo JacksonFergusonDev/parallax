@@ -83,13 +83,13 @@ fn exercise_writes(kobo: &KoboDevice, backups: &Path) {
     writer
         .transaction(|tx| {
             create_collection(tx, "Fantasy")?;
-            add_to_collection(tx, "Fantasy", &[BOOK.to_owned()])?;
+            add_to_collection(tx, "Fantasy", &[BOOK.to_owned().into()])?;
             set_series(tx, BOOK, Some("Saga"), Some("2"))
         })
         .unwrap();
     set_read_status(
         &mut writer,
-        &[BOOK.to_owned()],
+        &[BOOK.to_owned().into()],
         ReadStatus::Unread,
         true,
         true,

@@ -187,9 +187,9 @@ mod tests {
     fn linked_copy(book_id: i64, path: &str) -> DeviceCopy {
         DeviceCopy {
             book_id,
-            device_path: path.to_owned(),
-            device_serial: "fixture".to_owned(),
-            content_id: path.to_owned(),
+            device_path: path.to_owned().into(),
+            device_serial: "fixture".to_owned().into(),
+            content_id: path.to_owned().into(),
             sent_at: String::new(),
             comic_profile: None,
         }

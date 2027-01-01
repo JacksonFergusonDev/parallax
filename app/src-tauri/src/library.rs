@@ -1,7 +1,7 @@
 //! Your library's books: listing, editing, removing and going back to a snapshot.
 
 use parallax_epub::MetadataEdit;
-use parallax_library::{BookDetail, ListedBookSummary, Snapshot, SnapshotRestore};
+use parallax_library::{BookDetail, ListedBookSummary, Snapshot, SnapshotOp, SnapshotRestore};
 use tauri::{AppHandle, Manager, State, Webview};
 
 use crate::blocking::blocking;
@@ -88,7 +88,8 @@ pub async fn library_remove(
             [id] => lib.book(*id).map_err(err)?.title,
             _ => format!("{} books", ids.len()),
         };
-        lib.snapshot("remove", Some(&detail)).map_err(err)?;
+        lib.snapshot(SnapshotOp::Remove, Some(&detail))
+            .map_err(err)?;
         let total = ids.len();
         progress::report_books(progress.as_ref(), 0, total, None);
         for (index, id) in ids.into_iter().enumerate() {

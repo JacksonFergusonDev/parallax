@@ -14,12 +14,13 @@ use chrono::{DateTime, Utc};
 use parallax_device::{DeviceBook, ReadStatus};
 use parallax_device_kobo::{FinishedEvent, KoboDevice};
 use parallax_library::LibraryHandle;
+use parallax_types::ContentId;
 use serde::Serialize;
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[cfg_attr(feature = "bindings", derive(specta::Type))]
 pub struct StatBook {
-    pub content_id: String,
+    pub content_id: ContentId,
     pub title: String,
     pub author: Option<String>,
     pub percent: u8,
@@ -95,7 +96,7 @@ fn compute(
     model: String,
     books: &[DeviceBook],
     events: &[FinishedEvent],
-    left: &HashMap<String, u64>,
+    left: &HashMap<ContentId, u64>,
     title_of: impl Fn(&str) -> Option<(String, Option<String>)>,
 ) -> ReadingStats {
     let finishes: HashMap<&str, &FinishedEvent> =
@@ -463,7 +464,7 @@ mod tests {
                 times: 1,
             },
         ];
-        let left = HashMap::from([("Reading".to_owned(), 5400), ("Done here".to_owned(), 60)]);
+        let left = HashMap::from([("Reading".into(), 5400), ("Done here".into(), 60)]);
         let stats = compute("Kobo Libra 2".into(), &books, &events, &left, |id| {
             (id == "file:///mnt/onboard/gone.epub").then(|| ("Known title".to_owned(), None))
         });

@@ -7,14 +7,16 @@
 //! ending with a line of ten `=`. Only English details lines are fully
 //! understood. Other languages keep their text but are taken as highlights.
 
+use parallax_types::AnnotationKind;
+
 /// One entry from the clippings file.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Clipping {
     /// The book's title as the Kindle shows it.
     pub title: String,
     pub author: Option<String>,
-    /// "highlight", "note" or "bookmark".
-    pub kind: &'static str,
+    /// Never markup.
+    pub kind: AnnotationKind,
     pub page: Option<String>,
     /// Kindle location, the start of a range like `120-125`.
     pub location: Option<u32>,
@@ -47,11 +49,11 @@ fn parse_entry(entry: &str) -> Option<Clipping> {
     let text = lines.collect::<Vec<_>>().join("\n").trim().to_owned();
     let lower = details.to_lowercase();
     let kind = if lower.contains("bookmark") {
-        "bookmark"
+        AnnotationKind::Bookmark
     } else if lower.contains(" note ") || lower.contains("your note") {
-        "note"
+        AnnotationKind::Note
     } else {
-        "highlight"
+        AnnotationKind::Highlight
     };
     let mut page = None;
     let mut location = None;
@@ -148,7 +150,7 @@ broken entry without details\r
         assert_eq!(c.len(), 3);
         assert_eq!(c[0].title, "The Enchiridion");
         assert_eq!(c[0].author.as_deref(), Some("Epictetus"));
-        assert_eq!(c[0].kind, "highlight");
+        assert_eq!(c[0].kind, AnnotationKind::Highlight);
         assert_eq!(c[0].page.as_deref(), Some("3"));
         assert_eq!(c[0].location, Some(41));
         assert_eq!(
@@ -156,10 +158,10 @@ broken entry without details\r
             Some("Monday, 3 November 2025 21:04:10")
         );
         assert_eq!(c[0].text, "Some things are in our control and others not.");
-        assert_eq!(c[1].kind, "note");
+        assert_eq!(c[1].kind, AnnotationKind::Note);
         assert_eq!(c[1].location, Some(43));
         assert_eq!(c[2].title, "Meditations: Book (Vol. 2)");
-        assert_eq!(c[2].kind, "bookmark");
+        assert_eq!(c[2].kind, AnnotationKind::Bookmark);
         assert_eq!(c[2].text, "");
         assert_ne!(id(&c[0]), id(&c[1]));
         assert_eq!(id(&c[0]), id(&parse(SAMPLE)[0]));

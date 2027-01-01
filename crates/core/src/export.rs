@@ -30,24 +30,26 @@ const MANIFEST_MAX_BYTES: u64 = 64 * 1024 * 1024;
 /// Each author's books in a folder, series books numbered.
 pub const DEFAULT_TEMPLATE: &str = "{author}/[{series} {series_index} - ]{title}";
 
-/// Ready-made ways to organise an export, by name, with their templates.
-pub const PRESETS: [(&str, &str); 5] = [
-    ("author", DEFAULT_TEMPLATE),
-    (
-        "author-series",
-        "{author}/[{series}/][{series_index} - ]{title}",
-    ),
-    (
-        "genre",
-        "{genre}/{author}/[{series} {series_index} - ]{title}",
-    ),
-    ("series", "[{series}/][{series_index} - ]{title}"),
-    ("flat", "[{author} - ]{title}"),
-];
+/// Ready-made ways to organise an export.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Organisation {
+    Author,
+    AuthorSeries,
+    Genre,
+    Series,
+    Flat,
+}
 
-/// The template a preset name stands for.
-pub fn preset(name: &str) -> Option<&'static str> {
-    PRESETS.iter().find(|(n, _)| *n == name).map(|(_, t)| *t)
+impl Organisation {
+    pub fn template(self) -> &'static str {
+        match self {
+            Self::Author => DEFAULT_TEMPLATE,
+            Self::AuthorSeries => "{author}/[{series}/][{series_index} - ]{title}",
+            Self::Genre => "{genre}/{author}/[{series} {series_index} - ]{title}",
+            Self::Series => "[{series}/][{series_index} - ]{title}",
+            Self::Flat => "[{author} - ]{title}",
+        }
+    }
 }
 
 /// What `{genre}` is for a book with no genre among its tags.
@@ -77,16 +79,6 @@ pub enum BookFormat {
     Epub,
     /// Kobo's KEPUB, converted as books sent to a Kobo are.
     Kepub,
-}
-
-impl BookFormat {
-    pub fn parse(value: &str) -> Option<Self> {
-        match value {
-            "epub" => Some(Self::Epub),
-            "kepub" => Some(Self::Kepub),
-            _ => None,
-        }
-    }
 }
 
 /// Where the books go.
@@ -768,29 +760,35 @@ mod tests {
         b.series = Some("The Expanse".into());
         b.series_index = Some("1".into());
         b.tags = vec!["sci-fi".into(), "Fiction".into()];
-        let path = |name| relative_path(preset(name).unwrap(), &b);
+        let path = |way: Organisation| relative_path(way.template(), &b);
         assert_eq!(
-            path("author-series"),
+            path(Organisation::AuthorSeries),
             Path::new("James S. A. Corey/The Expanse/1 - Leviathan Wakes.epub")
         );
         assert_eq!(
-            path("genre"),
+            path(Organisation::Genre),
             Path::new("Science Fiction/James S. A. Corey/The Expanse 1 - Leviathan Wakes.epub")
         );
         assert_eq!(
-            path("series"),
+            path(Organisation::Series),
             Path::new("The Expanse/1 - Leviathan Wakes.epub")
         );
         assert_eq!(
-            path("flat"),
+            path(Organisation::Flat),
             Path::new("James S. A. Corey - Leviathan Wakes.epub")
         );
         b.tags = vec!["Fiction".into()];
         assert_eq!(genre(&b), Some("Fiction"));
         b.tags.clear();
-        assert!(relative_path(preset("genre").unwrap(), &b).starts_with(NO_GENRE));
-        for (_, template) in PRESETS {
-            assert!(check_template(template).is_ok(), "{template}");
+        assert!(relative_path(Organisation::Genre.template(), &b).starts_with(NO_GENRE));
+        for way in [
+            Organisation::Author,
+            Organisation::AuthorSeries,
+            Organisation::Genre,
+            Organisation::Series,
+            Organisation::Flat,
+        ] {
+            assert!(check_template(way.template()).is_ok(), "{way:?}");
         }
     }
 

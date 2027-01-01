@@ -7,6 +7,7 @@ use parallax_device_kobo::{
     BOOKS_DIR, KoboDb, KoboDevice, ONBOARD_PREFIX, remove_book_with_progress,
 };
 use parallax_library::{Format, LibraryHandle};
+use parallax_types::{ContentId, DevicePath};
 
 use crate::comics::ComicTarget;
 use crate::device_books::{CatalogBook, OnDevice, RemoveOutcome};
@@ -41,9 +42,14 @@ pub fn device_catalog(
         .filter(|book| {
             Path::new(&book.path).parent() == Some(Path::new(BOOKS_DIR))
                 && book.path.ends_with(".kepub.epub")
-                && book.content_id == format!("{ONBOARD_PREFIX}{}", book.path)
+                && book.content_id.strip_prefix(ONBOARD_PREFIX) == Some(book.path.as_str())
         })
-        .map(|book| (book.content_id, (book.path, book.last_written, None)))
+        .map(|book| {
+            (
+                book.content_id,
+                (DevicePath::from(book.path), book.last_written, None),
+            )
+        })
         .collect();
     for copy in library.with(|library| library.device_copies(&device.version().serial))? {
         candidates.insert(
@@ -76,7 +82,7 @@ pub fn device_catalog(
                 local.series_index,
             )
         } else {
-            let name = Path::new(&path)
+            let name = Path::new(path.as_str())
                 .file_name()
                 .unwrap_or_default()
                 .to_string_lossy();
@@ -158,7 +164,7 @@ pub fn remove_from_device(
     library: Option<&mut impl LibraryHandle>,
     device: &KoboDevice,
     backup_root: &Path,
-    content_ids: &[String],
+    content_ids: &[ContentId],
 ) -> parallax_device_kobo::Result<Vec<RemoveOutcome>> {
     remove_from_device_with_progress(library, device, backup_root, content_ids, |_, _, _| {})
 }
@@ -168,7 +174,7 @@ pub fn remove_from_device_with_progress(
     library: Option<&mut impl LibraryHandle>,
     device: &KoboDevice,
     backup_root: &Path,
-    content_ids: &[String],
+    content_ids: &[ContentId],
     mut progress: impl FnMut(usize, usize, f64),
 ) -> parallax_device_kobo::Result<Vec<RemoveOutcome>> {
     let serial = device.version().serial.clone();

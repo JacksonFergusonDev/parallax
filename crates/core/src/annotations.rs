@@ -1,12 +1,30 @@
 //! Exporting a book's highlights and notes.
 
-use parallax_library::{Annotation, Book, ReaderHighlight};
-use serde::Serialize;
+use parallax_library::{Annotation, Book, ReaderHighlight, Source};
+use serde::{Deserialize, Serialize};
+
+/// What a book's annotations can be saved as.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[cfg_attr(feature = "bindings", derive(specta::Type))]
+#[serde(rename_all = "lowercase")]
+pub enum AnnotationFormat {
+    Markdown,
+    Json,
+}
+
+impl AnnotationFormat {
+    pub fn write(self, book: &Book, items: &[Annotation], own: &[ReaderHighlight]) -> String {
+        match self {
+            Self::Markdown => markdown(book, items, own),
+            Self::Json => json(book, items, own),
+        }
+    }
+}
 
 /// Readable notes: the book, then each chapter's highlights as quotes with
 /// their notes. Bookmarks (no text) are left out. `own`, the highlights made
 /// in Parallax, follow under their own heading.
-pub fn markdown(book: &Book, items: &[Annotation], own: &[ReaderHighlight]) -> String {
+fn markdown(book: &Book, items: &[Annotation], own: &[ReaderHighlight]) -> String {
     let mut out = format!("# {}\n", book.title);
     if !book.authors.is_empty() {
         out.push_str(&format!("\n{}\n", book.authors.join(", ")));
@@ -34,7 +52,10 @@ pub fn markdown(book: &Book, items: &[Annotation], own: &[ReaderHighlight]) -> S
             out.push_str(&format!("{note}\n"));
         }
         if !a.on_device {
-            out.push_str("\n*Removed from the Kobo.*\n");
+            out.push_str(&format!(
+                "\n*Removed from the {}.*\n",
+                Source::from(a.source).label()
+            ));
         }
     }
     if !own.is_empty() {
@@ -63,7 +84,7 @@ struct Export<'a> {
 }
 
 /// Everything, for other tools.
-pub fn json(book: &Book, items: &[Annotation], own: &[ReaderHighlight]) -> String {
+fn json(book: &Book, items: &[Annotation], own: &[ReaderHighlight]) -> String {
     serde_json::to_string_pretty(&Export {
         title: &book.title,
         authors: &book.authors,
@@ -76,6 +97,9 @@ pub fn json(book: &Book, items: &[Annotation], own: &[ReaderHighlight]) -> Strin
 
 #[cfg(test)]
 mod tests {
+    use parallax_library::HighlightColor;
+    use parallax_types::{AnnotationKind, DeviceKind};
+
     use super::*;
 
     fn a(
@@ -87,7 +111,12 @@ mod tests {
         Annotation {
             id: "x".into(),
             device_serial: "N1".into(),
-            kind: if note.is_some() { "note" } else { "highlight" }.into(),
+            source: DeviceKind::Kobo,
+            kind: if note.is_some() {
+                AnnotationKind::Note
+            } else {
+                AnnotationKind::Highlight
+            },
             text: text.map(Into::into),
             note: note.map(Into::into),
             chapter: chapter.map(Into::into),
@@ -145,6 +174,11 @@ mod tests {
             markdown(&book, &items, &[]),
             "# Dune\n\nFrank Herbert\n\n> Front matter.\n\n## Book One\n\n> Fear is the mind-killer.\n> I will face my fear.\n\nLitany\n\n## Book Two\n\n> Old one.\n\n*Removed from the Kobo.*\n"
         );
+        let gone = Annotation {
+            source: DeviceKind::Kindle,
+            ..a(None, Some("Old one."), None, false)
+        };
+        assert!(markdown(&book, &[gone], &[]).ends_with("*Removed from the Kindle.*\n"));
         assert!(json(&book, &items, &[]).contains("\"Litany\""));
         assert!(!json(&book, &items, &[]).contains("parallax_highlights"));
 
@@ -155,7 +189,7 @@ mod tests {
             fraction: 0.5,
             text: "Made here.".into(),
             note: Some("Mine".into()),
-            color: "yellow".into(),
+            color: HighlightColor::Yellow,
             created_at: String::new(),
             updated_at: String::new(),
         }];

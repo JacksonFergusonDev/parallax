@@ -7,7 +7,7 @@ use clap::Args;
 use parallax_core::duplicates::device_duplicates;
 use parallax_core::kobo::catalog::remove_from_device;
 use parallax_core::kobo::reading::change_reading_status;
-use parallax_device::{DeviceBook, ReadStatus};
+use parallax_device::{ContentId, DeviceBook, ReadStatus};
 use parallax_library::Library;
 
 use super::{Source, app_library, content_ids, find_kobo};
@@ -114,7 +114,7 @@ pub fn duplicates(mount: Option<&Path>, library: Option<PathBuf>, json: bool) ->
     if json {
         return print_json(&groups);
     }
-    let titles: std::collections::HashMap<String, DeviceBook> = kobo
+    let titles: std::collections::HashMap<ContentId, DeviceBook> = kobo
         .open_db()?
         .books()?
         .into_iter()

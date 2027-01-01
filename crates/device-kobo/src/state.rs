@@ -22,6 +22,7 @@ use std::io::Read;
 use std::path::{Path, PathBuf};
 
 use chrono::{SecondsFormat, Utc};
+use parallax_types::{ContentId, DeviceSerial, Recorded, text_enum};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
@@ -51,7 +52,7 @@ pub struct Stamp {
 pub struct DeviceRecord {
     pub format: u32,
     pub device_id: String,
-    pub serial: String,
+    pub serial: DeviceSerial,
     pub first_write: Stamp,
     pub last_write: Stamp,
 }
@@ -59,7 +60,7 @@ pub struct DeviceRecord {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "bindings", derive(specta::Type))]
 pub struct ManagedBook {
-    pub content_id: String,
+    pub content_id: ContentId,
     /// Relative to the mount point.
     pub path: String,
     /// The desktop library's id for the book, when it came from the library.
@@ -80,16 +81,65 @@ struct BooksFile {
     books: Vec<ManagedBook>,
 }
 
+/// A change Parallax makes to a Kobo. Logs on Kobos hold these names, so they never
+/// change.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "bindings", derive(specta::Type))]
+pub enum DeviceOp {
+    #[serde(rename = "send")]
+    Send,
+    #[serde(rename = "replace")]
+    Replace,
+    #[serde(rename = "update_details")]
+    UpdateDetails,
+    #[serde(rename = "remove")]
+    Remove,
+    #[serde(rename = "collection")]
+    Collection,
+    #[serde(rename = "series")]
+    Series,
+    #[serde(rename = "tidy")]
+    Tidy,
+    #[serde(rename = "restore")]
+    Restore,
+    #[serde(rename = "reading status")]
+    ReadingStatus,
+    #[serde(rename = "reading layout")]
+    ReadingLayout,
+    #[serde(rename = "restore positions")]
+    RestorePositions,
+    #[serde(rename = "move positions")]
+    MovePositions,
+    #[serde(rename = "clean images")]
+    CleanImages,
+}
+
+text_enum!(DeviceOp {
+    Send = "send",
+    Replace = "replace",
+    UpdateDetails = "update_details",
+    Remove = "remove",
+    Collection = "collection",
+    Series = "series",
+    Tidy = "tidy",
+    Restore = "restore",
+    ReadingStatus = "reading status",
+    ReadingLayout = "reading layout",
+    RestorePositions = "restore positions",
+    MovePositions = "move positions",
+    CleanImages = "clean images",
+});
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "bindings", derive(specta::Type))]
 pub struct LogEntry {
     pub at: String,
     #[serde(alias = "erc_version")]
     pub parallax_version: String,
-    /// e.g. `send`, `replace`, `remove`, `collection`, `series`, `tidy`.
-    pub op: String,
+    /// What was done. Another version may log something this one doesn't know.
+    pub op: Recorded<DeviceOp>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub content_ids: Vec<String>,
+    pub content_ids: Vec<ContentId>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub detail: Option<String>,
     /// File name of the database backup taken before the change.
@@ -101,11 +151,11 @@ pub struct LogEntry {
 }
 
 impl LogEntry {
-    pub fn new(op: &str) -> Self {
+    pub fn new(op: DeviceOp) -> Self {
         Self {
             at: now(),
             parallax_version: PARALLAX_VERSION.to_owned(),
-            op: op.to_owned(),
+            op: op.into(),
             content_ids: Vec::new(),
             detail: None,
             backup: None,
@@ -113,7 +163,7 @@ impl LogEntry {
         }
     }
 
-    pub fn ids(mut self, ids: impl IntoIterator<Item = impl Into<String>>) -> Self {
+    pub fn ids(mut self, ids: impl IntoIterator<Item = impl Into<ContentId>>) -> Self {
         self.content_ids = ids.into_iter().map(Into::into).collect();
         self
     }
@@ -134,7 +184,7 @@ pub enum BookChange {
         library_book: Option<i64>,
     },
     Removed {
-        content_id: String,
+        content_id: ContentId,
     },
 }
 
@@ -184,7 +234,7 @@ pub enum BookCheck {
 impl DeviceState {
     /// Compares each managed book's file with what was recorded. Cheap: a
     /// size check, not a hash.
-    pub fn check(&self, mount: &Path) -> Vec<(String, BookCheck)> {
+    pub fn check(&self, mount: &Path) -> Vec<(ContentId, BookCheck)> {
         self.books
             .iter()
             .map(|b| {
@@ -299,7 +349,7 @@ impl KoboDevice {
 
         if !record.books.is_empty() {
             let books_path = dir.join("books.json");
-            let mut books: BTreeMap<String, ManagedBook> =
+            let mut books: BTreeMap<ContentId, ManagedBook> =
                 if let Ok(f) = read_json::<BooksFile>(&books_path) {
                     f.map_or_default(|f| f.books)
                 } else {
@@ -340,7 +390,7 @@ fn read_books(dir: &Path) -> Result<Vec<ManagedBook>, String> {
         .map(|file| file.map_or_else(Vec::new, |file| file.books))
 }
 
-fn apply_change(books: &mut BTreeMap<String, ManagedBook>, change: BookChange) {
+fn apply_change(books: &mut BTreeMap<ContentId, ManagedBook>, change: BookChange) {
     match change {
         BookChange::Removed { content_id } => {
             books.remove(&content_id);
@@ -351,7 +401,7 @@ fn apply_change(books: &mut BTreeMap<String, ManagedBook>, change: BookChange) {
             size,
             library_book,
         } => {
-            let content_id = format!("{ONBOARD_PREFIX}{path}");
+            let content_id = ContentId::new(format!("{ONBOARD_PREFIX}{path}"));
             let at = now();
             let previous = books.remove(&content_id);
             books.insert(
@@ -455,4 +505,25 @@ fn hash_file(path: &Path) -> std::io::Result<(String, u64)> {
         .map(|b| format!("{b:02x}"))
         .collect();
     Ok((hex, size))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_logged_operation_keeps_its_name_even_when_unknown() {
+        for &op in DeviceOp::ALL {
+            let json = serde_json::to_value(op).unwrap();
+            assert_eq!(json, op.as_str());
+        }
+        // Written by a newer version.
+        let line = r#"{"at":"2026-11-05T12:00:00Z","parallax_version":"9.0.0","op":"teleport"}"#;
+        let entry: LogEntry = serde_json::from_str(line).unwrap();
+        assert_eq!(entry.op, Recorded::Other("teleport".to_owned()));
+        assert_eq!(serde_json::to_value(&entry).unwrap()["op"], "teleport");
+        let known = line.replace("teleport", "reading status");
+        let entry: LogEntry = serde_json::from_str(&known).unwrap();
+        assert_eq!(entry.op, DeviceOp::ReadingStatus);
+    }
 }

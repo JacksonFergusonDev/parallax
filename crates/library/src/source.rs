@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 
 use chrono::{DateTime, Duration, Utc};
 use parallax_epub::{Cover, Epub};
+use parallax_types::{ContentId, DevicePath, DeviceSerial};
 use rusqlite::{OptionalExtension, params};
 
 use crate::error::io_err;
@@ -210,9 +211,9 @@ impl Library {
     pub fn record_sent(
         &self,
         version: &BookVersion,
-        device_serial: &str,
-        device_path: &str,
-        content_id: &str,
+        device_serial: &DeviceSerial,
+        device_path: &DevicePath,
+        content_id: &ContentId,
         comic_profile: Option<&str>,
     ) -> Result<bool> {
         let current: Option<(String, String)> = self

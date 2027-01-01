@@ -5,11 +5,13 @@
 
 use std::collections::HashMap;
 
+use parallax_device::ReadStatus;
+use parallax_types::ContentId;
 use rusqlite::{OptionalExtension, params};
 
-use crate::db::{KoboDb, columns};
+use crate::db::{KoboDb, columns, status_code};
 use crate::error::Result;
-use crate::state::LogEntry;
+use crate::state::{DeviceOp, LogEntry};
 use crate::writer::DeviceWriter;
 
 /// A book's place as Nickel keeps it.
@@ -18,8 +20,7 @@ pub struct Position {
     /// `ChapterIDBookmarked`: the chapter file and spot within it, relative
     /// to the book, so it still holds when the file is renamed.
     pub chapter: Option<String>,
-    /// 0 unread, 1 reading, 2 finished.
-    pub status: i64,
+    pub status: ReadStatus,
     pub percent: u8,
     /// `DateLastRead` as Nickel writes it.
     pub last_read: Option<String>,
@@ -28,7 +29,7 @@ pub struct Position {
 
 impl KoboDb {
     /// `ChapterIDBookmarked` of every book that has one, by ContentID.
-    pub fn bookmarked_chapters(&self) -> Result<HashMap<String, String>> {
+    pub fn bookmarked_chapters(&self) -> Result<HashMap<ContentId, String>> {
         if !columns(self.connection(), "content")?.contains("chapteridbookmarked") {
             return Ok(HashMap::new());
         }
@@ -48,13 +49,13 @@ impl KoboDb {
 /// the ContentIDs that were restored.
 pub fn restore_positions(
     writer: &mut DeviceWriter,
-    positions: &[(String, Position)],
-) -> Result<Vec<String>> {
+    positions: &[(ContentId, Position)],
+) -> Result<Vec<ContentId>> {
     write_positions(
         writer,
         positions,
         true,
-        LogEntry::new("restore positions").detail("put back where books were open"),
+        LogEntry::new(DeviceOp::RestorePositions).detail("put back where books were open"),
     )
 }
 
@@ -62,22 +63,22 @@ pub fn restore_positions(
 /// last in the desktop reader. Returns the ContentIDs that were changed.
 pub fn move_positions(
     writer: &mut DeviceWriter,
-    positions: &[(String, Position)],
-) -> Result<Vec<String>> {
+    positions: &[(ContentId, Position)],
+) -> Result<Vec<ContentId>> {
     write_positions(
         writer,
         positions,
         false,
-        LogEntry::new("move positions").detail("moved to where the desktop reader was"),
+        LogEntry::new(DeviceOp::MovePositions).detail("moved to where the desktop reader was"),
     )
 }
 
 fn write_positions(
     writer: &mut DeviceWriter,
-    positions: &[(String, Position)],
+    positions: &[(ContentId, Position)],
     only_untouched: bool,
     entry: LogEntry,
-) -> Result<Vec<String>> {
+) -> Result<Vec<ContentId>> {
     let restored = writer.transaction(|tx| {
         let cols = columns(tx, "content")?;
         let has = |c: &str| cols.contains(&c.to_ascii_lowercase());
@@ -106,7 +107,7 @@ fn write_positions(
             tx.execute(
                 "UPDATE content SET ReadStatus = ?2, ___PercentRead = ?3
                  WHERE ContentID = ?1 AND BookID IS NULL",
-                params![content_id, position.status, position.percent],
+                params![content_id, status_code(position.status), position.percent],
             )?;
             let optional: [(&str, rusqlite::types::Value); 4] = [
                 ("ChapterIDBookmarked", position.chapter.clone().into()),
@@ -120,7 +121,7 @@ fn write_positions(
                 ),
                 (
                     "FirstTimeReading",
-                    if position.status == 0 { "true" } else { "false" }
+                    if position.status == ReadStatus::Unread { "true" } else { "false" }
                         .to_owned()
                         .into(),
                 ),

@@ -2,7 +2,7 @@
 
 use std::path::{Path, PathBuf};
 
-use rusqlite::types::{FromSql, FromSqlError, FromSqlResult, ToSql, ToSqlOutput, ValueRef};
+use parallax_types::text_enum;
 use serde::{Deserialize, Serialize};
 
 /// The stored file's format; comics are always kept as CBZ.
@@ -56,29 +56,6 @@ pub(crate) fn stored_file(dir: &Path) -> PathBuf {
 /// Whether a book's folder holds its file, in either format.
 pub(crate) fn has_stored_file(dir: &Path) -> bool {
     stored_file(dir).is_file()
-}
-
-macro_rules! text_enum {
-    ($ty:ty { $($variant:ident = $text:literal),+ $(,)? }) => {
-        impl $ty {
-            pub fn as_str(self) -> &'static str {
-                match self { $(Self::$variant => $text),+ }
-            }
-        }
-        impl ToSql for $ty {
-            fn to_sql(&self) -> rusqlite::Result<ToSqlOutput<'_>> {
-                Ok(ToSqlOutput::from(self.as_str()))
-            }
-        }
-        impl FromSql for $ty {
-            fn column_result(value: ValueRef<'_>) -> FromSqlResult<Self> {
-                match value.as_str()? {
-                    $($text => Ok(Self::$variant),)+
-                    other => Err(FromSqlError::Other(format!("unknown value {other:?}").into())),
-                }
-            }
-        }
-    };
 }
 
 text_enum!(Format { Epub = "epub", Cbz = "cbz" });

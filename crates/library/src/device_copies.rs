@@ -3,6 +3,7 @@
 
 use std::collections::HashSet;
 
+use parallax_types::{ContentId, DevicePath, DeviceSerial};
 use rusqlite::params;
 use serde::Serialize;
 
@@ -13,9 +14,9 @@ use crate::{Library, Result};
 #[derive(Debug, Clone, Serialize)]
 pub struct DeviceCopy {
     pub book_id: i64,
-    pub device_serial: String,
-    pub device_path: String,
-    pub content_id: String,
+    pub device_serial: DeviceSerial,
+    pub device_path: DevicePath,
+    pub content_id: ContentId,
     pub sent_at: String,
     pub comic_profile: Option<String>,
 }
@@ -26,9 +27,9 @@ impl Library {
     pub fn record_device_copy(
         &self,
         book_id: i64,
-        device_serial: &str,
-        device_path: &str,
-        content_id: &str,
+        device_serial: &DeviceSerial,
+        device_path: &DevicePath,
+        content_id: &ContentId,
     ) -> Result<()> {
         self.conn.execute(
             "INSERT OR REPLACE INTO device_copies
@@ -45,7 +46,7 @@ impl Library {
         Ok(())
     }
 
-    pub fn device_copies(&self, device_serial: &str) -> Result<Vec<DeviceCopy>> {
+    pub fn device_copies(&self, device_serial: &DeviceSerial) -> Result<Vec<DeviceCopy>> {
         let mut stmt = self.conn.prepare(
             "SELECT book_id, device_serial, device_path, content_id, sent_at, comic_profile FROM device_copies WHERE device_serial = ?1",
         )?;
@@ -76,7 +77,7 @@ impl Library {
     }
 
     /// Forgets that a book is on a device (after removing it there).
-    pub fn remove_device_copy(&self, book_id: i64, device_serial: &str) -> Result<()> {
+    pub fn remove_device_copy(&self, book_id: i64, device_serial: &DeviceSerial) -> Result<()> {
         self.conn.execute(
             "DELETE FROM device_copies WHERE book_id = ?1 AND device_serial = ?2",
             params![book_id, device_serial],

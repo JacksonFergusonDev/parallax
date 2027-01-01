@@ -15,6 +15,7 @@ use parallax_device_kobo::{
 };
 use parallax_epub::positions::{KoboSpanPoint, kobo_locations_match};
 use parallax_library::{Book, BookSource, Format, Library, LibraryHandle};
+use parallax_types::ContentId;
 
 use crate::comics::ComicTarget;
 use crate::kobo::collections::{self, CollectionChange};
@@ -145,7 +146,7 @@ pub fn send_library_books(
             {
                 return Err(SendError::AlreadySent {
                     device: DeviceKind::Kobo,
-                    path: copy.device_path.clone(),
+                    path: copy.device_path.to_string(),
                 });
             }
             let dest = device_path_for_book(&source.book);
@@ -217,7 +218,7 @@ pub fn file_sent_books(
 ) -> parallax_device_kobo::Result<Filed> {
     let mut filed = Filed::default();
     if let Some(name) = collection.filter(|n| !n.trim().is_empty()) {
-        let content_ids: Vec<String> = outcomes
+        let content_ids: Vec<ContentId> = outcomes
             .iter()
             .filter_map(|o| o.result.as_ref().ok().map(|s| s.content_id.clone()))
             .collect();

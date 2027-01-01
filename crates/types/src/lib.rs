@@ -1,0 +1,86 @@
+//! Types that mean the same to the library and to every device, so that
+//! neither side has to know about the other or pass plain text between them.
+
+mod ids;
+mod isbn;
+mod recorded;
+mod text_enum;
+
+use serde::{Deserialize, Serialize};
+
+pub use ids::{ContentId, DevicePath, DeviceSerial};
+pub use isbn::{BookCode, Isbn};
+pub use recorded::Recorded;
+
+/// Used by [`text_enum!`], so crates that call it needn't depend on these.
+#[doc(hidden)]
+#[cfg(feature = "sqlite")]
+pub use rusqlite;
+
+/// Which make of e-reader something is, or came from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "bindings", derive(specta::Type))]
+#[serde(rename_all = "snake_case")]
+pub enum DeviceKind {
+    Kobo,
+    Kindle,
+}
+
+text_enum!(DeviceKind { Kobo = "kobo", Kindle = "kindle" });
+
+/// How far you are in a book, as a device shows it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "bindings", derive(specta::Type))]
+#[serde(rename_all = "snake_case")]
+pub enum ReadStatus {
+    Unread,
+    Reading,
+    Finished,
+}
+
+text_enum!(ReadStatus {
+    Unread = "unread",
+    Reading = "reading",
+    Finished = "finished",
+});
+
+/// What an annotation made on a device is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "bindings", derive(specta::Type))]
+#[serde(rename_all = "snake_case")]
+pub enum AnnotationKind {
+    Highlight,
+    Note,
+    /// A marked page, called a dogear on a Kobo.
+    Bookmark,
+    /// Handwriting or a drawing made with a stylus.
+    Markup,
+}
+
+text_enum!(AnnotationKind {
+    Highlight = "highlight",
+    Note = "note",
+    Bookmark = "bookmark",
+    Markup = "markup",
+});
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn text_is_the_same_in_json_and_the_database() {
+        for status in ReadStatus::ALL {
+            assert_eq!(serde_json::to_value(status).unwrap(), status.as_str());
+            assert_eq!(ReadStatus::parse(status.as_str()), Some(*status));
+        }
+        for kind in AnnotationKind::ALL {
+            assert_eq!(serde_json::to_value(kind).unwrap(), kind.as_str());
+            assert_eq!(AnnotationKind::parse(kind.as_str()), Some(*kind));
+        }
+        for kind in DeviceKind::ALL {
+            assert_eq!(serde_json::to_value(kind).unwrap(), kind.as_str());
+        }
+        assert_eq!(ReadStatus::parse("Finished"), None);
+    }
+}

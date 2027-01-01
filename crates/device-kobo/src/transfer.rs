@@ -8,7 +8,8 @@ use std::time::{Duration, Instant};
 use crate::KoboDevice;
 use crate::db::ONBOARD_PREFIX;
 use crate::error::{Error, Result};
-use crate::state::{BookChange, LogEntry, Record};
+use crate::state::{BookChange, DeviceOp, LogEntry, Record};
+use parallax_types::{ContentId, DevicePath};
 
 /// Folder sideloaded books go into, matching calibre's KoboTouch layout.
 pub const BOOKS_DIR: &str = "KEpub";
@@ -16,9 +17,9 @@ pub const BOOKS_DIR: &str = "KEpub";
 #[derive(Debug, Clone)]
 pub struct SentBook {
     /// Path relative to the mount point, `/`-separated.
-    pub path: String,
+    pub path: DevicePath,
     /// The `ContentID` Nickel will give the book when it imports it.
-    pub content_id: String,
+    pub content_id: ContentId,
     pub bytes: u64,
 }
 
@@ -61,7 +62,7 @@ impl KoboDevice {
         }
         let sent = self.write_file_with_progress(src, dest, progress)?;
         self.record(Record {
-            entries: vec![LogEntry::new("send").ids([sent.content_id.clone()])],
+            entries: vec![LogEntry::new(DeviceOp::Send).ids([sent.content_id.clone()])],
             books: BookChange::written(dest, src, library_book)
                 .into_iter()
                 .collect(),
@@ -137,8 +138,8 @@ impl KoboDevice {
         self.disable_indexing();
 
         Ok(SentBook {
-            content_id: format!("{ONBOARD_PREFIX}{dest}"),
-            path: dest.to_owned(),
+            content_id: format!("{ONBOARD_PREFIX}{dest}").into(),
+            path: dest.into(),
             bytes,
         })
     }

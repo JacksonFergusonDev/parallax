@@ -205,7 +205,7 @@ fn imports_calibre_metadata_once_and_skips_what_it_cannot_read() {
     assert_eq!(book.series.as_deref(), Some("Hyperion Cantos"));
     assert_eq!(book.series_index.as_deref(), Some("2"));
     assert_eq!(book.tags, ["Classics", "Sci-Fi"]);
-    assert_eq!(book.isbn(), Some("9780553283686"));
+    assert_eq!(book.isbn().unwrap().as_str(), "9780553283686");
     assert_eq!(book.asin(), Some("B000FC1PJI"));
     assert_eq!(book.publisher.as_deref(), Some("Bantam"));
     assert_eq!(book.language.as_deref(), Some("eng"));

@@ -113,7 +113,7 @@ impl Setup {
         let sent = self.library_on_kobo(&["send", id, "--no-eject"]);
         let path = sent[0]["result"]["Ok"]["device_path"].as_str().unwrap();
         let library = Library::open(self.library_root()).unwrap();
-        let copies = library.device_copies("N000000000001").unwrap();
+        let copies = library.device_copies(&"N000000000001".into()).unwrap();
         let copy = copies.iter().find(|c| c.device_path == path).unwrap();
         self.db()
             .execute(

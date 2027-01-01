@@ -13,10 +13,12 @@
 
 use std::collections::{BTreeSet, HashMap};
 
+use parallax_types::{AnnotationKind, DeviceKind};
 use rusqlite::params;
 use serde::{Deserialize, Serialize};
 
-use crate::{Book, Library, Result, cfi};
+use crate::stores::{color_at, kind_at};
+use crate::{Book, HighlightColor, Library, Result, cfi};
 
 /// Where a highlight was made.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
@@ -34,6 +36,15 @@ impl Source {
             Self::Kobo => "Kobo",
             Self::Kindle => "Kindle",
             Self::Parallax => "Parallax",
+        }
+    }
+}
+
+impl From<DeviceKind> for Source {
+    fn from(kind: DeviceKind) -> Self {
+        match kind {
+            DeviceKind::Kobo => Self::Kobo,
+            DeviceKind::Kindle => Self::Kindle,
         }
     }
 }
@@ -60,7 +71,7 @@ pub struct Highlight {
     pub note: Option<String>,
     pub chapter: Option<String>,
     /// Only highlights made in Parallax have a colour.
-    pub color: Option<String>,
+    pub color: Option<HighlightColor>,
     /// Everywhere it was made, without repeats.
     pub sources: Vec<Source>,
     pub created: Option<String>,
@@ -85,7 +96,7 @@ pub struct HighlightFilter {
     pub book_id: Option<i64>,
     pub source: Option<Source>,
     pub has_note: bool,
-    pub color: Option<String>,
+    pub color: Option<HighlightColor>,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -415,7 +426,7 @@ impl Library {
                         text,
                         note,
                         chapter,
-                        color: Some(r.get(7)?),
+                        color: Some(color_at(r, 7)?),
                         sources: vec![Source::Parallax],
                         created: r.get(8)?,
                         modified: r.get(9)?,
@@ -438,19 +449,14 @@ impl Library {
     fn stored_device_highlights(&self) -> Result<Vec<Stored>> {
         let mut stmt = self.conn.prepare(
             "SELECT bookmark_id, device_serial, book_id, text, note, chapter, position, created,
-                    modified, on_device, reader_cfi, reader_href, reader_fraction, kind
+                    modified, on_device, reader_cfi, reader_href, reader_fraction, kind, source
              FROM annotations
              ORDER BY book_id, device_serial, position, bookmark_id",
         )?;
         let rows = stmt.query_map([], |r| {
             let id: String = r.get(0)?;
             let serial: String = r.get(1)?;
-            // Parallax names what it reads from a Kindle; Kobo ids are UUIDs.
-            let source = if id.starts_with("clip-") || id.starts_with("krds-") {
-                Source::Kindle
-            } else {
-                Source::Kobo
-            };
+            let source = Source::from(r.get::<_, DeviceKind>(14)?);
             let text = filled(r.get(3)?);
             let cfi: Option<String> = r.get(10)?;
             let place = match cfi {
@@ -464,7 +470,7 @@ impl Library {
             };
             let note = filled(r.get(4)?);
             // A marked page is only worth listing for what you wrote on it.
-            let bare = r.get::<_, String>(13)? == "bookmark" && note.is_none();
+            let bare = kind_at(r, 13)? == AnnotationKind::Bookmark && note.is_none();
             let stored = Stored {
                 origin: serial.clone(),
                 at: r.get(6)?,

@@ -14,7 +14,7 @@ pub fn ls(mount: Option<&Path>, json: bool) -> Result<()> {
         return print_json(&backups);
     }
     for b in backups {
-        let ops: Vec<&str> = b.entries.iter().map(|e| e.op.as_str()).collect();
+        let ops: Vec<String> = b.entries.iter().map(|e| e.op.to_string()).collect();
         let blocked = b.blocked.map(|why| format!(" (can't restore: {why})"));
         println!(
             "{}  before {}{}",

@@ -7,15 +7,16 @@
 //! in [`shared_library`](crate::shared_library).
 
 use std::collections::HashMap;
-use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, TryLockError};
 
-use parallax_device::DeviceInfo;
+use parallax_device::{DeviceAddress, DeviceInfo, DeviceSerial};
 use parallax_device_kindle::KindleDevice;
 use parallax_device_kobo::KoboDevice;
 
 use crate::error::{CmdResult, err};
 use crate::kindle::{self, Kindles};
+
+const KOBO_ONLY: &str = "This only works with a Kobo, and the connected device is a Kindle.";
 
 /// A connected device. The two work too differently to share more than this:
 /// commands that take either match on it.
@@ -25,19 +26,27 @@ pub enum Connected {
 }
 
 impl Connected {
-    /// Opens the device at `mount`, a drive or a Kindle's `mtp:` key. Anything
-    /// that isn't a Kindle has to be a Kobo.
-    fn open(kindles: &Kindles, mount: &Path) -> CmdResult<Self> {
+    /// Opens the device at `mount`. A drive that isn't a Kindle has to be a Kobo.
+    fn open(kindles: &Kindles, mount: &DeviceAddress) -> CmdResult<Self> {
         if let Some(kindle) = kindle::open(kindles, mount) {
             return Ok(Self::Kindle(kindle));
         }
-        KoboDevice::open(mount).map(Self::Kobo).map_err(err)
+        open_kobo(mount).map(Self::Kobo)
     }
 
-    fn serial(&self) -> &str {
+    fn serial(&self) -> &DeviceSerial {
         match self {
             Self::Kobo(kobo) => &kobo.version().serial,
             Self::Kindle(kindle) => kindle.serial(),
+        }
+    }
+}
+
+fn open_kobo(address: &DeviceAddress) -> CmdResult<KoboDevice> {
+    match address {
+        DeviceAddress::Drive(mount) => KoboDevice::open(mount).map_err(err),
+        DeviceAddress::Mtp(_) => {
+            Err("That Kindle isn't connected any more. Plug it in and try again.".into())
         }
     }
 }
@@ -46,7 +55,7 @@ impl Connected {
 #[derive(Default)]
 pub struct Devices {
     pub kindles: Kindles,
-    turns: Mutex<HashMap<PathBuf, Arc<Turn>>>,
+    turns: Mutex<HashMap<DeviceAddress, Arc<Turn>>>,
 }
 
 #[derive(Default)]
@@ -64,11 +73,8 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 }
 
 impl Devices {
-    fn turn(&self, mount: &Path) -> Arc<Turn> {
-        lock(&self.turns)
-            .entry(mount.to_path_buf())
-            .or_default()
-            .clone()
+    fn turn(&self, mount: &DeviceAddress) -> Arc<Turn> {
+        lock(&self.turns).entry(mount.clone()).or_default().clone()
     }
 
     /// Waits for the device at `mount` to be free, opens it and keeps it for
@@ -77,16 +83,16 @@ impl Devices {
     /// waiting is fine, never while holding the library.
     pub fn with<T>(
         &self,
-        mount: &Path,
+        mount: &DeviceAddress,
         work: impl FnOnce(Connected) -> CmdResult<T>,
     ) -> CmdResult<T> {
         // Only says which device it is, so it can be asked while it's busy. Not
         // kept: a Kindle's connection closes once nothing else has it.
-        let meant = Connected::open(&self.kindles, mount)?.serial().to_owned();
+        let meant = Connected::open(&self.kindles, mount)?.serial().clone();
         let turn = self.turn(mount);
         let _running = lock(&turn.running);
         let device = Connected::open(&self.kindles, mount)?;
-        if device.serial() != meant {
+        if *device.serial() != meant {
             return Err(
                 "A different device was connected before this could start. Nothing on it was changed. Check it's the one you want, then try again."
                     .into(),
@@ -98,24 +104,27 @@ impl Devices {
     /// [`Devices::with`] for what only a Kobo can do.
     pub fn with_kobo<T>(
         &self,
-        mount: &Path,
+        mount: &DeviceAddress,
         work: impl FnOnce(&KoboDevice) -> CmdResult<T>,
     ) -> CmdResult<T> {
         self.with(mount, |device| match device {
             Connected::Kobo(kobo) => work(&kobo),
-            // Says why it isn't one.
-            Connected::Kindle(_) => work(&KoboDevice::open(mount).map_err(err)?),
+            Connected::Kindle(_) => Err(KOBO_ONLY.into()),
         })
     }
 
-    /// [`Devices::with_kobo`] for work that can do without one.
+    /// [`Devices::with_kobo`] for work that can do without one, as it does when
+    /// the device is a Kindle.
     pub fn with_any_kobo<T>(
         &self,
-        mount: Option<&Path>,
+        mount: Option<&DeviceAddress>,
         work: impl FnOnce(Option<&KoboDevice>) -> CmdResult<T>,
     ) -> CmdResult<T> {
         match mount {
-            Some(mount) => self.with_kobo(mount, |kobo| work(Some(kobo))),
+            Some(mount) => self.with(mount, |device| match device {
+                Connected::Kobo(kobo) => work(Some(&kobo)),
+                Connected::Kindle(_) => work(None),
+            }),
             None => work(None),
         }
     }
@@ -126,7 +135,9 @@ impl Devices {
     pub fn list(&self, free_from_photos: bool) -> Vec<DeviceInfo> {
         let mut found: Vec<DeviceInfo> = KoboDevice::detect_mounted()
             .iter()
-            .filter_map(|kobo| self.describe(kobo.mount(), &kobo.version().serial, || kobo.info()))
+            .filter_map(|kobo| {
+                self.describe(&kobo.mount().into(), &kobo.version().serial, || kobo.info())
+            })
             .collect();
         // Nothing is read from a Kindle that's already open.
         found.extend(kindle::detect(&self.kindles, free_from_photos));
@@ -135,8 +146,8 @@ impl Devices {
 
     fn describe(
         &self,
-        mount: &Path,
-        serial: &str,
+        mount: &DeviceAddress,
+        serial: &DeviceSerial,
         read: impl FnOnce() -> DeviceInfo,
     ) -> Option<DeviceInfo> {
         let turn = self.turn(mount);
@@ -146,7 +157,7 @@ impl Devices {
             Err(TryLockError::WouldBlock) => {
                 return lock(&turn.seen)
                     .clone()
-                    .filter(|info| info.serial == serial);
+                    .filter(|info| info.serial == *serial);
             }
         };
         let info = read();
@@ -158,6 +169,7 @@ impl Devices {
 #[cfg(test)]
 mod tests {
     use std::fs;
+    use std::path::Path;
     use std::sync::mpsc;
     use std::thread;
     use std::time::Duration;
@@ -186,8 +198,15 @@ mod tests {
         fs::create_dir_all(mount.join("documents")).unwrap();
         fs::create_dir_all(mount.join("system")).unwrap();
         let devices = Devices::default();
-        let open = |mount: &Path| devices.with(mount, Ok);
+        let open = |mount: &Path| devices.with(&mount.into(), Ok);
         assert!(matches!(open(&mount), Ok(Connected::Kindle(_))));
+        let address = DeviceAddress::from(mount.as_path());
+        assert_eq!(
+            devices.with_kobo(&address, |_| Ok(())),
+            Err(KOBO_ONLY.to_owned())
+        );
+        let without = devices.with_any_kobo(Some(&address), |kobo| Ok(kobo.is_none()));
+        assert_eq!(without, Ok(true));
 
         // A Kobo can hold folders with those names too.
         kobo(&mount);
@@ -198,7 +217,14 @@ mod tests {
             other.ends_with("is not a Kobo (no .kobo/version)"),
             "{other}"
         );
-        assert!(open(Path::new("mtp:unplugged")).is_err());
+        let unplugged = devices
+            .with(&DeviceAddress::from("mtp:unplugged".to_owned()), Ok)
+            .err()
+            .unwrap();
+        assert!(
+            unplugged.contains("isn't connected any more"),
+            "{unplugged}"
+        );
     }
 
     #[test]
@@ -215,7 +241,7 @@ mod tests {
         thread::scope(|s| {
             let (devices, one, note) = (&devices, &one, &note);
             s.spawn(move || {
-                devices.with_kobo(one, |_| {
+                devices.with_kobo(&one.as_path().into(), |_| {
                     note("copy starts");
                     started.send(()).unwrap();
                     may_finish.recv().unwrap();
@@ -225,20 +251,20 @@ mod tests {
             });
             has_started.recv().unwrap();
             let eject = s.spawn(move || {
-                devices.with(one, |_| {
+                devices.with(&one.as_path().into(), |_| {
                     note("eject");
                     Ok(())
                 })
             });
             devices
-                .with_kobo(&other, |_| {
+                .with_kobo(&other.as_path().into(), |_| {
                     note("other device");
                     Ok(())
                 })
                 .unwrap();
             // The map, the copy and the eject each hold the turn, so the eject
             // has asked for it.
-            while Arc::strong_count(&lock(&devices.turns)[one]) < 3 {
+            while Arc::strong_count(&lock(&devices.turns)[&one.as_path().into()]) < 3 {
                 thread::yield_now();
             }
             finish.send(()).unwrap();
@@ -269,11 +295,11 @@ mod tests {
         let devices = Devices::default();
         let device = KoboDevice::open(dir.path()).unwrap();
         let serial = device.version().serial.clone();
-        let seen = devices.describe(dir.path(), &serial, || device.info());
+        let seen = devices.describe(&dir.path().into(), &serial, || device.info());
         let seen = seen.unwrap();
         let busy = devices
-            .with_kobo(dir.path(), |_| {
-                Ok(devices.describe(dir.path(), &serial, || panic!("read while busy")))
+            .with_kobo(&dir.path().into(), |_| {
+                Ok(devices.describe(&dir.path().into(), &serial, || panic!("read while busy")))
             })
             .unwrap();
         let busy = busy.unwrap();
@@ -281,8 +307,12 @@ mod tests {
         assert_eq!(busy.mount, seen.mount);
 
         // Another device at a busy mount isn't waited for either.
-        let other = devices.with_kobo(dir.path(), |_| {
-            Ok(devices.describe(dir.path(), "N0000000000009", || panic!("read while busy")))
+        let other = devices.with_kobo(&dir.path().into(), |_| {
+            Ok(
+                devices.describe(&dir.path().into(), &"N0000000000009".into(), || {
+                    panic!("read while busy")
+                }),
+            )
         });
         assert!(other.unwrap().is_none());
     }
@@ -297,17 +327,17 @@ mod tests {
             let (finish, may_finish) = mpsc::channel::<()>();
             let (devices, mount) = (&devices, dir.path());
             s.spawn(move || {
-                devices.with_kobo(mount, |_| {
+                devices.with_kobo(&mount.into(), |_| {
                     started.send(()).unwrap();
                     may_finish.recv().unwrap();
                     Ok(())
                 })
             });
             has_started.recv().unwrap();
-            let send = s.spawn(move || devices.with(mount, |_| Ok(())));
-            let layout = s.spawn(move || devices.with_kobo(mount, |_| Ok(())));
+            let send = s.spawn(move || devices.with(&mount.into(), |_| Ok(())));
+            let layout = s.spawn(move || devices.with_kobo(&mount.into(), |_| Ok(())));
             // Both know which device they're for by the time they ask for a turn.
-            while Arc::strong_count(&lock(&devices.turns)[mount]) < 4 {
+            while Arc::strong_count(&lock(&devices.turns)[&mount.into()]) < 4 {
                 thread::yield_now();
             }
             kobo_with_serial(mount, "N0000000000009");
@@ -317,7 +347,7 @@ mod tests {
                 assert!(refused.starts_with("A different device"), "{refused}");
             }
         });
-        assert_eq!(devices.with(dir.path(), |_| Ok(1)), Ok(1));
+        assert_eq!(devices.with(&dir.path().into(), |_| Ok(1)), Ok(1));
     }
 
     #[test]
@@ -326,10 +356,14 @@ mod tests {
         kobo(dir.path());
         let devices = Devices::default();
         let panicked = thread::scope(|s| {
-            s.spawn(|| devices.with_kobo(dir.path(), |_| -> CmdResult<()> { panic!("mid-copy") }))
-                .join()
+            s.spawn(|| {
+                devices.with_kobo(&dir.path().into(), |_| -> CmdResult<()> {
+                    panic!("mid-copy")
+                })
+            })
+            .join()
         });
         assert!(panicked.is_err());
-        assert_eq!(devices.with_kobo(dir.path(), |_| Ok(1)), Ok(1));
+        assert_eq!(devices.with_kobo(&dir.path().into(), |_| Ok(1)), Ok(1));
     }
 }

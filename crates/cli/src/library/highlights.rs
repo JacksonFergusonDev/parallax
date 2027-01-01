@@ -7,7 +7,8 @@ use std::path::PathBuf;
 use anyhow::{Context, Result, bail};
 use parallax_core::highlights::{Exported, Format, prepare, sources_label};
 use parallax_library::{
-    Book, Highlight, HighlightFilter, HighlightSort, Library, Source, select_highlights,
+    Book, Highlight, HighlightColor, HighlightFilter, HighlightSort, Library, Source,
+    select_highlights,
 };
 use serde::Serialize;
 
@@ -52,13 +53,13 @@ enum ColorArg {
     Pink,
 }
 
-impl ColorArg {
-    fn name(self) -> &'static str {
-        match self {
-            Self::Yellow => "yellow",
-            Self::Green => "green",
-            Self::Blue => "blue",
-            Self::Pink => "pink",
+impl From<ColorArg> for HighlightColor {
+    fn from(color: ColorArg) -> Self {
+        match color {
+            ColorArg::Yellow => Self::Yellow,
+            ColorArg::Green => Self::Green,
+            ColorArg::Blue => Self::Blue,
+            ColorArg::Pink => Self::Pink,
         }
     }
 }
@@ -106,7 +107,7 @@ pub fn run(library: &Library, args: Args, json: bool) -> Result<()> {
             SourceArg::Parallax => Source::Parallax,
         }),
         has_note: args.notes,
-        color: args.color.map(|c| c.name().to_owned()),
+        color: args.color.map(Into::into),
     };
     let sort = match args.sort {
         SortArg::Newest => HighlightSort::Newest,

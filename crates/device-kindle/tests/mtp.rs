@@ -7,7 +7,7 @@ use std::sync::Arc;
 use futures_lite::future::block_on;
 use mtp_rs::MtpDevice;
 use mtp_rs::virtual_device::{VirtualDeviceConfig, VirtualStorageConfig};
-use parallax_device::Transport;
+use parallax_device::{DeviceAddress, Transport};
 use parallax_device_kindle::mtp::MtpStorage;
 use parallax_device_kindle::storage::Storage;
 use parallax_device_kindle::{KindleDevice, MetaCache, Outgoing};
@@ -88,16 +88,15 @@ fn send_scan_and_remove_over_mtp() {
     let storage = Arc::new(open(dir.path(), true));
     let kindle = KindleDevice::new(
         storage,
-        "mtp:G0033W0000000000".into(),
+        DeviceAddress::Mtp("G0033W0000000000".into()),
         "G0033W0000000000".into(),
         "5.18.1".into(),
-        Transport::Mtp,
         Some("Kindle Paperwhite"),
     );
     assert_eq!(kindle.model_name(), "Kindle Paperwhite 6");
     let info = kindle.info();
     assert_eq!(info.transport, Transport::Mtp);
-    assert_eq!(info.mount.to_string_lossy(), "mtp:G0033W0000000000");
+    assert_eq!(info.mount.to_string(), "mtp:G0033W0000000000");
 
     let data = fixture();
     let cover = cover();
@@ -149,10 +148,9 @@ fn send_scan_and_remove_over_mtp() {
         let storage = Arc::new(open(dir.path(), true));
         KindleDevice::new(
             storage,
-            "mtp:x".into(),
+            DeviceAddress::Mtp("x".into()),
             "G0033W0000000000".into(),
             String::new(),
-            Transport::Mtp,
             None,
         )
     };

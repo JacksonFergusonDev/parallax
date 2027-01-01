@@ -3,9 +3,11 @@
 use std::path::Path;
 
 use parallax_device_kobo::{
-    BookCheck, DeviceState, DuplicateCollection, KoboDevice, Mismatch, duplicate_collections,
-    files_not_in_database, merge_duplicate_collections, missing_files, orphaned_images,
+    BookCheck, DeviceOp, DeviceState, DuplicateCollection, KoboDevice, Mismatch,
+    duplicate_collections, files_not_in_database, merge_duplicate_collections, missing_files,
+    orphaned_images,
 };
+use parallax_types::ContentId;
 use serde::Serialize;
 
 /// What "Check this Kobo" found. Only reads the device.
@@ -51,7 +53,7 @@ pub fn merge_collections(
     let removed = writer.transaction(merge_duplicate_collections);
     if let Ok(n) = removed {
         writer.log(
-            parallax_device_kobo::LogEntry::new("collection")
+            parallax_device_kobo::LogEntry::new(DeviceOp::Collection)
                 .detail(format!("merged duplicate collections ({n} copies removed)")),
         );
     }
@@ -66,9 +68,9 @@ pub struct History {
     #[serde(flatten)]
     pub state: DeviceState,
     /// ContentIDs of Parallax-written books changed by something else since.
-    pub changed: Vec<String>,
+    pub changed: Vec<ContentId>,
     /// ContentIDs of Parallax-written books no longer on the device.
-    pub missing: Vec<String>,
+    pub missing: Vec<ContentId>,
 }
 
 /// Reads the records, keeping the newest `log_entries` of the log. Only reads

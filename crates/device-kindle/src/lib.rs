@@ -25,10 +25,12 @@ pub mod text;
 pub mod thumbnails;
 pub mod transfer;
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::Arc;
 
-use parallax_device::{Capabilities, DeviceInfo, DeviceKind, Transport};
+use parallax_device::{
+    Capabilities, DeviceAddress, DeviceInfo, DeviceKind, DeviceSerial, Transport,
+};
 
 pub use books::{KindleBook, MetaCache};
 pub use clippings::Clipping;
@@ -42,8 +44,6 @@ pub const AMAZON_VENDOR_ID: u16 = 0x1949;
 pub const DOCUMENTS_DIR: &str = "documents";
 /// The highlights and notes file.
 pub const CLIPPINGS_FILE: &str = "documents/My Clippings.txt";
-/// Prefix of the key that stands in for an MTP Kindle's mount point.
-pub const MTP_PREFIX: &str = "mtp:";
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
@@ -81,44 +81,39 @@ pub type Result<T> = std::result::Result<T, Error>;
 #[derive(Clone)]
 pub struct KindleDevice {
     storage: Arc<dyn Storage>,
-    key: String,
-    serial: String,
+    address: DeviceAddress,
+    serial: DeviceSerial,
     model: models::Model,
     model_name: String,
     firmware: String,
-    transport: Transport,
 }
 
 impl std::fmt::Debug for KindleDevice {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("KindleDevice")
-            .field("key", &self.key)
+            .field("address", &self.address)
             .field("model", &self.model_name)
-            .field("transport", &self.transport)
             .finish_non_exhaustive()
     }
 }
 
 impl KindleDevice {
-    /// `key` is the mount point, or `mtp:<serial>` for an MTP Kindle.
     /// `product` is what USB or MTP calls the device.
     pub fn new(
         storage: Arc<dyn Storage>,
-        key: String,
-        serial: String,
+        address: DeviceAddress,
+        serial: DeviceSerial,
         firmware: String,
-        transport: Transport,
         product: Option<&str>,
     ) -> Self {
         let (model, model_name) = detect::model_for(&serial, product);
         Self {
             storage,
-            key,
+            address,
             serial,
             model,
             model_name,
             firmware,
-            transport,
         }
     }
 
@@ -126,12 +121,11 @@ impl KindleDevice {
         self.storage.as_ref()
     }
 
-    /// The mount point, or `mtp:<serial>`.
-    pub fn key(&self) -> &str {
-        &self.key
+    pub fn address(&self) -> &DeviceAddress {
+        &self.address
     }
 
-    pub fn serial(&self) -> &str {
+    pub fn serial(&self) -> &DeviceSerial {
         &self.serial
     }
 
@@ -140,7 +134,10 @@ impl KindleDevice {
     }
 
     pub fn transport(&self) -> Transport {
-        self.transport
+        match self.address {
+            DeviceAddress::Drive(_) => Transport::Drive,
+            DeviceAddress::Mtp(_) => Transport::Mtp,
+        }
     }
 
     pub fn info(&self) -> DeviceInfo {
@@ -149,8 +146,8 @@ impl KindleDevice {
             model: self.model_name.clone(),
             firmware: self.firmware.clone(),
             serial: self.serial.clone(),
-            mount: PathBuf::from(&self.key),
-            transport: self.transport,
+            mount: self.address.clone(),
+            transport: self.transport(),
             capabilities: Capabilities {
                 native_collections: false,
                 series: false,
@@ -191,11 +188,11 @@ impl KindleDevice {
     /// which ends with it. A drive is told apart by its USB serial, where that's
     /// known.
     pub fn check_connected(&self) -> Result<()> {
-        if self.transport == Transport::Mtp || detect::is_still(Path::new(&self.key), &self.serial)
-        {
-            Ok(())
-        } else {
-            Err(Error::Disconnected)
+        match &self.address {
+            DeviceAddress::Drive(mount) if !detect::is_still(mount, &self.serial) => {
+                Err(Error::Disconnected)
+            }
+            _ => Ok(()),
         }
     }
 
@@ -231,11 +228,11 @@ impl KindleDevice {
     /// Unmounts a drive-mode Kindle. MTP Kindles are ejected through
     /// [`Connections::eject`].
     pub fn eject(&self) -> Result<()> {
-        if self.transport == Transport::Mtp {
+        let DeviceAddress::Drive(mount) = &self.address else {
             return Ok(());
-        }
-        parallax_device::eject_volume(Path::new(&self.key)).map_err(|source| Error::Io {
-            path: PathBuf::from(&self.key),
+        };
+        parallax_device::eject_volume(mount).map_err(|source| Error::Io {
+            path: mount.clone(),
             source,
         })
     }

@@ -141,7 +141,7 @@ fn send_and_reconcile_follow_the_saved_settings() {
 
     // Nickel imports both books.
     let library = Library::open(setup.library_root()).unwrap();
-    for copy in library.device_copies("N000000000001").unwrap() {
+    for copy in library.device_copies(&"N000000000001".into()).unwrap() {
         setup
             .db()
             .execute(

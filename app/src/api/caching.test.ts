@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { invoke } from "@tauri-apps/api/core";
 import { readCache } from "../readCache";
-import type { DeviceInfo, MetadataEdit, Rule } from "./bindings";
+import type { DeviceInfo, MetadataEdit, RuleDraft } from "./bindings";
 import {
   changeCollections,
   listCollections,
@@ -172,7 +172,7 @@ describe("API read caching", () => {
   it("invalidates rule previews after library and rule changes", async () => {
     await rulesList();
     await rulesPreview("a");
-    await rulesSave({} as Rule);
+    await rulesSave(null, {} as RuleDraft);
     await rulesList();
     await rulesPreview("a");
     await importBooks(["book.epub"]);

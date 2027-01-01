@@ -4,6 +4,7 @@ use std::path::PathBuf;
 
 use anyhow::{Context, Result, bail};
 use clap::Args;
+use parallax_core::annotations::AnnotationFormat as Format;
 use parallax_library::Library;
 
 use crate::output::{print_json, success};
@@ -13,36 +14,42 @@ pub struct AnnotationsArgs {
     id: i64,
     /// Markdown (default, unless printing with --json) or JSON.
     #[arg(long, value_enum)]
-    format: Option<AnnotationFormat>,
+    format: Option<FormatArg>,
     /// Write to this file instead of printing.
     #[arg(long)]
     out: Option<PathBuf>,
 }
 
 #[derive(Clone, Copy, clap::ValueEnum)]
-enum AnnotationFormat {
+enum FormatArg {
     Markdown,
     Json,
+}
+
+impl From<FormatArg> for Format {
+    fn from(format: FormatArg) -> Self {
+        match format {
+            FormatArg::Markdown => Self::Markdown,
+            FormatArg::Json => Self::Json,
+        }
+    }
 }
 
 pub fn run(lib: &Library, args: &AnnotationsArgs, json: bool) -> Result<()> {
     // --json is about what's printed, so it leaves a file's format alone.
     let format = match (args.format, &args.out) {
-        (Some(AnnotationFormat::Markdown), None) if json => {
+        (Some(FormatArg::Markdown), None) if json => {
             bail!("--json prints JSON; drop --format markdown, or add --out to save Markdown")
         }
         (Some(format), _) => format,
-        (None, None) if json => AnnotationFormat::Json,
-        (None, _) => AnnotationFormat::Markdown,
+        (None, None) if json => FormatArg::Json,
+        (None, _) => FormatArg::Markdown,
     };
     let id = args.id;
     let book = lib.book(id)?;
     let items = lib.annotations(id)?;
     let own = lib.parallax_highlights(id)?;
-    let text = match format {
-        AnnotationFormat::Markdown => parallax_core::annotations::markdown(&book, &items, &own),
-        AnnotationFormat::Json => parallax_core::annotations::json(&book, &items, &own),
-    };
+    let text = Format::from(format).write(&book, &items, &own);
     match &args.out {
         Some(path) => {
             std::fs::write(path, text).with_context(|| path.display().to_string())?;

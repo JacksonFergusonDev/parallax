@@ -99,6 +99,7 @@ parallax-library = { path = "crates/library" }
 parallax-paths = { path = "crates/paths" }
 parallax-metadata = { path = "crates/metadata" }
 parallax-search = { path = "crates/search" }
+parallax-types = { path = "crates/types" }
 parallax-device-kobo = { path = "crates/device-kobo" }
 parallax-device-kindle = { path = "crates/device-kindle" }
 

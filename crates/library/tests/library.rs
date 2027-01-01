@@ -4,7 +4,8 @@ use std::path::{Path, PathBuf};
 
 use parallax_epub::{Contributor, Epub, MetadataEdit};
 use parallax_library::{
-    CoverImage, Error, ImportOutcome, Library, file_hash, stage, stage_converted,
+    CoverImage, Error, HighlightColor, ImportOutcome, Library, SnapshotOp, file_hash, stage,
+    stage_converted,
 };
 use zip::ZipWriter;
 use zip::write::SimpleFileOptions;
@@ -195,20 +196,20 @@ fn persists_and_removes() {
         );
         lib.record_device_copy(
             book.id,
-            "N123",
-            "KEpub/Emma - Jane Austen.kepub.epub",
-            "file:///mnt/onboard/KEpub/Emma - Jane Austen.kepub.epub",
+            &"N123".into(),
+            &"KEpub/Emma - Jane Austen.kepub.epub".into(),
+            &"file:///mnt/onboard/KEpub/Emma - Jane Austen.kepub.epub".into(),
         )
         .unwrap();
         book.id
     };
     let mut lib = Library::open(&root).unwrap();
     assert_eq!(lib.books().unwrap()[0].title, "Emma");
-    assert_eq!(lib.device_copies("N123").unwrap()[0].book_id, id);
+    assert_eq!(lib.device_copies(&"N123".into()).unwrap()[0].book_id, id);
 
     lib.remove(id).unwrap();
     assert!(lib.books().unwrap().is_empty());
-    assert!(lib.device_copies("N123").unwrap().is_empty());
+    assert!(lib.device_copies(&"N123".into()).unwrap().is_empty());
     assert!(!lib.book_file(id).exists());
 }
 
@@ -280,31 +281,49 @@ fn custom_cover_is_used_on_export_and_can_be_reset() {
 
 #[test]
 fn stores_rules() {
-    use parallax_library::{Rule, RuleKind};
+    use parallax_library::{RuleDraft, RuleKind};
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path().join("lib");
     let saved = {
         let lib = Library::open(&root).unwrap();
         let rule = lib
-            .save_rule(&Rule {
-                id: 0,
-                kind: RuleKind::Series,
-                enabled: true,
-                min_books: 0,
-                prefix: "Series: ".into(),
-            })
+            .save_rule(
+                None,
+                &RuleDraft {
+                    kind: RuleKind::Series,
+                    enabled: true,
+                    min_books: 0,
+                    prefix: "Series: ".into(),
+                },
+            )
             .unwrap();
         assert_eq!(rule.min_books, 1, "at least one book");
-        lib.save_rule(&Rule {
-            enabled: false,
-            ..rule.clone()
-        })
+        lib.save_rule(
+            Some(rule.id),
+            &RuleDraft {
+                kind: rule.kind,
+                enabled: false,
+                min_books: rule.min_books,
+                prefix: rule.prefix.clone(),
+            },
+        )
         .unwrap()
     };
     let lib = Library::open(&root).unwrap();
     assert_eq!(lib.rules().unwrap(), std::slice::from_ref(&saved));
     assert!(!lib.rules().unwrap()[0].enabled);
     lib.delete_rule(saved.id).unwrap();
+    assert!(lib.rules().unwrap().is_empty());
+    let gone = RuleDraft {
+        kind: RuleKind::Series,
+        enabled: true,
+        min_books: 1,
+        prefix: String::new(),
+    };
+    assert!(matches!(
+        lib.save_rule(Some(saved.id), &gone),
+        Err(Error::RuleNotFound(id)) if id == saved.id
+    ));
     assert!(lib.rules().unwrap().is_empty());
 }
 
@@ -518,13 +537,13 @@ mod snapshots {
         let id = add(&mut lib, dir.path(), "Dune");
         let bytes = fs::read(lib.book_file(id)).unwrap();
 
-        lib.snapshot("remove", Some("Dune")).unwrap();
+        lib.snapshot(SnapshotOp::Remove, Some("Dune")).unwrap();
         lib.remove(id).unwrap();
         assert!(lib.books().unwrap().is_empty());
         assert!(!lib.book_file(id).exists());
 
         let snapshot = lib.snapshots()[0].clone();
-        assert_eq!(snapshot.op, "remove");
+        assert_eq!(snapshot.op, SnapshotOp::Remove);
         assert_eq!(snapshot.detail.as_deref(), Some("Dune"));
         assert_eq!(snapshot.books, 1);
 
@@ -539,7 +558,7 @@ mod snapshots {
         let dir = tempfile::tempdir().unwrap();
         let mut lib = Library::open(dir.path().join("lib")).unwrap();
         let id = add(&mut lib, dir.path(), "Dune");
-        let snapshot = lib.snapshot("tidy", None).unwrap();
+        let snapshot = lib.snapshot(SnapshotOp::Tidy, None).unwrap();
         let file = snapshot.file_name().unwrap().to_string_lossy().into_owned();
 
         let mut edit = lib.book(id).unwrap().edit();
@@ -557,7 +576,7 @@ mod snapshots {
         let dir = tempfile::tempdir().unwrap();
         let mut lib = Library::open(dir.path().join("lib")).unwrap();
         add(&mut lib, dir.path(), "Dune");
-        let file = lib.snapshot("calibre", None).unwrap();
+        let file = lib.snapshot(SnapshotOp::Calibre, None).unwrap();
         let file = file.file_name().unwrap().to_string_lossy().into_owned();
         let later = add(&mut lib, dir.path(), "Hyperion");
 
@@ -578,7 +597,7 @@ mod snapshots {
         let mut lib = Library::open(dir.path().join("lib")).unwrap();
         let id = add(&mut lib, dir.path(), "Dune");
         let bytes = fs::read(lib.book_file(id)).unwrap();
-        let file = lib.snapshot("remove", None).unwrap();
+        let file = lib.snapshot(SnapshotOp::Remove, None).unwrap();
         let file = file.file_name().unwrap().to_string_lossy().into_owned();
         lib.remove(id).unwrap();
         // As older versions did.
@@ -606,7 +625,7 @@ mod snapshots {
         let dir = tempfile::tempdir().unwrap();
         let mut lib = Library::open(dir.path().join("lib")).unwrap();
         let (id, first) = add_padded(&mut lib, dir.path(), "Dune");
-        let file = lib.snapshot("remove", None).unwrap();
+        let file = lib.snapshot(SnapshotOp::Remove, None).unwrap();
         let file = file.file_name().unwrap().to_string_lossy().into_owned();
         lib.remove(id).unwrap();
         // As older versions did.
@@ -638,7 +657,7 @@ mod snapshots {
         let hash = file_hash(&original).unwrap();
         let staged = stage_converted(&mut lib, &converted, &original, hash).unwrap();
         let id = added(staged.add_to(&mut lib).unwrap()).0.id;
-        let file = lib.snapshot("tidy", None).unwrap();
+        let file = lib.snapshot(SnapshotOp::Tidy, None).unwrap();
         let file = file.file_name().unwrap().to_string_lossy().into_owned();
 
         let outcome = lib.restore_snapshot(&file).unwrap();
@@ -651,7 +670,7 @@ mod snapshots {
     fn settings_survive_going_back() {
         let dir = tempfile::tempdir().unwrap();
         let mut lib = Library::open(dir.path().join("lib")).unwrap();
-        let file = lib.snapshot("tidy", None).unwrap();
+        let file = lib.snapshot(SnapshotOp::Tidy, None).unwrap();
         let file = file.file_name().unwrap().to_string_lossy().into_owned();
         lib.set_setting("key", Some("value")).unwrap();
 
@@ -665,7 +684,7 @@ mod snapshots {
         let root = dir.path().join("lib");
         let mut lib = Library::open(&root).unwrap();
         let id = add(&mut lib, dir.path(), "Dune");
-        let file = lib.snapshot("remove", None).unwrap();
+        let file = lib.snapshot(SnapshotOp::Remove, None).unwrap();
         let file = file.file_name().unwrap().to_string_lossy().into_owned();
         lib.remove(id).unwrap();
         fs::remove_dir_all(root.join("removed")).unwrap();
@@ -681,7 +700,7 @@ mod snapshots {
         let root = dir.path().join("lib");
         let mut lib = Library::open(&root).unwrap();
         add(&mut lib, dir.path(), "Dune");
-        let path = lib.snapshot("tidy", None).unwrap();
+        let path = lib.snapshot(SnapshotOp::Tidy, None).unwrap();
         let file = path.file_name().unwrap().to_string_lossy().into_owned();
         fs::write(&path, b"not a database").unwrap();
 
@@ -700,7 +719,7 @@ mod snapshots {
         let dir = tempfile::tempdir().unwrap();
         let lib = Library::open(dir.path().join("lib")).unwrap();
         for _ in 0..parallax_library::SNAPSHOTS_KEPT + 3 {
-            lib.snapshot("tidy", None).unwrap();
+            lib.snapshot(SnapshotOp::Tidy, None).unwrap();
         }
         assert_eq!(lib.snapshots().len(), parallax_library::SNAPSHOTS_KEPT);
     }
@@ -748,7 +767,7 @@ fn reader_highlights_stay_with_their_own_book() {
         fraction,
         text: text.into(),
         note: Some("  ".into()),
-        color: "yellow".into(),
+        color: HighlightColor::Yellow,
     };
 
     let later = lib
@@ -772,7 +791,7 @@ fn reader_highlights_stay_with_their_own_book() {
 
     let mut edit = draft(0.6, "later");
     edit.note = Some("Remember this".into());
-    edit.color = "blue".into();
+    edit.color = HighlightColor::Blue;
     let edited = lib
         .save_reader_highlight(a.id, Some(later.id), &edit)
         .unwrap();
@@ -782,7 +801,7 @@ fn reader_highlights_stay_with_their_own_book() {
     // Another book's window can't change or remove it.
     assert!(matches!(
         lib.save_reader_highlight(b.id, Some(later.id), &edit),
-        Err(Error::NotFound(_))
+        Err(Error::HighlightNotFound(_))
     ));
     lib.delete_reader_highlight(b.id, later.id).unwrap();
     assert_eq!(texts(&lib, a.id).len(), 3);
@@ -809,7 +828,7 @@ fn retitle(lib: &mut Library, id: i64, title: &str) {
 }
 
 fn out_of_date(lib: &Library, id: i64) -> bool {
-    let copies = lib.device_copies("KOBO").unwrap();
+    let copies = lib.device_copies(&"KOBO".into()).unwrap();
     lib.book(id).unwrap().modified_at > copies[0].sent_at
 }
 
@@ -820,8 +839,14 @@ fn a_copy_records_the_state_of_the_book_it_was_made_from() {
 
     let source = lib.source(id).unwrap();
     assert!(
-        lib.record_sent(&source.version(), "KOBO", "a", "a", None)
-            .unwrap()
+        lib.record_sent(
+            &source.version(),
+            &"KOBO".into(),
+            &"a".into(),
+            &"a".into(),
+            None
+        )
+        .unwrap()
     );
     assert!(!out_of_date(&lib, id));
 
@@ -830,16 +855,28 @@ fn a_copy_records_the_state_of_the_book_it_was_made_from() {
     retitle(&mut lib, id, "Dune Messiah");
     assert_eq!(source.book.title, "Dune");
     assert!(
-        lib.record_sent(&source.version(), "KOBO", "a", "a", None)
-            .unwrap()
+        lib.record_sent(
+            &source.version(),
+            &"KOBO".into(),
+            &"a".into(),
+            &"a".into(),
+            None
+        )
+        .unwrap()
     );
     assert!(out_of_date(&lib, id));
 
     // Tags aren't shown on devices, so tidying them doesn't count.
     let source = lib.source(id).unwrap();
     lib.retag(id, &["Fantasy".to_owned()]).unwrap();
-    lib.record_sent(&source.version(), "KOBO", "a", "a", None)
-        .unwrap();
+    lib.record_sent(
+        &source.version(),
+        &"KOBO".into(),
+        &"a".into(),
+        &"a".into(),
+        None,
+    )
+    .unwrap();
     assert!(!out_of_date(&lib, id));
 }
 
@@ -847,13 +884,16 @@ fn a_copy_records_the_state_of_the_book_it_was_made_from() {
 fn a_copy_sent_before_going_back_to_a_snapshot_is_out_of_date() {
     let dir = tempfile::tempdir().unwrap();
     let (mut lib, id) = with_a_book(dir.path());
-    lib.snapshot("test", None).unwrap();
+    lib.snapshot(SnapshotOp::Tidy, None).unwrap();
     std::thread::sleep(std::time::Duration::from_millis(2));
     retitle(&mut lib, id, "Dune Messiah");
     let version = lib.source(id).unwrap().version();
     let snapshot = lib.snapshots()[0].file.clone();
     lib.restore_snapshot(&snapshot).unwrap();
-    assert!(lib.record_sent(&version, "KOBO", "a", "a", None).unwrap());
+    assert!(
+        lib.record_sent(&version, &"KOBO".into(), &"a".into(), &"a".into(), None)
+            .unwrap()
+    );
     assert!(out_of_date(&lib, id));
 }
 
@@ -863,14 +903,20 @@ fn no_copy_is_recorded_for_a_book_that_has_gone_or_its_ids_next_owner() {
     let (mut lib, id) = with_a_book(dir.path());
     let version = lib.source(id).unwrap().version();
     lib.remove(id).unwrap();
-    assert!(!lib.record_sent(&version, "KOBO", "a", "a", None).unwrap());
+    assert!(
+        !lib.record_sent(&version, &"KOBO".into(), &"a".into(), &"a".into(), None)
+            .unwrap()
+    );
     // As older versions did.
     lib.set_setting("highest_book_id", None).unwrap();
     let other = epub(dir.path(), "b.epub", "Emma", "Jane Austen", None, "b");
     let (other, _) = added(lib.import(&other).unwrap());
     assert_eq!(other.id, id, "the id is reused");
-    assert!(!lib.record_sent(&version, "KOBO", "a", "a", None).unwrap());
-    assert!(lib.device_copies("KOBO").unwrap().is_empty());
+    assert!(
+        !lib.record_sent(&version, &"KOBO".into(), &"a".into(), &"a".into(), None)
+            .unwrap()
+    );
+    assert!(lib.device_copies(&"KOBO".into()).unwrap().is_empty());
 }
 
 #[test]
@@ -878,7 +924,7 @@ fn an_id_means_one_book_for_good() {
     let dir = tempfile::tempdir().unwrap();
     let (mut lib, id) = with_a_book(dir.path());
     let key = lib.key(id);
-    let snapshot = lib.snapshot("test", None).unwrap();
+    let snapshot = lib.snapshot(SnapshotOp::Tidy, None).unwrap();
     let snapshot = snapshot.file_name().unwrap().to_string_lossy().into_owned();
     lib.remove(id).unwrap();
     let add = |lib: &mut Library, name: &str| {
@@ -927,7 +973,7 @@ fn an_id_means_one_book_for_good() {
 fn a_book_being_read_stays_where_it_is() {
     let dir = tempfile::tempdir().unwrap();
     let (mut lib, id) = with_a_book(dir.path());
-    let snapshot = lib.snapshot("test", None).unwrap();
+    let snapshot = lib.snapshot(SnapshotOp::Tidy, None).unwrap();
     let snapshot = snapshot.file_name().unwrap().to_str().unwrap().to_owned();
     let source = lib.source(id).unwrap();
     assert!(matches!(lib.remove(id), Err(Error::InUse(title)) if title == "Dune"));

@@ -33,7 +33,7 @@ fn renames_and_merges_genre_tags_and_collections() {
         name: name.into(),
         content_ids: ids
             .iter()
-            .map(|s| format!("file:///mnt/onboard/{s}"))
+            .map(|s| format!("file:///mnt/onboard/{s}").into())
             .collect(),
     };
     apply(

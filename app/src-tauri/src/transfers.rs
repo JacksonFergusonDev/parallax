@@ -1,13 +1,12 @@
 //! Copying books between the library and a device.
 
-use std::path::PathBuf;
-
 use parallax_convert::Kepubify;
 use parallax_core::device_books::DeviceImportOutcome;
 use parallax_core::kobo::send::{
     file_sent_books, kepub_options, send_library_books, update_on_device,
 };
 use parallax_core::transfer::{Choose, Progress, SendOutcome};
+use parallax_device::{ContentId, DeviceAddress};
 use serde::Serialize;
 use tauri::{State, Webview};
 
@@ -28,7 +27,7 @@ fn kepubify(library: &SharedLibrary) -> CmdResult<Kepubify> {
 #[tauri::command]
 pub async fn comic_transfer_estimate(
     state: State<'_, AppState>,
-    mount: PathBuf,
+    mount: DeviceAddress,
     ids: Vec<i64>,
 ) -> CmdResult<Option<parallax_core::kobo::comics::TransferEstimate>> {
     let mut library = state.library.clone();
@@ -61,7 +60,7 @@ pub async fn send_books(
     webview: Webview,
     progress: ReportTo<Progress>,
     state: State<'_, AppState>,
-    mount: PathBuf,
+    mount: DeviceAddress,
     ids: Vec<i64>,
     collection: Option<String>,
 ) -> CmdResult<Sent> {
@@ -106,7 +105,7 @@ pub async fn update_books(
     webview: Webview,
     progress: ReportTo<Progress>,
     state: State<'_, AppState>,
-    mount: PathBuf,
+    mount: DeviceAddress,
     ids: Vec<i64>,
 ) -> CmdResult<Vec<SendOutcome>> {
     let progress = progress.open(webview);
@@ -139,8 +138,8 @@ pub async fn import_from_device(
     webview: Webview,
     progress: ReportTo<BookProgress>,
     state: State<'_, AppState>,
-    mount: PathBuf,
-    content_ids: Option<Vec<String>>,
+    mount: DeviceAddress,
+    content_ids: Option<Vec<ContentId>>,
 ) -> CmdResult<Vec<DeviceImportOutcome>> {
     let progress = progress.open(webview);
     let mut library = state.library.clone();

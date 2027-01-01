@@ -3,6 +3,7 @@
 //! or importing each one.
 
 use parallax_device::DeviceBook;
+use parallax_types::{ContentId, DevicePath};
 use serde::Serialize;
 
 use crate::ingest;
@@ -20,8 +21,8 @@ pub struct CatalogBook {
 #[cfg_attr(feature = "bindings", derive(specta::Type))]
 pub struct OnDevice {
     pub book_id: i64,
-    pub device_path: String,
-    pub content_id: String,
+    pub device_path: DevicePath,
+    pub content_id: ContentId,
     pub sent_at: String,
     /// The book was edited (metadata or cover) after it was sent.
     pub stale: bool,
@@ -44,7 +45,7 @@ type RemoveResult<E> = Result<(), E>;
 #[derive(Debug, Serialize)]
 #[cfg_attr(feature = "bindings", derive(specta::Type))]
 pub struct RemoveOutcome {
-    pub content_id: String,
+    pub content_id: ContentId,
     pub book_id: Option<i64>,
     #[serde(serialize_with = "crate::wire::result")]
     #[cfg_attr(feature = "bindings", specta(type = RemoveResult<String>))]
@@ -97,7 +98,7 @@ type DeviceImportResult<E> = Result<DeviceImport, E>;
 #[derive(Debug, Serialize)]
 #[cfg_attr(feature = "bindings", derive(specta::Type))]
 pub struct DeviceImportOutcome {
-    pub content_id: String,
+    pub content_id: ContentId,
     pub title: String,
     #[serde(serialize_with = "crate::wire::result")]
     #[cfg_attr(feature = "bindings", specta(type = DeviceImportResult<String>))]

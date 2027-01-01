@@ -3,6 +3,7 @@ import { save } from "@tauri-apps/plugin-dialog";
 import type {
   DeviceHistory,
   DeviceInfo,
+  DeviceOp,
   LogEntry,
   Screen,
 } from "../api/bindings";
@@ -17,7 +18,7 @@ interface Props {
   onClose: () => void;
 }
 
-const OP_LABELS: Record<string, string> = {
+const OP_LABELS: Record<DeviceOp, string> = {
   send: "Sent",
   replace: "Updated",
   update_details: "Updated details",
@@ -26,6 +27,11 @@ const OP_LABELS: Record<string, string> = {
   series: "Series",
   tidy: "Tidied",
   restore: "Restored",
+  "reading status": "Reading status",
+  "reading layout": "Reading layout",
+  "restore positions": "Reading places",
+  "move positions": "Reading places",
+  "clean images": "Old covers",
 };
 
 const when = (iso: string) =>
@@ -187,7 +193,9 @@ export function AboutKobo({ device, titles, onClose }: Props) {
                 }
               >
                 <span className="activity-when muted">{when(e.at)}</span>
-                <span className="activity-op">{OP_LABELS[e.op] ?? e.op}</span>
+                <span className="activity-op">
+                  {(OP_LABELS as Partial<Record<string, string>>)[e.op] ?? e.op}
+                </span>
                 <span className="activity-what">
                   {describe(e, titles)}
                   {e.error && (

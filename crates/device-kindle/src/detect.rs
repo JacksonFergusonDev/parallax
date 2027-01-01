@@ -11,11 +11,11 @@ use std::path::Path;
 use std::sync::{Arc, Mutex};
 
 use nusb::MaybeFuture;
-use parallax_device::{Transport, Volume};
+use parallax_device::{DeviceAddress, DeviceSerial, Volume};
 
 use crate::mtp::{self, MtpStorage};
 use crate::storage::{DriveStorage, Storage};
-use crate::{AMAZON_VENDOR_ID, Error, KindleDevice, MTP_PREFIX, Result, models};
+use crate::{AMAZON_VENDOR_ID, Error, KindleDevice, Result, models};
 
 /// An Amazon device on USB.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -76,11 +76,12 @@ fn drive_firmware(storage: &DriveStorage) -> String {
 
 /// Amazon USB devices that aren't offering MTP (drive-mode candidates).
 fn drive_usb_kindles() -> Vec<UsbKindle> {
-    let mtp_serials: HashSet<String> = mtp::candidates().into_iter().map(|c| c.serial).collect();
+    let mtp_serials: HashSet<DeviceSerial> =
+        mtp::candidates().into_iter().map(|c| c.serial).collect();
     // A drive-mode Kindle is the Amazon device that isn't offering MTP.
     usb_kindles()
         .into_iter()
-        .filter(|u| u.serial.as_ref().is_none_or(|s| !mtp_serials.contains(s)))
+        .filter(|u| u.serial.as_deref().is_none_or(|s| !mtp_serials.contains(s)))
         .collect()
 }
 
@@ -110,10 +111,9 @@ fn drive_device(root: &Path, usb: Option<&UsbKindle>) -> KindleDevice {
     let firmware = drive_firmware(&storage);
     KindleDevice::new(
         Arc::new(storage),
-        root.to_string_lossy().into_owned(),
-        serial,
+        root.into(),
+        serial.into(),
         firmware,
-        Transport::Drive,
         usb.and_then(|u| u.product.as_deref()),
     )
 }
@@ -156,7 +156,7 @@ pub fn open_drive(root: &Path) -> Result<KindleDevice> {
     // several mounts are candidates for the same Amazon USB device.
     if let Some(device) = mounted_drives()
         .into_iter()
-        .find(|device| Path::new(device.key()) == root)
+        .find(|device| device.address() == &DeviceAddress::from(root))
     {
         return Ok(device);
     }
@@ -177,7 +177,7 @@ fn same_kindle(before: &str, now: &str, fallback: &str) -> bool {
 /// Why an MTP Kindle couldn't be opened.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Unavailable {
-    pub serial: String,
+    pub serial: DeviceSerial,
     pub product: Option<String>,
     pub reason: String,
 }
@@ -186,9 +186,9 @@ pub struct Unavailable {
 /// app keeps them here while the Kindles stay plugged in.
 #[derive(Default)]
 pub struct Connections {
-    open: Mutex<HashMap<String, Arc<MtpStorage>>>,
+    open: Mutex<HashMap<DeviceSerial, Arc<MtpStorage>>>,
     /// Ejected but still plugged in: not reopened until unplugged.
-    ejected: Mutex<HashSet<String>>,
+    ejected: Mutex<HashSet<DeviceSerial>>,
 }
 
 /// The message for a Kindle another program is holding.
@@ -260,9 +260,8 @@ impl Connections {
         (devices, unavailable)
     }
 
-    /// The open Kindle with this key (`mtp:<serial>`), without touching USB.
-    pub fn get(&self, key: &str) -> Option<KindleDevice> {
-        let serial = key.strip_prefix(MTP_PREFIX)?;
+    /// The open Kindle with this serial, without touching USB.
+    pub fn get(&self, serial: &DeviceSerial) -> Option<KindleDevice> {
         Self::lock(&self.open)
             .get(serial)
             .cloned()
@@ -271,11 +270,8 @@ impl Connections {
 
     /// Closes the connection so the Kindle can be unplugged, and leaves it
     /// closed until it is.
-    pub fn eject(&self, key: &str) -> Result<()> {
-        let serial = key
-            .strip_prefix(MTP_PREFIX)
-            .ok_or_else(|| Error::NotAKindle(key.to_owned()))?;
-        Self::lock(&self.ejected).insert(serial.to_owned());
+    pub fn eject(&self, serial: &DeviceSerial) -> Result<()> {
+        Self::lock(&self.ejected).insert(serial.clone());
         // Taken out first, so closing it doesn't keep other Kindles waiting.
         let storage = Self::lock(&self.open).remove(serial);
         if let Some(storage) = storage {
@@ -289,24 +285,23 @@ impl Connections {
     }
 }
 
-fn mtp_device(serial: &str, storage: Arc<MtpStorage>) -> KindleDevice {
+fn mtp_device(serial: &DeviceSerial, storage: Arc<MtpStorage>) -> KindleDevice {
     let identity = storage.identity().clone();
     let product = (!identity.model.is_empty()).then(|| identity.model.clone());
-    // Key by the candidate's USB serial so `KindleDevice.key` always matches
+    // Key by the candidate's USB serial so `KindleDevice::address` always matches
     // `Connections::open` and `Connections::ejected`, even if a platform
     // backend (such as Windows WPD) formats `device_info().serial_number`
     // differently.
     let device_serial = if serial.is_empty() {
-        identity.serial
+        identity.serial.into()
     } else {
-        serial.to_owned()
+        serial.clone()
     };
     KindleDevice::new(
         storage,
-        format!("{MTP_PREFIX}{serial}"),
+        DeviceAddress::Mtp(serial.clone()),
         device_serial,
         identity.device_version,
-        Transport::Mtp,
         product.as_deref(),
     )
 }
@@ -358,6 +353,8 @@ pub fn model_for(serial: &str, product: Option<&str>) -> (models::Model, String)
 #[cfg(test)]
 mod tests {
     use std::fs;
+
+    use parallax_device::Transport;
 
     use super::*;
 
@@ -413,10 +410,13 @@ mod tests {
         }];
         let found = drives_in_volumes(&volumes);
         assert_eq!(found.len(), 1);
-        assert_eq!(found[0].key(), mount.to_string_lossy());
+        assert_eq!(found[0].address(), &DeviceAddress::Drive(mount));
         assert_eq!(found[0].info().firmware, "Kindle 5.16.2");
         if found[0].serial().starts_with("kindle-") {
-            assert_eq!(found[0].serial(), fallback_serial(&volumes[0].mount));
+            assert_eq!(
+                found[0].serial().as_str(),
+                fallback_serial(&volumes[0].mount)
+            );
         }
     }
 
@@ -429,11 +429,11 @@ mod tests {
         fs::write(custom.join("system/version.txt"), "Kindle 5.15.1\n").unwrap();
 
         let device = open_drive(&custom).unwrap();
-        assert_eq!(device.key(), custom.to_string_lossy());
+        assert_eq!(device.address(), &DeviceAddress::from(custom.as_path()));
         assert_eq!(device.transport(), Transport::Drive);
         assert_eq!(device.info().firmware, "Kindle 5.15.1");
         if device.serial().starts_with("kindle-") {
-            assert_eq!(device.serial(), fallback_serial(&custom));
+            assert_eq!(device.serial().as_str(), fallback_serial(&custom));
         }
 
         let missing = dir.path().join("NotAKindle");

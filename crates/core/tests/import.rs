@@ -10,6 +10,7 @@ use parallax_core::kobo::import::import_from_device;
 use parallax_core::kobo::reading::sync_reading;
 use parallax_device_kobo::KoboDevice;
 use parallax_library::Library;
+use parallax_types::AnnotationKind;
 use rusqlite::Connection;
 use zip::ZipArchive;
 use zip::write::SimpleFileOptions;
@@ -193,7 +194,13 @@ fn imports_sideloads_cleaned_and_skips_the_rest() {
     assert!(!kobo.mount().join(".parallax").exists());
 
     // A second run finds nothing new.
-    let again = import_from_device(&mut library, &kobo, Some(&[cid(KEPUB)]), |_, _, _| {}).unwrap();
+    let again = import_from_device(
+        &mut library,
+        &kobo,
+        Some(&[cid(KEPUB).into()]),
+        |_, _, _| {},
+    )
+    .unwrap();
     assert_eq!(again.len(), 1);
     assert_eq!(
         skipped(outcome_for(&again, &cid(KEPUB))),
@@ -213,8 +220,13 @@ fn links_books_the_library_already_has() {
         panic!();
     };
 
-    let outcomes =
-        import_from_device(&mut library, &kobo, Some(&[cid(KEPUB)]), |_, _, _| {}).unwrap();
+    let outcomes = import_from_device(
+        &mut library,
+        &kobo,
+        Some(&[cid(KEPUB).into()]),
+        |_, _, _| {},
+    )
+    .unwrap();
     assert_eq!(
         *outcome_for(&outcomes, &cid(KEPUB)),
         DeviceImport::Linked { book_id: book.id }
@@ -252,7 +264,7 @@ fn a_book_is_only_linked_by_id_if_it_is_the_same_one() {
 
     // The id is another book's by now: the one on the Kobo is added.
     noted(&mut library, "Third");
-    let only = [cid(KEPUB)];
+    let only = [cid(KEPUB).into()];
     let run = |library: &mut Library| {
         let outcomes = import_from_device(library, &kobo, Some(&only), |_, _, _| {}).unwrap();
         outcome_for(&outcomes, &only[0]).clone()
@@ -264,7 +276,7 @@ fn a_book_is_only_linked_by_id_if_it_is_the_same_one() {
     assert_eq!(library.book(id).unwrap().title, "Third");
     assert!(
         !library
-            .device_copies("N000000000001")
+            .device_copies(&"N000000000001".into())
             .unwrap()
             .iter()
             .any(|copy| copy.book_id == id)
@@ -312,8 +324,13 @@ fn reading_progress_reaches_the_library() {
     let dir = tempfile::tempdir().unwrap();
     let kobo = fake_kobo(dir.path());
     let mut library = Library::open(dir.path().join("lib")).unwrap();
-    let outcomes =
-        import_from_device(&mut library, &kobo, Some(&[cid(KEPUB)]), |_, _, _| {}).unwrap();
+    let outcomes = import_from_device(
+        &mut library,
+        &kobo,
+        Some(&[cid(KEPUB).into()]),
+        |_, _, _| {},
+    )
+    .unwrap();
     let DeviceImport::Added { book_id } = *outcome_for(&outcomes, &cid(KEPUB)) else {
         panic!();
     };
@@ -347,8 +364,13 @@ fn annotations_are_copied_and_kept_after_deletion() {
     let dir = tempfile::tempdir().unwrap();
     let kobo = fake_kobo(dir.path());
     let mut library = Library::open(dir.path().join("lib")).unwrap();
-    let outcomes =
-        import_from_device(&mut library, &kobo, Some(&[cid(KEPUB)]), |_, _, _| {}).unwrap();
+    let outcomes = import_from_device(
+        &mut library,
+        &kobo,
+        Some(&[cid(KEPUB).into()]),
+        |_, _, _| {},
+    )
+    .unwrap();
     let DeviceImport::Added { book_id } = *outcome_for(&outcomes, &cid(KEPUB)) else {
         panic!();
     };
@@ -374,7 +396,7 @@ fn annotations_are_copied_and_kept_after_deletion() {
     );
     let stored = library.annotations(book_id).unwrap();
     assert_eq!(stored.len(), 2);
-    assert_eq!(stored[1].kind, "note");
+    assert_eq!(stored[1].kind, AnnotationKind::Note);
     assert_eq!(library.highlight_counts().unwrap()[&book_id], 2);
     assert!(
         dir.path()
@@ -404,8 +426,13 @@ fn check_device_highlight_placement(use_v4_device_copy: bool) {
         fs::copy(fixture("minimal-v4.kepub.epub"), kobo.mount().join(KEPUB)).unwrap();
     }
     let mut library = Library::open(dir.path().join("lib")).unwrap();
-    let outcomes =
-        import_from_device(&mut library, &kobo, Some(&[cid(KEPUB)]), |_, _, _| {}).unwrap();
+    let outcomes = import_from_device(
+        &mut library,
+        &kobo,
+        Some(&[cid(KEPUB).into()]),
+        |_, _, _| {},
+    )
+    .unwrap();
     let DeviceImport::Added { book_id } = *outcome_for(&outcomes, &cid(KEPUB)) else {
         panic!();
     };

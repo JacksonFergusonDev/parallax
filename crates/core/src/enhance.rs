@@ -20,7 +20,9 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use parallax_device::DeviceBook;
 use parallax_device_kobo::KoboDevice;
 use parallax_epub::{Contributor, Identifier};
-use parallax_library::{Book, Kind, Library, LibraryHandle, MetadataField, MetadataSources};
+use parallax_library::{
+    Book, Kind, Library, LibraryHandle, MetadataField, MetadataSources, SnapshotOp,
+};
 use parallax_metadata::comics::{Catalog, CatalogRecord, IssueChoice, MatchError};
 use parallax_metadata::genres;
 
@@ -608,16 +610,14 @@ fn look_up(book: &Book, options: &Options, fetch: &dyn Fetch, clues: &DeviceClue
             }
         }
     }
-    let isbn = book
-        .isbn()
-        .filter(|isbn| book.kind == Kind::Book || parallax_metadata::comics::isbn(isbn).is_some());
+    let isbn = book.isbn();
     let lookup = (book.kind == Kind::Book || isbn.is_some()).then(|| {
         parallax_metadata::lookup(
             fetch,
             &Query {
                 title: book.title.clone(),
                 authors: known_authors(book).to_vec(),
-                isbn: isbn.map(str::to_owned),
+                isbn,
                 description: book.kind == Kind::Book && lacks_description(book),
             },
             &options.general,
@@ -686,7 +686,10 @@ pub fn propose(
 /// Applies accepted changes; returns the updated books.
 pub fn apply(library: &mut Library, accepted: &[Accepted]) -> parallax_library::Result<Vec<Book>> {
     if !accepted.is_empty() {
-        library.snapshot("enhance", Some(&format!("{} books", accepted.len())))?;
+        library.snapshot(
+            SnapshotOp::Enhance,
+            Some(&format!("{} books", accepted.len())),
+        )?;
     }
     save(library, accepted)
 }

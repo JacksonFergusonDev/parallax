@@ -7,10 +7,11 @@ use std::path::Path;
 
 use parallax_device::DeviceBook;
 use parallax_device_kobo::{
-    BOOKS_DIR, KoboDevice, LogEntry, add_to_collection, create_collection, delete_collection,
-    remove_from_collection, rename_collection, set_series,
+    BOOKS_DIR, DeviceOp, KoboDevice, LogEntry, add_to_collection, create_collection,
+    delete_collection, remove_from_collection, rename_collection, set_series,
 };
 use parallax_library::LibraryHandle;
+use parallax_types::ContentId;
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -29,11 +30,11 @@ pub enum CollectionChange {
     },
     Add {
         name: String,
-        content_ids: Vec<String>,
+        content_ids: Vec<ContentId>,
     },
     Remove {
         name: String,
-        content_ids: Vec<String>,
+        content_ids: Vec<ContentId>,
     },
 }
 
@@ -72,7 +73,7 @@ pub fn apply(
 
 impl CollectionChange {
     fn log_entry(&self) -> LogEntry {
-        let entry = LogEntry::new("collection");
+        let entry = LogEntry::new(DeviceOp::Collection);
         match self {
             Self::Create { name } => entry.detail(format!("create “{name}”")),
             Self::Rename { from, to } => entry.detail(format!("rename “{from}” to “{to}”")),
@@ -95,11 +96,11 @@ impl CollectionChange {
 #[cfg_attr(feature = "bindings", derive(specta::Type))]
 pub struct FolderGroup {
     pub folder: String,
-    pub content_ids: Vec<String>,
+    pub content_ids: Vec<ContentId>,
 }
 
 pub fn folder_groups(books: &[DeviceBook]) -> Vec<FolderGroup> {
-    let mut groups: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    let mut groups: BTreeMap<String, Vec<ContentId>> = BTreeMap::new();
     for book in books {
         let Some(path) = &book.path else { continue };
         let mut parts: Vec<&str> = path.split('/').collect();
@@ -129,7 +130,7 @@ pub fn folder_groups(books: &[DeviceBook]) -> Vec<FolderGroup> {
 /// exists after import, so series are applied on the next connection).
 #[derive(Debug, Clone, Serialize)]
 pub struct PendingSeries {
-    pub content_id: String,
+    pub content_id: ContentId,
     pub series: String,
     pub series_index: Option<String>,
 }
@@ -145,7 +146,7 @@ pub fn pending_series(
     if no_copies {
         return Ok(Vec::new());
     }
-    let shown: BTreeMap<String, (Option<String>, Option<String>)> = device
+    let shown: BTreeMap<ContentId, (Option<String>, Option<String>)> = device
         .open_db()?
         .books()?
         .into_iter()
@@ -207,7 +208,7 @@ pub fn reconcile_series(
     });
     if updated.is_ok() {
         writer.log(
-            LogEntry::new("series")
+            LogEntry::new(DeviceOp::Series)
                 .ids(pending.iter().map(|p| p.content_id.clone()))
                 .detail("applied series to imported books"),
         );
@@ -222,7 +223,7 @@ mod tests {
 
     fn book(path: &str) -> DeviceBook {
         DeviceBook {
-            id: format!("file:///mnt/onboard/{path}"),
+            id: format!("file:///mnt/onboard/{path}").into(),
             title: path.into(),
             author: None,
             path: Some(path.into()),

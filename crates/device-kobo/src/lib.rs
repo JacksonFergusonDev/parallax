@@ -22,7 +22,7 @@ mod writer;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use parallax_device::{Capabilities, DeviceInfo, DeviceKind, Transport, Volume};
+use parallax_device::{Capabilities, DeviceAddress, DeviceInfo, DeviceKind, Transport, Volume};
 
 pub use annotations::{Annotation, AnnotationKind, SpanRange};
 pub use backups::{
@@ -51,7 +51,7 @@ pub use positions::{Position, move_positions, restore_positions};
 pub use report::{CoverFiles, DeviceReport, REPORT_FORMAT};
 pub use screen::ASSUMED_SCREEN;
 pub use state::{
-    BookChange, BookCheck, DeviceRecord, DeviceState, LOG_KEPT, LogEntry, ManagedBook,
+    BookChange, BookCheck, DeviceOp, DeviceRecord, DeviceState, LOG_KEPT, LogEntry, ManagedBook,
     PARALLAX_VERSION, Record, STATE_DIR, Stamp,
 };
 pub use stats::FinishedEvent;
@@ -143,7 +143,7 @@ impl KoboDevice {
             model: self.version.model_name().to_owned(),
             firmware: self.version.firmware.to_string(),
             serial: self.version.serial.clone(),
-            mount: self.mount.clone(),
+            mount: DeviceAddress::Drive(self.mount.clone()),
             transport: Transport::Drive,
             capabilities: Capabilities {
                 native_collections: true,

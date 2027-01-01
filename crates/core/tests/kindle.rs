@@ -9,10 +9,12 @@ use parallax_convert::amazon::{EpubToAzw3, InProcess};
 use parallax_core::device_books::DeviceImport;
 use parallax_core::kindle::{self, SendOptions};
 use parallax_core::transfer::SendError;
-use parallax_device::{DeviceKind, Transport};
+use parallax_device::DeviceKind;
 use parallax_device_kindle::storage::DriveStorage;
 use parallax_device_kindle::{KindleDevice, MetaCache};
 use parallax_library::{ImportOutcome, Library};
+use parallax_types::AnnotationKind;
+use parallax_types::ReadStatus;
 
 fn fixture(path: &str) -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -25,10 +27,9 @@ fn kindle(root: &Path) -> KindleDevice {
     fs::create_dir_all(root.join("system/thumbnails")).unwrap();
     KindleDevice::new(
         Arc::new(DriveStorage::new(root)),
-        root.to_string_lossy().into_owned(),
+        root.into(),
         "G0033W0000000001".into(),
         String::new(),
-        Transport::Drive,
         None,
     )
 }
@@ -140,7 +141,7 @@ fn highlights_missing_from_clippings_take_their_text_from_the_book() {
     assert_eq!(done.annotations, 1);
     let notes = library.annotations(id).unwrap();
     assert_eq!(notes.len(), 1);
-    assert_eq!(notes[0].kind, "highlight");
+    assert_eq!(notes[0].kind, AnnotationKind::Highlight);
     assert_eq!(notes[0].text.as_deref(), Some(expected.as_str()));
     assert_eq!(
         notes[0].position,
@@ -185,7 +186,7 @@ fn send_update_sync_and_remove() {
     let sent = outcomes[0].result.as_ref().unwrap().clone();
     assert!(
         sent.device_path.starts_with("documents/")
-            && Path::new(&sent.device_path)
+            && Path::new(sent.device_path.as_str())
                 .extension()
                 .is_some_and(|e| e == "azw3")
     );
@@ -193,7 +194,7 @@ fn send_update_sync_and_remove() {
     assert!(file.is_file());
     let copies = library.device_copies(device.serial()).unwrap();
     assert_eq!(copies.len(), 1);
-    assert_eq!(copies[0].content_id, sent.device_path);
+    assert_eq!(copies[0].content_id, sent.device_path.as_str());
 
     // Sending again is refused while the copy is there.
     let again = kindle::send_library_books(&mut library, &device, &options, &[id], |_| {});
@@ -206,7 +207,7 @@ fn send_update_sync_and_remove() {
             .contains("already on the Kindle")
     );
     assert!(
-        matches!(&again[0].result, Err(SendError::AlreadySent { device: DeviceKind::Kindle, path }) if *path == sent.device_path),
+        matches!(&again[0].result, Err(SendError::AlreadySent { device: DeviceKind::Kindle, path }) if sent.device_path == path.as_str()),
         "{again:?}"
     );
 
@@ -241,7 +242,7 @@ fn send_update_sync_and_remove() {
     assert_eq!(done.reading, 1);
     assert_eq!(done.annotations, 1);
     let reading = library.reading(id).unwrap().unwrap();
-    assert_eq!(reading.status, "reading");
+    assert_eq!(reading.status, ReadStatus::Reading);
     assert_eq!(reading.percent, 50);
     let notes = library.annotations(id).unwrap();
     assert_eq!(notes.len(), 1);
@@ -267,7 +268,7 @@ fn send_update_sync_and_remove() {
     let removed = kindle::remove_from_device(
         Some(&mut library),
         &device,
-        std::slice::from_ref(&sent.device_path),
+        std::slice::from_ref(&sent.device_path.clone().into()),
         |_, _| {},
     );
     assert!(removed[0].result.is_ok());
@@ -318,7 +319,7 @@ fn comics_are_sent_as_fixed_layout_azw3() {
     let outcomes = kindle::send_library_books(&mut library, &device, &options, &[id], |_| {});
     let sent = outcomes[0].result.as_ref().unwrap();
     assert!(
-        Path::new(&sent.device_path)
+        Path::new(sent.device_path.as_str())
             .extension()
             .is_some_and(|e| e == "azw3"),
         "{}",

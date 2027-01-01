@@ -25,7 +25,6 @@ import {
   type Sort,
 } from "../highlights";
 import { COLOR_NAMES, COLOR_VALUES, COLORS } from "../reader/highlights";
-import type { HighlightColor } from "../api/bindings";
 import { useAnnounce } from "../a11y/announce";
 import { HighlightsExport } from "./HighlightsExport";
 import { ShelfArt } from "./ShelfArt";
@@ -51,9 +50,6 @@ function day(date: string) {
   return Number.isNaN(parsed.getTime()) ? null : dates.format(parsed);
 }
 
-const isColor = (c: string | null): c is HighlightColor =>
-  COLORS.includes(c as HighlightColor);
-
 interface CardProps {
   row: Row;
   /** Name the book, unless it's in the heading above. */
@@ -78,7 +74,7 @@ const Card = memo(function Card({ row, named, onError }: CardProps) {
     h.chapter,
     sourcesLabel(h.sources),
     date && day(date),
-    isColor(h.color) && COLOR_NAMES[h.color],
+    h.color && COLOR_NAMES[h.color],
     removed && "Removed from the device, kept here",
   ].filter(Boolean);
   const label = h.place
@@ -96,9 +92,7 @@ const Card = memo(function Card({ row, named, onError }: CardProps) {
       {h.text && (
         <blockquote
           style={
-            isColor(h.color)
-              ? { borderLeftColor: COLOR_VALUES[h.color] }
-              : undefined
+            h.color ? { borderLeftColor: COLOR_VALUES[h.color] } : undefined
           }
         >
           {h.text}
