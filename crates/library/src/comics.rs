@@ -8,7 +8,7 @@ use parallax_comic::{
     Cbz, ComicInfo, Manga, NameInfo, Role, copy_with_comic_info, parse_file_name,
 };
 use parallax_epub::{Contributor, Identifier};
-use parallax_types::{BookId, text_enum};
+use parallax_types::{BookId, Catalog, MarcRole, text_enum};
 use rusqlite::params;
 
 use crate::format::{Direction, Format, Kind};
@@ -92,10 +92,12 @@ pub(crate) fn comic_meta(info: Option<&ComicInfo>, file_name: &str) -> ComicMeta
     let authors = normalize_authors(&authors);
     let contributors = credits
         .iter()
-        .filter(|c| !(c.role == Role::Writer || authors.contains(&c.name)))
-        .map(|c| Contributor {
-            name: c.name.clone(),
-            role: marc_role(c.role).to_owned(),
+        .filter(|c| !authors.contains(&c.name))
+        .filter_map(|c| {
+            Some(Contributor {
+                name: c.name.clone(),
+                role: marc_role(c.role)?.into(),
+            })
         })
         .fold(Vec::<Contributor>::new(), |mut all, c| {
             if !all.iter().any(|a| a.name == c.name && a.role == c.role) {
@@ -159,16 +161,17 @@ fn name_index(name: &NameInfo) -> Option<String> {
         .or_else(|| name.number.clone())
 }
 
-/// ComicInfo roles as MARC relator codes, as EPUB contributors use.
-fn marc_role(role: Role) -> &'static str {
+/// ComicInfo roles as MARC relator codes, as EPUB contributors use. Writers
+/// are the authors, so they aren't contributors.
+fn marc_role(role: Role) -> Option<MarcRole> {
     match role {
-        Role::Writer => "aut",
-        Role::Penciller | Role::Inker => "art",
-        Role::Colorist => "clr",
-        Role::Letterer => "ctb",
-        Role::CoverArtist => "cov",
-        Role::Editor => "edt",
-        Role::Translator => "trl",
+        Role::Writer => None,
+        Role::Penciller | Role::Inker => Some(MarcRole::Artist),
+        Role::Colorist => Some(MarcRole::Colourist),
+        Role::Letterer => Some(MarcRole::Contributor),
+        Role::CoverArtist => Some(MarcRole::CoverDesigner),
+        Role::Editor => Some(MarcRole::Editor),
+        Role::Translator => Some(MarcRole::Translator),
     }
 }
 
@@ -255,11 +258,11 @@ fn apply_to_comic_info(book: &Book, info: &mut ComicInfo) {
         info.set("Number", index);
     }
     let contributors = book.contributors.as_deref().unwrap_or_default();
-    let by = |codes: &[&str]| {
+    let by = |roles: &[MarcRole]| {
         joined(
             contributors
                 .iter()
-                .filter(|c| codes.contains(&c.role.as_str()))
+                .filter(|c| roles.iter().any(|role| c.role == *role))
                 .map(|c| c.name.as_str())
                 .collect(),
         )
@@ -268,16 +271,16 @@ fn apply_to_comic_info(book: &Book, info: &mut ComicInfo) {
         "Writer",
         joined(book.authors.iter().map(String::as_str).collect()).as_deref(),
     );
-    if let Some(artists) = by(&["art", "ill"]) {
+    if let Some(artists) = by(&[MarcRole::Artist, MarcRole::Illustrator]) {
         info.set("Penciller", Some(&artists));
     }
-    for (field, code) in [
-        ("Colorist", "clr"),
-        ("CoverArtist", "cov"),
-        ("Editor", "edt"),
-        ("Translator", "trl"),
+    for (field, role) in [
+        ("Colorist", MarcRole::Colourist),
+        ("CoverArtist", MarcRole::CoverDesigner),
+        ("Editor", MarcRole::Editor),
+        ("Translator", MarcRole::Translator),
     ] {
-        if let Some(names) = by(&[code]) {
+        if let Some(names) = by(&[role]) {
             info.set(field, Some(&names));
         }
     }
@@ -286,7 +289,7 @@ fn apply_to_comic_info(book: &Book, info: &mut ComicInfo) {
         && let Some(source) = book
             .identifiers
             .iter()
-            .find(|i| matches!(i.scheme.as_deref(), Some("metron-url" | "mangainfo-url")))
+            .find(|i| i.scheme.as_deref().and_then(Catalog::from_scheme).is_some())
     {
         info.set("Web", Some(&source.value));
     }

@@ -1,16 +1,16 @@
 import type { CatalogRecord } from "../api/bindings";
 import { openMetadataSource } from "../api/metadata";
+import { CATALOGS } from "../catalogs";
 
 export function MetadataSource({
   catalog,
   url,
 }: Pick<CatalogRecord, "catalog" | "url">) {
   const metron = catalog === "metron";
-  const label = metron ? "Metron" : "Mangainfo";
   return (
     <div className="metadata-source">
       <button className="link" onClick={() => void openMetadataSource(url)}>
-        Data from {label}
+        Data from {CATALOGS[catalog].name}
       </button>
       {metron && (
         <button

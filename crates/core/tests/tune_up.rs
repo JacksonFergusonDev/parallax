@@ -11,6 +11,7 @@ use parallax_epub::inspect;
 use parallax_library::SnapshotOp;
 use parallax_library::{Book, BookId, ImportOutcome, Library, MetadataField, MetadataOrigin};
 use parallax_metadata::{Fetch, FetchError};
+use parallax_types::MetadataSource;
 use zip::ZipWriter;
 use zip::write::SimpleFileOptions;
 
@@ -180,7 +181,10 @@ fn an_author_is_only_sure_when_two_sources_agree() {
     assert!(!one.confident);
     let two = authors(&library, &book, true).unwrap();
     assert!(two.confident);
-    assert_eq!(two.sources, ["Open Library", "Apple Books"]);
+    assert_eq!(
+        two.sources,
+        [MetadataSource::OpenLibrary, MetadataSource::AppleBooks]
+    );
 
     // The file name counts as a second source.
     let named = add(
@@ -192,7 +196,10 @@ fn an_author_is_only_sure_when_two_sources_agree() {
     );
     let found = authors(&library, &named, false).unwrap();
     assert!(found.confident);
-    assert_eq!(found.sources, ["Open Library", "File name"]);
+    assert_eq!(
+        found.sources,
+        [MetadataSource::OpenLibrary, MetadataSource::FileName]
+    );
 }
 
 #[test]

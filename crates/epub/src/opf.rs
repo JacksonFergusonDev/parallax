@@ -3,6 +3,7 @@
 use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 
+use parallax_types::{MarcRole, Recorded};
 use roxmltree::{Document, Node};
 use serde::{Deserialize, Serialize};
 
@@ -23,11 +24,11 @@ pub struct Identifier {
 /// Someone other than an author, with their MARC relator role ("trl"
 /// translator, "ill" illustrator, "edt" editor, "nrt" narrator…), as the ePub
 /// Extended Metadata calibre plugin (un-pogaz) reads and writes them.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "bindings", derive(specta::Type))]
 pub struct Contributor {
     pub name: String,
-    pub role: String,
+    pub role: Recorded<MarcRole>,
 }
 
 /// calibre records itself as the "book producer"; that's left alone.
@@ -168,7 +169,7 @@ pub fn read_metadata(doc: &Document) -> Metadata {
         .filter_map(|n| {
             Some(Contributor {
                 name: text(n)?,
-                role: role_of(&refinements, n).unwrap_or_else(|| "ctb".to_owned()),
+                role: role_of(&refinements, n).map_or(MarcRole::Contributor.into(), Recorded::from),
             })
         })
         .collect();
@@ -507,7 +508,7 @@ fn render_managed(
         }
     }
     for (i, c) in edit.contributors.iter().flatten().enumerate() {
-        let role = esc(&c.role.trim().to_lowercase());
+        let role = esc(&c.role.as_str().trim().to_lowercase());
         if epub3 {
             let id = format!("parallax-contributor-{}", i + 1);
             lines.push(format!(

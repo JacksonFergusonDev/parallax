@@ -9,7 +9,7 @@
 use std::io::Read;
 use std::time::Duration;
 
-use parallax_types::Isbn;
+use parallax_types::{Isbn, MetadataSource};
 use reqwest::blocking::Client;
 use reqwest::header::USER_AGENT;
 use serde::Serialize;
@@ -280,7 +280,7 @@ pub fn parse_apple_books(json: &Value) -> Vec<Listing> {
                     .map(str::to_owned)
                     .collect(),
                 candidate: Candidate {
-                    source: "Apple Books",
+                    source: MetadataSource::AppleBooks.as_str(),
                     url: u.replace("100x100", "3000x3000"),
                     preview_url: u.replace("100x100", "400x400"),
                 },
@@ -304,7 +304,7 @@ fn open_library(client: &Client, q: &CoverQuery) -> Result<Vec<Candidate>> {
     if let Some(isbn) = &q.isbn {
         // `default=false` makes a missing cover a 404 instead of a blank image.
         found.push(Candidate {
-            source: "Open Library",
+            source: MetadataSource::OpenLibrary.as_str(),
             url: format!("https://covers.openlibrary.org/b/isbn/{isbn}-L.jpg?default=false"),
             preview_url: format!(
                 "https://covers.openlibrary.org/b/isbn/{isbn}-M.jpg?default=false"
@@ -323,7 +323,7 @@ pub fn parse_open_library(json: &Value) -> Vec<Listing> {
                 title: text(d, "title"),
                 authors: texts(d, "author_name"),
                 candidate: Candidate {
-                    source: "Open Library",
+                    source: MetadataSource::OpenLibrary.as_str(),
                     url: format!("https://covers.openlibrary.org/b/id/{id}-L.jpg"),
                     preview_url: format!("https://covers.openlibrary.org/b/id/{id}-M.jpg"),
                 },
@@ -370,7 +370,7 @@ pub fn parse_google_books(json: &Value) -> Vec<Listing> {
                 title: text(info, "title"),
                 authors: texts(info, "authors"),
                 candidate: Candidate {
-                    source: "Google Books",
+                    source: MetadataSource::GoogleBooks.as_str(),
                     preview_url: url.clone(),
                     url,
                 },

@@ -77,6 +77,15 @@ pub fn run(lib: &mut Library, args: EnhanceArgs, json: bool) -> Result<()> {
     Ok(())
 }
 
+/// The sources of one finding, as a list.
+fn names<T: ToString>(sources: &[T]) -> String {
+    sources
+        .iter()
+        .map(ToString::to_string)
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
 /// What was found for one book, marking what --apply would save.
 fn print_proposal(p: &enhance::Proposal) {
     let mark = |confident: bool| if confident { "+" } else { "?" };
@@ -85,7 +94,7 @@ fn print_proposal(p: &enhance::Proposal) {
             "  {} authors {}  ({})",
             mark(a.confident),
             a.names.join(", "),
-            a.sources.join(", ")
+            names(&a.sources)
         );
     }
     if let Some(s) = &p.series {
@@ -102,7 +111,7 @@ fn print_proposal(p: &enhance::Proposal) {
             "  {} genre   {}  ({})",
             mark(g.confident),
             g.name,
-            g.sources.join(", ")
+            names(&g.sources)
         );
     }
     if let Some(details) = &p.details {
@@ -128,10 +137,7 @@ fn print_proposal(p: &enhance::Proposal) {
             } else {
                 "description"
             };
-            let source = details
-                .source
-                .as_deref()
-                .map_or_default(|s| format!("  ({s})"));
+            let source = details.source.map_or_default(|s| format!("  ({s})"));
             println!("  {detail_mark} {label}  {}{source}", preview(description));
         }
     }

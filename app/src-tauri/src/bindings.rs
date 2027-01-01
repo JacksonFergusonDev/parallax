@@ -16,6 +16,7 @@ use std::path::Path;
 
 use parallax_core::settings::Allowed;
 use parallax_library::OnOff;
+use parallax_metadata::comics::Catalog;
 
 use specta::datatype::{
     DataType, Fields, Generic, NamedDataType, NamedReference, NamedReferenceType, Primitive,
@@ -453,6 +454,21 @@ fn write_windows(
     }
     out += "}\n\n/** The settings `setting_get` and `setting_set` take. */\n";
     out += "export type SettingKey = keyof SettingValues;\n";
+    out += "\n/** What each comic catalogue is called, and the scheme of a book's link to it. */\n";
+    out += "export interface Catalogs {\n";
+    for catalog in Catalog::ALL {
+        let _ = writeln!(
+            out,
+            "\t{}: {{ name: \"{}\"; scheme: \"{}\" }};",
+            serde_json::to_value(catalog)
+                .map_err(io::Error::from)?
+                .as_str()
+                .unwrap_or_default(),
+            catalog.label(),
+            catalog.scheme()
+        );
+    }
+    out += "}\n";
     Ok(out)
 }
 

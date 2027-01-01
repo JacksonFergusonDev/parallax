@@ -133,7 +133,11 @@ describe("LibraryCheck", () => {
       book_ids: bookIds(id),
       detail: "",
     }));
-    const found = (book_id: number, name: string, confident: boolean) => ({
+    const found = (
+      book_id: number,
+      name: string,
+      confident: boolean,
+    ): Proposal => ({
       book_id: bookId(book_id),
       series: null,
       genres: [],

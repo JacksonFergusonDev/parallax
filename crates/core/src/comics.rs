@@ -7,6 +7,7 @@ use parallax_comic::prepare::{Metadata, Options, Prepared, Profile, Spreads, fit
 use parallax_device::{Screen, ScreenSource};
 use parallax_epub::Cover;
 use parallax_library::{Book, BookSource, Direction, Library};
+use parallax_metadata::comics::{Catalog, allows_url};
 
 use crate::settings::{
     COMIC_AUTOCONTRAST, COMIC_COLOUR_CONTRAST, COMIC_COLOUR_SEPARATION, COMIC_CROP, COMIC_DITHER,
@@ -87,7 +88,7 @@ impl ComicTarget {
             .contributors
             .iter()
             .flatten()
-            .map(|credit| (credit.name.clone(), credit.role.clone()))
+            .map(|credit| (credit.name.clone(), credit.role.as_str().to_owned()))
             .collect();
         let custom_cover = if book.custom_cover {
             source.cover()?
@@ -104,14 +105,8 @@ impl ComicTarget {
             language: book.language.as_deref(),
             description: book.description.as_deref(),
             source: book.identifiers.iter().find_map(|identifier| {
-                let catalog = match identifier.scheme.as_deref()? {
-                    "mangainfo-url" => parallax_metadata::comics::Catalog::Mangainfo,
-                    "metron-url" => parallax_metadata::comics::Catalog::Metron,
-                    _ => return None,
-                };
-                catalog
-                    .allows_url(&identifier.value)
-                    .then_some(identifier.value.as_str())
+                let catalog = Catalog::from_scheme(identifier.scheme.as_deref()?)?;
+                allows_url(catalog, &identifier.value).then_some(identifier.value.as_str())
             }),
             modified: &modified,
             custom_cover: custom_cover.as_deref(),

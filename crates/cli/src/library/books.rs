@@ -118,7 +118,7 @@ pub fn edit(lib: &mut Library, args: EditArgs, json: bool) -> Result<()> {
                 .map(|c| match c.rsplit_once('=') {
                     Some((name, role)) => Ok(Contributor {
                         name: name.trim().to_owned(),
-                        role: role.trim().to_lowercase(),
+                        role: role.trim().to_lowercase().into(),
                     }),
                     None => Err(anyhow::anyhow!("expected Name=role, got {c:?}")),
                 })

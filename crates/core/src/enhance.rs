@@ -23,9 +23,9 @@ use parallax_epub::{Contributor, Identifier};
 use parallax_library::{
     Book, Kind, Library, LibraryHandle, MetadataField, MetadataSources, SnapshotOp,
 };
-use parallax_metadata::comics::{Catalog, CatalogRecord, IssueChoice, MatchError};
+use parallax_metadata::comics::{Catalog, CatalogRecord, IssueChoice, MatchError, allows_url};
 use parallax_metadata::genres;
-use parallax_types::{BookId, ContentId};
+use parallax_types::{BookId, ContentId, MetadataSource, Recorded};
 
 use crate::genres::folder_genre;
 use parallax_metadata::{CachedFetcher, Confidence, Fetch, FetchError, HttpFetcher, Lookup, Query};
@@ -42,7 +42,7 @@ pub struct ProposedSeries {
     pub name: String,
     pub index: Option<String>,
     /// Where it came from: "Kobo", "Wikidata"…
-    pub source: String,
+    pub source: MetadataSource,
     /// Selected by default.
     pub confident: bool,
 }
@@ -51,7 +51,7 @@ pub struct ProposedSeries {
 #[cfg_attr(feature = "bindings", derive(specta::Type))]
 pub struct ProposedGenre {
     pub name: String,
-    pub sources: Vec<String>,
+    pub sources: Vec<MetadataSource>,
     pub confident: bool,
 }
 
@@ -61,7 +61,7 @@ pub struct ProposedGenre {
 pub struct ProposedAuthors {
     pub names: Vec<String>,
     /// Where they came from: "Apple Books", "Same series in your library"…
-    pub sources: Vec<String>,
+    pub sources: Vec<MetadataSource>,
     pub confident: bool,
 }
 
@@ -100,27 +100,32 @@ impl Proposal {
         let details = self.details.as_ref().filter(|d| d.confident);
         // The catalog's record belongs with anything taken from it.
         let record = self.record.as_ref().filter(|r| {
-            let catalog = r.catalog.label();
+            let catalog = r.catalog.source();
             details.is_some()
-                || authors.is_some_and(|a| a.sources.iter().any(|s| s == catalog))
+                || authors.is_some_and(|a| a.sources.contains(&catalog))
                 || series.is_some_and(|s| s.source == catalog)
-                || genres().any(|g| g.sources.iter().any(|s| s == catalog))
+                || genres().any(|g| g.sources.contains(&catalog))
         });
         Accepted {
             book_id: self.book_id,
             authors: authors.map_or_default(|a| a.names.clone()),
-            author_sources: authors.map_or_default(|a| a.sources.clone()),
+            author_sources: authors.map_or_default(|a| recorded(&a.sources)),
             series: series.map(|s| (s.name.clone(), s.index.clone())),
             genres: genres().map(|g| g.name.clone()).collect(),
             details: details.map(|d| d.values.clone()),
             record: record.cloned(),
-            series_source: series.map(|s| s.source.clone()),
+            series_source: series.map(|s| s.source.into()),
             genre_sources: genres()
-                .map(|g| (g.name.clone(), g.sources.clone()))
+                .map(|g| (g.name.clone(), recorded(&g.sources)))
                 .collect(),
-            details_source: details.and_then(|d| d.source.clone()),
+            details_source: details.and_then(|d| d.source).map(Recorded::from),
         }
     }
+}
+
+/// Sources as they're saved.
+fn recorded(sources: &[MetadataSource]) -> Vec<Recorded<MetadataSource>> {
+    sources.iter().copied().map(Recorded::from).collect()
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -146,7 +151,7 @@ pub struct ProposedDetails {
     /// Where a book's description came from: "Apple Books"… Comics name
     /// their catalog record instead.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub source: Option<String>,
+    pub source: Option<MetadataSource>,
 }
 
 /// What the user accepted for one book.
@@ -157,7 +162,7 @@ pub struct Accepted {
     #[serde(default)]
     pub authors: Vec<String>,
     #[serde(default)]
-    pub author_sources: Vec<String>,
+    pub author_sources: Vec<Recorded<MetadataSource>>,
     pub series: Option<(String, Option<String>)>,
     pub genres: Vec<String>,
     #[serde(default)]
@@ -165,11 +170,11 @@ pub struct Accepted {
     #[serde(default)]
     pub record: Option<CatalogRecord>,
     #[serde(default)]
-    pub series_source: Option<String>,
+    pub series_source: Option<Recorded<MetadataSource>>,
     #[serde(default)]
-    pub genre_sources: HashMap<String, Vec<String>>,
+    pub genre_sources: HashMap<String, Vec<Recorded<MetadataSource>>>,
     #[serde(default)]
-    pub details_source: Option<String>,
+    pub details_source: Option<Recorded<MetadataSource>>,
 }
 
 impl Accepted {
@@ -268,7 +273,7 @@ pub fn proposal(book: &Book, clues: &DeviceClues, lookup: Option<&Lookup>) -> Pr
             .filter(|_| lacks_authors(book))
             .map(|found| ProposedAuthors {
                 names: found.names.clone(),
-                sources: found.sources.iter().map(|s| s.label().to_owned()).collect(),
+                sources: found.sources.clone(),
                 confident: found.confidence == Confidence::High,
             }),
         series: None,
@@ -284,7 +289,7 @@ pub fn proposal(book: &Book, clues: &DeviceClues, lookup: Option<&Lookup>) -> Pr
         .map(|s| ProposedSeries {
             name: s.name.clone(),
             index: s.index.clone(),
-            source: s.source.label().to_owned(),
+            source: s.source,
             confident: s.confidence == Confidence::High,
         });
     let kobo_series = clues
@@ -293,7 +298,7 @@ pub fn proposal(book: &Book, clues: &DeviceClues, lookup: Option<&Lookup>) -> Pr
         .map(|(name, index)| ProposedSeries {
             name: name.clone(),
             index: index.clone(),
-            source: "Kobo".to_owned(),
+            source: MetadataSource::Kobo,
             confident: true,
         });
     out.series = match &book.series {
@@ -315,7 +320,7 @@ pub fn proposal(book: &Book, clues: &DeviceClues, lookup: Option<&Lookup>) -> Pr
         return out;
     }
     let mut have: Vec<String> = book.tags.iter().map(|t| genre_key(t)).collect();
-    let mut add = |name: String, sources: Vec<String>, confident: bool| {
+    let mut add = |name: String, sources: Vec<MetadataSource>, confident: bool| {
         let key = genre_key(&name);
         if !have.contains(&key) {
             have.push(key);
@@ -327,12 +332,12 @@ pub fn proposal(book: &Book, clues: &DeviceClues, lookup: Option<&Lookup>) -> Pr
         }
     };
     if let Some(folder) = clues.folder.get(&book.id) {
-        add((*folder).to_owned(), vec!["Kobo folder".to_owned()], true);
+        add((*folder).to_owned(), vec![MetadataSource::KoboFolder], true);
     }
     for g in lookup.map_or_default(|l| l.genres.as_slice()) {
         add(
             g.name.clone(),
-            g.sources.iter().map(|s| s.label().to_owned()).collect(),
+            g.sources.clone(),
             g.confidence == Confidence::High,
         );
     }
@@ -433,12 +438,12 @@ fn choose_authors(
     };
     let series = series.map(|names| ProposedAuthors {
         names: names.clone(),
-        sources: vec!["Same series in your library".to_owned()],
+        sources: vec![MetadataSource::SameSeries],
         confident: true,
     });
     let file = file.map(|name| ProposedAuthors {
         names: vec![name],
-        sources: vec!["File name".to_owned()],
+        sources: vec![MetadataSource::FileName],
         confident: false,
     });
     let mut found: Vec<ProposedAuthors> = [online, series, file].into_iter().flatten().collect();
@@ -552,7 +557,7 @@ fn look_up(book: &Book, options: &Options, fetch: &dyn Fetch, clues: &DeviceClue
                 if lacks_authors(book) && !found.authors.is_empty() {
                     result.authors = Some(ProposedAuthors {
                         names: found.authors,
-                        sources: vec![found.record.catalog.label().to_owned()],
+                        sources: vec![found.record.catalog.source()],
                         confident: found.confidence == Confidence::High,
                     });
                 }
@@ -563,7 +568,7 @@ fn look_up(book: &Book, options: &Options, fetch: &dyn Fetch, clues: &DeviceClue
                             .into_iter()
                             .map(|c| Contributor {
                                 name: c.name,
-                                role: c.role,
+                                role: c.role.into(),
                             })
                             .collect()
                     } else {
@@ -584,21 +589,22 @@ fn look_up(book: &Book, options: &Options, fetch: &dyn Fetch, clues: &DeviceClue
                         // Manga credits and synopses describe the series. Review
                         // them before applying them to an individual volume.
                         confident: found.confidence == Confidence::High && book.kind == Kind::Comic,
-                        source: Some(found.record.catalog.label().to_owned()),
+                        source: Some(found.record.catalog.source()),
                     });
                 }
                 if result.details.is_some()
-                    || result.authors.as_ref().is_some_and(|a| {
-                        a.sources.iter().any(|s| s == found.record.catalog.label())
-                    })
+                    || result
+                        .authors
+                        .as_ref()
+                        .is_some_and(|a| a.sources.contains(&found.record.catalog.source()))
                     || result
                         .series
                         .as_ref()
-                        .is_some_and(|s| s.source == found.record.catalog.label())
+                        .is_some_and(|s| s.source == found.record.catalog.source())
                     || result
                         .genres
                         .iter()
-                        .any(|g| g.sources.iter().any(|s| s == found.record.catalog.label()))
+                        .any(|g| g.sources.contains(&found.record.catalog.source()))
                 {
                     result.record = Some(found.record);
                 }
@@ -618,12 +624,12 @@ fn look_up(book: &Book, options: &Options, fetch: &dyn Fetch, clues: &DeviceClue
                 return result;
             }
             Err(error) => {
-                let label = if book.kind == Kind::Manga {
-                    "Mangainfo"
+                let catalog = if book.kind == Kind::Manga {
+                    Catalog::Mangainfo
                 } else {
-                    "Metron"
+                    Catalog::Metron
                 };
-                problem = Some(format!("{label}: {error}"));
+                problem = Some(format!("{}: {error}", catalog.label()));
             }
         }
     }
@@ -654,7 +660,7 @@ fn look_up(book: &Book, options: &Options, fetch: &dyn Fetch, clues: &DeviceClue
                     .language
                     .as_deref()
                     .is_none_or(|l| l.to_ascii_lowercase().starts_with("en")),
-            source: Some(found.source.label().to_owned()),
+            source: Some(found.source),
         });
     }
     result.problems.extend(problem);
@@ -781,7 +787,7 @@ pub(crate) fn save(
                 }
             }
             if let Some(record) = &a.record
-                && record.catalog.allows_url(&record.url)
+                && allows_url(record.catalog, &record.url)
             {
                 identifiers.push(Identifier {
                     scheme: Some(record.catalog.scheme().into()),
@@ -927,7 +933,7 @@ mod tests {
             Some(ProposedSeries {
                 name: "Expanse".into(),
                 index: Some("3".into()),
-                source: "Kobo".into(),
+                source: MetadataSource::Kobo,
                 confident: true
             })
         );
@@ -947,7 +953,7 @@ mod tests {
             p.genres,
             [ProposedGenre {
                 name: "Fantasy".into(),
-                sources: vec!["Open Library".into()],
+                sources: vec![MetadataSource::OpenLibrary],
                 confident: false
             }]
         );
@@ -955,23 +961,23 @@ mod tests {
 
     #[test]
     fn only_confident_proposals_are_accepted() {
-        let label = Catalog::Metron.label();
+        let metron = MetadataSource::Metron;
         let genre = |name: &str, confident| ProposedGenre {
             name: name.into(),
-            sources: vec!["Open Library".into()],
+            sources: vec![MetadataSource::OpenLibrary],
             confident,
         };
         let mut p = Proposal {
             book_id: BookId::new(1),
             authors: Some(ProposedAuthors {
                 names: vec!["Ann".into()],
-                sources: vec![label.into()],
+                sources: vec![metron],
                 confident: true,
             }),
             series: Some(ProposedSeries {
                 name: "Saga".into(),
                 index: None,
-                source: label.into(),
+                source: metron,
                 confident: false,
             }),
             genres: vec![genre("Fantasy", true), genre("Horror", false)],

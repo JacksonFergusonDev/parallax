@@ -21,10 +21,10 @@ What a crate may depend on among the workspace's own, leaving out dev-dependenci
 | --- | --- | --- |
 | `parallax-paths` | SQLite file URIs and file names that are safe on Windows | None |
 | `parallax-testkit` | Feeds damaged files to parsers in tests | None |
-| `parallax-types` | The vocabulary the library and the devices share: book ids, file hashes, serials, paths and content ids, ISBNs, reading status, and annotation and device kinds | None |
+| `parallax-types` | The vocabulary crates share: book ids, file hashes, serials, paths and content ids, ISBNs, reading status, annotation and device kinds, metadata sources, contributor roles and comic catalogues | None |
 | `parallax-device` | Types both kinds of device share, and finding mounted volumes | `parallax-types` |
 | `parallax-dictionary` | The reader's offline dictionary | None |
-| `parallax-epub` | Reading EPUBs and making small edits to them | None |
+| `parallax-epub` | Reading EPUBs and making small edits to them | `parallax-types` |
 | `parallax-metadata` | Looking up series, genres and other details online | `parallax-types` |
 | `parallax-upscale` | Enlarging covers with Core ML | None |
 | `parallax-convert` | Amazon formats to EPUB, and EPUB to KEPUB | None |
@@ -98,7 +98,7 @@ The types come from the Rust. `app/src/api/bindings.ts` lists each command with 
 | Something for Kindles | `parallax-device-kindle` for files and formats, `core::kindle` for the workflow |
 | Something every device needs when sending | `core::transfer` or `core::comics` |
 | A column or query on the library | `parallax-library`, in the module for that feature |
-| An identifier, status or kind that both the library and a device crate use | `parallax-types`. Give an identifier its own type, with `int_id!` if it's a row's number, and make a fixed set of names an enum with `text_enum!`, whose stored text never changes |
+| An identifier, status, kind or saved name that crates on different sides use, such as the library and a device | `parallax-types`. Give an identifier its own type, with `int_id!` if it's a row's number, and make a fixed set of names an enum with `text_enum!`, whose stored text never changes |
 | A setting | One key in the `settings!` list in `core::settings`, with a `text_enum!` for its values if there are only a few, `just bindings`, then its control in `app/src/settings/` |
 | A command for a window | The feature's module in `app/src-tauri/src/`, the lists in `lib.rs` and `build.rs`, the window's file in `capabilities/`, `just bindings`, then a function in `app/src/api/` |
 | A dialog or view | `app/src/components/`, with its stylesheet beside it |

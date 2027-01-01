@@ -30,6 +30,7 @@ import {
   toForm,
   type EditForm,
 } from "../library";
+import { catalogOfScheme } from "../catalogs";
 import { AnnotationsDialog } from "./AnnotationsDialog";
 import { CoverPicker } from "./CoverPicker";
 import { UpscaleReview } from "./UpscaleReview";
@@ -604,12 +605,7 @@ export function EditPanel({
       </form>
       {book.description && <Description html={book.description} />}
       {(book.identifiers ?? []).map(({ scheme, value }) => {
-        const catalog =
-          scheme === "mangainfo-url"
-            ? "mangainfo"
-            : scheme === "metron-url"
-              ? "metron"
-              : null;
+        const catalog = catalogOfScheme(scheme);
         return (
           catalog && (
             <MetadataSource key={scheme} catalog={catalog} url={value} />

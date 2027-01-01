@@ -3906,6 +3906,7 @@ name = "parallax-epub"
 version = "0.2.0"
 dependencies = [
  "parallax-testkit",
+ "parallax-types",
  "quick-xml",
  "roxmltree",
  "serde",

@@ -25,7 +25,9 @@ import type {
   RepairCounts,
   Rule,
   SettingKey,
+  ProposedGenre,
 } from "../api/bindings";
+import { CATALOGS } from "../catalogs";
 import type { Book } from "../api/library";
 import type { Answer, Args, Command } from "../api/ipc";
 import { DEFAULT_SETTINGS } from "../reader/backend";
@@ -1793,7 +1795,7 @@ export function installMockBackend(label = "main") {
         const sibling = books.find(
           (x) => x.series && x.series === b.series && x.authors.length,
         );
-        const authors = b.authors.length
+        const authors: Pick<Proposal, "authors"> = b.authors.length
           ? {}
           : {
               authors: sibling
@@ -1839,7 +1841,7 @@ export function installMockBackend(label = "main") {
           });
           continue;
         }
-        const genres = b.tags.length
+        const genres: ProposedGenre[] = b.tags.length
           ? []
           : [
               {
@@ -1913,7 +1915,7 @@ export function installMockBackend(label = "main") {
             ? [
                 ...(b.identifiers ?? []),
                 {
-                  scheme: `${acc.record.catalog}-url`,
+                  scheme: CATALOGS[acc.record.catalog].scheme,
                   value: acc.record.url,
                 },
               ]
@@ -1947,7 +1949,7 @@ export function installMockBackend(label = "main") {
             ? [
                 ...(b.identifiers ?? []),
                 {
-                  scheme: `${acc.record.catalog}-url`,
+                  scheme: CATALOGS[acc.record.catalog].scheme,
                   value: acc.record.url,
                 },
               ]

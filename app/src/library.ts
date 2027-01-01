@@ -4,6 +4,7 @@ import type {
   BookId,
   Contributor,
   ImportResult,
+  MarcRole,
   MetadataEdit,
   Progress,
   SendOutcome,
@@ -130,21 +131,23 @@ export interface EditForm {
   contributorsKnown: boolean;
 }
 
+const ROLE_NAMES: Record<MarcRole, string> = {
+  trl: "Translator",
+  ill: "Illustrator",
+  edt: "Editor",
+  art: "Artist",
+  clr: "Colourist",
+  nrt: "Narrator",
+  aui: "Introduction by",
+  aft: "Afterword by",
+  cov: "Cover designer",
+  pht: "Photographer",
+  ann: "Annotator",
+  ctb: "Contributor",
+};
+
 /** MARC relator codes offered in the editor, most common first. */
-export const ROLES: [string, string][] = [
-  ["trl", "Translator"],
-  ["ill", "Illustrator"],
-  ["edt", "Editor"],
-  ["art", "Artist"],
-  ["clr", "Colourist"],
-  ["nrt", "Narrator"],
-  ["aui", "Introduction by"],
-  ["aft", "Afterword by"],
-  ["cov", "Cover designer"],
-  ["pht", "Photographer"],
-  ["ann", "Annotator"],
-  ["ctb", "Contributor"],
-];
+export const ROLES = Object.entries(ROLE_NAMES) as [MarcRole, string][];
 
 export const toForm = (b: Book): EditForm => ({
   title: b.title,

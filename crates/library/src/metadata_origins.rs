@@ -1,5 +1,6 @@
 use std::collections::BTreeMap;
 
+use parallax_types::{MetadataSource, Recorded};
 use serde::{Deserialize, Serialize};
 
 use crate::Book;
@@ -59,8 +60,8 @@ impl MetadataField {
 #[serde(tag = "kind", content = "sources", rename_all = "snake_case")]
 pub enum MetadataOrigin {
     Manual,
-    Lookup(Vec<String>),
+    Lookup(Vec<Recorded<MetadataSource>>),
 }
 
 pub type MetadataOrigins = BTreeMap<MetadataField, MetadataOrigin>;
-pub type MetadataSources = BTreeMap<MetadataField, Vec<String>>;
+pub type MetadataSources = BTreeMap<MetadataField, Vec<Recorded<MetadataSource>>>;

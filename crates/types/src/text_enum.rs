@@ -5,6 +5,9 @@ pub trait TextEnum: Copy + 'static {
 
     /// The value stored as `text`, if there is one.
     fn from_text(text: &str) -> Option<Self>;
+
+    /// The text this is stored as.
+    fn text(self) -> &'static str;
 }
 
 /// Gives an enum the text it's stored as: `ALL`, `as_str`, `parse` and, with
@@ -43,6 +46,10 @@ macro_rules! text_enum {
 
             fn from_text(text: &str) -> Option<Self> {
                 Self::parse(text)
+            }
+
+            fn text(self) -> &'static str {
+                self.as_str()
             }
         }
 
