@@ -68,8 +68,11 @@ impl From<FormatArg> for BookFormat {
     }
 }
 
-pub fn one(lib: &mut Library, id: i64, out: &Path) -> Result<()> {
+pub fn one(lib: &mut Library, id: i64, out: &Path, json: bool) -> Result<()> {
     let book = lib.export(id, out)?;
+    if json {
+        return print_json(&serde_json::json!({ "book": book, "path": out }));
+    }
     println!("exported #{} {} to {}", book.id, book.title, out.display());
     Ok(())
 }

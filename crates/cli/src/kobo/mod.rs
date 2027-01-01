@@ -143,23 +143,27 @@ pub fn run(command: KoboCommand, json: bool) -> Result<()> {
     match command {
         KoboCommand::Ls(source) => books::ls(&source, json),
         KoboCommand::Collections(source) => collections::ls(&source, json),
-        KoboCommand::Rm { books, mount } => books::rm(&books, mount.as_deref()),
-        KoboCommand::Collection(command) => collections::change(command),
-        KoboCommand::Folders { apply, mount } => collections::folders(apply, mount.as_deref()),
-        KoboCommand::Tidy { mount } => upkeep::tidy(mount.as_deref()),
+        KoboCommand::Rm { books, mount } => books::rm(&books, mount.as_deref(), json),
+        KoboCommand::Collection(command) => collections::change(command, json),
+        KoboCommand::Folders { apply, mount } => {
+            collections::folders(apply, mount.as_deref(), json)
+        }
+        KoboCommand::Tidy { mount } => upkeep::tidy(mount.as_deref(), json),
         KoboCommand::Check { mount } => upkeep::check(mount.as_deref(), json),
-        KoboCommand::CleanImages { mount } => upkeep::clean_images(mount.as_deref()),
-        KoboCommand::MergeCollections { mount } => collections::merge(mount.as_deref()),
-        KoboCommand::Status(args) => books::status(&args),
+        KoboCommand::CleanImages { mount } => upkeep::clean_images(mount.as_deref(), json),
+        KoboCommand::MergeCollections { mount } => collections::merge(mount.as_deref(), json),
+        KoboCommand::Status(args) => books::status(&args, json),
         KoboCommand::Duplicates { mount, library } => {
             books::duplicates(mount.as_deref(), library, json)
         }
         KoboCommand::History { mount, limit } => upkeep::history(mount.as_deref(), limit, json),
         KoboCommand::Firmware { mount } => upkeep::firmware(mount.as_deref(), json),
-        KoboCommand::Report { mount, out } => upkeep::report(mount.as_deref(), out.as_deref()),
+        KoboCommand::Report { mount, out } => {
+            upkeep::report(mount.as_deref(), out.as_deref(), json)
+        }
         KoboCommand::Stats { mount } => stats::run(mount.as_deref(), json),
         KoboCommand::Backups { mount } => backups::ls(mount.as_deref(), json),
-        KoboCommand::Restore { backup, mount } => backups::restore(backup, mount.as_deref()),
+        KoboCommand::Restore { backup, mount } => backups::restore(backup, mount.as_deref(), json),
     }
 }
 

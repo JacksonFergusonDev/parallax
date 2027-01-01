@@ -106,7 +106,7 @@ CI builds and tests the frontend, scripts, and site on Ubuntu. Native Rust check
 
 `parallax-cli` is a command-line companion for scripting: `cargo run -p parallax-cli -- --help`. It shares the desktop app’s library and core operations.
 
-The CLI uses `comfy-table` for device, book, collection, cover, rule and transfer-result tables; `console` for coloured status labels; and `indicatif` for transfer, Kobo-import and metadata-lookup progress bars on stderr. Redirected output uses plain tables and progress logs. Set `NO_COLOR=1` to disable colours; `--json` keeps existing JSON responses free of styling and suppresses progress.
+The CLI uses `comfy-table` for device, book, collection, cover, rule and transfer-result tables; `console` for coloured status labels; and `indicatif` for transfer, Kobo-import and metadata-lookup progress bars on stderr. Redirected output uses plain tables and progress logs. Set `NO_COLOR=1` to disable colours. With `--json`, every command prints only JSON on stdout, without styling or progress.
 
 ```bash
 cargo run -p parallax-cli -- library ls

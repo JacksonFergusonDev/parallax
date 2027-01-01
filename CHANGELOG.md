@@ -4,6 +4,9 @@ What changed in each release of Parallax, for people using it. The release workf
 
 ## Unreleased
 
+- **`parallax-cli --json` works on every command.** `library add`, `edit`, `rm`, `snapshots`, `restore`, `annotations`, `reconcile`, `rules`, `setting`, `cover`, `export` and `upscale`, and changes made with `kobo`, used to print plain text. Each now prints JSON and nothing else, so a script can read it.
+- `parallax-cli library enhance --apply --json` now saves the changes. Before, it only showed them. `library genres --apply --json` prints just what changed.
+- `parallax-cli library rules preview` lists books that share a title in the same order every time.
 - Kobo conversion uses kepubify 5, which handles more malformed EPUBs and fixes some broken navigation. When an update would move a saved place or annotation on your Kobo, Parallax keeps the existing copy.
 - Open **Reading** with your Kobo connected to see time recorded by KOReader. It stays separate from the Kobo’s own reading stats and stays visible after you unplug. `parallax-cli kobo stats` shows it too.
 - **Move between books with the arrow keys.** Cover grids, series shelves, list views, and device views now take a single Tab stop. Use the arrow keys to move horizontally and vertically between books, Home and End to jump to the start or end, and Shift with those keys to extend or shrink your selection, even in libraries with thousands of books.
@@ -45,6 +48,7 @@ What changed in each release of Parallax, for people using it. The release workf
 - Notes you export from a Kindle book now say "Removed from the Kindle" instead of "Removed from the Kobo" for ones you've deleted there.
 - If a highlight or grouping rule you're changing has been deleted, the error now says so.
 - If you unplug a Kindle connected without a drive letter or folder, Parallax now says to plug it back in instead of saying it isn't a Kobo.
+- **Going back to a snapshot no longer puts the wrong file under a book.** This could happen after an older version of Parallax gave a removed book's number to another book with a file of the same size.
 
 ## 0.2.0 (2026-12-14)
 

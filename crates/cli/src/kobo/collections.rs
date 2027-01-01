@@ -66,7 +66,7 @@ pub fn ls(source: &Source, json: bool) -> Result<()> {
     Ok(())
 }
 
-pub fn change(command: CollectionCommand) -> Result<()> {
+pub fn change(command: CollectionCommand, json: bool) -> Result<()> {
     let (mount, changes) = match command {
         CollectionCommand::Create { name, mount } => {
             (mount, vec![CollectionChange::Create { name }])
@@ -98,37 +98,49 @@ pub fn change(command: CollectionCommand) -> Result<()> {
     };
     let kobo = find_kobo(mount.as_deref())?;
     collections::apply(&kobo, &backup_root()?, &changes)?;
+    if json {
+        return print_json(&serde_json::json!({ "changes": changes }));
+    }
     println!("{}", success("done"));
     Ok(())
 }
 
-pub fn folders(apply: bool, mount: Option<&Path>) -> Result<()> {
+pub fn folders(apply: bool, mount: Option<&Path>, json: bool) -> Result<()> {
     let kobo = find_kobo(mount)?;
     let groups = folder_groups(&kobo.open_db()?.books()?);
-    for g in &groups {
-        println!("{:<30} {:>4} books", g.folder, g.content_ids.len());
+    if !json {
+        for g in &groups {
+            println!("{:<30} {:>4} books", g.folder, g.content_ids.len());
+        }
     }
-    if apply && !groups.is_empty() {
+    let applied = apply && !groups.is_empty();
+    if applied {
         let changes: Vec<CollectionChange> = groups
-            .into_iter()
+            .iter()
             .map(|g| CollectionChange::Add {
-                name: g.folder,
-                content_ids: g.content_ids,
+                name: g.folder.clone(),
+                content_ids: g.content_ids.clone(),
             })
             .collect();
         collections::apply(&kobo, &backup_root()?, &changes)?;
-        println!("created {} collections", changes.len());
+    }
+    if json {
+        return print_json(&serde_json::json!({ "folders": groups, "applied": applied }));
+    }
+    if applied {
+        println!("created {} collections", groups.len());
     } else if !apply {
         println!("(dry run; pass --apply to create these collections)");
     }
     Ok(())
 }
 
-pub fn merge(mount: Option<&Path>) -> Result<()> {
+pub fn merge(mount: Option<&Path>, json: bool) -> Result<()> {
     let kobo = find_kobo(mount)?;
-    println!(
-        "removed {} duplicate collection copies",
-        merge_collections(&kobo, &backup_root()?)?
-    );
+    let removed = merge_collections(&kobo, &backup_root()?)?;
+    if json {
+        return print_json(&serde_json::json!({ "removed": removed }));
+    }
+    println!("removed {removed} duplicate collection copies");
     Ok(())
 }

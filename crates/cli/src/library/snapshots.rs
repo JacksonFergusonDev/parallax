@@ -3,10 +3,14 @@
 use anyhow::Result;
 use parallax_library::Library;
 
-use crate::output::success;
+use crate::output::{print_json, success};
 
-pub fn ls(lib: &Library) {
-    for s in lib.snapshots() {
+pub fn ls(lib: &Library, json: bool) -> Result<()> {
+    let snapshots = lib.snapshots();
+    if json {
+        return print_json(&snapshots);
+    }
+    for s in snapshots {
         let blocked = s.blocked.map(|why| format!(" (can't restore: {why})"));
         println!(
             "{}  before {} {}: {} books{}",
@@ -17,10 +21,14 @@ pub fn ls(lib: &Library) {
             blocked.unwrap_or_default()
         );
     }
+    Ok(())
 }
 
-pub fn restore(lib: &mut Library, file: &str) -> Result<()> {
+pub fn restore(lib: &mut Library, file: &str, json: bool) -> Result<()> {
     let outcome = lib.restore_snapshot(file)?;
+    if json {
+        return print_json(&outcome);
+    }
     println!(
         "{} {file}: {} books brought back, {} set aside; the library as it was is saved as {}",
         success("restored"),

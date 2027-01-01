@@ -30,7 +30,7 @@ pub fn ls(mount: Option<&Path>, json: bool) -> Result<()> {
     Ok(())
 }
 
-pub fn restore(backup: Option<PathBuf>, mount: Option<&Path>) -> Result<()> {
+pub fn restore(backup: Option<PathBuf>, mount: Option<&Path>, json: bool) -> Result<()> {
     let kobo = find_kobo(mount)?;
     let root = backup_root()?;
     let backup = match backup {
@@ -42,6 +42,9 @@ pub fn restore(backup: Option<PathBuf>, mount: Option<&Path>) -> Result<()> {
             .context("no backups for this device")?,
     };
     let outcome = kobo.restore_backup(&root, &backup)?;
+    if json {
+        return print_json(&outcome);
+    }
     println!(
         "restored {}, with {} book files; the Kobo as it was is saved as {}",
         backup.display(),

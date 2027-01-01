@@ -307,7 +307,9 @@ pub fn run(command: KindleCommand, json: bool) -> Result<()> {
                 DeviceAddress::Mtp(serial) => connections.eject(serial)?,
                 DeviceAddress::Drive(_) => kindle.eject()?,
             }
-            if !json {
+            if json {
+                print_json(&serde_json::json!({ "ejected": kindle.serial() }))?;
+            } else {
                 eprintln!("Ejected. You can unplug the Kindle.");
             }
         }
