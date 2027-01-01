@@ -24,7 +24,8 @@ use crate::device_books::{
     CatalogBook, DeviceImport, DeviceImportError, DeviceImportOutcome, OnDevice, RemoveOutcome,
 };
 use crate::transfer::{
-    Progress, SendError, SendOutcome, SentInfo, Stage, copy_progress, library_books, run_batch,
+    Choose, ChosenBooks, Progress, SendError, SendOutcome, SentInfo, Stage, copy_progress,
+    run_batch,
 };
 
 /// Percent read at which a Kindle book counts as finished. A Kindle's own
@@ -182,17 +183,18 @@ pub fn send_library_books(
     library: &mut impl LibraryHandle,
     device: &KindleDevice,
     options: &SendOptions,
-    ids: &[i64],
+    books: impl Choose,
     on_progress: impl FnMut(Progress),
 ) -> Vec<SendOutcome> {
-    let (batch, _hold) = library_books(library, ids);
+    let ChosenBooks { books, hold: _hold } = books.choose(library);
     let serial = device.serial().to_owned();
     let existing = library
         .with(|library| library.device_copies(&serial))
         .unwrap_or_default();
-    run_batch(batch, on_progress, |label, key, stage| {
+    run_batch(books, on_progress, |label, key, stage| {
         let id = key.id;
         let result = (|| {
+            device.check_connected()?;
             let source = library.with(|library| library.source_of(&key))?;
             let storage = device.storage();
             if let Some(copy) = existing
@@ -233,17 +235,18 @@ pub fn update_on_device(
     library: &mut impl LibraryHandle,
     device: &KindleDevice,
     options: &SendOptions,
-    ids: &[i64],
+    books: impl Choose,
     on_progress: impl FnMut(Progress),
 ) -> Vec<SendOutcome> {
-    let (batch, _hold) = library_books(library, ids);
+    let ChosenBooks { books, hold: _hold } = books.choose(library);
     let serial = device.serial().to_owned();
     let copies = library
         .with(|library| library.device_copies(&serial))
         .unwrap_or_default();
-    run_batch(batch, on_progress, |label, key, stage| {
+    run_batch(books, on_progress, |label, key, stage| {
         let id = key.id;
         let result = (|| {
+            device.check_connected()?;
             let source = library.with(|library| library.source_of(&key))?;
             let copy = copies
                 .iter()

@@ -7,7 +7,7 @@ use parallax_core::device_books::DeviceImportOutcome;
 use parallax_core::kobo::send::{
     file_sent_books, kepub_options, send_library_books, update_on_device,
 };
-use parallax_core::transfer::SendOutcome;
+use parallax_core::transfer::{Choose, SendOutcome};
 use serde::Serialize;
 use tauri::ipc::{Channel, JavaScriptChannelId};
 use tauri::{State, Webview};
@@ -70,13 +70,13 @@ pub async fn send_books(
     let backups = state.backup_root.clone();
     let devices = state.devices.clone();
     blocking(move || {
-        // From before the wait for the device.
-        let _hold = library.hold_ids();
+        // Before the wait for the device.
+        let books = ids.choose(&mut library);
         devices.with(&mount, |connected| match connected {
             // A Kindle has no collections Parallax can reach, so `collection`
             // and grouping rules don't apply.
             Connected::Kindle(kindle) => {
-                let outcomes = kindle::send(&library, &kindle, &ids, false, progress.as_ref())?;
+                let outcomes = kindle::send(&library, &kindle, books, false, progress.as_ref())?;
                 Ok(Sent {
                     outcomes,
                     filing_error: None,
@@ -84,9 +84,10 @@ pub async fn send_books(
             }
             Connected::Kobo(kobo) => {
                 let converter = kepubify(&library)?;
-                let outcomes = send_library_books(&mut library, &kobo, &converter, &ids, |event| {
-                    progress::send(progress.as_ref(), event);
-                });
+                let outcomes =
+                    send_library_books(&mut library, &kobo, &converter, books, |event| {
+                        progress::send(progress.as_ref(), event);
+                    });
                 // In the same turn, so nothing else changes the Kobo between.
                 let collection = collection.as_deref();
                 let filed = file_sent_books(&mut library, &kobo, &backups, &outcomes, collection);
@@ -114,15 +115,15 @@ pub async fn update_books(
     let backups = state.backup_root.clone();
     let devices = state.devices.clone();
     blocking(move || {
-        // From before the wait for the device.
-        let _hold = library.hold_ids();
+        // Before the wait for the device.
+        let books = ids.choose(&mut library);
         devices.with(&mount, |connected| match connected {
             Connected::Kindle(kindle) => {
-                kindle::send(&library, &kindle, &ids, true, progress.as_ref())
+                kindle::send(&library, &kindle, books, true, progress.as_ref())
             }
             Connected::Kobo(kobo) => {
                 let converter = kepubify(&library)?;
-                update_on_device(&mut library, &kobo, &converter, &backups, &ids, |event| {
+                update_on_device(&mut library, &kobo, &converter, &backups, books, |event| {
                     progress::send(progress.as_ref(), event);
                 })
                 .map_err(err)

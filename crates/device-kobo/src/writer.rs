@@ -149,6 +149,7 @@ impl<'a> DeviceWriter<'a> {
         let check: String = conn.query_row("PRAGMA integrity_check", [], |r| r.get(0))?;
         if check != "ok" {
             drop(conn);
+            self.device.check_connected()?;
             restore(&self.device.db_path(), &self.backup)?;
             return Err(Error::RolledBack(check));
         }

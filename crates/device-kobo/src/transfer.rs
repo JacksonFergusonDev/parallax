@@ -103,6 +103,7 @@ impl KoboDevice {
         dest: &str,
         progress: impl FnMut(u64, u64),
     ) -> Result<SentBook> {
+        self.check_connected()?;
         let target = self.mount().join(dest);
         let parent = target.parent().unwrap_or(self.mount());
         let mut created_dirs: Vec<&Path> = parent

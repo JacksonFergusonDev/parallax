@@ -364,6 +364,14 @@ impl Converter for ConvertFor {
     }
 }
 
+/// Where a job stops once the first book has been read and the second hasn't.
+enum Stop {
+    /// While the first is converted, or for an export before it is.
+    Converting(Gate),
+    /// While the first is copied to the device. Nothing reads its file by then.
+    Copying(Gate),
+}
+
 impl Two {
     fn new(job: Job) -> Self {
         let setup = Setup::new();
@@ -414,13 +422,21 @@ impl Two {
         two
     }
 
-    /// Does the job and says how each book went, and where it is. Stops at the
-    /// gate once the first book has been read and the second hasn't.
-    fn run(&self, job: Job, gate: Option<Gate>) -> Vec<Result<PathBuf, String>> {
+    /// Does the job and says how each book went, and where it is.
+    fn run(&self, job: Job, stop: Option<Stop>) -> Vec<Result<PathBuf, String>> {
         // An export reads several books before it converts any.
-        let (mut reading, converting) = match job {
-            Job::Export => (gate, None),
-            _ => (None, gate),
+        let (mut reading, converting, mut copying) = match stop {
+            Some(Stop::Converting(gate)) if job == Job::Export => (Some(gate), None, None),
+            Some(Stop::Converting(gate)) => (None, Some(gate), None),
+            Some(Stop::Copying(gate)) => (None, None, Some(gate)),
+            None => (None, None, None),
+        };
+        let report = |progress| {
+            if matches!(progress, Progress::Copying { .. })
+                && let Some(gate) = copying.take()
+            {
+                gate.wait();
+            }
         };
         let converter = &ConvertFor(job, converting);
         let mut library = self.setup.library.clone();
@@ -432,21 +448,21 @@ impl Two {
         let kobo = &self.setup.kobo;
         let (outcomes, root) = match job {
             Job::KoboSend => (
-                send_library_books(&mut library, kobo, converter, &ids, |_| {}),
+                send_library_books(&mut library, kobo, converter, &ids, report),
                 kobo.mount(),
             ),
             Job::KoboUpdate => {
                 let backups = self.setup.dir.path().join("backups");
                 let updated =
-                    update_on_device(&mut library, kobo, converter, &backups, &ids, |_| {});
+                    update_on_device(&mut library, kobo, converter, &backups, &ids, report);
                 (updated.unwrap(), kobo.mount())
             }
             Job::KindleSend => (
-                kindle::send_library_books(&mut library, &self.kindle, &options, &ids, |_| {}),
+                kindle::send_library_books(&mut library, &self.kindle, &options, &ids, report),
                 self.kindle_root.as_path(),
             ),
             Job::KindleUpdate => (
-                kindle::update_on_device(&mut library, &self.kindle, &options, &ids, |_| {}),
+                kindle::update_on_device(&mut library, &self.kindle, &options, &ids, report),
                 self.kindle_root.as_path(),
             ),
             Job::Export => {
@@ -558,11 +574,12 @@ fn a_batch_never_takes_another_book_for_one_that_went() {
                 let before = two.on_devices();
                 let (gate, hold) = gate();
                 let results = thread::scope(|s| {
-                    let working = s.spawn(|| two.run(job, Some(gate)));
+                    let working = s.spawn(|| two.run(job, Some(Stop::Converting(gate))));
                     hold.reached.recv().unwrap();
                     two.change(meanwhile);
                     hold.go_on.send(()).unwrap();
-                    hold.go_on.send(()).unwrap();
+                    // For the second, if it gets that far.
+                    let _ = hold.go_on.send(());
                     working.join().unwrap()
                 });
                 assert!(results[0].is_ok(), "{case}: {results:?}");
@@ -611,6 +628,67 @@ fn a_batch_never_takes_another_book_for_one_that_went() {
                     }
                 });
             }
+        }
+    });
+}
+
+/// While a book is copied nothing reads its file, but the batch still has ids
+/// to get to.
+#[test]
+fn no_snapshot_is_restored_until_a_batch_is_done() {
+    finishes(|| {
+        for job in [
+            Job::KoboSend,
+            Job::KoboUpdate,
+            Job::KindleSend,
+            Job::KindleUpdate,
+        ] {
+            let two = Two::new(job);
+            let (gate, hold) = gate();
+            let results = thread::scope(|s| {
+                let working = s.spawn(|| two.run(job, Some(Stop::Copying(gate))));
+                hold.reached.recv().unwrap();
+                two.change(Meanwhile::Restored);
+                hold.go_on.send(()).unwrap();
+                working.join().unwrap()
+            });
+            assert!(results.iter().all(Result::is_ok), "{job:?}: {results:?}");
+            let snapshot = &two.snapshot;
+            let restored = two.setup.library(|l| l.restore_snapshot(snapshot));
+            assert!(restored.is_ok(), "{job:?}");
+        }
+    });
+}
+
+/// Another Kobo got the rest of a batch when it was connected in place of the
+/// one being sent to, and they were recorded as on the first.
+#[test]
+fn a_batch_stops_if_its_kobo_is_swapped_for_another() {
+    finishes(|| {
+        for job in [Job::KoboSend, Job::KoboUpdate] {
+            let two = Two::new(job);
+            let before = two.on_devices();
+            let copies = || two.setup.library(|l| l.device_copies(SERIAL).unwrap());
+            let recorded: Vec<_> = copies().into_iter().map(|c| c.sent_at).collect();
+            let (gate, hold) = gate();
+            let results = thread::scope(|s| {
+                let working = s.spawn(|| two.run(job, Some(Stop::Converting(gate))));
+                hold.reached.recv().unwrap();
+                fs::write(
+                    two.setup.kobo.mount().join(".kobo/version"),
+                    VERSION.replace(SERIAL, "N000000000009"),
+                )
+                .unwrap();
+                hold.go_on.send(()).unwrap();
+                working.join().unwrap()
+            });
+            for result in &results {
+                let error = result.as_ref().unwrap_err();
+                assert!(error.contains("isn't connected any more"), "{error}");
+            }
+            assert_eq!(two.on_devices(), before, "{job:?}");
+            let after: Vec<_> = copies().into_iter().map(|c| c.sent_at).collect();
+            assert_eq!(after, recorded, "{job:?}");
         }
     });
 }

@@ -24,7 +24,8 @@ use crate::settings::{
     self, KEPUB_CSS, KEPUB_FULLSCREEN_FIXES, KEPUB_HYPHENATION, KEPUB_SMART_PUNCTUATION, KOBO_RULES,
 };
 use crate::transfer::{
-    Progress, SendError, SendOutcome, SentInfo, Stage, copy_progress, library_books, run_batch,
+    Choose, ChosenBooks, Progress, SendError, SendOutcome, SentInfo, Stage, copy_progress,
+    run_batch,
 };
 
 /// How the library's settings say books should be converted. An unreadable
@@ -122,10 +123,10 @@ pub fn send_library_books(
     library: &mut impl LibraryHandle,
     device: &KoboDevice,
     converter: &dyn Converter,
-    ids: &[i64],
+    books: impl Choose,
     on_progress: impl FnMut(Progress),
 ) -> Vec<SendOutcome> {
-    let (batch, _hold) = library_books(library, ids);
+    let ChosenBooks { books, hold: _hold } = books.choose(library);
     let serial = device.version().serial.clone();
     // Copies already on this device, which may have a different file name if
     // the book was renamed since it was sent.
@@ -133,9 +134,10 @@ pub fn send_library_books(
         .with(|library| library.device_copies(&serial))
         .unwrap_or_default();
     let comic_target = std::cell::OnceCell::new();
-    run_batch(batch, on_progress, |label, key, stage| {
+    run_batch(books, on_progress, |label, key, stage| {
         let id = key.id;
         let result = (|| {
+            device.check_connected()?;
             let source = library.with(|library| library.source_of(&key))?;
             if let Some(copy) = existing
                 .iter()
@@ -213,6 +215,7 @@ pub fn file_sent_books(
     outcomes: &[SendOutcome],
     collection: Option<&str>,
 ) -> parallax_device_kobo::Result<Filed> {
+    device.check_connected()?;
     let mut filed = Filed::default();
     if let Some(name) = collection.filter(|n| !n.trim().is_empty()) {
         let content_ids: Vec<String> = outcomes
@@ -244,20 +247,21 @@ pub fn update_on_device(
     device: &KoboDevice,
     converter: &dyn Converter,
     backup_root: &Path,
-    ids: &[i64],
+    books: impl Choose,
     on_progress: impl FnMut(Progress),
 ) -> parallax_device_kobo::Result<Vec<SendOutcome>> {
     let serial = device.version().serial.clone();
     let copies = library
         .with(|library| library.device_copies(&serial))
         .unwrap_or_default();
-    let (batch, _hold) = library_books(library, ids);
+    let ChosenBooks { books, hold: _hold } = books.choose(library);
     let bookmarks = device.open_db()?.bookmarked_chapters()?;
     let mut writer = device.open_writer(backup_root)?;
     let comic_target = std::cell::OnceCell::new();
-    let outcomes = run_batch(batch, on_progress, |label, key, stage| {
+    let outcomes = run_batch(books, on_progress, |label, key, stage| {
         let id = key.id;
         let result = (|| {
+            device.check_connected()?;
             let copy = copies
                 .iter()
                 .find(|c| c.book_id == id && device.mount().join(&c.device_path).is_file())
@@ -338,7 +342,17 @@ pub fn update_on_device(
             result,
         }
     });
-    writer.close()?;
+    let closed = writer.close();
+    // If it was unplugged, the books say which were updated before that.
+    let gone = |o: &SendOutcome| {
+        matches!(
+            o.result,
+            Err(SendError::Kobo(parallax_device_kobo::Error::Disconnected))
+        )
+    };
+    if !outcomes.iter().any(gone) {
+        closed?;
+    }
     Ok(outcomes)
 }
 
@@ -500,6 +514,7 @@ fn deliver(
     library_book: Option<i64>,
     stage: &mut dyn FnMut(Stage<'_>),
 ) -> Result<SentInfo, SendError> {
+    device.check_connected()?;
     if device.mount().join(dest).exists() {
         return Err(SendError::PathTaken {
             device: DeviceKind::Kobo,

@@ -9,6 +9,11 @@ pub enum Error {
         path: PathBuf,
         source: std::io::Error,
     },
+    /// It was unplugged, or another Kobo has taken its place.
+    #[error(
+        "the Kobo this started with isn't connected any more, so nothing else on it was changed; connect it and try again"
+    )]
+    Disconnected,
     #[error("malformed .kobo/version: {0:?}")]
     BadVersionFile(String),
     #[error("Kobo database version {0} is older than the oldest supported ({min})", min = crate::db::MIN_SUPPORTED_DB_VERSION)]

@@ -8,7 +8,7 @@ use std::sync::Mutex;
 
 use parallax_core::kindle as core_kindle;
 use parallax_core::settings::{KINDLE_PAGE_NUMBERS, is_on};
-use parallax_core::transfer::{Progress, SendOutcome};
+use parallax_core::transfer::{ChosenBooks, Progress, SendOutcome};
 use parallax_device::{Capabilities, DeviceInfo, DeviceKind, Transport};
 use parallax_device_kindle::detect::{self, Unavailable};
 use parallax_device_kindle::{
@@ -159,7 +159,7 @@ fn converter() -> CmdResult<parallax_convert::amazon::ChildProcess> {
 pub fn send(
     library: &SharedLibrary,
     device: &KindleDevice,
-    ids: &[i64],
+    books: ChosenBooks,
     update: bool,
     progress: Option<&Channel<Progress>>,
 ) -> CmdResult<Vec<SendOutcome>> {
@@ -173,9 +173,9 @@ pub fn send(
         progress::send(progress, event);
     };
     Ok(if update {
-        core_kindle::update_on_device(&mut library, device, &options, ids, report)
+        core_kindle::update_on_device(&mut library, device, &options, books, report)
     } else {
-        core_kindle::send_library_books(&mut library, device, &options, ids, report)
+        core_kindle::send_library_books(&mut library, device, &options, books, report)
     })
 }
 

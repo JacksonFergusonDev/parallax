@@ -66,6 +66,11 @@ pub enum Error {
     MtpStale,
     #[error("couldn't make a cover thumbnail: {0}")]
     Image(String),
+    /// It was unplugged, or another Kindle has taken its place.
+    #[error(
+        "the Kindle this started with isn't connected any more, so nothing else on it was changed; connect it and try again"
+    )]
+    Disconnected,
     #[error("not enough space on the Kindle: needs {needed} bytes, {free} free")]
     NoSpace { needed: u64, free: u64 },
 }
@@ -181,11 +186,26 @@ impl KindleDevice {
         thumbnails::restore(self.storage())
     }
 
+    /// Checks that this Kindle is still the one at its mount; see
+    /// `KoboDevice::check_connected`. An MTP Kindle has a connection of its own,
+    /// which ends with it. A drive is told apart by its USB serial, where that's
+    /// known.
+    pub fn check_connected(&self) -> Result<()> {
+        if self.transport == Transport::Mtp || detect::is_still(Path::new(&self.key), &self.serial)
+        {
+            Ok(())
+        } else {
+            Err(Error::Disconnected)
+        }
+    }
+
     pub fn send(&self, book: &Outgoing, progress: storage::Progress) -> Result<Sent> {
+        self.check_connected()?;
         transfer::send(self.storage(), book, progress)
     }
 
     pub fn remove(&self, path: &str) -> Result<()> {
+        self.check_connected()?;
         transfer::remove(self.storage(), path)
     }
 

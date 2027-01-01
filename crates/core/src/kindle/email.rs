@@ -19,7 +19,7 @@ use serde::{Deserialize, Serialize};
 use crate::settings::{
     self, KINDLE_EMAIL_TO, SMTP_FROM, SMTP_HOST, SMTP_PORT, SMTP_SECURITY, SMTP_USER,
 };
-use crate::transfer::{Progress, SendOutcome, SentInfo, library_books, run_batch};
+use crate::transfer::{Choose, ChosenBooks, Progress, SendOutcome, SentInfo, run_batch};
 
 /// Where the system keychain holds the SMTP password.
 pub const KEYCHAIN_SERVICE: &str = "Parallax SMTP";
@@ -300,8 +300,8 @@ fn send_each(
     mut send: impl FnMut(&Message) -> Result<(), BookError>,
     on_progress: impl FnMut(Progress),
 ) -> Vec<SendOutcome<BookError>> {
-    let (batch, _hold) = library_books(library, ids);
-    run_batch(batch, on_progress, |label, key, stage| {
+    let ChosenBooks { books, hold: _hold } = ids.choose(library);
+    run_batch(books, on_progress, |label, key, stage| {
         let id = key.id;
         let result = (|| {
             let source = library.with(|library| library.source_of(&key))?;
@@ -513,6 +513,7 @@ mod tests {
             };
             let first = import(&mut library, &files[0]);
             let second = import(&mut library, &files[1]);
+            library.snapshot("test", None).unwrap();
             let mut library = Shared(std::rc::Rc::new(std::cell::RefCell::new(library)));
             let mut other = library.clone();
             let mut sent = 0;
@@ -534,6 +535,11 @@ mod tests {
                         assert_eq!(import(&mut again, &files[2]), second);
                     } else {
                         other.with(|library| {
+                            let snapshot = library.snapshots()[0].file.clone();
+                            assert!(matches!(
+                                library.restore_snapshot(&snapshot),
+                                Err(parallax_library::Error::CannotRestore(_))
+                            ));
                             library.remove(second).unwrap();
                             import(library, &files[2]);
                         });

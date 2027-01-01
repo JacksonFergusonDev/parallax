@@ -163,6 +163,17 @@ pub fn open_drive(root: &Path) -> Result<KindleDevice> {
     Ok(drive_device(root, None))
 }
 
+/// Whether the drive at `root` can still be the Kindle with this serial.
+pub(crate) fn is_still(root: &Path, serial: &str) -> bool {
+    open_drive(root).is_ok_and(|now| same_kindle(serial, now.serial(), &fallback_serial(root)))
+}
+
+/// `fallback` stands in for a USB serial that isn't known, so it can't tell two
+/// Kindles apart.
+fn same_kindle(before: &str, now: &str, fallback: &str) -> bool {
+    before == now || before == fallback || now == fallback
+}
+
 /// Why an MTP Kindle couldn't be opened.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Unavailable {
@@ -349,6 +360,23 @@ mod tests {
     use std::fs;
 
     use super::*;
+
+    #[test]
+    fn a_kindle_is_another_if_both_serials_are_known_and_differ() {
+        let fallback = "kindle-Kindle";
+        assert!(same_kindle("G1", "G1", fallback));
+        assert!(!same_kindle("G1", "G2", fallback));
+        assert!(same_kindle("G1", fallback, fallback));
+        assert!(same_kindle(fallback, "G2", fallback));
+
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("Kindle");
+        std::fs::create_dir_all(root.join("documents")).unwrap();
+        std::fs::create_dir_all(root.join("system")).unwrap();
+        assert!(is_still(&root, "G1"));
+        std::fs::remove_dir_all(&root).unwrap();
+        assert!(!is_still(&root, "G1"));
+    }
 
     #[test]
     fn recognises_kindle_drives() {

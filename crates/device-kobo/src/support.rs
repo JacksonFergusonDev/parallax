@@ -101,6 +101,7 @@ impl KoboDevice {
     /// here: database writes when a [`crate::DeviceWriter`] opens, file
     /// changes before they start.
     pub fn check_writable(&self) -> Result<()> {
+        self.check_connected()?;
         let db = self.open_db()?;
         match write_blocker(self.version(), db.connection())? {
             Some(e) => Err(e),
