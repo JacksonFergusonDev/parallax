@@ -16,7 +16,7 @@ import type {
   DevicePath,
   HighlightId,
 } from "./bindings";
-import { onSettingChange, setSetting } from "./settings";
+import { onSettingChange, setSetting, type SettingKeySaving } from "./settings";
 
 const take = {
   book: (id: BookId) => id,
@@ -53,6 +53,16 @@ test("one kind of id can't pass for another", () => {
   take.path(deviceAddress("/Volumes/KOBOeReader"));
   // @ts-expect-error Nor is any text a device.
   take.device("/Volumes/KOBOeReader");
+});
+
+test("a checkbox takes only a setting with its one value", () => {
+  expectTypeOf<"kobo_rules">().toExtend<SettingKeySaving<"off">>();
+  expectTypeOf<"kobo_layout">().toExtend<SettingKeySaving<"on">>();
+  // @ts-expect-error Search inside is "on" or "off", and off with no value.
+  const search: SettingKeySaving<"off"> = "search_inside";
+  // @ts-expect-error Hyphenation has three states, not two.
+  const hyphenation: SettingKeySaving<"on"> = "kepub_hyphenation";
+  expect([search, hyphenation]).toHaveLength(2);
 });
 
 // Never run: these are for `pnpm typecheck` to check.

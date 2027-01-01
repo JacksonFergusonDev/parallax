@@ -485,7 +485,7 @@ const KOBO_FONTS = [
   "Rakuten Serif",
 ];
 /** Matches LINE_HEIGHTS in crates/device-kobo/src/layout.rs. */
-const LINE_HEIGHTS: SettingValues["kobo_layout_line_height"][] = [
+export const LINE_HEIGHTS = [
   "1.0",
   "1.05",
   "1.07",
@@ -501,7 +501,7 @@ const LINE_HEIGHTS: SettingValues["kobo_layout_line_height"][] = [
   "2.6",
   "2.8",
   "3.0",
-];
+] as const satisfies readonly SettingValues["kobo_layout_line_height"][];
 
 /** A whole number saved when you leave the field; empty is the default. */
 function NumberSetting({
@@ -772,7 +772,7 @@ export function AdvancedPane({
 }
 
 /** Strength presets, as percentages of the recommended strength. */
-const STRENGTHS: [SettingValue<"comic_colour_separation">, string][] = [
+export const STRENGTHS = [
   ["0", "Off"],
   ["50", "50%"],
   ["75", "75%"],
@@ -780,7 +780,10 @@ const STRENGTHS: [SettingValue<"comic_colour_separation">, string][] = [
   ["125", "125%"],
   ["150", "150%"],
   ["200", "200%"],
-];
+] as const satisfies readonly (readonly [
+  SettingValue<"comic_colour_separation">,
+  string,
+])[];
 
 function Strength({
   values,

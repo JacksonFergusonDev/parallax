@@ -107,7 +107,7 @@ The types come from the Rust. `app/src/api/bindings.ts` lists each command with 
 
 ## How the rules are checked
 
-- [`scripts/tests/test_architecture.py`](../scripts/tests/test_architecture.py) checks the crate table, the modules of core and the app, where devices are opened, and that specta stays out of builds. It reads manifests and source as text, so it takes under a second and sees code for every platform.
+- [`scripts/tests/test_architecture.py`](../scripts/tests/test_architecture.py) checks the crate table, the modules of core and the app, where devices are opened, that no setting is read or saved by a literal name, and that specta stays out of builds. It reads manifests and source as text, so it takes under a second and sees code for every platform.
 - [`app/src/boundaries.test.ts`](../app/src/boundaries.test.ts) checks the windows' imports with TypeScript's own parser.
 
 Both run when you push a change that could break them, and in CI. To run them alone, use `uv run --directory scripts --locked pytest -q tests/test_architecture.py` and `pnpm --dir app test src/boundaries.test.ts`. A failure says what to do. If a rule no longer fits, change it here and in the test together.

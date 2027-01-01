@@ -372,6 +372,25 @@ def test_app_modules_depend_in_one_direction() -> None:
     assert_nothing_uses_lib(APP)
 
 
+# A setting read or written by a name in the code. `production_code` has emptied
+# the string, so any literal looks like this.
+LITERAL_SETTING = re.compile(r"\.\s*(?:set_)?setting\(\s*\"\"")
+
+
+def test_settings_are_named_by_their_keys() -> None:
+    wrong = [
+        str(file.relative_to(ROOT))
+        for src in (CORE, ROOT / "crates/cli/src", APP)
+        for file in sorted(src.rglob("*.rs"))
+        if LITERAL_SETTING.search(production_code(file.read_text(encoding="utf-8")))
+    ]
+    assert not wrong, (
+        f"{wrong} reads or saves a setting by a literal name, which skips its type. "
+        "Use its key in parallax_core::settings: read it through the key, or pass "
+        f"`.key` to save it. See {GUIDE}."
+    )
+
+
 # What finds or opens a device, as (owner, item).
 DEVICE_OPENERS = {
     ("KoboDevice", "open"),

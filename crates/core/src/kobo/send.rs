@@ -15,14 +15,12 @@ use parallax_device_kobo::{
 };
 use parallax_epub::positions::{KoboSpanPoint, kobo_locations_match};
 use parallax_library::{Book, BookSource, Format, Library, LibraryHandle};
-use parallax_types::{BookId, ContentId, DevicePath};
+use parallax_types::{BookId, ContentId, DevicePath, OnOff};
 
 use crate::comics::ComicTarget;
 use crate::kobo::collections::{self, CollectionChange};
 use crate::kobo::comics::{self, check_space, is_original_comic};
 use crate::kobo::rules::{self, Trigger};
-use parallax_types::OnOff;
-
 use crate::settings::{
     KEPUB_CSS, KEPUB_FULLSCREEN_FIXES, KEPUB_HYPHENATION, KEPUB_SMART_PUNCTUATION, KOBO_RULES,
 };

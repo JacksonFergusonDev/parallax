@@ -25,8 +25,13 @@ pub const FONT_SIZES: std::ops::RangeInclusive<i64> = 10..=60;
 pub const MARGINS: std::ops::RangeInclusive<i64> = 0..=16;
 
 /// How text is aligned: as the book sets it, or as Nickel's left or
-/// justified option. Its text is what settings and JSON hold; the Kobo's
-/// database spells it differently.
+/// justified option. Its text is what settings and JSON hold. The Kobo's
+/// database spells it differently, so it can't be bound to a column:
+///
+/// ```compile_fail,E0277
+/// fn bind(_: impl rusqlite::types::ToSql) {}
+/// bind(parallax_device_kobo::Alignment::Left);
+/// ```
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Alignment {
@@ -34,7 +39,7 @@ pub enum Alignment {
     Justify,
 }
 
-text_enum!(Alignment {
+text_enum!(no_sql Alignment {
     Left = "left",
     Justify = "justify",
 });

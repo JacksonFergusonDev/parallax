@@ -23,12 +23,10 @@ export type SettingUpdate = {
 export type TextSettingKey = {
   [K in SettingKey]: string extends SettingValues[K] ? K : never;
 }[SettingKey];
-/** The settings with a few values, `V` among them. */
+/** The settings whose only values are `V`, not ones that also take others. */
 export type SettingKeySaving<V extends string> = {
-  [K in Exclude<SettingKey, TextSettingKey>]: V extends SettingValues[K]
-    ? K
-    : never;
-}[Exclude<SettingKey, TextSettingKey>];
+  [K in SettingKey]: [SettingValues[K]] extends [V] ? K : never;
+}[SettingKey];
 
 /** Every comic page setting; "Reset to recommended" clears them together.
  * Matches the `comic_` keys in crates/core/src/settings.rs. */
@@ -54,6 +52,7 @@ export const KOBO_LAYOUT_PARTS = [
 // What the app answers is text; these say which text each key holds.
 export const getSetting = <K extends SettingKey>(key: K) =>
   onceSaved(() => call("setting_get", { key }) as Promise<SettingValue<K>>);
+// A key that could be several is checked only loosely; Rust refuses a bad value.
 export const setSetting = <K extends SettingKey>(
   key: K,
   value: SettingValue<K>,

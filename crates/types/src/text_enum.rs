@@ -10,9 +10,12 @@ pub trait TextEnum: Copy + 'static {
 /// Gives an enum the text it's stored as: `ALL`, `as_str`, `parse` and, with
 /// the `sqlite` feature, reading and writing it as a column. Implements
 /// [`TextEnum`].
+///
+/// `no_sql` leaves out the column impls, for an enum whose database spells it
+/// differently, so it can't be bound there by mistake.
 #[macro_export]
 macro_rules! text_enum {
-    ($ty:ident { $($variant:ident = $text:literal),+ $(,)? }) => {
+    (no_sql $ty:ident { $($variant:ident = $text:literal),+ $(,)? }) => {
         impl $ty {
             pub const ALL: &'static [Self] = &[$(Self::$variant),+];
 
@@ -43,6 +46,9 @@ macro_rules! text_enum {
             }
         }
 
+    };
+    ($ty:ident { $($variant:ident = $text:literal),+ $(,)? }) => {
+        $crate::text_enum!(no_sql $ty { $($variant = $text),+ });
         $crate::text_enum_sql!($ty);
     };
 }

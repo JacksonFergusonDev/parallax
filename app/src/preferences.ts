@@ -12,7 +12,11 @@ import { appTheme, followTheme } from "./design/theme";
 
 export type View = SettingValues["last_view"];
 
-const VIEWS: View[] = ["library", "device", "reading"];
+export const VIEWS = [
+  "library",
+  "device",
+  "reading",
+] as const satisfies readonly View[];
 
 /** The view to open on, from `open_view` and, for `last`, `last_view`. */
 export function openingView(
