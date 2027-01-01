@@ -157,3 +157,77 @@ impl ComicTarget {
         pages.saturating_mul(per_page)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use parallax_comic::prepare::RECOMMENDED_PERCENT;
+
+    use super::*;
+
+    fn options(library: &Library) -> Options {
+        let screen = Screen {
+            width: 1264,
+            height: 1680,
+            colour: true,
+            source: ScreenSource::Model,
+        };
+        ComicTarget::for_screen(library, screen).unwrap().options
+    }
+
+    /// By name and as saved, including what this version wouldn't save.
+    #[test]
+    fn odd_comic_settings_are_the_default() {
+        let dir = tempfile::tempdir().unwrap();
+        let library = Library::open(dir.path()).unwrap();
+        let keys = [
+            "comic_spreads",
+            "comic_crop",
+            "comic_autocontrast",
+            "comic_upscale",
+            "comic_dither",
+            "comic_colour_separation",
+            "comic_colour_contrast",
+            "comic_midtone_darkening",
+        ];
+        let odd = [
+            None,
+            Some(""),
+            Some("later"),
+            Some("ON"),
+            Some("201"),
+            Some("-1"),
+            Some("split"),
+        ];
+        for value in odd {
+            for key in keys {
+                library.set_setting(key, value).unwrap();
+            }
+            let o = options(&library);
+            assert_eq!(o.spreads, Spreads::Split, "{value:?}");
+            assert_eq!(
+                (o.crop, o.autocontrast, o.upscale),
+                (false, false, false),
+                "{value:?}"
+            );
+            assert_eq!((o.dither, o.colour_contrast), (true, true), "{value:?}");
+            assert_eq!(
+                (o.colour_separation, o.midtone_darkening),
+                (RECOMMENDED_PERCENT, RECOMMENDED_PERCENT),
+                "{value:?}"
+            );
+        }
+        // Any percentage up to 200 is used, though only some can be chosen.
+        library
+            .set_setting("comic_colour_separation", Some("33"))
+            .unwrap();
+        library
+            .set_setting("comic_midtone_darkening", Some("100"))
+            .unwrap();
+        library
+            .set_setting("comic_spreads", Some("keep_whole"))
+            .unwrap();
+        let o = options(&library);
+        assert_eq!((o.colour_separation, o.midtone_darkening), (33, 100));
+        assert_eq!(o.spreads, Spreads::KeepWhole);
+    }
+}
