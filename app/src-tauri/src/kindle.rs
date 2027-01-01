@@ -26,7 +26,7 @@ use crate::shared_library::SharedLibrary;
 /// Kindles and what's been read from them this session.
 #[derive(Default)]
 pub struct Kindles {
-    pub connections: Connections,
+    connections: Connections,
     /// Book headers by Kindle serial, so a scan only reads new files.
     cache: Mutex<HashMap<String, MetaCache>>,
 }
