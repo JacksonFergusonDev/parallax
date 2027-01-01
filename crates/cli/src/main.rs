@@ -6,11 +6,13 @@
 mod highlights;
 mod kindle;
 mod output;
+mod paths;
 mod search;
 
 use std::path::{Path, PathBuf};
 
-use output::{Reporter, failure, success, table, warning};
+use output::{Reporter, failure, print_json, reasons_label, success, table, warning};
+use paths::{backup_root, library_root};
 
 use anyhow::{Context, Result, bail};
 use clap::{Args, Parser, Subcommand};
@@ -18,7 +20,7 @@ use parallax_convert::amazon::ChildProcess;
 use parallax_convert::{Kepubify, ToKepub};
 use parallax_core::calibre;
 use parallax_core::device_books::DeviceImport;
-use parallax_core::duplicates::{Reason, device_duplicates, library_duplicates};
+use parallax_core::duplicates::{device_duplicates, library_duplicates};
 use parallax_core::enhance;
 use parallax_core::health::check_library;
 use parallax_core::ingest::import_file;
@@ -41,7 +43,6 @@ use parallax_device_kobo::{
 };
 use parallax_epub::{Contributor, MetadataEdit};
 use parallax_library::{ImportOutcome, Library, Rule, RuleKind};
-use serde::Serialize;
 
 #[derive(Parser)]
 #[command(
@@ -443,24 +444,6 @@ enum LibraryCommand {
     },
 }
 
-/// The desktop app's data folder (Tauri's app data dir on every platform, or
-/// `PARALLAX_DATA_DIR`).
-fn app_data_dir() -> Result<PathBuf> {
-    let dir = parallax_core::app_data::data_dir().context("finding Parallax's data directory")?;
-    parallax_core::app_data::migrate(&dir)
-        .with_context(|| format!("migrating Parallax data to {}", dir.display()))?;
-    Ok(dir)
-}
-
-fn default_library_root() -> Result<PathBuf> {
-    Ok(app_data_dir()?.join("library"))
-}
-
-/// Shared with the desktop app so backups from either show up together.
-fn backup_root() -> Result<PathBuf> {
-    Ok(app_data_dir()?.join("device-backups"))
-}
-
 #[derive(Subcommand)]
 enum KoboCommand {
     /// List books on the device.
@@ -695,7 +678,7 @@ fn main() -> Result<()> {
                 missing,
             } => {
                 use parallax_core::goodreads::{self, MissingPick, Pick};
-                let root = library.map_or_else(default_library_root, Ok)?;
+                let root = library_root(library)?;
                 let mut lib = Library::open(&root)?;
                 let books = goodreads::read_file(&file)
                     .with_context(|| format!("reading {}", file.display()))?;
@@ -759,7 +742,7 @@ fn main() -> Result<()> {
                 );
             }
             GoodreadsCommand::Saved { shelf } => {
-                let root = library.map_or_else(default_library_root, Ok)?;
+                let root = library_root(library)?;
                 let lib = Library::open(&root)?;
                 let books = parallax_core::goodreads::saved(&lib)?;
                 goodreads_command(&books, shelf.as_deref(), cli.json)?;
@@ -777,7 +760,7 @@ fn main() -> Result<()> {
                     };
                     goodreads_insights::compute(&books, &library, today)
                 } else {
-                    let root = library.map_or_else(default_library_root, Ok)?;
+                    let root = library_root(library)?;
                     goodreads_insights::insights(&Library::open(&root)?, today)?
                 };
                 if cli.json {
@@ -788,14 +771,14 @@ fn main() -> Result<()> {
             }
         },
         Command::Library { library, command } => {
-            let root = library.map_or_else(default_library_root, Ok)?;
+            let root = library_root(library)?;
             let mut lib = Library::open(&root)?;
             library_command(&mut lib, command, cli.json)?;
         }
         Command::Kobo(KoboCommand::Rm { books, mount }) => {
             let kobo = find_kobo(mount.as_deref())?;
             let ids: Vec<String> = books.iter().map(|b| content_id_for(b)).collect();
-            let mut library = Library::open(default_library_root()?).ok();
+            let mut library = Library::open(library_root(None)?).ok();
             let outcomes = remove_from_device(library.as_mut(), &kobo, &backup_root()?, &ids)?;
             let mut failed = 0;
             for o in &outcomes {
@@ -934,7 +917,7 @@ fn main() -> Result<()> {
         }) => {
             let kobo = find_kobo(mount.as_deref())?;
             let ids: Vec<String> = books.iter().map(|b| content_id_for(b)).collect();
-            let mut library = Library::open(default_library_root()?).ok();
+            let mut library = Library::open(library_root(None)?).ok();
             let status = match status {
                 StatusArg::Unread => ReadStatus::Unread,
                 StatusArg::Reading => ReadStatus::Reading,
@@ -953,7 +936,7 @@ fn main() -> Result<()> {
         }
         Command::Kobo(KoboCommand::Duplicates { mount, library }) => {
             let kobo = find_kobo(mount.as_deref())?;
-            let mut lib = Library::open(library.map_or_else(default_library_root, Ok)?)?;
+            let mut lib = Library::open(library_root(library)?)?;
             let groups = device_duplicates(&mut lib, &kobo)?;
             if cli.json {
                 return print_json(&groups);
@@ -983,7 +966,7 @@ fn main() -> Result<()> {
         }
         Command::Kobo(KoboCommand::Stats { mount }) => {
             let kobo = find_kobo(mount.as_deref())?;
-            let mut library = Library::open(default_library_root()?).ok();
+            let mut library = Library::open(library_root(None)?).ok();
             let stats = parallax_core::kobo::stats::reading_stats(&kobo, library.as_mut())?;
             if cli.json {
                 return print_json(&stats);
@@ -2033,18 +2016,6 @@ enum StatusArg {
     Finished,
 }
 
-fn reasons_label(reasons: &[Reason]) -> String {
-    reasons
-        .iter()
-        .map(|r| match r {
-            Reason::SameFile => "identical file",
-            Reason::SameIsbn => "same ISBN",
-            Reason::SameTitleAndAuthor => "same title and author",
-        })
-        .collect::<Vec<_>>()
-        .join(", ")
-}
-
 fn status_of(b: &DeviceBook) -> String {
     match b.read_status {
         ReadStatus::Unread => "-".into(),
@@ -2268,11 +2239,6 @@ fn goodreads_command(
         ]);
     }
     println!("{rows}");
-    Ok(())
-}
-
-fn print_json<T: Serialize>(value: &T) -> Result<()> {
-    println!("{}", serde_json::to_string_pretty(value)?);
     Ok(())
 }
 

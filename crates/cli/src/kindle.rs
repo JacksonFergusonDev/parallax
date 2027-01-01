@@ -16,8 +16,8 @@ use parallax_device_kindle::detect::{self, Unavailable};
 use parallax_device_kindle::{Connections, KindleDevice, MetaCache};
 use parallax_library::Library;
 
-use crate::output::{Reporter, success, table, warning};
-use crate::print_json;
+use crate::output::{Reporter, print_json, success, table, warning};
+use crate::paths::library_root;
 
 #[derive(Subcommand)]
 pub enum KindleCommand {
@@ -146,7 +146,7 @@ fn find(connections: &Connections, key: Option<&str>) -> Result<KindleDevice> {
 }
 
 fn open_library(path: Option<PathBuf>) -> Result<Library> {
-    let root = path.map_or_else(crate::default_library_root, Ok)?;
+    let root = library_root(path)?;
     Library::open(&root).with_context(|| format!("opening the library at {}", root.display()))
 }
 

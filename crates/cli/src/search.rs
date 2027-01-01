@@ -7,8 +7,7 @@ use console::style;
 use parallax_library::Library;
 use parallax_search::{Info, Options, Results, SETTING, Search, Synced, setting_value};
 
-use crate::output::{Reporter, warning};
-use crate::print_json;
+use crate::output::{Reporter, print_json, warning};
 
 #[derive(Args)]
 pub struct SearchArgs {
