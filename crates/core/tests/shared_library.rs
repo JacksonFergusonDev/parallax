@@ -146,8 +146,12 @@ impl Setup {
         fs::write(mount.join(".kobo/version"), VERSION).unwrap();
         rusqlite::Connection::open(mount.join(".kobo/KoboReader.sqlite"))
             .unwrap()
-            .execute_batch(include_str!(
-                "../../../tests/fixtures/kobo/schema-db174.sql"
+            // In one transaction, as waiting for the disk after each of its 51
+            // statements took most of these tests' time on Windows.
+            .execute_batch(concat!(
+                "BEGIN;",
+                include_str!("../../../tests/fixtures/kobo/schema-db174.sql"),
+                "COMMIT;"
             ))
             .unwrap();
         let mut library = Library::open(dir.path().join("library")).unwrap();
