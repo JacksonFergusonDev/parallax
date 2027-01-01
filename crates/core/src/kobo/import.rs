@@ -131,19 +131,23 @@ fn import_one(
         let staged = stage(library, &source)?;
         return Ok(library.with(|library| add(library, staged))?);
     }
-    // Sent from this library on another computer, or before its record here
-    // was lost: Parallax's own note on the device names the library book.
-    let managed = library.with(|library| {
-        let id = managed_id.filter(|&id| library.book(id).is_ok());
-        id.map(|id| link(library, id)).transpose()
-    })?;
-    if let Some(linked) = managed {
-        return Ok(linked);
-    }
-
     if has_drm(&source)? {
         return Ok(skip("DRM-protected"));
     }
+    // Sent from this library before its record here was lost: Parallax's own
+    // note on the device names the library book. Another library's ids mean
+    // other books, and older versions reused them, so only if it's this one.
+    if let Some(id) = managed_id {
+        let meta = Epub::open(&source)?.metadata();
+        let linked = library.with(|library| {
+            let same = library.is_same_work(id, &meta);
+            same.then(|| link(library, id)).transpose()
+        })?;
+        if let Some(linked) = linked {
+            return Ok(linked);
+        }
+    }
+
     let workdir = tempfile::tempdir()?;
     let file = clean_copy(&source, path, workdir.path())?;
     let meta = Epub::open(&file)?.metadata();

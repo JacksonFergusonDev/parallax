@@ -5,8 +5,8 @@
 //! reading it would fail that work, and Windows won't move a file that's open.
 //! So work holds the files it reads, and moving them waits.
 //!
-//! Going back to a snapshot can also give an id to another book, which nothing
-//! else here does (see `Library::spend_id`). So any hold, even one on no files at
+//! Going back to a snapshot can also give an id to another book, if an older
+//! version reused it (see `HIGHEST_ID`). So any hold, even one on no files at
 //! all, keeps snapshots from being restored, and whoever carries ids from one
 //! step to a later one takes a hold with them.
 //!

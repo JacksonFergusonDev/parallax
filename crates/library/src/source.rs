@@ -29,16 +29,16 @@ pub struct BookSource {
 #[derive(Debug, Clone)]
 pub struct BookVersion {
     id: i64,
-    /// Ids are reused, so the file says whether it's still the same book.
+    /// An older version can reuse an id, so the file says whether it's still the same book.
     hash: String,
     modified_at: String,
     read_at: String,
 }
 
-/// A book chosen for later. Its id alone would do within this process, which
-/// never reuses one while [`Library::hold_ids`] is held, but another, such as
-/// the CLI, could remove the book and add a second under its id meanwhile. The
-/// file tells them apart: it never changes, unlike a book's details.
+/// A book chosen for later. Its id alone would do within this process, as long
+/// as [`Library::hold_ids`] is held, but an older version running beside it
+/// could remove the book and add a second under its id meanwhile. The file tells
+/// them apart: it never changes, unlike a book's details.
 #[derive(Debug, Clone)]
 pub struct BookKey {
     pub id: i64,

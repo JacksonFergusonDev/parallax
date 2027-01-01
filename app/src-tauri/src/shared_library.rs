@@ -28,8 +28,8 @@
 //!
 //! A command that carries books' ids from one step to a later one, or while it
 //! waits for a device, first takes [`SharedLibrary::hold_ids`]. Ids aren't
-//! reused while the app is open, except by going back to a snapshot, which
-//! waits for every hold.
+//! reused, but going back to a snapshot can change what one means if an older
+//! version did, so that waits for every hold.
 //!
 //! Nothing waits for the library or a device on the main thread, which draws
 //! every window, or on an async worker, of which there are few: commands that

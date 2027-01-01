@@ -331,7 +331,7 @@ enum Job {
 enum Meanwhile {
     /// It's removed and another is added.
     Replaced,
-    /// The same by another process, which gives the new book its id.
+    /// The same by an older version, which gives the new book its id.
     ReplacedElsewhere,
     /// Someone tries to go back to a library where its id was another book's.
     Restored,
@@ -495,8 +495,10 @@ impl Two {
             }),
             Meanwhile::ReplacedElsewhere => {
                 let root = self.setup.dir.path().join("library");
-                Library::open(&root).unwrap().remove(self.second).unwrap();
-                assert_eq!(add(&mut Library::open(&root).unwrap()), self.second);
+                let mut library = Library::open(&root).unwrap();
+                library.remove(self.second).unwrap();
+                library.set_setting("highest_book_id", None).unwrap();
+                assert_eq!(add(&mut library), self.second);
             }
             Meanwhile::Restored => {
                 let restored = self

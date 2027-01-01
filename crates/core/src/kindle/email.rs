@@ -504,8 +504,8 @@ mod tests {
             out
         };
         let files = ["First", "Second", "Third"].map(titled);
-        for reopened in [false, true] {
-            let root = dir.path().join(format!("library-{reopened}"));
+        for reused in [false, true] {
+            let root = dir.path().join(format!("library-{reused}"));
             let mut library = Library::open(&root).unwrap();
             let import = |library: &mut Library, file| match library.import(file).unwrap() {
                 parallax_library::ImportOutcome::Added { book, .. }
@@ -526,10 +526,11 @@ mod tests {
                 &[first, second],
                 |_| {
                     sent += 1;
-                    if reopened {
-                        // As another process would.
-                        Library::open(&root).unwrap().remove(second).unwrap();
+                    if reused {
+                        // As an older version would.
                         let mut again = Library::open(&root).unwrap();
+                        again.remove(second).unwrap();
+                        again.set_setting("highest_book_id", None).unwrap();
                         assert_eq!(import(&mut again, &files[2]), second);
                     } else {
                         other.with(|library| {

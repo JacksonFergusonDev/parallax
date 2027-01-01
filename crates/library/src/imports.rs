@@ -289,7 +289,8 @@ impl Library {
                                 identifiers, file_hash, file_size, original_name, has_cover, added_at, modified_at,
                                 contributors, published, words, pages, pages_estimated, format, kind, direction, id)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23,
-                     MAX(?24, (SELECT COALESCE(MAX(id), 0) FROM books)) + 1)",
+                     MAX(COALESCE((SELECT CAST(value AS INTEGER) FROM settings WHERE key = ?24), 0),
+                         COALESCE((SELECT MAX(id) FROM books), 0)) + 1)",
             params![
                 d.title,
                 json(&d.authors),
@@ -314,11 +315,11 @@ impl Library {
                 d.format,
                 kind,
                 direction,
-                self.highest_id.get(),
+                crate::HIGHEST_ID,
             ],
         )?;
         let id = tx.last_insert_rowid();
-        self.spend_id(id);
+        self.note_highest_id()?;
         // A folder no book claims would otherwise mix its files with this one's.
         self.hold_book_dir(id, "", "")?;
         let dir = book_dir(&self.root, id);
@@ -358,6 +359,15 @@ impl Library {
     /// title and first author ignoring case and punctuation.
     fn find_similar(&self, book: &Book) -> Result<Option<i64>> {
         self.find_matching(&book.title, &book.authors, book.isbn(), Some(book.id))
+    }
+
+    /// Whether book `id` has the title and first author of an EPUB's metadata,
+    /// ignoring case and punctuation.
+    pub fn is_same_work(&self, id: i64, meta: &Metadata) -> bool {
+        let title = meta.title.as_deref().unwrap_or_default();
+        let key = crate::similarity_key(title, &normalize_authors(&meta.authors));
+        self.book(id)
+            .is_ok_and(|book| crate::similarity_key(&book.title, &book.authors) == key)
     }
 
     /// A library book with the same ISBN, or the same title and first

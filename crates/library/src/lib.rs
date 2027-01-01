@@ -36,7 +36,7 @@ mod snapshots;
 mod source;
 mod stores;
 
-use std::cell::{Cell, RefCell};
+use std::cell::RefCell;
 use std::fs;
 use std::io::{self, Read};
 use std::path::{Path, PathBuf};
@@ -251,13 +251,19 @@ pub struct DeviceCopy {
     pub comic_profile: Option<String>,
 }
 
+/// Where the settings table keeps the highest id any book has had, so that a
+/// removed book's id is never given to another, as `SQLite` would: devices keep
+/// the ids of what was sent to them, and work carries ids from step to step.
+/// It's with the settings because going back to a snapshot keeps them. It isn't
+/// one of them: it's in no list of settings, so nothing shows, exports or resets
+/// it. Versions that don't know it leave it alone, but can still reuse an id.
+const HIGHEST_ID: &str = "highest_book_id";
+
 pub struct Library {
     root: PathBuf,
     conn: Connection,
     similar: RefCell<Option<similar::SimilarIndex>>,
     holds: Arc<FileHolds>,
-    /// The highest id any book has had since the library was opened.
-    highest_id: Cell<i64>,
 }
 
 impl Library {
@@ -271,13 +277,7 @@ impl Library {
             conn,
             similar: RefCell::default(),
             holds: Arc::default(),
-            highest_id: Cell::default(),
         };
-        library.spend_id(library.conn.query_row(
-            "SELECT COALESCE(MAX(id), 0) FROM books",
-            [],
-            |r| r.get(0),
-        )?);
         library.tidy_staging();
         library.backfill_contributors();
         library.backfill_extents();
@@ -373,12 +373,17 @@ impl Library {
         self.hold_files(Vec::new())
     }
 
-    /// Notes that a book has had this id, so that it isn't given to another
-    /// while the library is open. `SQLite` would give a removed book's id to the
-    /// next one added, and work that had yet to reach the removed book would
-    /// take the new one for it.
-    fn spend_id(&self, id: i64) {
-        self.highest_id.set(self.highest_id.get().max(id));
+    /// Notes the highest id any book has had, for [`HIGHEST_ID`]. Call before
+    /// books leave the library.
+    pub(crate) fn note_highest_id(&self) -> Result<()> {
+        self.conn.execute(
+            "INSERT OR REPLACE INTO settings (key, value)
+             SELECT ?1, CAST(MAX(
+                 COALESCE((SELECT CAST(value AS INTEGER) FROM settings WHERE key = ?1), 0),
+                 COALESCE((SELECT MAX(id) FROM books), 0)) AS TEXT)",
+            [HIGHEST_ID],
+        )?;
+        Ok(())
     }
 
     pub fn books(&self) -> Result<Vec<Book>> {
@@ -588,14 +593,13 @@ impl Library {
         if self.holds.any(Some(&[id])) {
             return Err(Error::InUse(book.title));
         }
-        // Another process may have added it.
-        self.spend_id(id);
         let hash: String =
             self.conn
                 .query_row("SELECT file_hash FROM books WHERE id = ?1", [id], |r| {
                     r.get(0)
                 })?;
         let transaction = self.conn.unchecked_transaction()?;
+        self.note_highest_id()?;
         transaction.execute("DELETE FROM books WHERE id = ?1", [id])?;
         let held = self.hold_book_dir(id, &hash, &book.title)?;
         if let Err(error) = transaction.commit() {

@@ -226,6 +226,56 @@ fn links_books_the_library_already_has() {
     );
 }
 
+/// Parallax's note on the Kobo says which library book it sent, by id. In
+/// another library, or after an older version reused it, that's another book,
+/// and the next update of it would have replaced this one's file on the Kobo.
+#[test]
+fn a_book_is_only_linked_by_id_if_it_is_the_same_one() {
+    let dir = tempfile::tempdir().unwrap();
+    let kobo = fake_kobo(dir.path());
+    fs::remove_file(kobo.mount().join(KEPUB)).unwrap();
+    let mut library = Library::open(dir.path().join("lib")).unwrap();
+    let import = |library: &mut Library| match library.import(&fixture("minimal.epub")).unwrap() {
+        parallax_library::ImportOutcome::Added { book, .. }
+        | parallax_library::ImportOutcome::AlreadyInLibrary { book } => book,
+    };
+    let noted = |library: &mut Library, title: &str| {
+        let book = library.books().unwrap().remove(0);
+        let mut edit = book.edit();
+        edit.title = title.to_owned();
+        library.update(book.id, &edit).unwrap();
+        book.id
+    };
+    let id = import(&mut library).id;
+    kobo.send_file_for(&fixture("minimal-v4.kepub.epub"), KEPUB, Some(id))
+        .unwrap();
+
+    // The id is another book's by now: the one on the Kobo is added.
+    noted(&mut library, "Third");
+    let only = [cid(KEPUB)];
+    let run = |library: &mut Library| {
+        let outcomes = import_from_device(library, &kobo, Some(&only), |_, _, _| {}).unwrap();
+        outcome_for(&outcomes, &only[0]).clone()
+    };
+    let DeviceImport::Added { book_id } = run(&mut library) else {
+        panic!("linked to another book");
+    };
+    assert_ne!(book_id, id);
+    assert_eq!(library.book(id).unwrap().title, "Third");
+    assert!(
+        !library
+            .device_copies("N000000000001")
+            .unwrap()
+            .iter()
+            .any(|copy| copy.book_id == id)
+    );
+
+    // The id says which of two books with the same title was sent.
+    library.remove(book_id).unwrap();
+    noted(&mut library, "parallax test book!");
+    assert_eq!(run(&mut library), DeviceImport::Linked { book_id: id });
+}
+
 #[test]
 fn reading_progress_reaches_the_library() {
     let dir = tempfile::tempdir().unwrap();

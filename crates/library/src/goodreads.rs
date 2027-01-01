@@ -330,7 +330,6 @@ mod tests {
             conn,
             similar: std::cell::RefCell::default(),
             holds: std::sync::Arc::default(),
-            highest_id: std::cell::Cell::default(),
         };
         let book =
             |added: &str, read: &str| format!(r#"{{"date_added":"{added}","date_read":{read}}}"#);

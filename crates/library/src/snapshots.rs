@@ -129,6 +129,7 @@ impl Library {
             ));
         }
 
+        self.note_highest_id()?;
         let before = self.book_notes()?;
         let settings = self.all_settings()?;
         let safety = self.snapshot("restore", Some(file))?;
@@ -145,6 +146,8 @@ impl Library {
                 params![key, value],
             )?;
         }
+        // The snapshot's own books too: some may turn out to be lost.
+        self.note_highest_id()?;
 
         let mut outcome = self.match_files_to_rows(&before)?;
         outcome.safety_snapshot = safety
@@ -166,7 +169,7 @@ impl Library {
                 .collect::<rusqlite::Result<_>>()?
         };
 
-        // Book ids get reused, so a folder only belongs to a row of its size.
+        // Older versions reused ids, so a folder only belongs to a row of its size.
         let books = self.root.join("books");
         for entry in fs::read_dir(&books)
             .map_err(|e| io_err(&books, e))?

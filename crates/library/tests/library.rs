@@ -579,9 +579,8 @@ mod snapshots {
         let file = lib.snapshot("remove", None).unwrap();
         let file = file.file_name().unwrap().to_string_lossy().into_owned();
         lib.remove(id).unwrap();
-        // An id is only reused once the library has been closed.
-        drop(lib);
-        let mut lib = Library::open(dir.path().join("lib")).unwrap();
+        // As older versions did.
+        lib.set_setting("highest_book_id", None).unwrap();
         let reused = add(&mut lib, dir.path(), "A much longer title than the first");
         assert_eq!(reused, id);
 
@@ -807,21 +806,17 @@ fn no_copy_is_recorded_for_a_book_that_has_gone_or_its_ids_next_owner() {
     let version = lib.source(id).unwrap().version();
     lib.remove(id).unwrap();
     assert!(!lib.record_sent(&version, "KOBO", "a", "a", None).unwrap());
-    let root = lib.root().to_owned();
-    drop(lib);
-    let mut lib = Library::open(root).unwrap();
+    // As older versions did.
+    lib.set_setting("highest_book_id", None).unwrap();
     let other = epub(dir.path(), "b.epub", "Emma", "Jane Austen", None, "b");
     let (other, _) = added(lib.import(&other).unwrap());
-    assert_eq!(
-        other.id, id,
-        "ids are reused after opening the library again"
-    );
+    assert_eq!(other.id, id, "the id is reused");
     assert!(!lib.record_sent(&version, "KOBO", "a", "a", None).unwrap());
     assert!(lib.device_copies("KOBO").unwrap().is_empty());
 }
 
 #[test]
-fn an_id_means_one_book_while_the_library_is_open() {
+fn an_id_means_one_book_for_good() {
     let dir = tempfile::tempdir().unwrap();
     let (mut lib, id) = with_a_book(dir.path());
     let key = lib.key(id);
@@ -851,7 +846,22 @@ fn an_id_means_one_book_while_the_library_is_open() {
     // ones another process added and this one removed.
     let elsewhere = add(&mut Library::open(lib.root()).unwrap(), "Sanditon");
     lib.remove(elsewhere).unwrap();
-    assert!(add(&mut lib, "Lady Susan") > elsewhere);
+    let susan = add(&mut lib, "Lady Susan");
+    assert!(susan > elsewhere);
+
+    // Nor after everything has gone and the library is opened again.
+    for book in lib.books().unwrap() {
+        lib.remove(book.id).unwrap();
+    }
+    let root = lib.root().to_owned();
+    drop(lib);
+    let mut lib = Library::open(root).unwrap();
+    let watsons = add(&mut lib, "The Watsons");
+    assert!(watsons > susan);
+    // A library from before the highest id was kept starts from its books.
+    lib.set_setting("highest_book_id", None).unwrap();
+    lib.remove(watsons).unwrap();
+    assert!(add(&mut lib, "Catharine") > watsons);
     assert!(add(&mut lib, "Persuasion") > emma);
 }
 
