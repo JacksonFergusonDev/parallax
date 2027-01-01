@@ -8,13 +8,14 @@ use std::path::{Path, PathBuf};
 
 use chrono::Utc;
 use parallax_device::ReadStatus;
+use parallax_types::ContentId;
 use rusqlite::{Transaction, params};
 use serde::Serialize;
 
 use crate::KoboDevice;
-use crate::db::{ONBOARD_PREFIX, columns};
+use crate::db::{ONBOARD_PREFIX, columns, status_code};
 use crate::error::Result;
-use crate::state::{LogEntry, Record};
+use crate::state::{DeviceOp, LogEntry, Record};
 use crate::writer::DeviceWriter;
 
 /// Sets books' reading status (features/metadata.py `do_update_metadata`).
@@ -23,16 +24,12 @@ use crate::writer::DeviceWriter;
 /// time Nickel shows. Returns how many books changed.
 pub fn set_read_status(
     writer: &mut DeviceWriter,
-    content_ids: &[String],
+    content_ids: &[ContentId],
     status: ReadStatus,
     reset_position: bool,
     reset_time: bool,
 ) -> Result<usize> {
-    let code = match status {
-        ReadStatus::Unread => 0,
-        ReadStatus::Reading => 1,
-        ReadStatus::Finished => 2,
-    };
+    let code = status_code(status);
     let changed = writer.transaction(|tx| {
         // Older schemas lack some of these; reset what this one has.
         let cols = columns(tx, "content")?;
@@ -49,7 +46,11 @@ pub fn set_read_status(
             ("___PercentRead", "0"),
             (
                 "FirstTimeReading",
-                if code < 2 { "'true'" } else { "'false'" },
+                if status == ReadStatus::Finished {
+                    "'false'"
+                } else {
+                    "'true'"
+                },
             ),
         ]);
         let time = present(&[("TimeSpentReading", "0"), ("RestOfBookEstimate", "0")]);
@@ -73,12 +74,7 @@ pub fn set_read_status(
         }
         Ok(n)
     })?;
-    let label = match status {
-        ReadStatus::Unread => "unread",
-        ReadStatus::Reading => "reading",
-        ReadStatus::Finished => "finished",
-    };
-    let mut detail = format!("marked {label}");
+    let mut detail = format!("marked {status}");
     if reset_position {
         detail.push_str(", position reset");
     }
@@ -86,7 +82,7 @@ pub fn set_read_status(
         detail.push_str(", reading time reset");
     }
     writer.log(
-        LogEntry::new("reading status")
+        LogEntry::new(DeviceOp::ReadingStatus)
             .ids(content_ids.iter().cloned())
             .detail(detail),
     );
@@ -208,7 +204,7 @@ pub fn remove_orphaned_images(device: &KoboDevice) -> Result<(usize, u64)> {
     }
     if files > 0 {
         device.record(Record {
-            entries: vec![LogEntry::new("clean images").detail(format!(
+            entries: vec![LogEntry::new(DeviceOp::CleanImages).detail(format!(
                 "removed {files} cached covers of books no longer on the Kobo ({} KB)",
                 bytes / 1024
             ))],
@@ -224,7 +220,7 @@ pub fn remove_orphaned_images(device: &KoboDevice) -> Result<(usize, u64)> {
 pub struct Mismatch {
     /// Relative to the mount point.
     pub path: String,
-    pub content_id: String,
+    pub content_id: ContentId,
     /// From the database, for entries; the file name for files.
     pub title: String,
 }
@@ -242,7 +238,7 @@ pub fn missing_files(device: &KoboDevice) -> Result<Vec<Mismatch>> {
         "SELECT ContentID, coalesce(Title, '') FROM content
          WHERE ContentType = 6 AND BookID IS NULL AND ContentID LIKE 'file:///mnt/onboard/%'",
     )?;
-    let rows: Vec<(String, String)> = stmt
+    let rows: Vec<(ContentId, String)> = stmt
         .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
         .collect::<rusqlite::Result<_>>()?;
     Ok(rows
@@ -287,7 +283,7 @@ pub fn files_not_in_database(device: &KoboDevice) -> Result<Vec<Mismatch>> {
                     .to_string_lossy()
                     .into_owned(),
                 path: rel,
-                content_id,
+                content_id: content_id.into(),
             });
         }
     });

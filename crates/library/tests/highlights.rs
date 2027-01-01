@@ -5,10 +5,13 @@ use std::io::Write;
 use std::path::Path;
 
 use parallax_epub::positions::HighlightLocation;
+use parallax_library::HighlightColor;
 use parallax_library::{
     Annotation, Book, Highlight, HighlightDraft, HighlightFilter, HighlightSort, ImportOutcome,
     Library, Source, select_highlights,
 };
+use parallax_types::AnnotationKind;
+use parallax_types::DeviceKind;
 use zip::ZipWriter;
 use zip::write::SimpleFileOptions;
 
@@ -48,7 +51,12 @@ fn device(id: &str, serial: &str, text: Option<&str>, note: Option<&str>) -> Ann
     Annotation {
         id: id.into(),
         device_serial: serial.into(),
-        kind: if note.is_some() { "note" } else { "highlight" }.into(),
+        source: DeviceKind::Kobo,
+        kind: if note.is_some() {
+            AnnotationKind::Note
+        } else {
+            AnnotationKind::Highlight
+        },
         text: text.map(Into::into),
         note: note.map(Into::into),
         chapter: Some("Book One".into()),
@@ -67,7 +75,7 @@ fn draft(text: &str, note: Option<&str>) -> HighlightDraft {
         fraction: 0.25,
         text: text.into(),
         note: note.map(Into::into),
-        color: "blue".into(),
+        color: HighlightColor::Blue,
     }
 }
 
@@ -102,7 +110,9 @@ fn merges_copies_of_a_passage_without_losing_anything() {
         "/1:0,/1:9",
     );
     kobo.on_device = true;
-    f.library.sync_annotations(f.book, "N1", &[kobo]).unwrap();
+    f.library
+        .sync_annotations(f.book, &"N1".into(), &[kobo])
+        .unwrap();
     f.library
         .save_reader_highlight(f.book, None, &draft(&LONG.replace(". ", ".\n"), None))
         .unwrap();
@@ -113,7 +123,7 @@ fn merges_copies_of_a_passage_without_losing_anything() {
     assert_eq!(h.sources, [Source::Kobo, Source::Parallax]);
     assert_eq!(h.note.as_deref(), Some("Litany"));
     assert_eq!(h.chapter.as_deref(), Some("Book One"));
-    assert_eq!(h.color.as_deref(), Some("blue"));
+    assert_eq!(h.color, Some(HighlightColor::Blue));
     assert_eq!(h.on_device, Some(true));
     assert_eq!(h.created.as_deref(), Some("2026-10-20 20:00:00.000"));
     assert_eq!(h.position, 0);
@@ -124,7 +134,11 @@ fn merges_copies_of_a_passage_without_losing_anything() {
 fn keeps_different_notes_apart() {
     let mut f = fixture();
     f.library
-        .sync_annotations(f.book, "N1", &[device("a", "N1", Some(LONG), Some("One"))])
+        .sync_annotations(
+            f.book,
+            &"N1".into(),
+            &[device("a", "N1", Some(LONG), Some("One"))],
+        )
         .unwrap();
     f.library
         .save_reader_highlight(f.book, None, &draft(LONG, Some("Another")))
@@ -147,7 +161,7 @@ fn does_not_merge_what_might_be_two_places() {
     f.library
         .sync_annotations(
             f.book,
-            "N1",
+            &"N1".into(),
             &[
                 device("a", "N1", Some(LONG), None),
                 device("b", "N1", Some(LONG), None),
@@ -170,7 +184,9 @@ fn verified_places_decide_whether_copies_match() {
         href: "c1.xhtml".into(),
         fraction: 0.2,
     });
-    f.library.sync_annotations(f.book, "N1", &[kobo]).unwrap();
+    f.library
+        .sync_annotations(f.book, &"N1".into(), &[kobo])
+        .unwrap();
     f.library
         .save_reader_highlight(f.book, None, &draft("So it goes.", None))
         .unwrap();
@@ -184,7 +200,9 @@ fn verified_places_decide_whether_copies_match() {
         href: "c2.xhtml".into(),
         fraction: 0.1,
     });
-    f.library.sync_annotations(f.book, "N1", &[other]).unwrap();
+    f.library
+        .sync_annotations(f.book, &"N1".into(), &[other])
+        .unwrap();
     f.library
         .save_reader_highlight(f.book, None, &elsewhere)
         .unwrap();
@@ -203,14 +221,22 @@ fn a_passage_removed_from_one_device_is_still_on_the_other() {
     let mut f = fixture();
     for serial in ["N1", "N2"] {
         f.library
-            .sync_annotations(f.book, serial, &[device("a", serial, Some(LONG), None)])
+            .sync_annotations(
+                f.book,
+                &serial.into(),
+                &[device("a", serial, Some(LONG), None)],
+            )
             .unwrap();
     }
-    f.library.sync_annotations(f.book, "N1", &[]).unwrap();
+    f.library
+        .sync_annotations(f.book, &"N1".into(), &[])
+        .unwrap();
     let all = f.library.highlights().unwrap();
     assert_eq!(all.len(), 1);
     assert_eq!(all[0].on_device, Some(true));
-    f.library.sync_annotations(f.book, "N2", &[]).unwrap();
+    f.library
+        .sync_annotations(f.book, &"N2".into(), &[])
+        .unwrap();
     assert_eq!(f.library.highlights().unwrap()[0].on_device, Some(false));
 }
 
@@ -218,13 +244,16 @@ fn a_passage_removed_from_one_device_is_still_on_the_other() {
 fn leaves_out_bookmarks_and_names_kindle_highlights() {
     let mut f = fixture();
     let mut bookmark = device("uuid", "N1", None, None);
-    bookmark.kind = "bookmark".into();
+    bookmark.kind = AnnotationKind::Bookmark;
     let mut note = device("clip-abc", "G1", None, Some("Only a note"));
     note.chapter = Some("Page 12".into());
+    note.source = DeviceKind::Kindle;
     f.library
-        .sync_annotations(f.book, "N1", &[bookmark])
+        .sync_annotations(f.book, &"N1".into(), &[bookmark])
         .unwrap();
-    f.library.sync_annotations(f.book, "G1", &[note]).unwrap();
+    f.library
+        .sync_annotations(f.book, &"G1".into(), &[note])
+        .unwrap();
     let mut page = draft("Page 3", None);
     page.href = "comic-page/2".into();
     page.cfi = "comic-page/2".into();
@@ -261,7 +290,9 @@ fn searches_filters_and_sorts() {
     let other = add(&mut f.library, f.dir.path(), "Emma", "Jane Austen");
     let mut early = device("a", "N1", Some("The spice must flow."), Some("Compare"));
     early.created = Some("2026-01-01T00:00:00Z".into());
-    f.library.sync_annotations(f.book, "N1", &[early]).unwrap();
+    f.library
+        .sync_annotations(f.book, &"N1".into(), &[early])
+        .unwrap();
     f.library
         .save_reader_highlight(other, None, &draft("Badly done, Emma.", None))
         .unwrap();
@@ -305,7 +336,7 @@ fn searches_filters_and_sorts() {
             ..Default::default()
         },
         HighlightFilter {
-            color: Some("blue".into()),
+            color: Some(HighlightColor::Blue),
             ..Default::default()
         },
     ] {
@@ -341,7 +372,7 @@ fn long_passages_at_different_places_stay_apart() {
     f.library
         .sync_annotations(
             f.book,
-            "N1",
+            &"N1".into(),
             &[placed(device("a", "N1", Some(LONG), None), "/1:0,/1:9")],
         )
         .unwrap();
@@ -363,7 +394,9 @@ fn ranges_that_overlap_are_the_same_passage() {
         href: "c1.xhtml".into(),
         fraction: 0.25,
     });
-    f.library.sync_annotations(f.book, "N1", &[kobo]).unwrap();
+    f.library
+        .sync_annotations(f.book, &"N1".into(), &[kobo])
+        .unwrap();
     f.library
         .save_reader_highlight(f.book, None, &draft(LONG, None))
         .unwrap();
@@ -374,7 +407,7 @@ fn ranges_that_overlap_are_the_same_passage() {
 fn a_passage_with_only_one_known_place_stays_apart() {
     let mut f = fixture();
     f.library
-        .sync_annotations(f.book, "N1", &[device("a", "N1", Some(LONG), None)])
+        .sync_annotations(f.book, &"N1".into(), &[device("a", "N1", Some(LONG), None)])
         .unwrap();
     f.library
         .save_reader_highlight(f.book, None, &draft(LONG, None))
@@ -390,7 +423,7 @@ fn grouping(serials: [&str; 3]) -> Vec<(Option<String>, Vec<Source>)> {
         f.library
             .sync_annotations(
                 f.book,
-                serial,
+                &serial.into(),
                 &[placed(device(&id, serial, Some(LONG), note), "/1:0,/1:9")],
             )
             .unwrap();
@@ -422,7 +455,7 @@ fn what_is_written_out_has_no_serial_number() {
     f.library
         .sync_annotations(
             f.book,
-            "N905SECRET",
+            &"N905SECRET".into(),
             &[device("a", "N905SECRET", Some(LONG), None)],
         )
         .unwrap();
@@ -436,14 +469,14 @@ fn counts_match_what_is_listed() {
     let mut f = fixture();
     let other = add(&mut f.library, f.dir.path(), "Emma", "Jane Austen");
     let mut markup = device("m", "N1", Some("Scribbled on."), None);
-    markup.kind = "markup".into();
+    markup.kind = AnnotationKind::Markup;
     let mut bare = device("b", "N1", None, None);
-    bare.kind = "bookmark".into();
+    bare.kind = AnnotationKind::Bookmark;
     let blank = device("e", "N1", Some(" \u{a0}\n"), None);
     let mut noted = device("n", "N1", None, Some("Why I marked this"));
-    noted.kind = "bookmark".into();
+    noted.kind = AnnotationKind::Bookmark;
     f.library
-        .sync_annotations(f.book, "N1", &[markup, bare, blank, noted])
+        .sync_annotations(f.book, &"N1".into(), &[markup, bare, blank, noted])
         .unwrap();
     let mut page = draft("Page 3", None);
     page.href = "comic-page/2".into();
@@ -469,7 +502,9 @@ fn orders_a_book_by_place_when_every_place_is_known() {
     let mut f = fixture();
     let mut second = placed(device("a", "N1", Some("Second."), None), "/3:0,/3:5");
     second.position = 0.1;
-    f.library.sync_annotations(f.book, "N1", &[second]).unwrap();
+    f.library
+        .sync_annotations(f.book, &"N1".into(), &[second])
+        .unwrap();
     for (text, cfi) in [("Third.", "/4/6"), ("First.", "/2/2")] {
         let mut made = draft(text, None);
         made.cfi = format!("epubcfi(/6/4!{cfi},/1:0,/1:5)");
@@ -486,10 +521,15 @@ fn otherwise_orders_a_book_by_where_it_was_made() {
     // Kobo and Kindle positions are on unrelated scales.
     let mut kindle = device("clip-1", "G1", Some("Kindle."), None);
     kindle.position = 1.0;
+    kindle.source = DeviceKind::Kindle;
     let mut kobo = device("k", "N1", Some("Kobo."), None);
     kobo.position = 7.0;
-    f.library.sync_annotations(f.book, "G1", &[kindle]).unwrap();
-    f.library.sync_annotations(f.book, "N1", &[kobo]).unwrap();
+    f.library
+        .sync_annotations(f.book, &"G1".into(), &[kindle])
+        .unwrap();
+    f.library
+        .sync_annotations(f.book, &"N1".into(), &[kobo])
+        .unwrap();
     f.library
         .save_reader_highlight(f.book, None, &draft("Parallax.", None))
         .unwrap();

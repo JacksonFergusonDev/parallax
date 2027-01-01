@@ -1,6 +1,7 @@
 //! Automatic grouping rules, stored with the library. Planning and applying
 //! them against a device lives in `parallax-core`.
 
+use parallax_types::text_enum;
 use rusqlite::params;
 use serde::{Deserialize, Serialize};
 
@@ -21,38 +22,33 @@ pub enum RuleKind {
     Genre,
 }
 
-impl RuleKind {
-    fn as_str(self) -> &'static str {
-        match self {
-            RuleKind::Series => "series",
-            RuleKind::Tag => "tag",
-            RuleKind::Author => "author",
-            RuleKind::Genre => "genre",
-        }
-    }
-
-    /// The kind called `s`, as it's saved.
-    pub fn parse(s: &str) -> Option<Self> {
-        match s {
-            "series" => Some(RuleKind::Series),
-            "tag" => Some(RuleKind::Tag),
-            "author" => Some(RuleKind::Author),
-            "genre" => Some(RuleKind::Genre),
-            _ => None,
-        }
-    }
-}
+text_enum!(RuleKind {
+    Series = "series",
+    Tag = "tag",
+    Author = "author",
+    Genre = "genre",
+});
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "bindings", derive(specta::Type))]
 pub struct Rule {
-    /// 0 for a rule not saved yet.
     pub id: i64,
     pub kind: RuleKind,
     pub enabled: bool,
     /// Only make a collection once at least this many books share the value.
     pub min_books: usize,
     /// Prepended to collection names, e.g. "Series: ".
+    pub prefix: String,
+}
+
+/// What a rule does, to add one or change one.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "bindings", derive(specta::Type))]
+pub struct RuleDraft {
+    pub kind: RuleKind,
+    pub enabled: bool,
+    /// See [`Rule::min_books`]. At least 1.
+    pub min_books: usize,
     pub prefix: String,
 }
 
@@ -85,29 +81,31 @@ impl Library {
         Ok(rules)
     }
 
-    /// Inserts (`id == 0`) or updates a rule; returns it with its id.
-    pub fn save_rule(&self, rule: &Rule) -> Result<Rule> {
+    /// Adds a rule, or with `id` changes that one.
+    pub fn save_rule(&self, id: Option<i64>, rule: &RuleDraft) -> Result<Rule> {
         let min_books = rule.min_books.max(1);
-        let id = if rule.id == 0 {
-            self.conn.execute(
-                "INSERT INTO rules (kind, enabled, min_books, prefix) VALUES (?1, ?2, ?3, ?4)",
-                params![rule.kind.as_str(), rule.enabled, min_books, rule.prefix],
-            )?;
-            self.conn.last_insert_rowid()
-        } else {
+        let id = if let Some(id) = id {
             let changed = self.conn.execute(
                 "UPDATE rules SET kind = ?2, enabled = ?3, min_books = ?4, prefix = ?5 WHERE id = ?1",
-                params![rule.id, rule.kind.as_str(), rule.enabled, min_books, rule.prefix],
+                params![id, rule.kind, rule.enabled, min_books, rule.prefix],
             )?;
             if changed == 0 {
-                return Err(Error::NotFound(rule.id));
+                return Err(Error::RuleNotFound(id));
             }
-            rule.id
+            id
+        } else {
+            self.conn.execute(
+                "INSERT INTO rules (kind, enabled, min_books, prefix) VALUES (?1, ?2, ?3, ?4)",
+                params![rule.kind, rule.enabled, min_books, rule.prefix],
+            )?;
+            self.conn.last_insert_rowid()
         };
         Ok(Rule {
             id,
+            kind: rule.kind,
+            enabled: rule.enabled,
             min_books,
-            ..rule.clone()
+            prefix: rule.prefix.clone(),
         })
     }
 

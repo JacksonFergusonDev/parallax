@@ -17,6 +17,8 @@ use std::path::Path;
 use parallax_device::{DeviceBook, ReadStatus};
 use parallax_device_kobo::KoboDevice;
 use parallax_library::{Book, Library, LibraryHandle, normalize_authors};
+use parallax_types::ContentId;
+use parallax_types::Isbn;
 use serde::Serialize;
 use sha2::{Digest, Sha256};
 
@@ -34,7 +36,7 @@ pub enum Reason {
 pub struct Candidate {
     pub title: String,
     pub authors: Vec<String>,
-    pub isbn: Option<String>,
+    pub isbn: Option<Isbn>,
     /// SHA-256 of the file, when worth computing.
     pub file_hash: Option<String>,
 }
@@ -64,7 +66,7 @@ pub fn group(candidates: &[Candidate]) -> Vec<Group> {
     for (i, c) in candidates.iter().enumerate() {
         let keys = [
             (Reason::SameFile, c.file_hash.clone()),
-            (Reason::SameIsbn, c.isbn.as_deref().map(normalise_isbn)),
+            (Reason::SameIsbn, c.isbn.as_ref().map(Isbn::to_string)),
             (
                 Reason::SameTitleAndAuthor,
                 title_author_key(&c.title, &c.authors),
@@ -102,13 +104,6 @@ pub fn group(candidates: &[Candidate]) -> Vec<Group> {
         .collect();
     out.sort_by_key(|g| g.members[0]);
     out
-}
-
-pub(crate) fn normalise_isbn(isbn: &str) -> String {
-    isbn.chars()
-        .filter(char::is_ascii_alphanumeric)
-        .flat_map(char::to_uppercase)
-        .collect()
 }
 
 fn alnum(s: &str) -> String {
@@ -186,7 +181,7 @@ pub fn library_duplicates(library: &Library) -> parallax_library::Result<Vec<Lib
         .map(|b| Candidate {
             title: b.title.clone(),
             authors: b.authors.clone(),
-            isbn: b.isbn().map(str::to_owned),
+            isbn: b.isbn(),
             // Identical files are refused at import.
             file_hash: None,
         })
@@ -232,7 +227,7 @@ pub fn library_duplicates(library: &Library) -> parallax_library::Result<Vec<Lib
 #[derive(Debug, Clone, Serialize)]
 #[cfg_attr(feature = "bindings", derive(specta::Type))]
 pub struct DeviceMember {
-    pub content_id: String,
+    pub content_id: ContentId,
     /// "KEPUB", "EPUB", "PDF"… or "Kobo store".
     pub format: String,
     pub size: Option<u64>,
@@ -423,9 +418,9 @@ mod tests {
     #[test]
     fn keys_chain_into_one_group() {
         let mut a = c("Mistborn", "Brandon Sanderson");
-        a.isbn = Some("978-0-7653-1178-8".into());
+        a.isbn = Isbn::parse("978-0-7653-1178-8");
         let mut b = c("The Final Empire", "Brandon Sanderson");
-        b.isbn = Some("9780765311788".into());
+        b.isbn = Isbn::parse("9780765311788");
         let mut d = c("Final Empire", "B. Sanderson");
         d.file_hash = Some("abc".into());
         let mut e = c("Something else", "Someone");

@@ -10,6 +10,7 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result};
 use clap::{Args, Subcommand};
+use parallax_device::ContentId;
 use parallax_device_kobo::{KoboDb, KoboDevice, ONBOARD_PREFIX};
 use parallax_library::Library;
 
@@ -174,16 +175,16 @@ pub fn find_kobo(mount: Option<&Path>) -> Result<KoboDevice> {
 }
 
 /// Accepts a device path (`KEpub/x.kepub.epub`) or a full ContentID.
-fn content_id_for(book: &str) -> String {
+fn content_id_for(book: &str) -> ContentId {
     if book.starts_with("file://") {
-        book.to_owned()
+        book.into()
     } else {
-        format!("{ONBOARD_PREFIX}{}", book.trim_start_matches('/'))
+        format!("{ONBOARD_PREFIX}{}", book.trim_start_matches('/')).into()
     }
 }
 
 /// [`content_id_for`] each book.
-pub fn content_ids(books: &[String]) -> Vec<String> {
+pub fn content_ids(books: &[String]) -> Vec<ContentId> {
     books.iter().map(|b| content_id_for(b)).collect()
 }
 

@@ -8,7 +8,7 @@ Each layer uses the ones below it. A few crates also use others in their own lay
 
 1. **Front ends:** the Tauri app (`app/src-tauri`), which the windows in `app/src` call, and the CLI (`crates/cli`). They turn commands into calls and results into something to show.
 2. **Workflows:** `parallax-core` combines the library, devices, conversion and online sources. What both front ends do belongs here, so they can't drift apart.
-3. **Library and devices:** `parallax-library` owns your books. `parallax-device-kobo` and `parallax-device-kindle` own what's on each reader. Neither side knows about the other, so each can be built and tested alone. `parallax-search` keeps its index beside the library.
+3. **Library and devices:** `parallax-library` owns your books. `parallax-device-kobo` and `parallax-device-kindle` own what's on each reader. Neither side knows about the other, so each can be built and tested alone; the words they have in common are in `parallax-types`. `parallax-search` keeps its index beside the library.
 4. **Formats and sources:** EPUB, comics, conversion, metadata, covers and other building blocks.
 
 There's no common device interface. A Kobo is a drive with a database that Parallax edits, while a Kindle keeps its records to itself and may not even be a drive. Code that takes either one matches on which it is.
@@ -21,19 +21,20 @@ What a crate may depend on among the workspace's own, leaving out dev-dependenci
 | --- | --- | --- |
 | `parallax-paths` | SQLite file URIs and file names that are safe on Windows | None |
 | `parallax-testkit` | Feeds damaged files to parsers in tests | None |
-| `parallax-device` | Types both kinds of device share, and finding mounted volumes | None |
+| `parallax-types` | The vocabulary the library and the devices share: serials, paths and content ids, ISBNs, reading status, and annotation and device kinds | None |
+| `parallax-device` | Types both kinds of device share, and finding mounted volumes | `parallax-types` |
 | `parallax-dictionary` | The reader's offline dictionary | None |
 | `parallax-epub` | Reading EPUBs and making small edits to them | None |
-| `parallax-metadata` | Looking up series, genres and other details online | None |
+| `parallax-metadata` | Looking up series, genres and other details online | `parallax-types` |
 | `parallax-upscale` | Enlarging covers with Core ML | None |
 | `parallax-convert` | Amazon formats to EPUB, and EPUB to KEPUB | None |
 | `parallax-comic` | Comic archives, PDF comics and preparing pages for a screen | `parallax-convert` |
-| `parallax-covers` | Searching for covers online | `parallax-metadata` |
-| `parallax-device-kobo` | Finding Kobos, and reading and changing their database and files | `parallax-device`, `parallax-paths` |
-| `parallax-device-kindle` | Finding Kindles on a drive or over MTP, and their files | `parallax-device`, `parallax-paths` |
-| `parallax-library` | The managed books and their SQLite catalogue | `parallax-comic`, `parallax-epub` |
+| `parallax-covers` | Searching for covers online | `parallax-metadata`, `parallax-types` |
+| `parallax-device-kobo` | Finding Kobos, and reading and changing their database and files | `parallax-device`, `parallax-paths`, `parallax-types` |
+| `parallax-device-kindle` | Finding Kindles on a drive or over MTP, and their files | `parallax-device`, `parallax-paths`, `parallax-types` |
+| `parallax-library` | The managed books and their SQLite catalogue | `parallax-comic`, `parallax-epub`, `parallax-types` |
 | `parallax-search` | Searching inside the library's books | `parallax-epub`, `parallax-library` |
-| `parallax-core` | Workflows for the app and the CLI | `parallax-comic`, `parallax-convert`, `parallax-covers`, `parallax-device`, `parallax-device-kindle`, `parallax-device-kobo`, `parallax-epub`, `parallax-library`, `parallax-metadata`, `parallax-paths`, `parallax-search` |
+| `parallax-core` | Workflows for the app and the CLI | `parallax-comic`, `parallax-convert`, `parallax-covers`, `parallax-device`, `parallax-device-kindle`, `parallax-device-kobo`, `parallax-epub`, `parallax-library`, `parallax-metadata`, `parallax-paths`, `parallax-search`, `parallax-types` |
 | `parallax-cli` | The command line | `parallax-comic`, `parallax-convert`, `parallax-core`, `parallax-covers`, `parallax-device`, `parallax-device-kindle`, `parallax-device-kobo`, `parallax-epub`, `parallax-library`, `parallax-search`, `parallax-upscale` |
 | `parallax-app` | The desktop app | `parallax-comic`, `parallax-convert`, `parallax-core`, `parallax-covers`, `parallax-device`, `parallax-device-kindle`, `parallax-device-kobo`, `parallax-dictionary`, `parallax-epub`, `parallax-library`, `parallax-metadata`, `parallax-search`, `parallax-upscale` |
 
@@ -97,6 +98,7 @@ The types come from the Rust. `app/src/api/bindings.ts` lists each command with 
 | Something for Kindles | `parallax-device-kindle` for files and formats, `core::kindle` for the workflow |
 | Something every device needs when sending | `core::transfer` or `core::comics` |
 | A column or query on the library | `parallax-library`, in the module for that feature |
+| An identifier, status or kind that both the library and a device crate use | `parallax-types`. Give an identifier its own type, and make a fixed set of names an enum with `text_enum!`, whose stored text never changes |
 | A setting | One entry in `SETTINGS` in `core::settings`, `just bindings`, then its control in `app/src/settings/` |
 | A command for a window | The feature's module in `app/src-tauri/src/`, the lists in `lib.rs` and `build.rs`, the window's file in `capabilities/`, `just bindings`, then a function in `app/src/api/` |
 | A dialog or view | `app/src/components/`, with its stylesheet beside it |

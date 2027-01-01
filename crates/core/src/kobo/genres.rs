@@ -9,8 +9,9 @@ use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
 use parallax_device_kobo::KoboDevice;
-use parallax_library::LibraryHandle;
+use parallax_library::{LibraryHandle, SnapshotOp};
 use parallax_metadata::genres;
+use parallax_types::ContentId;
 use serde::{Deserialize, Serialize};
 
 use crate::genres::{TagChange, plan_tags, rename_tags};
@@ -99,7 +100,7 @@ pub fn apply_tidy(
         .collect();
     if !renames.is_empty() {
         result.books = library.with(|library| {
-            library.snapshot("tidy", None)?;
+            library.snapshot(SnapshotOp::Tidy, None)?;
             rename_tags(library, &renames)
         })?;
     }
@@ -107,7 +108,7 @@ pub fn apply_tidy(
     if let Some(device) = device.filter(|_| !choice.collections.is_empty()) {
         let db = device.open_db()?;
         let existing: HashSet<String> = db.collections()?.into_iter().map(|c| c.name).collect();
-        let mut members: HashMap<String, Vec<String>> = HashMap::new();
+        let mut members: HashMap<String, Vec<ContentId>> = HashMap::new();
         for (content_id, shelves) in db.memberships()? {
             for shelf in shelves {
                 members.entry(shelf).or_default().push(content_id.clone());

@@ -9,6 +9,7 @@ use parallax_core::highlights::{
     BookHighlights, csv, escape, export_folder, file_stem, group, json, markdown,
 };
 use parallax_epub::Identifier;
+use parallax_library::HighlightColor;
 use parallax_library::{Book, Highlight, Source};
 
 fn book(id: i64, title: &str, author: &str) -> Book {
@@ -251,7 +252,7 @@ fn json_and_csv_hold_every_field() {
     let books = [book(1, "Dune", "Frank Herbert")];
     let mut item = highlight(1, "a", "=HYPERLINK(\"x\")");
     item.note = Some("-2, and a \"quote\"\nover two lines".into());
-    item.color = Some("blue".into());
+    item.color = Some(HighlightColor::Blue);
     item.on_device = Some(false);
     let items = [item];
     let groups: Vec<BookHighlights> = group(&books, &items);

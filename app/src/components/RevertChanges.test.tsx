@@ -53,6 +53,19 @@ const snapshots = [
   },
 ];
 
+describe("unfamiliar operations", () => {
+  it("names every change, and keeps the name of one it doesn't know", () => {
+    expect(
+      describeEntries([entry("move positions", ["KEpub/Dune.epub"])]),
+    ).toBe("Moved your place in Dune");
+    expect(describeEntries([entry("teleport", [])])).toBe("Changed teleport");
+    const snapshot = (op: string) =>
+      describeSnapshot({ op, detail: "3 books" } as Snapshot);
+    expect(snapshot("kindle-import")).toBe("Added from Kindle: 3 books");
+    expect(snapshot("teleport")).toBe("teleport 3 books");
+  });
+});
+
 describe("describing changes", () => {
   it("names one book and counts several", () => {
     const one = "file:///mnt/onboard/KEpub/Dune - Frank Herbert.kepub.epub";

@@ -10,6 +10,7 @@ use std::path::Path;
 use parallax_device::{DeviceBook, ReadStatus};
 use parallax_device_kobo::{KoboDevice, Position, set_read_status};
 use parallax_library::{Format, Library, LibraryHandle, Reading};
+use parallax_types::{ContentId, DeviceSerial};
 use serde::Serialize;
 
 /// Copies the reading progress Nickel shows for library books on `device`
@@ -37,9 +38,9 @@ pub fn sync_reading(
 /// all in one step so none goes in between.
 fn record_progress(
     library: &Library,
-    serial: &str,
+    serial: &DeviceSerial,
     books: Vec<DeviceBook>,
-    chapters: &HashMap<String, String>,
+    chapters: &HashMap<ContentId, String>,
 ) -> usize {
     let copies = library.device_copies(serial).unwrap_or_default();
     let mut n = 0;
@@ -48,19 +49,14 @@ fn record_progress(
             continue;
         };
         let chapter = chapters.get(&book.id).map(String::as_str);
-        let status = match book.read_status {
-            ReadStatus::Unread => "unread",
-            ReadStatus::Reading => "reading",
-            ReadStatus::Finished => "finished",
-        };
         let last_read = book.last_read.map(|d| d.to_rfc3339());
         let unchanged = library
             .reading(copy.book_id)
             .ok()
             .flatten()
             .is_some_and(|r| {
-                r.device_serial == serial
-                    && r.status == status
+                r.device_serial == *serial
+                    && r.status == book.read_status
                     && r.percent == book.percent_read
                     && r.last_read == last_read
                     && r.time_spent_secs == book.reading_time_secs
@@ -71,8 +67,8 @@ fn record_progress(
                 .record_reading(
                     copy.book_id,
                     &Reading {
-                        device_serial: serial.to_owned(),
-                        status: status.to_owned(),
+                        device_serial: serial.clone(),
+                        status: book.read_status,
                         percent: book.percent_read,
                         last_read: last_read.clone(),
                         time_spent_secs: book.reading_time_secs,
@@ -106,7 +102,7 @@ pub fn restore_positions(
     if !has_copies {
         return Ok(0);
     }
-    let unopened: Vec<String> = device
+    let unopened: Vec<ContentId> = device
         .open_db()?
         .books()?
         .into_iter()
@@ -127,9 +123,9 @@ pub fn restore_positions(
 /// Kobo since it last reported one.
 fn places_to_restore(
     library: &Library,
-    serial: &str,
-    unopened: &[String],
-) -> Vec<(String, Position)> {
+    serial: &DeviceSerial,
+    unopened: &[ContentId],
+) -> Vec<(ContentId, Position)> {
     let copies = library.device_copies(serial).unwrap_or_default();
     let mut pending = Vec::new();
     for copy in copies.iter().filter(|c| unopened.contains(&c.content_id)) {
@@ -149,7 +145,7 @@ fn places_to_restore(
             copy.content_id.clone(),
             Position {
                 chapter: saved.chapter,
-                status: if saved.status == "finished" { 2 } else { 1 },
+                status: saved.status,
                 percent: saved.percent,
                 last_read: saved
                     .last_read
@@ -299,7 +295,7 @@ pub fn sync_reader_places(
                 copy.content_id.clone(),
                 Position {
                     chapter: Some(place),
-                    status: 1,
+                    status: ReadStatus::Reading,
                     percent: percent.max(1),
                     last_read: reader_at.map(|d| d.format("%Y-%m-%dT%H:%M:%SZ").to_string()),
                     time_spent_secs: on_kobo.reading_time_secs,
@@ -322,7 +318,7 @@ pub fn change_reading_status(
     library: Option<&mut impl LibraryHandle>,
     device: &KoboDevice,
     backup_root: &Path,
-    content_ids: &[String],
+    content_ids: &[ContentId],
     status: ReadStatus,
     reset_position: bool,
     reset_time: bool,

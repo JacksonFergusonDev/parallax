@@ -9,9 +9,10 @@
 use std::collections::{HashMap, HashSet};
 
 use parallax_epub::{Identifier, Metadata};
+use parallax_types::Isbn;
 use rusqlite::{OptionalExtension, Row, params};
 
-use crate::book::identifier_in;
+use crate::book::isbn_in;
 use crate::{Book, Library, Result, normalize_authors};
 
 const WATCH: &str = "
@@ -28,7 +29,7 @@ const WATCH: &str = "
 struct Entry {
     /// The title as the library orders it (`COLLATE NOCASE`).
     order: String,
-    isbn: Option<String>,
+    isbn: Option<Isbn>,
     key: String,
 }
 
@@ -36,7 +37,7 @@ struct Entry {
 pub(crate) struct SimilarIndex {
     data_version: i64,
     books: HashMap<i64, Entry>,
-    by_isbn: HashMap<String, HashSet<i64>>,
+    by_isbn: HashMap<Isbn, HashSet<i64>>,
     by_key: HashMap<String, HashSet<i64>>,
 }
 
@@ -62,7 +63,7 @@ impl SimilarIndex {
             serde_json::from_str(&row.get::<_, String>(3)?).unwrap_or_default();
         let entry = Entry {
             order: title.to_ascii_lowercase(),
-            isbn: identifier_in(&identifiers, &["isbn"]).map(str::to_owned),
+            isbn: isbn_in(&identifiers),
             key: similarity_key(&title, &authors),
         };
         self.remove(id);
@@ -75,7 +76,7 @@ impl SimilarIndex {
     }
 
     /// The first match in the library's order, as a scan of it would find.
-    fn first(&self, isbn: Option<&str>, key: &str, exclude: Option<i64>) -> Option<i64> {
+    fn first(&self, isbn: Option<&Isbn>, key: &str, exclude: Option<i64>) -> Option<i64> {
         isbn.and_then(|isbn| self.by_isbn.get(isbn))
             .into_iter()
             .chain(self.by_key.get(key))
@@ -106,7 +107,12 @@ impl Library {
     /// A different book that is probably the same work: same ISBN, or same
     /// title and first author ignoring case and punctuation.
     pub(crate) fn find_similar(&self, book: &Book) -> Result<Option<i64>> {
-        self.find_matching(&book.title, &book.authors, book.isbn(), Some(book.id))
+        self.find_matching(
+            &book.title,
+            &book.authors,
+            book.isbn().as_ref(),
+            Some(book.id),
+        )
     }
 
     /// Whether book `id` has the title and first author of an EPUB's metadata,
@@ -123,13 +129,14 @@ impl Library {
     /// A library book with the same ISBN, or the same title and first
     /// author, as an EPUB's metadata.
     pub fn find_similar_to(&self, meta: &Metadata) -> Result<Option<i64>> {
-        let isbn = meta
-            .identifiers
-            .iter()
-            .find(|i| i.scheme.as_deref() == Some("isbn"))
-            .map(|i| i.value.as_str());
+        let isbn = isbn_in(&meta.identifiers);
         let title = meta.title.as_deref().unwrap_or_default();
-        self.find_matching(title, &normalize_authors(&meta.authors), isbn, None)
+        self.find_matching(
+            title,
+            &normalize_authors(&meta.authors),
+            isbn.as_ref(),
+            None,
+        )
     }
 
     /// Another book with this ISBN, or this title and first author.
@@ -137,7 +144,7 @@ impl Library {
         &self,
         title: &str,
         authors: &[String],
-        isbn: Option<&str>,
+        isbn: Option<&Isbn>,
         exclude: Option<i64>,
     ) -> Result<Option<i64>> {
         let version: i64 = self
@@ -207,8 +214,8 @@ impl Library {
 mod tests {
     use parallax_epub::Metadata;
 
-    use crate::Library;
     use crate::query_count::tests::with_books;
+    use crate::{Library, SnapshotOp};
 
     fn find(lib: &Library, title: &str) -> Option<i64> {
         lib.find_similar_to(&Metadata {
@@ -234,7 +241,7 @@ mod tests {
     #[test]
     fn a_restore_that_fails_partway_forgets_the_old_index() {
         let (_dir, mut lib) = with_books(1);
-        let snapshot = lib.snapshot("test", None).unwrap();
+        let snapshot = lib.snapshot(SnapshotOp::Tidy, None).unwrap();
         // An old version number on a current database: migrating it fails,
         // after the rows have been put back.
         rusqlite::Connection::open(&snapshot)

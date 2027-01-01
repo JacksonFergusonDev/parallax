@@ -63,7 +63,7 @@ pub(super) fn lookup(
         .or_else(|| number_after(web, "https://comicvine.com/"));
     let barcode = info
         .and_then(|info| info.get("GTIN"))
-        .or_else(|| book.isbn());
+        .or_else(|| book.identifier(&["isbn"]));
     query.upc = barcode
         .filter(|code| matches!(code.len(), 12 | 17) && code.bytes().all(|c| c.is_ascii_digit()));
 

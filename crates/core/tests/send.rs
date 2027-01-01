@@ -225,7 +225,7 @@ fn sends_library_books_with_edited_metadata() {
         "{again:?}"
     );
 
-    let copies = library.device_copies("N000000000001").unwrap();
+    let copies = library.device_copies(&"N000000000001".into()).unwrap();
     assert_eq!(copies[0].book_id, book.id);
     assert_eq!(
         copies[0].content_id,
@@ -449,7 +449,7 @@ fn sends_into_collection_and_applies_series_after_import() {
 #[test]
 fn rules_group_sent_books_before_and_after_import() {
     use parallax_core::kobo::rules::{Trigger, plan, run};
-    use parallax_library::{Rule, RuleKind};
+    use parallax_library::{RuleDraft, RuleKind};
     use rusqlite::Connection;
 
     let dir = tempfile::tempdir().unwrap();
@@ -483,22 +483,26 @@ fn rules_group_sent_books_before_and_after_import() {
     edit.tags = vec!["Favourites".into()];
     library.update(book.id, &edit).unwrap();
     library
-        .save_rule(&Rule {
-            id: 0,
-            kind: RuleKind::Author,
-            enabled: true,
-            min_books: 2,
-            prefix: String::new(),
-        })
+        .save_rule(
+            None,
+            &RuleDraft {
+                kind: RuleKind::Author,
+                enabled: true,
+                min_books: 2,
+                prefix: String::new(),
+            },
+        )
         .unwrap();
     library
-        .save_rule(&Rule {
-            id: 0,
-            kind: RuleKind::Tag,
-            enabled: true,
-            min_books: 1,
-            prefix: "#".into(),
-        })
+        .save_rule(
+            None,
+            &RuleDraft {
+                kind: RuleKind::Tag,
+                enabled: true,
+                min_books: 1,
+                prefix: "#".into(),
+            },
+        )
         .unwrap();
 
     send_library_books(
@@ -849,7 +853,12 @@ fn comics_added_from_the_kobo_get_their_details_updated_in_place() {
     };
     let content_id = format!("file:///mnt/onboard/{rel}");
     library
-        .record_device_copy(book.id, &kobo.version().serial, rel, &content_id)
+        .record_device_copy(
+            book.id,
+            &kobo.version().serial,
+            &rel.into(),
+            &content_id.clone().into(),
+        )
         .unwrap();
     let converter = Kepubify::locate().unwrap();
     let backups = dir.path().join("backups");
@@ -1289,7 +1298,12 @@ fn reads_plain_epub_bookmarks_and_chapter_starts_from_the_kobo() {
     let id = "file:///mnt/onboard/minimal.epub";
     fs::copy(library.book_file(book.id), mount.join(device_path)).unwrap();
     library
-        .record_device_copy(book.id, &kobo.version().serial, device_path, id)
+        .record_device_copy(
+            book.id,
+            &kobo.version().serial,
+            &device_path.into(),
+            &id.into(),
+        )
         .unwrap();
 
     let conn = Connection::open(mount.join(".kobo/KoboReader.sqlite")).unwrap();

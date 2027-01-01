@@ -14,6 +14,7 @@ use lettre::transport::smtp;
 use lettre::transport::smtp::authentication::Credentials;
 use lettre::{Message, SmtpTransport, Transport};
 use parallax_library::{Book, Format, Library, LibraryHandle};
+use parallax_types::ContentId;
 use serde::{Deserialize, Serialize};
 
 use crate::settings::{
@@ -332,8 +333,8 @@ fn send_each(
             let email = message(settings, &book, data)?;
             send(&email)?;
             Ok(SentInfo {
-                device_path: settings.to.trim().to_owned(),
-                content_id: String::new(),
+                device_path: settings.to.trim().into(),
+                content_id: ContentId::default(),
                 bytes,
                 skipped_pages: Vec::new(),
                 details_only: false,
@@ -349,6 +350,8 @@ fn send_each(
 
 #[cfg(test)]
 mod tests {
+    use parallax_library::SnapshotOp;
+
     use super::*;
 
     fn settings() -> EmailSettings {
@@ -514,7 +517,7 @@ mod tests {
             };
             let first = import(&mut library, &files[0]);
             let second = import(&mut library, &files[1]);
-            library.snapshot("test", None).unwrap();
+            library.snapshot(SnapshotOp::Tidy, None).unwrap();
             let mut library = Shared(std::rc::Rc::new(std::cell::RefCell::new(library)));
             let mut other = library.clone();
             let mut sent = 0;

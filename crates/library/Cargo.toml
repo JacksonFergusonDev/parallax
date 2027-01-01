@@ -11,6 +11,7 @@ license.workspace = true
 bindings = [
     "dep:specta",
     "parallax-epub/bindings",
+    "parallax-types/bindings",
 ]
 # Lets tests in other crates count what a command asks of the database.
 test-support = ["rusqlite/trace"]
@@ -19,6 +20,7 @@ test-support = ["rusqlite/trace"]
 chrono.workspace = true
 parallax-comic.workspace = true
 parallax-epub.workspace = true
+parallax-types = { workspace = true, features = ["sqlite"] }
 image.workspace = true
 rayon.workspace = true
 rusqlite.workspace = true

@@ -14,6 +14,7 @@ use std::path::Path;
 
 use parallax_device_kobo::KoboDevice;
 use parallax_library::{LibraryHandle, Rule, RuleKind};
+use parallax_types::ContentId;
 use serde::Serialize;
 
 use crate::kobo::collections::{CollectionChange, apply};
@@ -21,7 +22,7 @@ use crate::kobo::collections::{CollectionChange, apply};
 /// A book as far as rules are concerned.
 #[derive(Debug, Clone)]
 struct Item {
-    content_id: String,
+    content_id: ContentId,
     title: String,
     series: Option<String>,
     authors: Vec<String>,
@@ -38,7 +39,7 @@ pub struct PlannedCollection {
     pub name: String,
     /// The collection doesn't exist on the device yet.
     pub new: bool,
-    pub content_ids: Vec<String>,
+    pub content_ids: Vec<ContentId>,
     /// Titles of the books being added, for the preview.
     pub titles: Vec<String>,
 }
@@ -143,7 +144,7 @@ fn items(
     library: &mut impl LibraryHandle,
     device: &KoboDevice,
     device_books: Vec<parallax_device::DeviceBook>,
-    memberships: &HashMap<String, Vec<String>>,
+    memberships: &HashMap<ContentId, Vec<String>>,
 ) -> Vec<Item> {
     let copies: Vec<_> = library.with(|library| {
         library
@@ -153,7 +154,7 @@ fn items(
             .filter_map(|copy| Some((library.book(copy.book_id).ok()?, copy)))
             .collect()
     });
-    let mut by_id: HashMap<String, Item> = device_books
+    let mut by_id: HashMap<ContentId, Item> = device_books
         .into_iter()
         .map(|b| {
             let item = Item {
@@ -304,7 +305,7 @@ mod tests {
                 (
                     p.name.as_str(),
                     p.new,
-                    p.content_ids.iter().map(String::as_str).collect(),
+                    p.content_ids.iter().map(ContentId::as_str).collect(),
                 )
             })
             .collect();
@@ -340,7 +341,7 @@ mod tests {
             .map(|p| {
                 (
                     p.name.as_str(),
-                    p.content_ids.iter().map(String::as_str).collect(),
+                    p.content_ids.iter().map(ContentId::as_str).collect(),
                 )
             })
             .collect();

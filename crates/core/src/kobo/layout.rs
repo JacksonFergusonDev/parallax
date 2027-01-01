@@ -6,6 +6,7 @@ use std::path::Path;
 
 use parallax_device_kobo::{Alignment, KoboDevice, Layout, apply_layout};
 use parallax_library::{Library, LibraryHandle};
+use parallax_types::ContentId;
 
 use crate::settings::{
     self, KOBO_LAYOUT_ALIGNMENT, KOBO_LAYOUT_FONT, KOBO_LAYOUT_LINE_HEIGHT, KOBO_LAYOUT_MARGINS,
@@ -33,7 +34,7 @@ pub fn saved_layout(library: &Library) -> Layout {
 pub fn apply(
     device: &KoboDevice,
     backup_root: &Path,
-    content_ids: &[String],
+    content_ids: &[ContentId],
     layout: &Layout,
 ) -> parallax_device_kobo::Result<usize> {
     if content_ids.is_empty() || layout.is_empty() {
@@ -50,7 +51,7 @@ pub fn apply(
 pub fn pending(
     library: &mut impl LibraryHandle,
     device: &KoboDevice,
-) -> parallax_device_kobo::Result<Vec<String>> {
+) -> parallax_device_kobo::Result<Vec<ContentId>> {
     let serial = device.version().serial.clone();
     let copies = library
         .with(|library| library.device_copies(&serial))
@@ -60,7 +61,7 @@ pub fn pending(
     }
     let db = device.open_db()?;
     let set = db.books_with_layout()?;
-    let imported: Vec<String> = db.books()?.into_iter().map(|b| b.id).collect();
+    let imported: Vec<ContentId> = db.books()?.into_iter().map(|b| b.id).collect();
     Ok(copies
         .into_iter()
         .map(|c| c.content_id)

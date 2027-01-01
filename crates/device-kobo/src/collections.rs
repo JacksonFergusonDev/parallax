@@ -8,6 +8,7 @@
 //! Nickel imports a book (verified on firmware 4.38, spike S1).
 
 use chrono::Utc;
+use parallax_types::ContentId;
 use rusqlite::{OptionalExtension, Transaction, params};
 
 use crate::db::columns;
@@ -79,7 +80,7 @@ pub fn create_collection(tx: &Transaction, name: &str) -> Result<()> {
 
 /// Adds books to a collection, creating it if needed. Returns how many
 /// memberships were added (books already in it are skipped).
-pub fn add_to_collection(tx: &Transaction, name: &str, content_ids: &[String]) -> Result<usize> {
+pub fn add_to_collection(tx: &Transaction, name: &str, content_ids: &[ContentId]) -> Result<usize> {
     create_collection(tx, name)?;
     let name = name.trim();
     let mut added = 0;
@@ -120,7 +121,7 @@ pub fn add_to_collection(tx: &Transaction, name: &str, content_ids: &[String]) -
 pub fn remove_from_collection(
     tx: &Transaction,
     name: &str,
-    content_ids: &[String],
+    content_ids: &[ContentId],
 ) -> Result<usize> {
     let mut removed = 0;
     for id in content_ids {

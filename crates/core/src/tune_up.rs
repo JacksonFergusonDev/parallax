@@ -10,7 +10,7 @@
 use std::collections::HashMap;
 
 use parallax_epub::{RepairCounts, repairs};
-use parallax_library::{Book, Error, Format, Library, LibraryHandle};
+use parallax_library::{Book, Error, Format, Library, LibraryHandle, SnapshotOp};
 use serde::Serialize;
 
 use crate::enhance::{Accepted, save};
@@ -52,7 +52,7 @@ pub fn repair(library: &mut Library, ids: &[i64]) -> parallax_library::Result<Ve
     if !ids.is_empty() {
         let count = ids.len();
         let books = if count == 1 { "book" } else { "books" };
-        library.snapshot("repair", Some(&format!("{count} {books}")))?;
+        library.snapshot(SnapshotOp::Repair, Some(&format!("{count} {books}")))?;
     }
     ids.iter()
         .map(|&id| library.set_repaired(id, true))
@@ -83,7 +83,7 @@ pub fn start(
     if repairable.is_empty() && renames.is_empty() {
         return Ok(Started::default());
     }
-    library.snapshot("tune_up", None)?;
+    library.snapshot(SnapshotOp::TuneUp, None)?;
     let mut repaired = 0;
     for book in repairable {
         match library.set_repaired(book.book_id, true) {
@@ -107,7 +107,7 @@ pub fn save_found(
     snapshot: bool,
 ) -> parallax_library::Result<Vec<Book>> {
     if snapshot && !accepted.is_empty() {
-        library.snapshot("tune_up", None)?;
+        library.snapshot(SnapshotOp::TuneUp, None)?;
     }
     save(library, accepted)
 }

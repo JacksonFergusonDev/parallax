@@ -22,12 +22,11 @@ use parallax_core::kindle::{self, SendOptions};
 use parallax_core::kobo::catalog::books_on_device;
 use parallax_core::kobo::send::{send_library_books, update_on_device};
 use parallax_core::transfer::{Progress, SendOutcome};
-use parallax_device::Transport;
 use parallax_device_kindle::KindleDevice;
 use parallax_device_kindle::storage::DriveStorage;
 use parallax_device_kobo::KoboDevice;
 use parallax_epub::Epub;
-use parallax_library::{Error, ImportOutcome, Library, LibraryHandle};
+use parallax_library::{Error, ImportOutcome, Library, LibraryHandle, SnapshotOp};
 
 const SERIAL: &str = "N000000000001";
 const VERSION: &str =
@@ -178,7 +177,7 @@ impl Setup {
     }
 
     fn copies(&self) -> usize {
-        self.library(|l| l.device_copies(SERIAL).unwrap().len())
+        self.library(|l| l.device_copies(&SERIAL.into()).unwrap().len())
     }
 }
 
@@ -389,10 +388,9 @@ impl Two {
         fs::create_dir_all(kindle_root.join("system/thumbnails")).unwrap();
         let kindle = KindleDevice::new(
             Arc::new(DriveStorage::new(&kindle_root)),
-            kindle_root.to_string_lossy().into_owned(),
+            kindle_root.as_path().into(),
             "G0033W0000000001".into(),
             String::new(),
-            Transport::Drive,
             None,
         );
         let titled = |title: &str| {
@@ -406,7 +404,7 @@ impl Two {
         };
         let (second, third) = (titled("Second"), titled("Third"));
         let (second, snapshot) = setup.library(|library| {
-            let snapshot = library.snapshot("test", None).unwrap();
+            let snapshot = library.snapshot(SnapshotOp::Tidy, None).unwrap();
             let snapshot = snapshot.file_name().unwrap().to_string_lossy().into_owned();
             (added(library.import(&second).unwrap()), snapshot)
         });
@@ -595,7 +593,7 @@ fn never_takes_another_book_for_one_that_went(job: Job) {
                 two.setup.library(|library| {
                     let copies = [SERIAL, two.kindle.serial()]
                         .into_iter()
-                        .flat_map(|serial| library.device_copies(serial).unwrap());
+                        .flat_map(|serial| library.device_copies(&serial.into()).unwrap());
                     for copy in copies {
                         let edited = library.book(copy.book_id).unwrap().modified_at;
                         let stale = edited > copy.sent_at;
@@ -622,7 +620,7 @@ fn never_takes_another_book_for_one_that_went(job: Job) {
                 for book in library.books().unwrap() {
                     let copies = [SERIAL, two.kindle.serial()]
                         .into_iter()
-                        .flat_map(|serial| library.device_copies(serial).unwrap())
+                        .flat_map(|serial| library.device_copies(&serial.into()).unwrap())
                         .filter(|copy| copy.book_id == book.id)
                         .count();
                     let sent = job != Job::Export && book.id == two.setup.id;
@@ -694,7 +692,10 @@ fn a_batch_stops_if_its_kobo_is_swapped_for_another() {
         case_finishes(&format!("{job:?}"), move || {
             let two = Two::new(job);
             let before = two.on_devices();
-            let copies = || two.setup.library(|l| l.device_copies(SERIAL).unwrap());
+            let copies = || {
+                two.setup
+                    .library(|l| l.device_copies(&SERIAL.into()).unwrap())
+            };
             let recorded: Vec<_> = copies().into_iter().map(|c| c.sent_at).collect();
             let (gate, hold) = gate();
             let results = thread::scope(|s| {

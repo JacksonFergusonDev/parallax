@@ -9,6 +9,7 @@
 use std::collections::HashMap;
 
 use chrono::{DateTime, Utc};
+use parallax_types::ContentId;
 use serde::Serialize;
 
 use crate::db::{KoboDb, columns, parse_kobo_date};
@@ -20,7 +21,7 @@ const FINISHED_EVENT: i64 = 5;
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct FinishedEvent {
     /// The ContentID it was recorded for; the book may be gone since.
-    pub content_id: String,
+    pub content_id: ContentId,
     /// The latest time it was finished.
     pub at: Option<DateTime<Utc>>,
     /// How many times it was finished.
@@ -53,7 +54,7 @@ impl KoboDb {
     }
 
     /// Nickel's estimate of reading time left, in seconds, by ContentID.
-    pub fn time_left(&self) -> Result<HashMap<String, u64>> {
+    pub fn time_left(&self) -> Result<HashMap<ContentId, u64>> {
         let conn = self.connection();
         if !columns(conn, "content")?.contains("restofbookestimate") {
             return Ok(HashMap::new());
@@ -69,7 +70,7 @@ impl KoboDb {
     }
 
     /// Title and author of every book row, downloaded or not, by ContentID.
-    pub fn titles(&self) -> Result<HashMap<String, (String, Option<String>)>> {
+    pub fn titles(&self) -> Result<HashMap<ContentId, (String, Option<String>)>> {
         let mut stmt = self.connection().prepare(
             "SELECT ContentID, Title, Attribution FROM content
              WHERE BookID IS NULL AND Title IS NOT NULL AND Title != ''",

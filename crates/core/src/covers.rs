@@ -8,7 +8,7 @@ pub fn query(book: &Book) -> CoverQuery {
     CoverQuery {
         title: book.title.clone(),
         author: book.authors.first().cloned(),
-        isbn: book.isbn().map(str::to_owned),
+        isbn: book.isbn(),
         asin: book.asin().map(str::to_owned),
     }
 }

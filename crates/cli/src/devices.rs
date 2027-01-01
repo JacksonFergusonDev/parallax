@@ -28,7 +28,7 @@ pub fn run(volumes: Option<&Path>, json: bool) -> Result<()> {
                 None => "allowed".to_owned(),
                 Some(why) => format!("read-only: {why}"),
             };
-            rows.add_row([i.model, i.firmware, i.mount.display().to_string(), changes]);
+            rows.add_row([i.model, i.firmware, i.mount.to_string(), changes]);
         }
         println!("{rows}");
     }

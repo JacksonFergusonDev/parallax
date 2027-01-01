@@ -7,6 +7,7 @@
 
 use std::collections::{HashMap, HashSet};
 
+use parallax_types::DevicePath;
 use serde::{Deserialize, Serialize};
 
 use crate::collections;
@@ -41,7 +42,7 @@ pub type MetaCache = HashMap<String, BookMeta>;
 #[derive(Debug, Clone, PartialEq)]
 pub struct KindleBook {
     /// Path from the storage root, e.g. `documents/Title - Author.azw3`.
-    pub path: String,
+    pub path: DevicePath,
     pub meta: BookMeta,
     pub reading: ReadingData,
     /// From `system/collections.json` on older firmware.
@@ -215,7 +216,7 @@ pub fn scan(storage: &dyn Storage, cache: &mut MetaCache) -> Result<Vec<KindleBo
             };
             books.push(KindleBook {
                 collections: collections::for_path(&collections, &path),
-                path,
+                path: path.into(),
                 meta,
                 reading,
             });

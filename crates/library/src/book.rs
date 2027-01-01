@@ -1,6 +1,7 @@
 //! A book's details, and reading them from the database.
 
 use parallax_epub::{Contributor, Identifier, MetadataEdit};
+use parallax_types::Isbn;
 use rusqlite::{OptionalExtension, Row};
 use serde::Serialize;
 
@@ -68,8 +69,8 @@ impl Book {
         }
     }
 
-    pub fn isbn(&self) -> Option<&str> {
-        self.identifier(&["isbn"])
+    pub fn isbn(&self) -> Option<Isbn> {
+        isbn_in(&self.identifiers)
     }
 
     /// Amazon's id for the book: calibre stores one read from a Kindle file
@@ -80,9 +81,14 @@ impl Book {
 
     /// The first identifier with one of these schemes, given either as the
     /// scheme or as a `scheme:` prefix on the value (how calibre writes some).
-    pub(crate) fn identifier(&self, schemes: &[&str]) -> Option<&str> {
+    pub fn identifier(&self, schemes: &[&str]) -> Option<&str> {
         identifier_in(&self.identifiers, schemes)
     }
+}
+
+/// The first identifier that's an ISBN.
+pub(crate) fn isbn_in(identifiers: &[Identifier]) -> Option<Isbn> {
+    identifier_in(identifiers, &["isbn"]).and_then(Isbn::parse)
 }
 
 pub(crate) fn identifier_in<'a>(
@@ -217,7 +223,7 @@ mod tests {
             (None, "isbn:9780441013593"),
         ]);
         assert_eq!(calibre.asin(), Some("B0736185ZL"));
-        assert_eq!(calibre.isbn(), Some("9780441013593"));
+        assert_eq!(calibre.isbn(), Isbn::parse("9780441013593"));
         let schemed = with_ids(&[(Some("uuid"), "x"), (Some("AMAZON"), "B01MZI77C0")]);
         assert_eq!(schemed.asin(), Some("B01MZI77C0"));
         assert_eq!(schemed.isbn(), None);

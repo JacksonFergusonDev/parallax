@@ -5,6 +5,7 @@ use std::fmt::Display;
 
 use parallax_device::DeviceKind;
 use parallax_library::{BookKey, FileHold, LibraryHandle};
+use parallax_types::{ContentId, DevicePath};
 use serde::Serialize;
 
 #[derive(Debug, Clone, Serialize)]
@@ -39,7 +40,7 @@ pub enum Progress {
         index: usize,
         total: usize,
         file: String,
-        device_path: String,
+        device_path: DevicePath,
     },
     Failed {
         index: usize,
@@ -179,8 +180,8 @@ const _: fn(SendOutcome<String>) -> SendResult<String> = |outcome| outcome.resul
 #[derive(Debug, Clone, Serialize)]
 #[cfg_attr(feature = "bindings", derive(specta::Type))]
 pub struct SentInfo {
-    pub device_path: String,
-    pub content_id: String,
+    pub device_path: DevicePath,
+    pub content_id: ContentId,
     pub bytes: u64,
     /// Comic pages left out because they aren't readable images.
     pub skipped_pages: Vec<String>,

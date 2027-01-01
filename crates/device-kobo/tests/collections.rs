@@ -1,6 +1,7 @@
 use std::fs;
 use std::path::Path;
 
+use parallax_device::ContentId;
 use parallax_device_kobo::{
     Error, KoboDevice, add_to_collection, create_collection, delete_collection,
     remove_from_collection, rename_collection,
@@ -66,7 +67,7 @@ fn names(kobo: &KoboDevice) -> Vec<(String, usize)> {
 fn adds_books_including_not_yet_imported() {
     let dir = tempfile::tempdir().unwrap();
     let kobo = fake_kobo(dir.path());
-    let ids = vec![cid("Dune"), cid("Emma"), cid("Not Imported Yet")];
+    let ids = ["Dune", "Emma", "Not Imported Yet"].map(|book| ContentId::from(cid(book)));
     let added = with_writer(&kobo, dir.path(), |tx| {
         add_to_collection(tx, "Classics", &ids)
     })
@@ -92,7 +93,7 @@ fn adds_books_including_not_yet_imported() {
 fn removes_renames_and_deletes() {
     let dir = tempfile::tempdir().unwrap();
     let kobo = fake_kobo(dir.path());
-    let ids = vec![cid("Dune"), cid("Emma")];
+    let ids = ["Dune", "Emma"].map(|book| ContentId::from(cid(book)));
     with_writer(&kobo, dir.path(), |tx| add_to_collection(tx, "SF", &ids)).unwrap();
     with_writer(&kobo, dir.path(), |tx| {
         remove_from_collection(tx, "SF", &ids[1..])

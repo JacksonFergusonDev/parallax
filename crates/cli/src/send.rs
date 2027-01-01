@@ -53,7 +53,7 @@ pub fn print_sent(outcomes: &[SendOutcome], json: bool) -> Result<()> {
                     ),
                 ),
                 Ok(sent) if sent.skipped_pages.is_empty() => {
-                    (success("sent"), sent.device_path.clone())
+                    (success("sent"), sent.device_path.to_string())
                 }
                 Ok(sent) => (
                     warning("sent"),

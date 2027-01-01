@@ -9,6 +9,7 @@ use std::path::Path;
 
 use chrono::{DateTime, NaiveDateTime, Utc};
 use parallax_device::{Collection, DeviceBook, ReadStatus};
+use parallax_types::{ContentId, DevicePath};
 use rusqlite::{Connection, OpenFlags, Row};
 
 use crate::error::{Error, Result};
@@ -95,7 +96,7 @@ impl KoboDb {
     }
 
     /// All top-level sideloaded entries, including those hidden from the book list.
-    pub fn sideloaded_ids(&self) -> Result<HashSet<String>> {
+    pub fn sideloaded_ids(&self) -> Result<HashSet<ContentId>> {
         let mut stmt = self.conn.prepare(
             "SELECT ContentID FROM content WHERE BookID IS NULL AND ContentID LIKE 'file:///mnt/onboard/%'",
         )?;
@@ -105,7 +106,7 @@ impl KoboDb {
     }
 
     /// Nickel's cover cache identifiers, which can differ from the ContentID.
-    pub fn image_ids(&self) -> Result<HashMap<String, String>> {
+    pub fn image_ids(&self) -> Result<HashMap<ContentId, String>> {
         let mut stmt = self.conn.prepare(
             "SELECT ContentID, ImageId FROM content WHERE BookID IS NULL AND ImageId IS NOT NULL AND ImageId != ''",
         )?;
@@ -139,14 +140,16 @@ impl KoboDb {
 
     /// Collection memberships by ContentID, including books Nickel hasn't
     /// imported yet. calibre KOBOTOUCH.get_bookshelvesforbook, batched.
-    pub fn memberships(&self) -> Result<HashMap<String, Vec<String>>> {
+    pub fn memberships(&self) -> Result<HashMap<ContentId, Vec<String>>> {
         let mut stmt = self.conn.prepare(
             "SELECT ContentId, ShelfName FROM ShelfContent \
              WHERE NOT (_IsDeleted = 'true' OR _IsDeleted = 1) AND ShelfName IS NOT NULL \
              ORDER BY ShelfName COLLATE NOCASE",
         )?;
-        let mut map: HashMap<String, Vec<String>> = HashMap::new();
-        let rows = stmt.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?;
+        let mut map: HashMap<ContentId, Vec<String>> = HashMap::new();
+        let rows = stmt.query_map([], |r| {
+            Ok((r.get::<_, ContentId>(0)?, r.get::<_, String>(1)?))
+        })?;
         for row in rows {
             let (content_id, shelf) = row?;
             map.entry(content_id).or_default().push(shelf);
@@ -184,12 +187,29 @@ pub(crate) fn columns(conn: &Connection, table: &str) -> rusqlite::Result<HashSe
     stmt.query_map([table], |r| r.get(0))?.collect()
 }
 
+/// Nickel's `ReadStatus` for a status.
+pub(crate) fn status_code(status: ReadStatus) -> i64 {
+    match status {
+        ReadStatus::Unread => 0,
+        ReadStatus::Reading => 1,
+        ReadStatus::Finished => 2,
+    }
+}
+
+fn status_from_code(code: Option<i64>) -> ReadStatus {
+    match code {
+        Some(1) => ReadStatus::Reading,
+        Some(2) => ReadStatus::Finished,
+        _ => ReadStatus::Unread,
+    }
+}
+
 fn book_from_row(
     row: &Row,
-    shelves: &HashMap<String, Vec<String>>,
+    shelves: &HashMap<ContentId, Vec<String>>,
 ) -> rusqlite::Result<DeviceBook> {
-    let id: String = row.get("ContentID")?;
-    let path = id.strip_prefix(ONBOARD_PREFIX).map(str::to_owned);
+    let id: ContentId = row.get("ContentID")?;
+    let path = id.strip_prefix(ONBOARD_PREFIX).map(DevicePath::from);
     let percent: Option<i64> = row.get("___PercentRead")?;
     Ok(DeviceBook {
         title: row.get::<_, Option<String>>("Title")?.unwrap_or_default(),
@@ -198,11 +218,7 @@ fn book_from_row(
         path,
         series: non_empty(row.get("Series")?),
         series_number: non_empty(row.get("SeriesNumber")?),
-        read_status: match row.get::<_, Option<i64>>("ReadStatus")? {
-            Some(1) => ReadStatus::Reading,
-            Some(2) => ReadStatus::Finished,
-            _ => ReadStatus::Unread,
-        },
+        read_status: status_from_code(row.get("ReadStatus")?),
         percent_read: u8::try_from(percent.unwrap_or(0).clamp(0, 100)).unwrap_or(0),
         last_read: parse_kobo_date(row.get("DateLastRead")?),
         reading_time_secs: row

@@ -4,7 +4,7 @@ use std::fs::{self, File};
 use std::io::Write;
 use std::path::Path;
 
-use parallax_library::{ImportOutcome, Library};
+use parallax_library::{ImportOutcome, Library, SnapshotOp};
 use parallax_search::{Options, Results, Search};
 use zip::ZipWriter;
 use zip::write::SimpleFileOptions;
@@ -266,7 +266,7 @@ fn follows_books_as_they_are_added_removed_and_reverted() {
     assert_eq!(f.sync().added, 1);
     assert_eq!(titles(&f.find("comet")), ["Later"]);
 
-    f.library.snapshot("remove", None).unwrap();
+    f.library.snapshot(SnapshotOp::Remove, None).unwrap();
     f.library.remove(harbor).unwrap();
     // Gone from results at once, before the index catches up.
     assert!(f.find("lighthouse").books.is_empty());

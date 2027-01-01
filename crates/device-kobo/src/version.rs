@@ -6,10 +6,11 @@
 use std::fmt;
 
 use crate::error::{Error, Result};
+use parallax_types::DeviceSerial;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct VersionInfo {
-    pub serial: String,
+    pub serial: DeviceSerial,
     pub firmware: FirmwareVersion,
     /// e.g. `00000000-0000-0000-0000-000000000388`.
     pub model_id: String,
@@ -23,7 +24,7 @@ impl VersionInfo {
             return Err(bad());
         }
         Ok(Self {
-            serial: fields[0].to_owned(),
+            serial: fields[0].into(),
             firmware: FirmwareVersion::parse(fields[2]).ok_or_else(bad)?,
             model_id: fields.last().copied().unwrap_or_default().to_owned(),
         })

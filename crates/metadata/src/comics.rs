@@ -1,11 +1,10 @@
 //! Manga series and editions from Mangainfo, and individual issues from Metron.
 
+use parallax_types::Isbn;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use super::{
-    Confidence, Fetch, FetchError, Hit, Lookup, SeriesFound, Source, alnum, isbn_key, pick_genres,
-};
+use super::{Confidence, Fetch, FetchError, Hit, Lookup, SeriesFound, Source, alnum, pick_genres};
 
 const MANGAINFO: &str = "https://mangainfo.com/api/v1";
 const METRON: &str = "https://metron.cloud/api/issue/";
@@ -124,7 +123,7 @@ impl Match {
 pub struct Query<'a> {
     pub series: &'a str,
     pub authors: &'a [String],
-    pub isbn: Option<&'a str>,
+    pub isbn: Option<Isbn>,
     pub volume: Option<&'a str>,
     pub issue: Option<&'a str>,
     pub run: Option<&'a str>,
@@ -154,22 +153,6 @@ fn string(value: &Value) -> Option<&str> {
 
 fn array(value: &Value) -> &[Value] {
     value.as_array().map_or(&[], Vec::as_slice)
-}
-
-pub fn isbn(value: &str) -> Option<String> {
-    let key = isbn_key(value);
-    let valid = match key.len() {
-        10 => {
-            key[..9].bytes().all(|c| c.is_ascii_digit())
-                && (key.as_bytes()[9].is_ascii_digit() || key.ends_with('X'))
-        }
-        13 => {
-            (key.starts_with("978") || key.starts_with("979"))
-                && key.bytes().all(|c| c.is_ascii_digit())
-        }
-        _ => false,
-    };
-    valid.then_some(key)
 }
 
 fn mangainfo_slug(value: &str) -> Option<&str> {
@@ -211,7 +194,7 @@ fn name_agrees(authors: &[String], found: &[String]) -> bool {
 
 pub fn mangainfo(fetch: &dyn Fetch, query: &Query<'_>) -> Result<Option<Match>, FetchError> {
     let mut edition = Value::Null;
-    if let Some(isbn) = query.isbn.and_then(isbn) {
+    if let Some(isbn) = &query.isbn {
         edition = get_json(fetch.get(&format!("{MANGAINFO}/volumes/{isbn}"), &[]))?;
     }
     let saved = query
@@ -575,7 +558,7 @@ mod tests {
             &Fixture,
             &Query {
                 series: "Scanned pages",
-                isbn: Some("978-1-59307-020-5"),
+                isbn: Isbn::parse("978-1-59307-020-5"),
                 ..Query::default()
             },
         )

@@ -1,5 +1,5 @@
 //! Kindle adapter: finds Kindles for `list_devices`, routes device commands
-//! for a Kindle's mount (or `mtp:` key) to `parallax_core::kindle`. No
+//! for a Kindle's mount or MTP address to `parallax_core::kindle`. No
 //! business logic here.
 
 use std::collections::HashMap;
@@ -9,11 +9,11 @@ use std::sync::Mutex;
 use parallax_core::kindle as core_kindle;
 use parallax_core::settings::{KINDLE_PAGE_NUMBERS, is_on};
 use parallax_core::transfer::{ChosenBooks, Progress, SendOutcome};
-use parallax_device::{Capabilities, DeviceInfo, DeviceKind, Transport};
-use parallax_device_kindle::detect::{self, Unavailable};
-use parallax_device_kindle::{
-    Connections, KindleBook, KindleDevice, MTP_PREFIX, MetaCache, models,
+use parallax_device::{
+    Capabilities, ContentId, DeviceAddress, DeviceInfo, DeviceKind, DeviceSerial, Transport,
 };
+use parallax_device_kindle::detect::{self, Unavailable};
+use parallax_device_kindle::{Connections, KindleBook, KindleDevice, MetaCache, models};
 use parallax_library::LibraryHandle;
 use tauri::ipc::Channel;
 use tauri::{AppHandle, Manager};
@@ -28,7 +28,7 @@ use crate::shared_library::SharedLibrary;
 pub struct Kindles {
     connections: Connections,
     /// Book headers by Kindle serial, so a scan only reads new files.
-    cache: Mutex<HashMap<String, MetaCache>>,
+    cache: Mutex<HashMap<DeviceSerial, MetaCache>>,
 }
 
 impl Kindles {
@@ -47,27 +47,30 @@ impl Kindles {
         };
         let mut cache = caches().remove(device.serial()).unwrap_or_default();
         let result = f(&mut cache);
-        caches().insert(device.serial().to_owned(), cache);
+        caches().insert(device.serial().clone(), cache);
         result
     }
 }
 
-/// The Kindle at `mount` (a drive) or `mtp:<serial>`, if that's what it is.
-pub fn open(kindles: &Kindles, mount: &Path) -> Option<KindleDevice> {
-    let key = mount.to_string_lossy();
-    if key.starts_with(MTP_PREFIX) {
-        return kindles.connections.get(&key);
-    }
-    if !mount.join(".kobo").is_dir() && detect::is_kindle_drive(mount, true) {
-        return detect::open_drive(mount).ok();
-    }
-    None
+fn is_kindle_drive(mount: &Path) -> bool {
+    !mount.join(".kobo").is_dir() && detect::is_kindle_drive(mount, true)
 }
 
-/// Whether `mount` names a Kindle rather than a Kobo.
-pub fn is_kindle(mount: &Path) -> bool {
-    mount.to_string_lossy().starts_with(MTP_PREFIX)
-        || (!mount.join(".kobo").is_dir() && detect::is_kindle_drive(mount, true))
+/// The Kindle at `address`, if that's what it is.
+pub fn open(kindles: &Kindles, address: &DeviceAddress) -> Option<KindleDevice> {
+    match address {
+        DeviceAddress::Mtp(serial) => kindles.connections.get(serial),
+        DeviceAddress::Drive(mount) if is_kindle_drive(mount) => detect::open_drive(mount).ok(),
+        DeviceAddress::Drive(_) => None,
+    }
+}
+
+/// Whether `address` names a Kindle rather than a Kobo.
+pub fn is_kindle(address: &DeviceAddress) -> bool {
+    match address {
+        DeviceAddress::Mtp(_) => true,
+        DeviceAddress::Drive(mount) => is_kindle_drive(mount),
+    }
 }
 
 fn unavailable_info(u: &Unavailable) -> DeviceInfo {
@@ -77,7 +80,7 @@ fn unavailable_info(u: &Unavailable) -> DeviceInfo {
         model: name,
         firmware: String::new(),
         serial: u.serial.clone(),
-        mount: PathBuf::from(format!("{MTP_PREFIX}{}", u.serial)),
+        mount: DeviceAddress::Mtp(u.serial.clone()),
         transport: Transport::Mtp,
         capabilities: Capabilities {
             native_collections: false,
@@ -174,17 +177,22 @@ pub fn send(
 pub fn remove(
     library: &SharedLibrary,
     device: &KindleDevice,
-    paths: &[String],
+    content_ids: &[ContentId],
     mut progress: impl FnMut(usize, usize),
 ) -> Vec<parallax_core::device_books::RemoveOutcome> {
-    core_kindle::remove_from_device(Some(&mut library.clone()), device, paths, &mut progress)
+    core_kindle::remove_from_device(
+        Some(&mut library.clone()),
+        device,
+        content_ids,
+        &mut progress,
+    )
 }
 
 pub fn import(
     kindles: &Kindles,
     library: &SharedLibrary,
     device: &KindleDevice,
-    paths: Option<&[String]>,
+    content_ids: Option<&[ContentId]>,
     progress: impl FnMut(usize, usize, &str),
 ) -> CmdResult<Vec<parallax_core::device_books::DeviceImportOutcome>> {
     let books = kindles.scan(device).map_err(err)?;
@@ -193,7 +201,7 @@ pub fn import(
         &mut library.clone(),
         device,
         &books,
-        paths,
+        content_ids,
         &converter,
         progress,
     ))
@@ -212,11 +220,11 @@ pub fn reconcile(
 }
 
 pub fn eject(kindles: &Kindles, device: &KindleDevice) -> CmdResult<()> {
-    if device.transport() == Transport::Mtp {
-        kindles.connections.eject(device.key()).map_err(err)
-    } else {
-        device.eject().map_err(err)
+    match device.address() {
+        DeviceAddress::Mtp(serial) => kindles.connections.eject(serial),
+        DeviceAddress::Drive(_) => device.eject(),
     }
+    .map_err(err)
 }
 
 pub fn report(kindles: &Kindles, device: &KindleDevice, path: &Path) -> CmdResult<()> {

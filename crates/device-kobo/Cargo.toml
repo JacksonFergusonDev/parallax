@@ -11,12 +11,14 @@ license.workspace = true
 bindings = [
     "dep:specta",
     "parallax-device/bindings",
+    "parallax-types/bindings",
 ]
 
 [dependencies]
 chrono.workspace = true
 parallax-device.workspace = true
 parallax-paths.workspace = true
+parallax-types = { workspace = true, features = ["sqlite"] }
 rusqlite.workspace = true
 serde.workspace = true
 serde_json.workspace = true

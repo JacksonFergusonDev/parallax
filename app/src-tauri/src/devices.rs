@@ -7,7 +7,8 @@ use parallax_core::kobo::catalog::device_catalog;
 use parallax_core::kobo::connect::{Reconciled, reconcile};
 use parallax_core::kobo::upkeep::{History, history};
 use parallax_core::settings::{KINDLE_FREE_FROM_PHOTOS, KOBO_FIRMWARE_CHECK, is_on};
-use parallax_device::DeviceInfo;
+use parallax_device::{ContentId, DeviceSerial};
+use parallax_device::{DeviceAddress, DeviceInfo};
 use parallax_device_kobo::{BackupInfo, RestoreOutcome, tidy_apple_double};
 use tauri::{AppHandle, State, Webview};
 
@@ -36,7 +37,10 @@ pub async fn list_devices(state: State<'_, AppState>) -> CmdResult<Vec<DeviceInf
 
 /// Everything that happens when a device connects, as Settings say.
 #[tauri::command]
-pub async fn reconcile_device(state: State<'_, AppState>, mount: PathBuf) -> CmdResult<Reconciled> {
+pub async fn reconcile_device(
+    state: State<'_, AppState>,
+    mount: DeviceAddress,
+) -> CmdResult<Reconciled> {
     let mut library = state.library.clone();
     let backups = state.backup_root.clone();
     let devices = state.devices.clone();
@@ -58,7 +62,7 @@ pub async fn reconcile_device(state: State<'_, AppState>, mount: PathBuf) -> Cmd
 
 /// Ejects the device, once anything using it has finished.
 #[tauri::command]
-pub async fn eject_device(state: State<'_, AppState>, mount: PathBuf) -> CmdResult<()> {
+pub async fn eject_device(state: State<'_, AppState>, mount: DeviceAddress) -> CmdResult<()> {
     let devices = state.devices.clone();
     blocking(move || {
         devices.with(&mount, |connected| match connected {
@@ -73,7 +77,7 @@ pub async fn eject_device(state: State<'_, AppState>, mount: PathBuf) -> CmdResu
 #[tauri::command]
 pub async fn books_on_device(
     state: State<'_, AppState>,
-    mount: PathBuf,
+    mount: DeviceAddress,
 ) -> CmdResult<Vec<OnDevice>> {
     let mut library = state.library.clone();
     let devices = state.devices.clone();
@@ -95,7 +99,7 @@ pub async fn books_on_device(
 pub async fn device_books(
     app: AppHandle,
     state: State<'_, AppState>,
-    mount: PathBuf,
+    mount: DeviceAddress,
 ) -> CmdResult<Vec<DeviceBookView>> {
     let cache = kindle::cover_cache(&app)?;
     let mut library = state.library.clone();
@@ -128,9 +132,9 @@ pub async fn remove_from_device(
     webview: Webview,
     progress: ReportTo<BookProgress>,
     state: State<'_, AppState>,
-    mount: PathBuf,
-    content_ids: Vec<String>,
-    expected_serial: Option<String>,
+    mount: DeviceAddress,
+    content_ids: Vec<ContentId>,
+    expected_serial: Option<DeviceSerial>,
 ) -> CmdResult<Vec<RemoveOutcome>> {
     let progress = progress.open(webview);
     let mut library = state.library.clone();
@@ -152,7 +156,7 @@ pub async fn remove_from_device(
         // is the one changed.
         devices.with(&mount, |connected| match connected {
             Connected::Kindle(kindle) => {
-                if expected_serial.is_some_and(|serial| serial != kindle.serial()) {
+                if expected_serial.is_some_and(|serial| serial != *kindle.serial()) {
                     return Err(
                         "A different Kindle is connected. Confirm the removal again.".into(),
                     );
@@ -186,7 +190,7 @@ pub async fn remove_from_device(
 #[tauri::command]
 pub async fn device_backups(
     state: State<'_, AppState>,
-    mount: PathBuf,
+    mount: DeviceAddress,
 ) -> CmdResult<Vec<BackupInfo>> {
     let backups = state.backup_root.clone();
     let devices = state.devices.clone();
@@ -196,7 +200,7 @@ pub async fn device_backups(
 #[tauri::command]
 pub async fn device_restore(
     state: State<'_, AppState>,
-    mount: PathBuf,
+    mount: DeviceAddress,
     file: String,
 ) -> CmdResult<RestoreOutcome> {
     let backups = state.backup_root.clone();
@@ -211,7 +215,10 @@ pub async fn device_restore(
 
 /// What Parallax's `/.parallax/` records say about the device.
 #[tauri::command]
-pub async fn device_history(state: State<'_, AppState>, mount: PathBuf) -> CmdResult<History> {
+pub async fn device_history(
+    state: State<'_, AppState>,
+    mount: DeviceAddress,
+) -> CmdResult<History> {
     let devices = state.devices.clone();
     blocking(move || devices.with_kobo(&mount, |kobo| Ok(history(kobo, HISTORY_SHOWN)))).await
 }
@@ -221,7 +228,7 @@ pub async fn device_history(state: State<'_, AppState>, mount: PathBuf) -> CmdRe
 #[tauri::command]
 pub async fn device_report(
     state: State<'_, AppState>,
-    mount: PathBuf,
+    mount: DeviceAddress,
     path: PathBuf,
 ) -> CmdResult<()> {
     let devices = state.devices.clone();
@@ -241,7 +248,7 @@ pub async fn device_report(
 #[tauri::command]
 pub async fn kobo_health(
     state: State<'_, AppState>,
-    mount: PathBuf,
+    mount: DeviceAddress,
 ) -> CmdResult<parallax_core::kobo::upkeep::Health> {
     let devices = state.devices.clone();
     blocking(move || {
@@ -257,7 +264,7 @@ pub async fn kobo_health(
 #[tauri::command]
 pub async fn kobo_firmware_check(
     state: State<'_, AppState>,
-    mount: PathBuf,
+    mount: DeviceAddress,
 ) -> CmdResult<Option<parallax_core::kobo::firmware::FirmwareUpdate>> {
     let library = state.library.clone();
     let devices = state.devices.clone();
@@ -274,7 +281,7 @@ pub async fn kobo_firmware_check(
 
 /// Deletes macOS `._*` files from the device; returns how many.
 #[tauri::command]
-pub async fn tidy_device(state: State<'_, AppState>, mount: PathBuf) -> CmdResult<usize> {
+pub async fn tidy_device(state: State<'_, AppState>, mount: DeviceAddress) -> CmdResult<usize> {
     let devices = state.devices.clone();
     blocking(move || devices.with_kobo(&mount, |kobo| Ok(tidy_apple_double(kobo)))).await
 }
@@ -282,7 +289,10 @@ pub async fn tidy_device(state: State<'_, AppState>, mount: PathBuf) -> CmdResul
 /// Deletes cached covers of books no longer on the device; returns
 /// (files, bytes).
 #[tauri::command]
-pub async fn clean_images(state: State<'_, AppState>, mount: PathBuf) -> CmdResult<(usize, u64)> {
+pub async fn clean_images(
+    state: State<'_, AppState>,
+    mount: DeviceAddress,
+) -> CmdResult<(usize, u64)> {
     let devices = state.devices.clone();
     blocking(move || {
         devices.with_kobo(&mount, |kobo| {

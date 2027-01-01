@@ -34,13 +34,13 @@ export interface Commands {
 	device_restore: { args: { mount: string; file: string }; result: RestoreOutcome };
 	books_on_device: { args: { mount: string }; result: OnDevice[] };
 	device_books: { args: { mount: string }; result: DeviceBook[] };
-	remove_from_device: { args: { progress?: Channel<BookProgress> | null; mount: string; contentIds: string[]; expectedSerial?: string | null }; result: RemoveOutcome[] };
+	remove_from_device: { args: { progress?: Channel<BookProgress> | null; mount: string; contentIds: ContentId[]; expectedSerial?: DeviceSerial | null }; result: RemoveOutcome[] };
 	update_books: { args: { progress?: Channel<Progress> | null; mount: string; ids: number[] }; result: SendOutcome[] };
 	tidy_device: { args: { mount: string }; result: number };
 	device_history: { args: { mount: string }; result: DeviceHistory };
 	send_books: { args: { progress?: Channel<Progress> | null; mount: string; ids: number[]; collection?: string | null }; result: Sent };
 	comic_transfer_estimate: { args: { mount: string; ids: number[] }; result: TransferEstimate | null };
-	import_from_device: { args: { progress?: Channel<BookProgress> | null; mount: string; contentIds?: string[] | null }; result: DeviceImportOutcome[] };
+	import_from_device: { args: { progress?: Channel<BookProgress> | null; mount: string; contentIds?: ContentId[] | null }; result: DeviceImportOutcome[] };
 	calibre_default_library: { args: Record<string, never>; result: string | null };
 	reading_stats: { args: { mount?: string | null }; result: SavedStats | null };
 	genres_plan: { args: { mount?: string | null }; result: TidyPlan };
@@ -56,15 +56,15 @@ export interface Commands {
 	tune_up_start: { args: Record<string, never>; result: Started };
 	tune_up_save: { args: { accepted: Accepted[]; snapshot?: boolean | null }; result: LibraryBook[] };
 	annotations_list: { args: { id: number }; result: Annotation[] };
-	annotations_export: { args: { id: number; format: string; path: string }; result: number };
+	annotations_export: { args: { id: number; format: AnnotationFormat; path: string }; result: number };
 	highlights_list: { args: Record<string, never>; result: Highlight[] };
 	highlights_export: { args: { format: HighlightFormat; path: string; keys?: string[] | null }; result: HighlightsExported };
 	book_highlights: { args: { id: number }; result: ReaderHighlight[] };
 	device_report: { args: { mount: string; path: string }; result: void };
 	clean_images: { args: { mount: string }; result: [number, number] };
 	merge_collections: { args: { mount: string }; result: number };
-	set_reading_status: { args: { mount: string; contentIds: string[]; status: ReadStatus; resetPosition: boolean; resetTime: boolean }; result: number };
-	set_reading_layout: { args: { mount: string; contentIds: string[] }; result: number };
+	set_reading_status: { args: { mount: string; contentIds: ContentId[]; status: ReadStatus; resetPosition: boolean; resetTime: boolean }; result: number };
+	set_reading_layout: { args: { mount: string; contentIds: ContentId[] }; result: number };
 	library_export: { args: { progress?: Channel<BookProgress> | null; ids: number[]; destination: string; request: ExportRequest }; result: Exported[] };
 	archive_settings: { args: { path: string }; result: number };
 	archive_use_settings: { args: { path: string }; result: number };
@@ -93,7 +93,7 @@ export interface Commands {
 	folder_groups: { args: { mount: string }; result: FolderGroup[] };
 	reconcile_device: { args: { mount: string }; result: Reconciled };
 	rules_list: { args: Record<string, never>; result: Rule[] };
-	rules_save: { args: { rule: Rule }; result: Rule };
+	rules_save: { args: { id?: number | null; rule: RuleDraft }; result: Rule };
 	rules_delete: { args: { id: number }; result: void };
 	rules_preview: { args: { mount: string }; result: PlannedCollection[] };
 	rules_apply: { args: { mount: string }; result: number };
@@ -219,8 +219,9 @@ export type Accepted = {
 export type Annotation = {
 	/** The device's id for it (Kobo `BookmarkID`). */
 	id: string,
-	device_serial: string,
-	/** "highlight", "note", "bookmark" or "markup". */
+	device_serial: DeviceSerial,
+	/** The make of device it was copied from. */
+	source: DeviceKind,
 	kind: AnnotationKind,
 	text: string | null,
 	note: string | null,
@@ -233,12 +234,14 @@ export type Annotation = {
 	on_device: boolean,
 };
 
-export type AnnotationKind = "highlight" |
-/** A highlight with a note. */
-"note" |
-/** A dog-ear: a marked page with no text. */
+/** What a book's annotations can be saved as. */
+export type AnnotationFormat = "markdown" | "json";
+
+/** What an annotation made on a device is. */
+export type AnnotationKind = "highlight" | "note" |
+/** A marked page, called a dogear on a Kobo. */
 "bookmark" |
-/** Handwriting on stylus models. */
+/** Handwriting or a drawing made with a stylus. */
 "markup";
 
 /** The whole app's appearance. Readers follow it unless they choose otherwise. */
@@ -454,7 +457,7 @@ export type Collection = {
 	book_count: number,
 };
 
-export type CollectionChange = { kind: "create"; name: string } | { kind: "rename"; from: string; to: string } | { kind: "delete"; name: string } | { kind: "add"; name: string; content_ids: string[] } | { kind: "remove"; name: string; content_ids: string[] };
+export type CollectionChange = { kind: "create"; name: string } | { kind: "rename"; from: string; to: string } | { kind: "delete"; name: string } | { kind: "add"; name: string; content_ids: ContentId[] } | { kind: "remove"; name: string; content_ids: ContentId[] };
 
 /** A Kobo collection to rename, or merge into the standard one. */
 export type CollectionTidy = {
@@ -491,6 +494,9 @@ export type ComicPage = {
 	width: number,
 	height: number,
 };
+
+/** What a device calls a book: a Kobo's `ContentID`, or a Kindle file's path. */
+export type ContentId = string;
 
 /**
  * Someone other than an author, with their MARC relator role ("trl"
@@ -539,14 +545,14 @@ export type DeviceBook = {
 
 export type DeviceBookFields = {
 	/** Stable device-side identifier (Kobo: `ContentID`). */
-	id: string,
+	id: ContentId,
 	title: string,
 	author: string | null,
 	/**
 	 * Path relative to the mount point for sideloaded books; `None` for
 	 * store books whose files the user can't manage directly.
 	 */
-	path: string | null,
+	path: DevicePath | null,
 	sideloaded: boolean,
 	series: string | null,
 	series_number: string | null,
@@ -570,9 +576,9 @@ export type DeviceDuplicateGroup = {
 /** What Parallax's `/.parallax/` records say about a Kobo. */
 export type DeviceHistory = {
 	/** ContentIDs of Parallax-written books changed by something else since. */
-	changed: string[],
+	changed: ContentId[],
 	/** ContentIDs of Parallax-written books no longer on the device. */
-	missing: string[],
+	missing: ContentId[],
 } & DeviceState;
 
 export type DeviceImport =
@@ -582,7 +588,7 @@ export type DeviceImport =
 { kind: "linked"; book_id: number } | { kind: "skipped"; reason: string };
 
 export type DeviceImportOutcome = {
-	content_id: string,
+	content_id: ContentId,
 	title: string,
 	result: Result<DeviceImport, string>,
 };
@@ -592,11 +598,7 @@ export type DeviceInfo = {
 	/** Human-readable model, e.g. "Kobo Libra 2". */
 	model: string,
 	firmware: string,
-	serial: string,
-	/**
-	 * Where the device's storage is mounted on this computer. For an MTP
-	 * device, which has no mount point, an `mtp:` key that identifies it.
-	 */
+	serial: DeviceSerial,
 	mount: string,
 	transport: Transport,
 	capabilities: Capabilities,
@@ -620,10 +622,11 @@ export type DeviceInfo = {
 	tested: boolean,
 };
 
+/** Which make of e-reader something is, or came from. */
 export type DeviceKind = "kobo" | "kindle";
 
 export type DeviceMember = {
-	content_id: string,
+	content_id: ContentId,
 	/** "KEPUB", "EPUB", "PDF"… or "Kobo store". */
 	format: string,
 	size: number | null,
@@ -632,6 +635,15 @@ export type DeviceMember = {
 	/** Suggested for removal. */
 	remove: boolean,
 };
+
+/**
+ * A change Parallax makes to a Kobo. Logs on Kobos hold these names, so they never
+ * change.
+ */
+export type DeviceOp = "send" | "replace" | "update_details" | "remove" | "collection" | "series" | "tidy" | "restore" | "reading status" | "reading layout" | "restore positions" | "move positions" | "clean images";
+
+/** A file on a device, relative to its storage and with `/` between folders. */
+export type DevicePath = string;
 
 /** A device annotation whose range was verified against the reader's EPUB. */
 export type DeviceReaderHighlight = {
@@ -645,10 +657,16 @@ export type DeviceReaderHighlight = {
 export type DeviceRecord = {
 	format: number,
 	device_id: string,
-	serial: string,
+	serial: DeviceSerial,
 	first_write: Stamp,
 	last_write: Stamp,
 };
+
+/**
+ * An e-reader's serial number, or what stands in for one on a Kindle
+ * drive that doesn't say.
+ */
+export type DeviceSerial = string;
 
 /**
  * What `/.parallax/` says, for display. Problems reading it are listed rather
@@ -792,7 +810,7 @@ export type Folder = "library" | "backups" | "data";
  */
 export type FolderGroup = {
 	folder: string,
-	content_ids: string[],
+	content_ids: ContentId[],
 };
 
 /** What a folder export did, by file name. */
@@ -1044,6 +1062,7 @@ export type Highlight = {
 	key: string,
 } & HighlightFields;
 
+/** The colour of a highlight made in the in-app reader. */
 export type HighlightColor = "yellow" | "green" | "blue" | "pink";
 
 /**
@@ -1065,7 +1084,7 @@ export type HighlightFields = {
 	note: string | null,
 	chapter: string | null,
 	/** Only highlights made in Parallax have a colour. */
-	color: string | null,
+	color: HighlightColor | null,
 	/** Everywhere it was made, without repeats. */
 	sources: HighlightSource[],
 	created: string | null,
@@ -1253,9 +1272,9 @@ export type ListedBookSummary = {
 export type LogEntry = {
 	at: string,
 	parallax_version: string,
-	/** e.g. `send`, `replace`, `remove`, `collection`, `series`, `tidy`. */
-	op: string,
-	content_ids?: string[],
+	/** What was done. Another version may log something this one doesn't know. */
+	op: Recorded<DeviceOp>,
+	content_ids?: ContentId[],
 	detail?: string,
 	/** File name of the database backup taken before the change. */
 	backup?: string,
@@ -1264,7 +1283,7 @@ export type LogEntry = {
 };
 
 export type ManagedBook = {
-	content_id: string,
+	content_id: ContentId,
 	/** Relative to the mount point. */
 	path: string,
 	/** The desktop library's id for the book, when it came from the library. */
@@ -1307,7 +1326,7 @@ export type MetadataOrigin = { kind: "manual" } | { kind: "lookup"; sources: str
 export type Mismatch = {
 	/** Relative to the mount point. */
 	path: string,
-	content_id: string,
+	content_id: ContentId,
 	/** From the database, for entries; the file name for files. */
 	title: string,
 };
@@ -1315,8 +1334,8 @@ export type Mismatch = {
 /** A library book whose copy is on the connected device. */
 export type OnDevice = {
 	book_id: number,
-	device_path: string,
-	content_id: string,
+	device_path: DevicePath,
+	content_id: ContentId,
 	sent_at: string,
 	/** The book was edited (metadata or cover) after it was sent. */
 	stale: boolean,
@@ -1364,12 +1383,12 @@ export type PlannedCollection = {
 	name: string,
 	/** The collection doesn't exist on the device yet. */
 	new: boolean,
-	content_ids: string[],
+	content_ids: ContentId[],
 	/** Titles of the books being added, for the preview. */
 	titles: string[],
 };
 
-export type Progress = { stage: "preparing"; index: number; total: number; file: string } | { stage: "converting"; index: number; total: number; file: string } | { stage: "processing_comic"; index: number; total: number; file: string; page: number; pages: number } | { stage: "copying"; index: number; total: number; file: string; bytes: number; total_bytes: number } | { stage: "done"; index: number; total: number; file: string; device_path: string } | { stage: "failed"; index: number; total: number; file: string; error: string };
+export type Progress = { stage: "preparing"; index: number; total: number; file: string } | { stage: "converting"; index: number; total: number; file: string } | { stage: "processing_comic"; index: number; total: number; file: string; page: number; pages: number } | { stage: "copying"; index: number; total: number; file: string; bytes: number; total_bytes: number } | { stage: "done"; index: number; total: number; file: string; device_path: DevicePath } | { stage: "failed"; index: number; total: number; file: string; error: string };
 
 export type Proposal = {
 	book_id: number,
@@ -1432,6 +1451,7 @@ export type Ratings = {
 	against_goodreads: RatingGap | null,
 };
 
+/** How far you are in a book, as a device shows it. */
 export type ReadStatus = "unread" | "reading" | "finished";
 
 export type ReaderBook = {
@@ -1457,7 +1477,7 @@ export type ReaderHighlight = {
 	/** The highlighted text. */
 	text: string,
 	note: string | null,
-	color: string,
+	color: HighlightColor,
 	created_at: string,
 	updated_at: string,
 };
@@ -1560,8 +1580,7 @@ export type ReaderSettingsInput = {
 
 /** Reading progress as a device last reported it. */
 export type Reading = {
-	device_serial: string,
-	/** "unread", "reading" or "finished". */
+	device_serial: DeviceSerial,
 	status: ReadStatus,
 	percent: number,
 	last_read: string | null,
@@ -1603,8 +1622,14 @@ export type Reconciled = {
 	annotations: number,
 };
 
+/**
+ * Something read from a file another version of Parallax may have written: a
+ * `T`, or the text of one this version doesn't know, which is kept as it is.
+ */
+export type Recorded<T> = T | string;
+
 export type RemoveOutcome = {
-	content_id: string,
+	content_id: ContentId,
 	book_id: number | null,
 	result: Result<null, string>,
 };
@@ -1644,13 +1669,21 @@ export type ReviewFinding = {
 };
 
 export type Rule = {
-	/** 0 for a rule not saved yet. */
 	id: number,
 	kind: RuleKind,
 	enabled: boolean,
 	/** Only make a collection once at least this many books share the value. */
 	min_books: number,
 	/** Prepended to collection names, e.g. "Series: ". */
+	prefix: string,
+};
+
+/** What a rule does, to add one or change one. */
+export type RuleDraft = {
+	kind: RuleKind,
+	enabled: boolean,
+	/** See [`Rule::min_books`]. At least 1. */
+	min_books: number,
 	prefix: string,
 };
 
@@ -1668,7 +1701,7 @@ export type RuleKind =
 "genre";
 
 export type SavedStats = {
-	device_serial: string,
+	device_serial: DeviceSerial,
 	taken_at: string,
 	/** As saved, so stats from an older version lack what was added since. */
 	stats: ReadingStats,
@@ -1760,8 +1793,8 @@ export type Sent = {
 };
 
 export type SentInfo = {
-	device_path: string,
-	content_id: string,
+	device_path: DevicePath,
+	content_id: ContentId,
 	bytes: number,
 	/** Comic pages left out because they aren't readable images. */
 	skipped_pages: string[],
@@ -1793,11 +1826,8 @@ export type SettingChange = {
 export type Snapshot = {
 	file: string,
 	at: string,
-	/**
-	 * The change this was taken before: `remove`, `tidy`, `enhance`,
-	 * `calibre`, `kobo-import` or `restore`.
-	 */
-	op: string,
+	/** The change this was taken before, which another version may have made. */
+	op: Recorded<SnapshotOp>,
 	/** What it changed, in words: a title, or "3 books". */
 	detail: string | null,
 	/** Books in the library at the time. */
@@ -1805,6 +1835,12 @@ export type Snapshot = {
 	/** Why this snapshot can't be used; `None` when it can. */
 	blocked?: string,
 };
+
+/**
+ * A change a snapshot is taken before. Snapshots hold these names, so they never
+ * change.
+ */
+export type SnapshotOp = "remove" | "restore" | "kindle-import" | "tidy" | "calibre" | "kobo-import" | "repair" | "tune_up" | "enhance";
 
 export type SnapshotRestore = {
 	/** The snapshot of how the library was just before going back. */
@@ -1846,7 +1882,7 @@ export type Started = {
 };
 
 export type StatBook = {
-	content_id: string,
+	content_id: ContentId,
 	title: string,
 	author: string | null,
 	percent: number,

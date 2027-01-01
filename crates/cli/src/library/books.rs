@@ -7,7 +7,7 @@ use clap::Args;
 use parallax_convert::amazon::ChildProcess;
 use parallax_core::ingest::import_file;
 use parallax_epub::{Contributor, MetadataEdit};
-use parallax_library::{ImportOutcome, Library};
+use parallax_library::{ImportOutcome, Library, SnapshotOp};
 
 use crate::output::{failure, print_json, success, table};
 
@@ -124,7 +124,7 @@ pub fn edit(lib: &mut Library, args: EditArgs) -> Result<()> {
 
 pub fn rm(lib: &mut Library, id: i64) -> Result<()> {
     let title = lib.book(id)?.title;
-    lib.snapshot("remove", Some(&title))?;
+    lib.snapshot(SnapshotOp::Remove, Some(&title))?;
     lib.remove(id)?;
     println!("{} #{id}", success("removed"));
     Ok(())

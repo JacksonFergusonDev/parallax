@@ -2,7 +2,7 @@
 // Rust, so nothing here can ask for another one.
 import type { BookLoader } from "foliate-js/epub.js";
 import type * as app from "../api/bindings";
-import type { HighlightColor, ReaderSettings } from "../api/bindings";
+import type { ReaderSettings } from "../api/bindings";
 import { call } from "../api/ipc";
 import { appTheme, type AppTheme } from "../design/theme";
 
@@ -101,18 +101,12 @@ export function saveLatestPosition() {
 export const saveSettings = (settings: ReaderSettings) =>
   call("reader_save_settings", { settings });
 
-const COLORS: HighlightColor[] = ["yellow", "green", "blue", "pink"];
-
 const fromStored = ({
   created_at,
   updated_at,
-  color,
   ...rest
 }: app.ReaderHighlight): Highlight => ({
   ...rest,
-  color: COLORS.includes(color as HighlightColor)
-    ? (color as HighlightColor)
-    : "yellow",
   createdAt: created_at,
   updatedAt: updated_at,
 });

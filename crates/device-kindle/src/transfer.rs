@@ -9,6 +9,7 @@ use crate::mobi;
 use crate::storage::{Progress, Storage, join, split};
 use crate::thumbnails;
 use crate::{DOCUMENTS_DIR, Error, Result};
+use parallax_types::DevicePath;
 
 /// Files beside a book that belong to it, from calibre's `DELETE_EXTS`.
 const SIDECAR_EXTENSIONS: &[&str] = &[
@@ -35,7 +36,7 @@ pub struct Outgoing<'a> {
 /// What a send wrote.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Sent {
-    pub path: String,
+    pub path: DevicePath,
     pub thumbnail: Option<String>,
     pub page_numbers: bool,
 }
@@ -89,7 +90,7 @@ pub fn send(storage: &dyn Storage, book: &Outgoing, progress: Progress) -> Resul
     storage.write(&path, book.data, progress)?;
     let header = mobi::parse(book.data);
     let mut sent = Sent {
-        path: path.clone(),
+        path: path.as_str().into(),
         thumbnail: None,
         page_numbers: false,
     };

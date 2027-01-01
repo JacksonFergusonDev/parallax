@@ -1,7 +1,9 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
+use parallax_device::ContentId;
 use parallax_device::ReadStatus;
+use parallax_device_kobo::DeviceOp;
 use parallax_device_kobo::{
     KoboDevice, duplicate_collections, files_not_in_database, image_id_for,
     merge_duplicate_collections, missing_files, orphaned_images, qhash, remove_orphaned_images,
@@ -68,7 +70,14 @@ fn reading_status_follows_kobo_utilities() {
     // Finished: status only; where the reader was is kept.
     let mut w = kobo.open_writer(&backups).unwrap();
     assert_eq!(
-        set_read_status(&mut w, &[cid(READING)], ReadStatus::Finished, false, false).unwrap(),
+        set_read_status(
+            &mut w,
+            &[cid(READING).into()],
+            ReadStatus::Finished,
+            false,
+            false
+        )
+        .unwrap(),
         1
     );
     w.close().unwrap();
@@ -78,12 +87,19 @@ fn reading_status_follows_kobo_utilities() {
 
     // Unread, starting over, reading time cleared.
     let mut w = kobo.open_writer(&backups).unwrap();
-    set_read_status(&mut w, &[cid(READING)], ReadStatus::Unread, true, true).unwrap();
+    set_read_status(
+        &mut w,
+        &[cid(READING).into()],
+        ReadStatus::Unread,
+        true,
+        true,
+    )
+    .unwrap();
     w.close().unwrap();
     assert_eq!(row(&db), (0, 0, None, None, "true".into(), 0));
 
     let log = kobo.parallax_state().log;
-    assert_eq!(log[0].op, "reading status");
+    assert_eq!(log[0].op, DeviceOp::ReadingStatus);
     assert_eq!(
         log[0].detail.as_deref(),
         Some("marked unread, position reset, reading time reset")
@@ -187,7 +203,7 @@ fn only_covers_of_vanished_books_are_cleaned() {
             .exists()
     );
     assert!(kobo.mount().join(".kobo-images/readme.txt").exists());
-    assert_eq!(kobo.parallax_state().log[0].op, "clean images");
+    assert_eq!(kobo.parallax_state().log[0].op, DeviceOp::CleanImages);
     assert!(orphaned_images(&kobo).unwrap().is_empty());
 }
 
@@ -224,7 +240,7 @@ fn real_database_copy_survives_maintenance() {
     fs::copy(&real, mount.join(".kobo/KoboReader.sqlite")).unwrap();
     let kobo = KoboDevice::open(&mount).unwrap();
     let books = kobo.open_db().unwrap().books().unwrap();
-    let reading: Vec<String> = books
+    let reading: Vec<ContentId> = books
         .iter()
         .filter(|b| b.read_status == ReadStatus::Reading)
         .map(|b| b.id.clone())

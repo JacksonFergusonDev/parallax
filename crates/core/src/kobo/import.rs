@@ -12,7 +12,8 @@ use std::path::Path;
 use parallax_device::DeviceBook;
 use parallax_device_kobo::KoboDevice;
 use parallax_epub::{Epub, has_drm, strip_kobo_markup};
-use parallax_library::{ImportOutcome, Library, LibraryHandle, StagedBook, stage};
+use parallax_library::{ImportOutcome, Library, LibraryHandle, SnapshotOp, StagedBook, stage};
+use parallax_types::{ContentId, DeviceSerial};
 
 use crate::device_books::{DeviceImport, DeviceImportOutcome};
 use crate::ingest;
@@ -23,7 +24,7 @@ use crate::kobo::Error;
 pub fn import_from_device(
     library: &mut impl LibraryHandle,
     device: &KoboDevice,
-    content_ids: Option<&[String]>,
+    content_ids: Option<&[ContentId]>,
     mut on_progress: impl FnMut(usize, usize, &str),
 ) -> Result<Vec<DeviceImportOutcome>, Error> {
     let books: Vec<DeviceBook> = device
@@ -39,7 +40,7 @@ pub fn import_from_device(
         .iter()
         .filter_map(|b| Some((b.content_id.as_str(), b.library_book?)))
         .collect();
-    let existing_content_ids: HashSet<String> = library
+    let existing_content_ids: HashSet<ContentId> = library
         .with(|library| library.device_copies(&serial))?
         .into_iter()
         .map(|c| c.content_id)
@@ -47,7 +48,8 @@ pub fn import_from_device(
     let total = books.len();
     // Only adds books, so worth doing without a snapshot if one can't be made.
     if total > 0 {
-        let _ = library.with(|l| l.snapshot("kobo-import", Some(&format!("{total} books"))));
+        let _ =
+            library.with(|l| l.snapshot(SnapshotOp::KoboImport, Some(&format!("{total} books"))));
     }
     Ok(books
         .into_iter()
@@ -78,17 +80,17 @@ fn skip(reason: &str) -> DeviceImport {
 fn import_one(
     library: &mut impl LibraryHandle,
     device: &KoboDevice,
-    serial: &str,
+    serial: &DeviceSerial,
     book: &DeviceBook,
     managed_id: Option<i64>,
 ) -> Result<DeviceImport, ingest::Error> {
-    let Some(path) = book.path.as_deref().filter(|_| book.sideloaded) else {
+    let Some(path) = book.path.as_ref().filter(|_| book.sideloaded) else {
         return Ok(skip(
             "bought from the Kobo store (DRM-protected; it stays in your Kobo account)",
         ));
     };
     let has_ext = |ext: &str| {
-        std::path::Path::new(path)
+        std::path::Path::new(path.as_str())
             .extension()
             .is_some_and(|e| e.eq_ignore_ascii_case(ext))
     };

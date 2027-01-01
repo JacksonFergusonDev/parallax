@@ -8,7 +8,8 @@ use parallax_comic::Cbz;
 use parallax_core::settings::{self, AppTheme, READER_WINDOWS, ReaderSettings};
 use parallax_epub::{BookFile, Entry, SectionExtent, has_drm};
 use parallax_library::{
-    Book, DeviceReaderHighlight, Direction, Format, HighlightDraft, ReaderHighlight, ReaderPosition,
+    Book, DeviceReaderHighlight, Direction, Format, HighlightColor, HighlightDraft,
+    ReaderHighlight, ReaderPosition,
 };
 use serde::{Deserialize, Serialize};
 use tauri::ipc::Response;
@@ -100,27 +101,6 @@ pub fn close_windows(app: &AppHandle, ids: Option<&[i64]>) {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(test, derive(specta::Type))]
-#[serde(rename_all = "lowercase")]
-enum HighlightColor {
-    Yellow,
-    Green,
-    Blue,
-    Pink,
-}
-
-impl HighlightColor {
-    fn name(self) -> &'static str {
-        match self {
-            Self::Yellow => "yellow",
-            Self::Green => "green",
-            Self::Blue => "blue",
-            Self::Pink => "pink",
-        }
-    }
-}
-
 /// A highlight as the reader sends it: typed and bounded, as it comes from
 /// the same window as the book.
 #[derive(Debug, Clone, PartialEq, Deserialize)]
@@ -159,7 +139,7 @@ impl HighlightInput {
             fraction: self.fraction,
             text: self.text,
             note: self.note,
-            color: self.color.name().to_owned(),
+            color: self.color,
         })
     }
 }
@@ -717,7 +697,10 @@ mod tests {
     fn highlights_are_checked_before_they_are_kept() {
         let input = |json: &str| serde_json::from_str::<HighlightInput>(json);
         let good = r#"{"cfi":"epubcfi(/6/2!/4/2,/1:0,/1:5)","href":"c1.xhtml","fraction":0.2,"text":"Hello","note":null,"color":"green"}"#;
-        assert_eq!(input(good).unwrap().draft(false).unwrap().color, "green");
+        assert_eq!(
+            input(good).unwrap().draft(false).unwrap().color,
+            HighlightColor::Green
+        );
         assert!(input(&good.replace("green", "red")).is_err());
         assert!(
             input(&good.replace("epubcfi(", "javascript:("))

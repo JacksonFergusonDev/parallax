@@ -13,6 +13,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use chrono::{Duration, SecondsFormat, Utc};
+use parallax_types::{Recorded, text_enum};
 use rusqlite::backup::{Backup, Progress};
 use rusqlite::{Connection, MAIN_DB, OpenFlags, params};
 use serde::{Deserialize, Serialize};
@@ -33,6 +34,43 @@ const PREFIX: &str = "library-";
 const EXTENSION: &str = ".sqlite";
 const STAMP: &str = "%Y%m%d-%H%M%S%.3f";
 
+/// A change a snapshot is taken before. Snapshots hold these names, so they never
+/// change.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "bindings", derive(specta::Type))]
+pub enum SnapshotOp {
+    #[serde(rename = "remove")]
+    Remove,
+    #[serde(rename = "restore")]
+    Restore,
+    #[serde(rename = "kindle-import")]
+    KindleImport,
+    #[serde(rename = "tidy")]
+    Tidy,
+    #[serde(rename = "calibre")]
+    Calibre,
+    #[serde(rename = "kobo-import")]
+    KoboImport,
+    #[serde(rename = "repair")]
+    Repair,
+    #[serde(rename = "tune_up")]
+    TuneUp,
+    #[serde(rename = "enhance")]
+    Enhance,
+}
+
+text_enum!(SnapshotOp {
+    Remove = "remove",
+    Restore = "restore",
+    KindleImport = "kindle-import",
+    Tidy = "tidy",
+    Calibre = "calibre",
+    KoboImport = "kobo-import",
+    Repair = "repair",
+    TuneUp = "tune_up",
+    Enhance = "enhance",
+});
+
 /// A point the library can go back to, newest first in [`snapshots`].
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(feature = "bindings", derive(specta::Type))]
@@ -40,9 +78,8 @@ pub struct Snapshot {
     #[serde(default)]
     pub file: String,
     pub at: String,
-    /// The change this was taken before: `remove`, `tidy`, `enhance`,
-    /// `calibre`, `kobo-import` or `restore`.
-    pub op: String,
+    /// The change this was taken before, which another version may have made.
+    pub op: Recorded<SnapshotOp>,
     /// What it changed, in words: a title, or "3 books".
     pub detail: Option<String>,
     /// Books in the library at the time.
@@ -78,7 +115,7 @@ impl Library {
 
     /// Saves the database before a change. `op` and `detail` describe the
     /// change; see [`Snapshot`].
-    pub fn snapshot(&self, op: &str, detail: Option<&str>) -> Result<PathBuf> {
+    pub fn snapshot(&self, op: SnapshotOp, detail: Option<&str>) -> Result<PathBuf> {
         let dir = self.snapshot_dir();
         fs::create_dir_all(&dir).map_err(|e| io_err(&dir, e))?;
         let path = loop {
@@ -97,7 +134,7 @@ impl Library {
         let note = Snapshot {
             file: String::new(),
             at: Utc::now().to_rfc3339_opts(SecondsFormat::Millis, true),
-            op: op.to_owned(),
+            op: op.into(),
             detail: detail.map(str::to_owned),
             books: self
                 .conn
@@ -136,7 +173,7 @@ impl Library {
         self.note_highest_id()?;
         let before = self.book_notes()?;
         let settings = self.all_settings()?;
-        let safety = self.snapshot("restore", Some(file))?;
+        let safety = self.snapshot(SnapshotOp::Restore, Some(file))?;
 
         // Restoring replaces rows without firing the duplicate index's
         // triggers. Forgotten first, in case a later step fails.
@@ -385,5 +422,17 @@ fn restore_blocker(path: &Path) -> Option<String> {
         }
         Ok(_) => None,
         Err(_) => Some("this snapshot can't be read".to_owned()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_windows_see_each_operation_as_it_is_stored() {
+        for &op in SnapshotOp::ALL {
+            assert_eq!(serde_json::to_value(op).unwrap(), op.as_str());
+        }
     }
 }

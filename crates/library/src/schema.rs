@@ -184,6 +184,11 @@ const MIGRATIONS: &[&str] = &[
     "ALTER TABLE books ADD COLUMN repaired INTEGER NOT NULL DEFAULT 0;",
     // 23: look up or count one book's annotations without scanning every row.
     "CREATE INDEX annotations_book ON annotations(book_id);",
+    // 24: the make of device each annotation was copied from (`kobo` or
+    // `kindle`). Parallax named the ones it read from a Kindle itself.
+    "ALTER TABLE annotations ADD COLUMN source TEXT NOT NULL DEFAULT 'kobo';
+     UPDATE annotations SET source = 'kindle'
+         WHERE substr(bookmark_id, 1, 5) IN ('clip-', 'krds-');",
 ];
 
 /// The schema version this build creates.
@@ -206,4 +211,33 @@ pub(crate) fn migrate_to(conn: &Connection, version: usize) -> rusqlite::Result<
         tx.commit()?;
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn saved_annotations_learn_which_make_of_device_they_came_from() {
+        let conn = Connection::open_in_memory().unwrap();
+        migrate_to(&conn, 23).unwrap();
+        conn.execute_batch(
+            "INSERT INTO books (title, authors, file_hash, file_size, original_name,
+                                added_at, modified_at)
+             VALUES ('Dune', '[]', 'h', 1, 'dune.epub', '', '');
+             INSERT INTO annotations (book_id, device_serial, bookmark_id, kind, position)
+             VALUES (1, 's', 'clip-1', 'highlight', 1), (1, 's', 'krds-1', 'note', 1),
+                    (1, 's', '7c0f9a52-clip-', 'highlight', 1);",
+        )
+        .unwrap();
+        migrate(&conn).unwrap();
+        let sources: Vec<String> = conn
+            .prepare("SELECT source FROM annotations ORDER BY rowid")
+            .unwrap()
+            .query_map([], |r| r.get(0))
+            .unwrap()
+            .collect::<rusqlite::Result<_>>()
+            .unwrap();
+        assert_eq!(sources, ["kindle", "kindle", "kobo"]);
+    }
 }

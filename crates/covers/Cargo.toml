@@ -12,6 +12,7 @@ bindings = ["dep:specta"]
 
 [dependencies]
 parallax-metadata.workspace = true
+parallax-types.workspace = true
 reqwest.workspace = true
 serde.workspace = true
 serde_json.workspace = true

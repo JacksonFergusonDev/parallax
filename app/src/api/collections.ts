@@ -1,5 +1,5 @@
 // Collections on a device, and the rules that fill them.
-import type { CollectionChange, Rule } from "./bindings";
+import type { CollectionChange, RuleDraft } from "./bindings";
 import { deviceTag, read, readCurrent, write } from "./cached";
 import { inTurn } from "./saves";
 
@@ -12,8 +12,9 @@ export const mergeCollections = (mount: string) =>
 export const folderGroups = (mount: string) =>
   read("folder_groups", { mount }, [deviceTag(mount)]);
 export const rulesList = () => readCurrent("rules_list", {}, ["rules"]);
-export const rulesSave = (rule: Rule) =>
-  inTurn(() => write("rules_save", { rule }, ["rules", "plans"]));
+/** Adds a rule, or with `id` changes that one. */
+export const rulesSave = (id: number | null, rule: RuleDraft) =>
+  inTurn(() => write("rules_save", { id, rule }, ["rules", "plans"]));
 export const rulesDelete = (id: number) =>
   inTurn(() => write("rules_delete", { id }, ["rules", "plans"]));
 export const rulesPreview = (mount: string) =>

@@ -6,12 +6,13 @@
 use std::collections::HashSet;
 
 use chrono::Utc;
+use parallax_types::ContentId;
 use rusqlite::{OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 
 use crate::db::{KoboDb, columns};
 use crate::error::Result;
-use crate::state::LogEntry;
+use crate::state::{DeviceOp, LogEntry};
 use crate::writer::DeviceWriter;
 
 /// Line spacings Nickel's slider offers.
@@ -91,7 +92,7 @@ fn offered_line_height(height: f64) -> bool {
 impl KoboDb {
     /// Books that have their own reading settings: opened and adjusted on
     /// the Kobo, or set by Parallax.
-    pub fn books_with_layout(&self) -> Result<HashSet<String>> {
+    pub fn books_with_layout(&self) -> Result<HashSet<ContentId>> {
         let mut stmt = self.connection().prepare(
             "SELECT ContentID FROM content_settings WHERE ContentType = 6 AND (
                  ReadingFontFamily IS NOT NULL OR ReadingFontSize IS NOT NULL
@@ -109,7 +110,7 @@ impl KoboDb {
 /// changed; books not imported yet are skipped.
 pub fn apply_layout(
     writer: &mut DeviceWriter,
-    content_ids: &[String],
+    content_ids: &[ContentId],
     layout: &Layout,
 ) -> Result<usize> {
     let assignments = layout.assignments();
@@ -155,7 +156,7 @@ pub fn apply_layout(
     })?;
     if changed > 0 {
         writer.log(
-            LogEntry::new("reading layout")
+            LogEntry::new(DeviceOp::ReadingLayout)
                 .ids(content_ids.iter().cloned())
                 .detail("set font and layout"),
         );

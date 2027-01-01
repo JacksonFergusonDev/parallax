@@ -5,9 +5,7 @@ use std::path::{Path, PathBuf};
 use anyhow::Result;
 use clap::Args;
 use parallax_convert::Kepubify;
-use parallax_core::export::{
-    BookFormat, Destination, ExportOptions, PRESETS, export_books, preset,
-};
+use parallax_core::export::{BookFormat, Destination, ExportOptions, Organisation, export_books};
 use parallax_core::kobo::send::kepub_options;
 use parallax_library::Library;
 
@@ -20,18 +18,54 @@ pub struct SaveArgs {
     /// The folder, or with --zip the archive file, to save to.
     #[arg(long)]
     to: PathBuf,
-    /// How to organise books: author, author-series, genre, series or flat.
-    #[arg(long, default_value = "author", conflicts_with = "template")]
-    organise: String,
+    /// How to organise books.
+    #[arg(long, value_enum, default_value_t = OrganiseArg::Author, conflicts_with = "template")]
+    organise: OrganiseArg,
     /// File names, such as "{genre}/{author}/{title}", in place of --organise.
     #[arg(long)]
     template: Option<String>,
     /// epub, or kepub to convert books as they are for a Kobo. Comics stay CBZ.
-    #[arg(long, default_value = "epub")]
-    format: String,
+    #[arg(long, value_enum, default_value_t = FormatArg::Epub)]
+    format: FormatArg,
     /// Save into one ZIP archive at --to.
     #[arg(long)]
     zip: bool,
+}
+
+#[derive(Clone, Copy, clap::ValueEnum)]
+enum OrganiseArg {
+    Author,
+    AuthorSeries,
+    Genre,
+    Series,
+    Flat,
+}
+
+impl From<OrganiseArg> for Organisation {
+    fn from(organise: OrganiseArg) -> Self {
+        match organise {
+            OrganiseArg::Author => Self::Author,
+            OrganiseArg::AuthorSeries => Self::AuthorSeries,
+            OrganiseArg::Genre => Self::Genre,
+            OrganiseArg::Series => Self::Series,
+            OrganiseArg::Flat => Self::Flat,
+        }
+    }
+}
+
+#[derive(Clone, Copy, clap::ValueEnum)]
+enum FormatArg {
+    Epub,
+    Kepub,
+}
+
+impl From<FormatArg> for BookFormat {
+    fn from(format: FormatArg) -> Self {
+        match format {
+            FormatArg::Epub => Self::Epub,
+            FormatArg::Kepub => Self::Kepub,
+        }
+    }
 }
 
 pub fn one(lib: &mut Library, id: i64, out: &Path) -> Result<()> {
@@ -50,17 +84,8 @@ pub fn save(lib: &mut Library, args: SaveArgs, json: bool) -> Result<()> {
         zip,
     } = args;
     let ids = ids_or_all(lib, ids)?;
-    let template = match template {
-        Some(template) => template,
-        None => preset(&organise)
-            .ok_or_else(|| {
-                let names: Vec<&str> = PRESETS.iter().map(|(n, _)| *n).collect();
-                anyhow::anyhow!("--organise is one of {}", names.join(", "))
-            })?
-            .to_owned(),
-    };
-    let format =
-        BookFormat::parse(&format).ok_or_else(|| anyhow::anyhow!("--format is epub or kepub"))?;
+    let template = template.unwrap_or_else(|| Organisation::from(organise).template().to_owned());
+    let format = BookFormat::from(format);
     let converter = match format {
         BookFormat::Kepub => Some(Kepubify::locate()?.with_options(kepub_options(lib))),
         BookFormat::Epub => None,

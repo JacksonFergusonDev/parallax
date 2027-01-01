@@ -16,7 +16,7 @@ use std::fs;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
-use parallax_library::{Book, Highlight, Source, is_page};
+use parallax_library::{Book, Highlight, HighlightColor, Source, is_page};
 use serde::Serialize;
 use sha2::{Digest, Sha256};
 use tempfile::NamedTempFile;
@@ -270,7 +270,7 @@ pub fn csv(groups: &[BookHighlights]) -> Result<String, ::csv::Error> {
                 h.chapter.as_deref().unwrap_or_default(),
                 h.text.as_deref().unwrap_or_default(),
                 h.note.as_deref().unwrap_or_default(),
-                h.color.as_deref().unwrap_or_default(),
+                h.color.map_or("", HighlightColor::as_str),
                 &source,
                 h.created.as_deref().unwrap_or_default(),
                 h.modified.as_deref().unwrap_or_default(),

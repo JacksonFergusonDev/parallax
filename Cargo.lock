@@ -3812,6 +3812,7 @@ dependencies = [
  "parallax-paths",
  "parallax-search",
  "parallax-testkit",
+ "parallax-types",
  "rayon",
  "rusqlite",
  "serde",
@@ -3829,6 +3830,7 @@ name = "parallax-covers"
 version = "0.2.0"
 dependencies = [
  "parallax-metadata",
+ "parallax-types",
  "reqwest",
  "serde",
  "serde_json",
@@ -3842,6 +3844,7 @@ version = "0.2.0"
 dependencies = [
  "chrono",
  "fs4",
+ "parallax-types",
  "serde",
  "specta",
  "tempfile",
@@ -3861,6 +3864,7 @@ dependencies = [
  "parallax-device",
  "parallax-paths",
  "parallax-testkit",
+ "parallax-types",
  "serde",
  "serde_json",
  "sha1_smol",
@@ -3875,6 +3879,7 @@ dependencies = [
  "chrono",
  "parallax-device",
  "parallax-paths",
+ "parallax-types",
  "rusqlite",
  "serde",
  "serde_json",
@@ -3918,6 +3923,7 @@ dependencies = [
  "image",
  "parallax-comic",
  "parallax-epub",
+ "parallax-types",
  "rayon",
  "rusqlite",
  "serde",
@@ -3934,6 +3940,7 @@ name = "parallax-metadata"
 version = "0.2.0"
 dependencies = [
  "chrono",
+ "parallax-types",
  "reqwest",
  "rusqlite",
  "serde",
@@ -3971,6 +3978,16 @@ version = "0.2.0"
 dependencies = [
  "peak_alloc",
  "zip",
+]
+
+[[package]]
+name = "parallax-types"
+version = "0.2.0"
+dependencies = [
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "specta",
 ]
 
 [[package]]

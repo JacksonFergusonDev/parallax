@@ -3,26 +3,20 @@
 //! on-device changes apart from local-only organisation without checking the
 //! device type.
 
+mod address;
 mod volumes;
 #[cfg(windows)]
 mod win_volume;
 
 #[cfg(windows)]
 use std::path::Path;
-use std::path::PathBuf;
 
 use chrono::{DateTime, Utc};
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 
+pub use address::DeviceAddress;
+pub use parallax_types::{ContentId, DeviceKind, DevicePath, DeviceSerial, ReadStatus};
 pub use volumes::{Volume, available_space, eject_volume, mounted_volumes, volumes_in_dir};
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
-#[cfg_attr(feature = "bindings", derive(specta::Type))]
-#[serde(rename_all = "snake_case")]
-pub enum DeviceKind {
-    Kobo,
-    Kindle,
-}
 
 /// How the computer reaches the device's storage.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -80,10 +74,8 @@ pub struct DeviceInfo {
     /// Human-readable model, e.g. "Kobo Libra 2".
     pub model: String,
     pub firmware: String,
-    pub serial: String,
-    /// Where the device's storage is mounted on this computer. For an MTP
-    /// device, which has no mount point, an `mtp:` key that identifies it.
-    pub mount: PathBuf,
+    pub serial: DeviceSerial,
+    pub mount: DeviceAddress,
     pub transport: Transport,
     pub capabilities: Capabilities,
     /// The screen comics are prepared for, in portrait pixels.
@@ -100,25 +92,16 @@ pub struct DeviceInfo {
     pub tested: bool,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "bindings", derive(specta::Type))]
-#[serde(rename_all = "snake_case")]
-pub enum ReadStatus {
-    Unread,
-    Reading,
-    Finished,
-}
-
 #[derive(Debug, Clone, Serialize)]
 #[cfg_attr(feature = "bindings", derive(specta::Type))]
 pub struct DeviceBook {
     /// Stable device-side identifier (Kobo: `ContentID`).
-    pub id: String,
+    pub id: ContentId,
     pub title: String,
     pub author: Option<String>,
     /// Path relative to the mount point for sideloaded books; `None` for
     /// store books whose files the user can't manage directly.
-    pub path: Option<String>,
+    pub path: Option<DevicePath>,
     pub sideloaded: bool,
     pub series: Option<String>,
     pub series_number: Option<String>,

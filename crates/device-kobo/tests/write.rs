@@ -2,9 +2,9 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use parallax_device_kobo::{
-    BACKUPS_KEPT, BackupPolicy, BookCheck, DisplayMetadata, Error, Keep, KoboDevice, LOG_KEPT,
-    LogEntry, PARALLAX_VERSION, Record, backups_size, delete_all_backups, image_id_for, qhash,
-    remove_book, remove_book_with_progress, replace_book, restore, tidy_apple_double,
+    BACKUPS_KEPT, BackupPolicy, BookCheck, DeviceOp, DisplayMetadata, Error, Keep, KoboDevice,
+    LOG_KEPT, LogEntry, PARALLAX_VERSION, Record, backups_size, delete_all_backups, image_id_for,
+    qhash, remove_book, remove_book_with_progress, replace_book, restore, tidy_apple_double,
 };
 use rusqlite::Connection;
 
@@ -330,7 +330,7 @@ fn going_back_brings_removed_books_back_with_their_rows() {
 
     let listed = kobo.backups(&backups);
     let entry = listed.iter().find(|b| b.file == backup).unwrap();
-    assert_eq!(entry.entries[0].op, "remove");
+    assert_eq!(entry.entries[0].op, DeviceOp::Remove);
     assert_eq!(entry.removed_files, 1);
     assert_eq!(entry.blocked, None);
 
@@ -344,7 +344,7 @@ fn going_back_brings_removed_books_back_with_their_rows() {
         2
     );
     assert_eq!(count(&db, "SELECT count(*) FROM Bookmark"), 2);
-    assert_eq!(kobo.parallax_state().log[0].op, "restore");
+    assert_eq!(kobo.parallax_state().log[0].op, DeviceOp::Restore);
 }
 
 #[test]
@@ -364,7 +364,7 @@ fn going_back_can_be_undone() {
         .into_iter()
         .find(|b| b.file == outcome.safety_backup)
         .unwrap();
-    assert_eq!(safety.entries[0].op, "restore");
+    assert_eq!(safety.entries[0].op, DeviceOp::Restore);
 
     kobo.restore_backup(&backups, Path::new(&outcome.safety_backup))
         .unwrap();
@@ -621,7 +621,7 @@ fn keeps_backups_from_before_a_removal_past_the_recent_ones() {
     let removal = remove_with_backup(&kobo, &backups, BOOK);
     for _ in 0..BACKUPS_KEPT + 3 {
         let mut writer = kobo.open_writer(&backups).unwrap();
-        writer.log(LogEntry::new("collection"));
+        writer.log(LogEntry::new(DeviceOp::Collection));
         writer.close().unwrap();
     }
 
@@ -939,7 +939,7 @@ fn records_what_parallax_did() {
     assert_eq!(book.size, 18);
     assert_eq!(book.sha256.len(), 64);
 
-    let ops: Vec<&str> = state.log.iter().map(|e| e.op.as_str()).collect();
+    let ops: Vec<String> = state.log.iter().map(|e| e.op.to_string()).collect();
     assert_eq!(ops, ["remove", "replace", "send"], "newest first");
     assert_eq!(state.log[0].backup.as_deref(), Some(backup_name.as_str()));
     assert!(state.log.iter().all(|e| e.error.is_none()));
@@ -954,7 +954,7 @@ fn records_what_parallax_did() {
 
     // A second session keeps the device id and first-write stamp.
     kobo.record(Record {
-        entries: vec![LogEntry::new("tidy")],
+        entries: vec![LogEntry::new(DeviceOp::Tidy)],
         books: Vec::new(),
     });
     let again = kobo.parallax_state().device.unwrap();
@@ -982,7 +982,7 @@ fn upgrades_device_records_on_write_and_reads_them_beforehand() {
     let before = kobo.parallax_state();
     assert!(before.problems.is_empty());
     assert_eq!(kobo.managed_books().unwrap()[0].library_book, Some(42));
-    assert_eq!(before.log[0].op, "send");
+    assert_eq!(before.log[0].op, DeviceOp::Send);
     assert!(!current.exists(), "reading does not migrate the folder");
 
     kobo.send_file(&src, "KEpub/B.kepub.epub").unwrap();
@@ -1069,7 +1069,7 @@ fn log_is_capped() {
     let dir = tempfile::tempdir().unwrap();
     let (kobo, _db) = fake_kobo(dir.path());
     let entries = (0..LOG_KEPT + 5)
-        .map(|i| LogEntry::new("test").detail(i.to_string()))
+        .map(|i| LogEntry::new(DeviceOp::Tidy).detail(i.to_string()))
         .collect();
     kobo.record(Record {
         entries,
@@ -1114,7 +1114,10 @@ fn sets_reading_layout_on_imported_books_only() {
     let mut writer = kobo.open_writer(&dir.path().join("backups")).unwrap();
     let changed = apply_layout(
         &mut writer,
-        &[cid(BOOK), cid("KEpub/Not imported.kepub.epub")],
+        &[
+            cid(BOOK).into(),
+            cid("KEpub/Not imported.kepub.epub").into(),
+        ],
         &layout,
     )
     .unwrap();
@@ -1133,7 +1136,7 @@ fn sets_reading_layout_on_imported_books_only() {
     assert_eq!(count(&db, "SELECT count(*) FROM content_settings"), 2);
     assert_eq!(
         kobo.open_db().unwrap().books_with_layout().unwrap(),
-        [cid(BOOK)].into_iter().collect()
+        [cid(BOOK).into()].into_iter().collect()
     );
 }
 
@@ -1148,14 +1151,17 @@ fn an_unsafe_line_height_never_reaches_the_kobo() {
             line_height: Some(height),
             ..Layout::default()
         };
-        assert_eq!(apply_layout(&mut writer, &[cid(BOOK)], &only).unwrap(), 0);
+        assert_eq!(
+            apply_layout(&mut writer, &[cid(BOOK).into()], &only).unwrap(),
+            0
+        );
         // The rest of the layout is still set.
         let with_size = Layout {
             font_size: Some(24),
             ..only
         };
         assert_eq!(
-            apply_layout(&mut writer, &[cid(BOOK)], &with_size).unwrap(),
+            apply_layout(&mut writer, &[cid(BOOK).into()], &with_size).unwrap(),
             1
         );
     }

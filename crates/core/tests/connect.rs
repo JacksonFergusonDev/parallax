@@ -15,7 +15,8 @@ use parallax_core::settings::{
 };
 use parallax_core::transfer::SendOutcome;
 use parallax_device_kobo::KoboDevice;
-use parallax_library::{ImportOutcome, Library, ReaderPosition, Reading, Rule, RuleKind};
+use parallax_library::{ImportOutcome, Library, ReaderPosition, Reading, RuleDraft, RuleKind};
+use parallax_types::ReadStatus;
 use rusqlite::Connection;
 
 const SERIAL: &str = "N000000000001";
@@ -59,13 +60,15 @@ impl Setup {
         edit.series = Some("Saga".into());
         library.update(book.id, &edit).unwrap();
         library
-            .save_rule(&Rule {
-                id: 0,
-                kind: RuleKind::Series,
-                enabled: true,
-                min_books: 1,
-                prefix: String::new(),
-            })
+            .save_rule(
+                None,
+                &RuleDraft {
+                    kind: RuleKind::Series,
+                    enabled: true,
+                    min_books: 1,
+                    prefix: String::new(),
+                },
+            )
             .unwrap();
         Self {
             _dir: dir,
@@ -118,7 +121,7 @@ impl Setup {
                 setup.book,
                 &Reading {
                     device_serial: "N000000000002".into(),
-                    status: "reading".into(),
+                    status: ReadStatus::Reading,
                     percent: 42,
                     last_read: Some("2026-11-01T20:00:00+00:00".into()),
                     time_spent_secs: None,
@@ -214,9 +217,15 @@ fn places_are_put_back_then_read_then_matched() {
     })
     .unwrap();
     assert_eq!(done, everything());
-    let recorded = setup.library.reading_on(setup.book, SERIAL).unwrap();
+    let recorded = setup
+        .library
+        .reading_on(setup.book, &SERIAL.into())
+        .unwrap();
     let recorded = recorded.unwrap();
-    assert_eq!((&*recorded.status, recorded.percent), ("reading", 42));
+    assert_eq!(
+        (recorded.status, recorded.percent),
+        (ReadStatus::Reading, 42)
+    );
     let shown = setup.kobo.open_db().unwrap().books().unwrap();
     assert_eq!(shown[0].percent_read, 30);
     assert_eq!(

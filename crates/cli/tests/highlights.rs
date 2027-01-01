@@ -4,6 +4,8 @@
 use std::path::Path;
 use std::process::{Command, Output};
 
+use parallax_library::HighlightColor;
+
 fn run(library: &Path, args: &[&str]) -> Output {
     let out = Command::new(env!("CARGO_BIN_EXE_parallax-cli"))
         .args(["library", "--library"])
@@ -44,7 +46,7 @@ fn lists_searches_and_exports() {
                 fraction: 0.0,
                 text: "Hello".into(),
                 note: Some("A splendid opening".into()),
-                color: "yellow".into(),
+                color: HighlightColor::Yellow,
             },
         )
         .unwrap();
@@ -161,7 +163,7 @@ fn highlight(lib: &parallax_library::Library, book: i64, text: String) {
             fraction: 0.0,
             text,
             note: None,
-            color: "yellow".into(),
+            color: HighlightColor::Yellow,
         },
     )
     .unwrap();

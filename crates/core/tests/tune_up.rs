@@ -8,6 +8,7 @@ use parallax_core::enhance::{self, Accepted, DeviceClues};
 use parallax_core::health::{Check, check_library};
 use parallax_core::tune_up;
 use parallax_epub::inspect;
+use parallax_library::SnapshotOp;
 use parallax_library::{Book, ImportOutcome, Library, MetadataField, MetadataOrigin};
 use parallax_metadata::{Fetch, FetchError};
 use zip::ZipWriter;
@@ -113,7 +114,7 @@ fn tuning_up_is_undone_by_one_snapshot() {
 
     let snapshots = library.snapshots();
     assert_eq!(snapshots.len(), 1);
-    assert_eq!(snapshots[0].op, "tune_up");
+    assert_eq!(snapshots[0].op, SnapshotOp::TuneUp);
     library.restore_snapshot(&snapshots[0].file).unwrap();
     assert!(!library.book(wrong.id).unwrap().repaired);
     let restored = library.book(fine.id).unwrap();
@@ -128,7 +129,7 @@ fn repairing_again_changes_nothing() {
     let book = add(&mut library, dir.path(), "a.epub", "Wrong", FIXABLE);
     let repaired = tune_up::repair(&mut library, &[book.id]).unwrap();
     assert!(repaired[0].repaired);
-    assert_eq!(library.snapshots()[0].op, "repair");
+    assert_eq!(library.snapshots()[0].op, SnapshotOp::Repair);
     assert_eq!(library.snapshots()[0].detail.as_deref(), Some("1 book"));
     assert_eq!(tune_up::repair(&mut library, &[book.id]).unwrap(), repaired);
 }

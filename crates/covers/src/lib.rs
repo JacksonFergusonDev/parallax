@@ -9,6 +9,7 @@
 use std::io::Read;
 use std::time::Duration;
 
+use parallax_types::Isbn;
 use reqwest::blocking::Client;
 use reqwest::header::USER_AGENT;
 use serde::Serialize;
@@ -30,7 +31,7 @@ pub type Result<T> = std::result::Result<T, Error>;
 pub struct CoverQuery {
     pub title: String,
     pub author: Option<String>,
-    pub isbn: Option<String>,
+    pub isbn: Option<Isbn>,
     /// Amazon's id, e.g. calibre's `mobi-asin` from a Kindle file.
     pub asin: Option<String>,
 }
@@ -193,46 +194,17 @@ pub fn amazon_ids(q: &CoverQuery) -> Vec<String> {
         .as_deref()
         .map(|a| a.trim().to_ascii_uppercase())
         .filter(|a| a.len() == 10 && a.chars().all(|c| c.is_ascii_alphanumeric()));
-    let isbn10 = q.isbn.as_deref().and_then(isbn10);
+    let isbn10 = q.isbn.as_ref().and_then(Isbn::to_isbn10);
     let mut ids: Vec<String> = asin.into_iter().chain(isbn10).collect();
     ids.dedup();
     ids
-}
-
-/// An ISBN as ISBN-10, or `None` for ISBN-13s outside the 978 range (which
-/// have no ISBN-10) and anything that isn't an ISBN.
-pub fn isbn10(isbn: &str) -> Option<String> {
-    let digits: String = isbn
-        .chars()
-        .filter(|c| c.is_ascii_digit() || *c == 'X' || *c == 'x')
-        .map(|c| c.to_ascii_uppercase())
-        .collect();
-    match digits.len() {
-        10 => Some(digits),
-        13 if digits.starts_with("978") && digits.chars().all(|c| c.is_ascii_digit()) => {
-            let core = &digits[3..12];
-            let sum: u32 = core
-                .chars()
-                .zip((2..=10).rev())
-                .map(|(c, w)| c.to_digit(10).unwrap_or(0) * w)
-                .sum();
-            let check = (11 - sum % 11) % 11;
-            let check = if check == 10 {
-                'X'
-            } else {
-                char::from_digit(check, 10)?
-            };
-            Some(format!("{core}{check}"))
-        }
-        _ => None,
-    }
 }
 
 /// Indigo's Shopify storefront search. Its results have no author field, so
 /// the author goes into the search and results are matched on title.
 fn indigo(client: &Client, q: &CoverQuery) -> Result<Vec<Candidate>> {
     let terms = match &q.isbn {
-        Some(isbn) => isbn.clone(),
+        Some(isbn) => isbn.to_string(),
         None => search_terms(q),
     };
     let json = get_json(
@@ -510,21 +482,15 @@ mod tests {
 
     #[test]
     fn amazon_ids_from_asin_and_isbn() {
-        assert_eq!(isbn10("978-0-441-17271-9").as_deref(), Some("0441172717"));
-        assert_eq!(isbn10("9780306406157").as_deref(), Some("0306406152"));
-        assert_eq!(isbn10("9781234567897").as_deref(), Some("123456789X"));
-        assert_eq!(isbn10("979-10-90636-07-1"), None);
-        assert_eq!(isbn10("0-441-17271-7").as_deref(), Some("0441172717"));
-        assert_eq!(isbn10("not an isbn"), None);
         let q = CoverQuery {
             asin: Some("b0736185zl".into()),
-            isbn: Some("9780441172719".into()),
+            isbn: Isbn::parse("9780441172719"),
             ..CoverQuery::default()
         };
         assert_eq!(amazon_ids(&q), ["B0736185ZL", "0441172717"]);
         let q = CoverQuery {
             asin: Some("0441172717".into()),
-            isbn: Some("9780441172719".into()),
+            isbn: Isbn::parse("9780441172719"),
             ..CoverQuery::default()
         };
         assert_eq!(amazon_ids(&q), ["0441172717"]);

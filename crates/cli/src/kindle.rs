@@ -11,7 +11,7 @@ use parallax_core::kindle::email::{self, EmailSettings};
 use parallax_core::kindle::{self, SendOptions};
 use parallax_core::settings::{KINDLE_PAGE_NUMBERS, is_on};
 use parallax_core::transfer::SendOutcome;
-use parallax_device::DeviceInfo;
+use parallax_device::{ContentId, DeviceAddress, DeviceInfo};
 use parallax_device_kindle::detect::{self, Unavailable};
 use parallax_device_kindle::{Connections, KindleDevice, MetaCache};
 use parallax_library::Library;
@@ -136,7 +136,7 @@ fn find(connections: &Connections, key: Option<&str>) -> Result<KindleDevice> {
     let device = match key {
         Some(key) => found
             .into_iter()
-            .find(|k| k.key() == key || k.serial() == key),
+            .find(|k| k.address().to_string() == key || *k.serial() == *key),
         None => found.into_iter().next(),
     };
     device.ok_or_else(|| match unavailable.first() {
@@ -158,7 +158,7 @@ fn print_outcomes<E: Display>(outcomes: &[SendOutcome<E>], json: bool) -> Result
         let mut rows = table(&["Status", "Book", "Destination / error"]);
         for o in outcomes {
             let (status, detail) = match &o.result {
-                Ok(sent) => (success("sent"), sent.device_path.clone()),
+                Ok(sent) => (success("sent"), sent.device_path.to_string()),
                 Err(e) => (warning("failed"), e.to_string()),
             };
             rows.add_row([status, o.source.clone(), detail]);
@@ -187,7 +187,7 @@ pub fn run(command: KindleCommand, json: bool) -> Result<()> {
                     format!("{}%", b.book.percent_read),
                     b.book.title.clone(),
                     b.book.author.clone().unwrap_or_default(),
-                    b.book.id.clone(),
+                    b.book.id.to_string(),
                 ]);
             }
             println!("{rows}");
@@ -228,7 +228,8 @@ pub fn run(command: KindleCommand, json: bool) -> Result<()> {
         } => {
             let kindle = find(&connections, device.as_deref())?;
             let mut lib = open_library(library).ok();
-            let outcomes = kindle::remove_from_device(lib.as_mut(), &kindle, &paths, |_, _| {});
+            let ids: Vec<ContentId> = paths.into_iter().map(Into::into).collect();
+            let outcomes = kindle::remove_from_device(lib.as_mut(), &kindle, &ids, |_, _| {});
             if json {
                 return print_json(&outcomes);
             }
@@ -249,7 +250,8 @@ pub fn run(command: KindleCommand, json: bool) -> Result<()> {
             let books = kindle.books(&mut MetaCache::new())?;
             let converter = parallax_convert::amazon::ChildProcess::current()?;
             let progress = Reporter::new(json);
-            let chosen = (!paths.is_empty()).then_some(paths.as_slice());
+            let ids: Vec<ContentId> = paths.into_iter().map(Into::into).collect();
+            let chosen = (!ids.is_empty()).then_some(ids.as_slice());
             let outcomes = kindle::import_from_device(
                 &mut lib,
                 &kindle,
@@ -301,10 +303,9 @@ pub fn run(command: KindleCommand, json: bool) -> Result<()> {
         }
         KindleCommand::Eject { device } => {
             let kindle = find(&connections, device.as_deref())?;
-            if kindle.transport() == parallax_device::Transport::Mtp {
-                connections.eject(kindle.key())?;
-            } else {
-                kindle.eject()?;
+            match kindle.address() {
+                DeviceAddress::Mtp(serial) => connections.eject(serial)?,
+                DeviceAddress::Drive(_) => kindle.eject()?,
             }
             if !json {
                 eprintln!("Ejected. You can unplug the Kindle.");

@@ -21,6 +21,7 @@ pub mod genres;
 
 use std::collections::BTreeMap;
 
+use parallax_types::Isbn;
 use serde::Serialize;
 use serde_json::Value;
 
@@ -32,7 +33,7 @@ pub use fetch::{
 pub struct Query {
     pub title: String,
     pub authors: Vec<String>,
-    pub isbn: Option<String>,
+    pub isbn: Option<Isbn>,
     /// Look for a description too: the book has none.
     pub description: bool,
 }
@@ -128,7 +129,7 @@ pub struct Lookup {
 pub struct Hit {
     pub title: String,
     pub authors: Vec<String>,
-    pub isbns: Vec<String>,
+    pub isbns: Vec<Isbn>,
     /// (Wikidata id, name, number) of each series it's in.
     pub series: Vec<(String, String, Option<String>)>,
     pub subjects: Vec<String>,
@@ -488,22 +489,14 @@ fn similarity(a: &str, b: &str) -> f64 {
     1.0 - row[b.len()] as f64 / longest as f64
 }
 
-fn isbn_key(s: &str) -> String {
-    s.chars()
-        .filter(char::is_ascii_alphanumeric)
-        .flat_map(char::to_uppercase)
-        .collect()
-}
-
 /// Titles at least this alike are the same title.
 const SAME_TITLE: f64 = 0.9;
 
 fn same_isbn(query: &Query, hit: &Hit) -> bool {
     query
         .isbn
-        .as_deref()
-        .map(isbn_key)
-        .is_some_and(|isbn| hit.isbns.iter().any(|i| isbn_key(i) == isbn))
+        .as_ref()
+        .is_some_and(|isbn| hit.isbns.contains(isbn))
 }
 
 fn title_similarity(query: &Query, hit: &Hit) -> f64 {
@@ -626,7 +619,7 @@ fn terms(q: &Query) -> String {
 
 fn open_library(fetch: &dyn Fetch, q: &Query) -> Result<Vec<Hit>, FetchError> {
     let search = match &q.isbn {
-        Some(isbn) => format!("isbn:{}", isbn_key(isbn)),
+        Some(isbn) => format!("isbn:{isbn}"),
         None => terms(q),
     };
     let body = fetch.get(
@@ -648,7 +641,10 @@ pub fn parse_open_library(json: &Value) -> Vec<Hit> {
         .map(|d| Hit {
             title: str_at(d, "title"),
             authors: strings(d, "author_name"),
-            isbns: strings(d, "isbn"),
+            isbns: strings(d, "isbn")
+                .iter()
+                .filter_map(|isbn| Isbn::parse(isbn))
+                .collect(),
             subjects: strings(d, "subject"),
             ..Hit::default()
         })
@@ -657,7 +653,7 @@ pub fn parse_open_library(json: &Value) -> Vec<Hit> {
 
 fn google_books(fetch: &dyn Fetch, q: &Query, key: &str) -> Result<Vec<Hit>, FetchError> {
     let search = match &q.isbn {
-        Some(isbn) => format!("isbn:{}", isbn_key(isbn)),
+        Some(isbn) => format!("isbn:{isbn}"),
         None => match q.authors.first() {
             Some(a) => format!("intitle:{} inauthor:{}", search_title(&q.title), surname(a)),
             None => format!("intitle:{}", search_title(&q.title)),
@@ -681,7 +677,7 @@ pub fn parse_google_books(json: &Value) -> Vec<Hit> {
                 .and_then(Value::as_array)
                 .into_iter()
                 .flatten()
-                .filter_map(|id| id.get("identifier")?.as_str().map(str::to_owned))
+                .filter_map(|id| Isbn::parse(id.get("identifier")?.as_str()?))
                 .collect(),
             subjects: strings(v, "categories"),
             description: text_at(v, "description"),
@@ -819,11 +815,11 @@ mod tests {
         );
         assert_eq!(match_confidence(&q, &hit("Endure", "Alfred Lansing")), None);
         let q = Query {
-            isbn: Some("978-0-06-102071-2".into()),
+            isbn: Isbn::parse("978-0-06-102071-2"),
             ..query("Something", "Someone")
         };
         let mut by_isbn = hit("Entirely different", "Other Person");
-        by_isbn.isbns = vec!["9780061020712".into()];
+        by_isbn.isbns = vec![Isbn::parse("9780061020712").unwrap()];
         assert_eq!(match_confidence(&q, &by_isbn), Some(Confidence::High));
     }
 
