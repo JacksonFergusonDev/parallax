@@ -290,3 +290,22 @@ fn pdfs_are_imported_as_comics() {
         ImportOutcome::AlreadyInLibrary { .. }
     ));
 }
+
+/// Anything but `comic`, such as a value a newer version saved, means manga.
+#[test]
+fn an_odd_default_kind_is_manga() {
+    for value in [None, Some(""), Some("manga"), Some("Comic"), Some("later")] {
+        let dir = tempfile::tempdir().unwrap();
+        let mut lib = Library::open(dir.path().join("lib")).unwrap();
+        lib.set_setting("comics_kind", value).unwrap();
+        let book = added(
+            lib.import(&cbz(dir.path(), "Batman 001.cbz", None))
+                .unwrap(),
+        );
+        assert_eq!(
+            (book.kind, book.direction),
+            (Kind::Manga, Direction::Rtl),
+            "{value:?}"
+        );
+    }
+}
