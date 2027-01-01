@@ -7,11 +7,10 @@ import {
   saveHighlight,
   saveLatestPosition,
   saveSettings,
-  type ComicBook,
   type Highlight,
   type OpenedBook,
-  type Theme,
 } from "./backend";
+import type { ComicBook, Theme } from "../api/bindings";
 import { shownTheme } from "./appearance";
 import { comicPlace, onPlace, placeHold } from "./place";
 import { keyAction, wheelPager } from "./paging";

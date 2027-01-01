@@ -3,7 +3,8 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { invoke } from "@tauri-apps/api/core";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { Book, Finding, Proposal } from "../api";
+import type { Finding, Proposal } from "../api/bindings";
+import type { Book } from "../api/library";
 import { readCache } from "../readCache";
 import { LibraryCheck } from "./LibraryCheck";
 

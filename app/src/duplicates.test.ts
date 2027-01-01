@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import type { Book, DeviceBook } from "./api";
+import type { DeviceBook } from "./api/bindings";
+import type { Book } from "./api/library";
 import { shortDate } from "./device";
 import {
   deviceReviewGroups,

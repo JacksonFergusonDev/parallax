@@ -1,5 +1,5 @@
 import type { ReactNode } from "react";
-import type { Book } from "../api";
+import type { Book } from "../api/library";
 import {
   isFiltered,
   NO_FILTER,

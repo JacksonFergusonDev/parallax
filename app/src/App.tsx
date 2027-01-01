@@ -19,54 +19,58 @@ import {
   open,
   save as saveDialog,
 } from "@tauri-apps/plugin-dialog";
+import type {
+  Collection,
+  DeviceBook,
+  DeviceInfo,
+  ExportRequest,
+  FirmwareUpdate,
+  GoodreadsMatch,
+  MetadataEdit,
+  OnDevice,
+  Progress,
+  SendOutcome,
+  Sent,
+} from "./api/bindings";
+import { changeCollections, listCollections } from "./api/collections";
+import { coverSrc, upscaleAvailable } from "./api/covers";
 import {
   booksOnDevice,
-  changeCollections,
-  coverSrc,
-  comicTransferEstimate,
-  onSettingChange,
-  onHighlightsChanged,
-  onWatchFolderFound,
   checkKoboFirmware,
-  type FirmwareUpdate,
-  exportBooks,
-  archiveSettings,
-  applyArchiveSettings,
-  type ExportRequest,
-  watchFolderAdded,
   deviceBooks,
-  dismissDuplicates,
   ejectDevice,
-  emailToKindle,
-  kindleEmailSettings,
-  libraryDuplicates,
-  getSetting,
-  importBooks,
-  reviewBooks,
-  listBooks,
-  goodreadsMatches,
-  prefetchReading,
-  type GoodreadsMatch,
   listDevices,
-  removeBooks,
-  removeFromDevice,
-  sendBooks,
-  updateBook,
-  updateBooks,
-  type Book,
-  type DeviceBook,
-  type DeviceInfo,
-  type MetadataEdit,
-  type Progress,
-  type ReportBookProgress,
-  type SendOutcome,
-  type Sent,
-  type Collection,
-  type OnDevice,
-  listCollections,
   reconcileDevice,
-  upscaleAvailable,
-} from "./api";
+  removeFromDevice,
+} from "./api/devices";
+import {
+  applyArchiveSettings,
+  archiveSettings,
+  exportBooks,
+} from "./api/exports";
+import { goodreadsMatches } from "./api/goodreads";
+import { onHighlightsChanged } from "./api/highlights";
+import {
+  importBooks,
+  onWatchFolderFound,
+  reviewBooks,
+  watchFolderAdded,
+} from "./api/imports";
+import type { ReportBookProgress } from "./api/ipc";
+import { type Book, listBooks, removeBooks, updateBook } from "./api/library";
+import { prefetchReading } from "./api/reading";
+import {
+  getSetting,
+  kindleEmailSettings,
+  onSettingChange,
+} from "./api/settings";
+import {
+  comicTransferEstimate,
+  emailToKindle,
+  sendBooks,
+  updateBooks,
+} from "./api/transfers";
+import { dismissDuplicates, libraryDuplicates } from "./api/upkeep";
 import { brand, isKindle } from "./device";
 import {
   applyProgress,

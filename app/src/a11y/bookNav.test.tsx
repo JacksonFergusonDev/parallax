@@ -8,7 +8,8 @@ import { invoke } from "@tauri-apps/api/core";
 import App from "../App";
 import { setPlatformForTest } from "../platform";
 import { readCache } from "../readCache";
-import type { Book, DeviceBook } from "../api";
+import type { DeviceBook } from "../api/bindings";
+import type { Book } from "../api/library";
 import { violations } from "./axe";
 
 vi.mock("@tauri-apps/api/core", () => ({

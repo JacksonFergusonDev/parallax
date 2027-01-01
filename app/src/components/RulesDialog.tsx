@@ -1,14 +1,12 @@
 import { useCallback, useEffect, useState } from "react";
+import type { PlannedCollection, Rule, RuleKind } from "../api/bindings";
 import {
   rulesApply,
   rulesDelete,
   rulesList,
   rulesPreview,
   rulesSave,
-  type PlannedCollection,
-  type Rule,
-  type RuleKind,
-} from "../api";
+} from "../api/collections";
 import { Dialog } from "./Dialog";
 
 const KIND_LABEL: Record<RuleKind, string> = {

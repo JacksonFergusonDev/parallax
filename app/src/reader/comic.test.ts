@@ -1,7 +1,8 @@
 // @vitest-environment jsdom
 import { beforeAll, describe, expect, it, vi } from "vitest";
 import readerPage from "../../reader.html?raw";
-import type { ComicBook, OpenedBook } from "./backend";
+import type { OpenedBook } from "./backend";
+import type { ComicBook } from "../api/bindings";
 import { readComic } from "./comic";
 
 vi.mock("./backend", () => ({

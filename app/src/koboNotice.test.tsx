@@ -3,7 +3,7 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { invoke } from "@tauri-apps/api/core";
-import type { DeviceInfo } from "./api";
+import type { DeviceInfo } from "./api/bindings";
 import { KoboNotice } from "./components/KoboNotice";
 import {
   dismissedModels,

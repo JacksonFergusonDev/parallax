@@ -2,7 +2,7 @@
 import { act, useMemo } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { coverColors } from "./api";
+import { coverColors } from "./api/covers";
 import {
   colorColumn,
   useCoverColors,
@@ -12,7 +12,7 @@ import {
 } from "./coverColor";
 import { applySort, type Sort } from "./sort";
 
-vi.mock("./api", () => ({ coverColors: vi.fn() }));
+vi.mock("./api/covers", () => ({ coverColors: vi.fn() }));
 
 type Key = "color" | "title";
 const COLOR: Sort<Key> = { key: "color", dir: "desc" };

@@ -16,12 +16,9 @@ import {
   TriangleAlert,
   Wrench,
 } from "lucide-react";
-import {
-  deviceBooks,
-  importFromDevice,
-  koboHealth,
-  type DeviceInfo,
-} from "../api";
+import type { DeviceInfo } from "../api/bindings";
+import { deviceBooks, koboHealth } from "../api/devices";
+import { importFromDevice } from "../api/transfers";
 import { appTheme } from "../design/theme";
 import { koboNotice, rememberKoboNotice } from "../koboNotice";
 import { summarizeDeviceImport } from "../device";

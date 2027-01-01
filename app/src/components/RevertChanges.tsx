@@ -1,15 +1,13 @@
 import { useEffect, useState } from "react";
 import { ask } from "@tauri-apps/plugin-dialog";
-import {
-  deviceBackups,
-  deviceRestore,
-  libraryRestore,
-  librarySnapshots,
-  type BackupInfo,
-  type DeviceInfo,
-  type LogEntry,
-  type Snapshot,
-} from "../api";
+import type {
+  BackupInfo,
+  DeviceInfo,
+  LogEntry,
+  Snapshot,
+} from "../api/bindings";
+import { deviceBackups, deviceRestore } from "../api/devices";
+import { libraryRestore, librarySnapshots } from "../api/library";
 import { plural } from "../importReview";
 import { Dialog } from "./Dialog";
 

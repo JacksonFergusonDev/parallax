@@ -1,5 +1,6 @@
 import { useEffect, type RefObject } from "react";
-import { invoke, isTauri } from "@tauri-apps/api/core";
+import { isTauri } from "@tauri-apps/api/core";
+import { showWindow } from "./api/windows";
 
 const gridCover = ".card > .cover > img[src]";
 const coverDecodeBatchSize = 8;
@@ -120,7 +121,7 @@ export function usePresentation(
     let cancelled = false;
     void prepareWindow(root.current).then(() => {
       if (!cancelled) {
-        void invoke("show_window").catch(console.error);
+        void showWindow().catch(console.error);
       }
     });
     return () => {

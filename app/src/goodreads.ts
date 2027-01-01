@@ -4,7 +4,7 @@ import type {
   GoodreadsExportSummary,
   GoodreadsPlan,
   GoodreadsReport,
-} from "./api";
+} from "./api/bindings";
 
 export const plural = (n: number, word: string) =>
   `${n} ${word}${n === 1 ? "" : "s"}`;

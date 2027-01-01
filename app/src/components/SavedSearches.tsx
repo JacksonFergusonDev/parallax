@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { getSetting, onSettingChange, setSetting } from "../api";
+import { getSetting, onSettingChange, setSetting } from "../api/settings";
 import { isFiltered, type LibraryFilter } from "../libraryFilter";
 import {
   activeSaved,

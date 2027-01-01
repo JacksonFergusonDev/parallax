@@ -1,13 +1,12 @@
 import { useEffect, useState } from "react";
+import type { BookDetail, CoverInfo } from "./api/bindings";
+import { coverInfo } from "./api/covers";
 import {
+  type Book,
   bookDetail,
-  coverInfo,
   peekBookDetail,
   putBookDetail,
-  type Book,
-  type BookDetail,
-  type CoverInfo,
-} from "./api";
+} from "./api/library";
 
 /** How long a busy library may hold up the panel before it opens without the
  * cover's size or full details, which then follow when they arrive. */

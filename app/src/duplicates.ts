@@ -1,10 +1,10 @@
 // Turns duplicate groups from the backend into what the review shows.
 import type {
-  Book,
   DeviceBook,
   DeviceDuplicateGroup,
   LibraryDuplicateGroup,
-} from "./api";
+} from "./api/bindings";
+import type { Book } from "./api/library";
 import { shortDate, statusLabel } from "./device";
 import type { ReviewGroup, ReviewMember } from "./components/DuplicateReview";
 

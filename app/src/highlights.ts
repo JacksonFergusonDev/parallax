@@ -1,6 +1,7 @@
 // Searching, filtering and sorting the Highlights view. The rules match
 // `select_highlights` in crates/library, which the CLI uses.
-import type { Book, Highlight, HighlightSource, ReaderPlace } from "./api";
+import type { Highlight, HighlightSource, ReaderPlace } from "./api/bindings";
+import type { Book } from "./api/library";
 
 export const SOURCE_NAMES: Record<HighlightSource, string> = {
   kobo: "Kobo",

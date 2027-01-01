@@ -2,7 +2,7 @@
 // Lets users select visible passages by sentence or word with arrow keys and
 // Shift+Arrow, pick a highlight colour, add a note, or define a word, saving
 // through the exact same CFI/storage pipeline as pointer highlights.
-import type { HighlightColor } from "./backend";
+import type { HighlightColor } from "../api/bindings";
 import { isDefinableSelection } from "./dictionary";
 import { COLOR_NAMES, COLORS, boxInWindow, shortened } from "./highlights";
 

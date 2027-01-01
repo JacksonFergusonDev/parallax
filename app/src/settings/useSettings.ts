@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
+import type { ReaderSettings, SettingKey } from "../api/bindings";
 import {
   allSettings,
   onReaderSettingsChange,
@@ -6,9 +7,7 @@ import {
   readerSettings,
   setReaderSettings,
   setSetting,
-  type ReaderSettings,
-  type SettingKey,
-} from "../api";
+} from "../api/settings";
 
 export type Values = Partial<Record<SettingKey, string | null>>;
 

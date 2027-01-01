@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import type { Proposal } from "./api";
+import type { Proposal } from "./api/bindings";
 import { batches, fixedLines, splitSure } from "./tuneUp";
 
 const proposal = (over: Partial<Proposal>): Proposal => ({

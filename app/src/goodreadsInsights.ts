@@ -2,7 +2,11 @@
 // numbers come from crates/core/src/goodreads_insights.rs; this only decides
 // how they read.
 
-import type { GoodreadsBook, GoodreadsImport, GoodreadsInsights } from "./api";
+import type {
+  GoodreadsBook,
+  GoodreadsImport,
+  GoodreadsInsights,
+} from "./api/bindings";
 import type { Bucket } from "./stats";
 import type { Bar } from "./components/charts";
 

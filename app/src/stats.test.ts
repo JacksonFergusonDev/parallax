@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import type { StatBook } from "./api";
+import type { StatBook } from "./api/bindings";
 import {
   finishedByMonth,
   finishedByYear,

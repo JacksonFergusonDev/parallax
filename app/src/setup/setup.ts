@@ -1,12 +1,8 @@
 // First-run setup: whether it shows, and the steps it walks through. The
 // `setup` setting is `started` once it has shown, then `skipped` or `done`.
 import { useCallback, useEffect, useState } from "react";
-import {
-  getSetting,
-  setSetting,
-  type KoboHealth,
-  type SettingKey,
-} from "../api";
+import type { KoboHealth, SettingKey } from "../api/bindings";
+import { getSetting, setSetting } from "../api/settings";
 
 export type SetupOutcome = "skipped" | "done";
 

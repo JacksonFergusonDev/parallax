@@ -2,7 +2,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import readerPage from "../../reader.html?raw";
 import { violations } from "../a11y/axe";
-import type { HighlightColor } from "./backend";
+import type { HighlightColor } from "../api/bindings";
 import {
   collectUnits,
   rangeForSelection,

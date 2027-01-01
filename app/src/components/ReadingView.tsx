@@ -1,14 +1,12 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import type { KoReaderStats, SavedStats, StatBook } from "../api/bindings";
+import { coverSrc } from "../api/covers";
+import type { Book } from "../api/library";
 import {
-  coverSrc,
   peekSavedReadingStats,
   refreshReadingStats,
   savedReadingStats,
-  type Book,
-  type KoReaderStats,
-  type SavedStats,
-  type StatBook,
-} from "../api";
+} from "../api/reading";
 import {
   finishedByMonth,
   finishedByYear,

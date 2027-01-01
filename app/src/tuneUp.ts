@@ -1,6 +1,6 @@
 // What "Tune up library" saves by itself and what it leaves for you. Pure, so
 // it's testable.
-import type { Accepted, Proposal } from "./api";
+import type { Accepted, Proposal } from "./api/bindings";
 import { initialSelection, toAccepted, withChanges } from "./enhance";
 import { plural } from "./importReview";
 

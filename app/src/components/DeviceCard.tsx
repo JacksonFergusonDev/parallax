@@ -1,6 +1,6 @@
 import { memo } from "react";
 import { GeneratedCover } from "./GeneratedCover";
-import type { DeviceBook } from "../api";
+import type { DeviceBook } from "../api/bindings";
 import { statusLabel } from "../device";
 import { deviceStateLabel } from "../library";
 

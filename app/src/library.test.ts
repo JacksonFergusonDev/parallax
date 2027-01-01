@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import type { Book, ImportResult, SendOutcome } from "./api";
+import type { ImportResult, StoredBook, SendOutcome } from "./api/bindings";
+import type { Book } from "./api/library";
 import {
   isBookFile,
   applyProgress,
@@ -98,7 +99,7 @@ describe("applyProgress", () => {
 
 describe("summarizeImport", () => {
   it("summarises mixed outcomes", () => {
-    const b = book(1, "A", []);
+    const b = book(1, "A", []) as StoredBook;
     const results: ImportResult[] = [
       {
         path: "/a.epub",

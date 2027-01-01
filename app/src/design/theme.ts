@@ -1,6 +1,8 @@
 // The app's theme, shared by every window. tokens.css holds each palette
 // under `[data-theme=…]`; this decides which one a window shows.
 
+import type * as app from "../api/bindings";
+
 /** What the user picks in Settings. */
 export type AppTheme = (typeof APP_THEMES)[number]["value"];
 
@@ -16,7 +18,7 @@ export const APP_THEMES = [
   { value: "pine", label: "Pine" },
   { value: "dusk", label: "Dusk" },
   { value: "contrast", label: "High contrast" },
-] as const;
+] as const satisfies readonly { value: app.AppTheme; label: string }[];
 
 /** The saved setting as a theme; anything unknown is the system's. */
 export const appTheme = (value: string | null | undefined): AppTheme =>

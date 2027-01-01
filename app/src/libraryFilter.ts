@@ -1,5 +1,5 @@
 // Narrowing the library by Kobo status, collection, genre and reading status.
-import type { Book } from "./api";
+import type { Book } from "./api/library";
 import { splitGenres } from "./genres";
 import { readState, type DeviceCopyState } from "./library";
 import { collator } from "./sort";

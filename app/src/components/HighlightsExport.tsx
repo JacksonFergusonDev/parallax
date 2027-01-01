@@ -1,10 +1,7 @@
 import { useState } from "react";
 import { open, save } from "@tauri-apps/plugin-dialog";
-import {
-  highlightsExport,
-  type HighlightFormat,
-  type HighlightsExported,
-} from "../api";
+import type { HighlightFormat, HighlightsExported } from "../api/bindings";
+import { highlightsExport } from "../api/highlights";
 import { useAnnounce } from "../a11y/announce";
 import { Dialog } from "./Dialog";
 

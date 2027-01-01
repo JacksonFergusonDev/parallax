@@ -1,13 +1,13 @@
 // Pure helpers for the library view, kept out of components so they're testable.
 import { splitGenres } from "./genres";
 import type {
-  Book,
   Contributor,
   ImportResult,
   MetadataEdit,
   Progress,
   SendOutcome,
-} from "./api";
+} from "./api/bindings";
+import type { Book } from "./api/library";
 import { collator, type Column, type SortValue } from "./sort";
 
 export type SendStatus =

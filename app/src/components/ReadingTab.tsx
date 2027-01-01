@@ -1,5 +1,5 @@
 import { useState } from "react";
-import type { Book } from "../api";
+import type { Book } from "../api/library";
 import { GoodreadsView } from "./GoodreadsView";
 import { HighlightsView } from "./HighlightsView";
 import { ReadingView } from "./ReadingView";

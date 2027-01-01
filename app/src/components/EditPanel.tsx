@@ -2,19 +2,15 @@ import { ActionMenu } from "./ActionMenu";
 import { GeneratedCover } from "./GeneratedCover";
 import { Fragment, useEffect, useState } from "react";
 import { open } from "@tauri-apps/plugin-dialog";
+import type { CoverInfo, MetadataEdit, MetadataField } from "../api/bindings";
 import {
   coverSrc,
-  comicSpreads,
-  setComicKind,
-  openReader,
   resetCover,
   setCoverFromFile,
   setCoverFromUrl,
-  type Book,
-  type MetadataField,
-  type CoverInfo,
-  type MetadataEdit,
-} from "../api";
+} from "../api/covers";
+import { type Book, comicSpreads, setComicKind } from "../api/library";
+import { openReader } from "../api/windows";
 import { GENRES, genreOf } from "../genres";
 import { shortDate } from "../device";
 import { formatSize } from "../duplicates";

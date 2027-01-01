@@ -1,4 +1,5 @@
-import { openMetadataSource, type CatalogRecord } from "../api";
+import type { CatalogRecord } from "../api/bindings";
+import { openMetadataSource } from "../api/metadata";
 
 export function MetadataSource({
   catalog,

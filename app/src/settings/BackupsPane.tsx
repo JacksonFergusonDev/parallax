@@ -1,13 +1,12 @@
 import { useEffect, useId, useState } from "react";
 import { ask } from "@tauri-apps/plugin-dialog";
+import type { BackupPolicy, BackupSettings } from "../api/bindings";
 import {
   backupSettings,
   deleteAllBackups,
   setBackupSettings,
   showFolder,
-  type BackupPolicy,
-  type BackupSettings,
-} from "../api";
+} from "../api/settings";
 import { formatBytes } from "../formatBytes";
 import { showInFileManagerLabel } from "../platform";
 import { Choices, Row } from "./panes";

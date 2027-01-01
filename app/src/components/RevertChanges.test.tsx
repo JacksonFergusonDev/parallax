@@ -9,7 +9,7 @@ import {
   describeSnapshot,
   RevertChanges,
 } from "./RevertChanges";
-import type { DeviceInfo, LogEntry, Snapshot } from "../api";
+import type { DeviceInfo, LogEntry, Snapshot } from "../api/bindings";
 
 vi.mock("@tauri-apps/api/core", () => ({
   invoke: vi.fn(),

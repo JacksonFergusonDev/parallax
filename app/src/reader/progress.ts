@@ -1,7 +1,7 @@
 // The footer's sense of where the reader is: page numbers, chapter and book
 // remaining reading time and page estimates, and the chapter marks on the slider.
 import type { Location } from "foliate-js/view.js";
-import type { SectionExtent } from "./backend";
+import type { SectionExtent } from "../api/bindings";
 
 /** Typical silent reading speed for prose estimates. */
 export const WORDS_PER_MINUTE = 250;

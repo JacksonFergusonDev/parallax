@@ -1,9 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
-import {
-  goodreadsInsights,
-  peekGoodreadsInsights,
-  type GoodreadsInsights,
-} from "../api";
+import type { GoodreadsInsights } from "../api/bindings";
+import { goodreadsInsights, peekGoodreadsInsights } from "../api/goodreads";
 import {
   dateFmt,
   decadeBuckets,

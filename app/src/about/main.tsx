@@ -1,27 +1,24 @@
 import { useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
-import { invoke, isTauri } from "@tauri-apps/api/core";
-import { listen } from "@tauri-apps/api/event";
+import { isTauri } from "@tauri-apps/api/core";
+import type { AboutInfo, AppTheme } from "../api/bindings";
+import { call, on } from "../api/ipc";
+import { showWindow } from "../api/windows";
 import { ExternalLink } from "lucide-react";
 import { bundle } from "../../src-tauri/tauri.conf.json";
-import { followTheme, type AppTheme } from "../design/theme";
+import { followTheme } from "../design/theme";
 import "../styles.css";
 import "./about.css";
-
-type AboutInfo = {
-  version: string;
-  theme: AppTheme;
-};
 
 function AboutApp({ info }: { info: AboutInfo | null }) {
   const [error, setError] = useState(false);
   useEffect(() => {
-    if (isTauri()) void invoke("show_window").catch(console.error);
+    if (isTauri()) void showWindow().catch(console.error);
   }, []);
 
   const openRepository = () => {
     setError(false);
-    void invoke("about_open_repository").catch(() => setError(true));
+    void call("about_open_repository").catch(() => setError(true));
   };
 
   return (
@@ -68,15 +65,15 @@ async function start() {
   let info: AboutInfo | null = null;
   if (isTauri()) {
     let changedTheme: AppTheme | undefined;
-    await listen<AppTheme>(
+    await on(
       "app-theme-changed",
-      ({ payload }) => {
-        changedTheme = payload;
-        theme.set(payload);
+      (next) => {
+        changedTheme = next;
+        theme.set(next);
       },
       { target: "about" },
     ).catch(console.error);
-    info = await invoke<AboutInfo>("about_info").catch((error) => {
+    info = await call("about_info").catch((error) => {
       console.error(error);
       return null;
     });

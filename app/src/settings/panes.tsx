@@ -1,11 +1,11 @@
 import { useId, useState, type ReactNode } from "react";
 import { ask, open } from "@tauri-apps/plugin-dialog";
+import type { SettingKey } from "../api/bindings";
 import {
   COMIC_PAGE_SETTINGS,
   resetSettings,
   showFolder,
-  type SettingKey,
-} from "../api";
+} from "../api/settings";
 import { appTheme } from "../design/theme";
 import { ThemePicker } from "../components/ThemePicker";
 import { showInFileManagerLabel, trashName, updateMenuName } from "../platform";

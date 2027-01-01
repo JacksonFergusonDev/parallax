@@ -1,6 +1,8 @@
 import { useEffect, useState } from "react";
 import { coverDimensions } from "../readCache";
-import { searchCovers, type Book, type CoverCandidate } from "../api";
+import type { CoverCandidate } from "../api/bindings";
+import { searchCovers } from "../api/covers";
+import type { Book } from "../api/library";
 import { Dialog } from "./Dialog";
 
 /** Covers shorter than this look soft on a Kobo screen (1680 px tall). */

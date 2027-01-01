@@ -1,13 +1,12 @@
 import { useEffect, useState } from "react";
 import { save } from "@tauri-apps/plugin-dialog";
-import {
-  deviceHistory,
-  saveDeviceReport,
-  type DeviceHistory,
-  type DeviceInfo,
-  type LogEntry,
-  type Screen,
-} from "../api";
+import type {
+  DeviceHistory,
+  DeviceInfo,
+  LogEntry,
+  Screen,
+} from "../api/bindings";
+import { deviceHistory, saveDeviceReport } from "../api/devices";
 import { Dialog } from "./Dialog";
 import { useAnnounce } from "../a11y/announce";
 

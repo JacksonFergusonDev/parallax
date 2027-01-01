@@ -1,6 +1,6 @@
 import { GeneratedCover } from "./GeneratedCover";
 import { useEffect, useMemo, useState, type ReactNode } from "react";
-import type { DuplicateReason } from "../api";
+import type { DuplicateReason } from "../api/bindings";
 import { useBookProgress, type PrepareRemoval } from "../bookProgress";
 import { useWindowing } from "../useWindowing";
 import { BookProgressBar } from "./BookProgressBar";

@@ -3,7 +3,8 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { EditPanel } from "./EditPanel";
-import type { Book, CoverInfo } from "../api";
+import type { CoverInfo } from "../api/bindings";
+import type { Book } from "../api/library";
 
 vi.mock("@tauri-apps/api/core", () => ({
   invoke: vi.fn(),

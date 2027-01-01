@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import type { DeviceBook, DeviceImportOutcome } from "./api";
+import type { DeviceBook, DeviceImportOutcome } from "./api/bindings";
 import {
   brand,
   deviceColumns,
@@ -27,6 +27,8 @@ const book = (title: string, extra: Partial<DeviceBook> = {}): DeviceBook => ({
   added: null,
   file_size: null,
   collections: [],
+  pending_import: false,
+  cover: null,
   ...extra,
 });
 

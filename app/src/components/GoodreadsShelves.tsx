@@ -1,5 +1,7 @@
 import { useState } from "react";
-import { goodreadsEdit, type Book, type GoodreadsEdit } from "../api";
+import type { GoodreadsEdit } from "../api/bindings";
+import { goodreadsEdit } from "../api/goodreads";
+import type { Book } from "../api/library";
 import { radioGroup } from "../a11y/roving";
 
 const STATUSES = [

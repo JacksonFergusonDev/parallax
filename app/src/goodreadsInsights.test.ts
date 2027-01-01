@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import type { GoodreadsInsights } from "./api";
+import type { GoodreadsInsights } from "./api/bindings";
 import {
   decadeBuckets,
   importLine,

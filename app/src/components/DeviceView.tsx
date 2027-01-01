@@ -19,31 +19,27 @@ import { ShelfArt } from "./ShelfArt";
 import { GeneratedCover } from "./GeneratedCover";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ask } from "@tauri-apps/plugin-dialog";
+import type {
+  Collection,
+  CollectionChange,
+  DeviceBook,
+  DeviceInfo,
+  RemoveOutcome,
+  SendOutcome,
+} from "../api/bindings";
+import { changeCollections, listCollections } from "../api/collections";
+import { deviceCoverPath, deviceCoverSrc } from "../api/covers";
+import { deviceBooks, ejectDevice, tidyDevice } from "../api/devices";
+import type { ReportBookProgress } from "../api/ipc";
+import type { Book } from "../api/library";
+import { setReadingLayout, setReadingStatus } from "../api/reading";
 import {
-  changeCollections,
-  deviceCoverPath,
-  deviceCoverSrc,
-  deviceBooks,
-  deviceDuplicates,
-  dismissDuplicates,
-  ejectDevice,
-  importFromDevice,
-  listCollections,
-  setReadingLayout,
-  setReadingStatus,
+  KOBO_LAYOUT_PARTS,
   getSetting,
   onSettingChange,
-  KOBO_LAYOUT_PARTS,
-  tidyDevice,
-  type Book,
-  type Collection,
-  type CollectionChange,
-  type DeviceBook,
-  type DeviceInfo,
-  type RemoveOutcome,
-  type ReportBookProgress,
-  type SendOutcome,
-} from "../api";
+} from "../api/settings";
+import { importFromDevice } from "../api/transfers";
+import { deviceDuplicates, dismissDuplicates } from "../api/upkeep";
 import {
   brand,
   deviceColumns,

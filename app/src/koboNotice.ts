@@ -1,12 +1,8 @@
 // Telling the owner of an untested or read-only Kobo what that means, once
 // per model: in setup if it's running, otherwise in the main window.
 import { useCallback, useEffect, useState } from "react";
-import {
-  getSetting,
-  onSettingChange,
-  setSetting,
-  type DeviceInfo,
-} from "./api";
+import type { DeviceInfo } from "./api/bindings";
+import { getSetting, onSettingChange, setSetting } from "./api/settings";
 
 export type KoboStanding = "tested" | "untested" | "read_only";
 

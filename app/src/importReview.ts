@@ -1,14 +1,13 @@
 // What the review after adding books says and offers. Pure, apart from
 // looking for covers, so it's testable.
-import {
-  coverInfo,
-  searchCovers,
-  type CoverCandidate,
-  type ImportResult,
-  type Issue,
-  type Proposal,
-  type Review,
-} from "./api";
+import type {
+  CoverCandidate,
+  ImportResult,
+  Issue,
+  Proposal,
+  Review,
+} from "./api/bindings";
+import { coverInfo, searchCovers } from "./api/covers";
 import { coverDimensions } from "./readCache";
 import { withChanges } from "./enhance";
 

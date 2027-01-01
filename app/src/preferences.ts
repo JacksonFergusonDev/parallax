@@ -1,7 +1,7 @@
 // The main window's part in Settings: its theme, kept current as Settings
 // changes it, and which view it opens on.
 import { useEffect, useRef, useState } from "react";
-import { getSetting, onSettingChange, setSetting } from "./api";
+import { getSetting, onSettingChange, setSetting } from "./api/settings";
 import { appTheme, followTheme } from "./design/theme";
 
 export type View = "library" | "device" | "reading";

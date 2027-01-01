@@ -2,7 +2,7 @@
 // colours; they're remembered here so each cover is only read once.
 
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { coverColors } from "./api";
+import { coverColors } from "./api/covers";
 import { coverArt } from "./coverArt";
 import type { Column, Sort, SortValue } from "./sort";
 

@@ -1,12 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
-import {
-  libraryCheck,
-  onCheckProgress,
-  repairBooks,
-  type Book,
-  type Finding,
-  type ImportProgress,
-} from "../api";
+import type { Finding, ImportProgress } from "../api/bindings";
+import type { Book } from "../api/library";
+import { libraryCheck, onCheckProgress, repairBooks } from "../api/upkeep";
 import {
   bookCount,
   canRepair,
