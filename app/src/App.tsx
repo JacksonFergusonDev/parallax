@@ -25,7 +25,6 @@ import type {
   DeviceInfo,
   ExportRequest,
   FirmwareUpdate,
-  GoodreadsMatch,
   MetadataEdit,
   OnDevice,
   Progress,
@@ -48,8 +47,6 @@ import {
   archiveSettings,
   exportBooks,
 } from "./api/exports";
-import { goodreadsMatches } from "./api/goodreads";
-import { onHighlightsChanged } from "./api/highlights";
 import {
   importBooks,
   onWatchFolderFound,
@@ -57,7 +54,7 @@ import {
   watchFolderAdded,
 } from "./api/imports";
 import type { ReportBookProgress } from "./api/ipc";
-import { type Book, listBooks, removeBooks, updateBook } from "./api/library";
+import { type Book, removeBooks, updateBook } from "./api/library";
 import { prefetchReading } from "./api/reading";
 import {
   getSetting,
@@ -74,25 +71,17 @@ import { dismissDuplicates, libraryDuplicates } from "./api/upkeep";
 import { brand, isKindle } from "./device";
 import {
   applyProgress,
-  defaultOrder,
-  filterBooks,
-  libraryColumns,
   type DeviceCopyState,
   type DeviceState,
-  type LibraryKey,
   BOOK_EXTENSIONS,
   isBookFile,
   skippedPagesNote,
   summarizeImport,
-  seriesGroups,
   type SendStatus,
 } from "./library";
 import {
-  filterLibrary,
   isFiltered,
-  libraryFacets,
   NO_FILTER,
-  withoutKobo,
   type BookFacts,
   type LibraryFilter,
 } from "./libraryFilter";
@@ -110,12 +99,7 @@ import { CalibreImport } from "./components/CalibreImport";
 import { ExportLibrary } from "./components/ExportLibrary";
 import { GoodreadsImport } from "./components/GoodreadsImport";
 import { goodreadsSummary } from "./goodreads";
-import {
-  ReadingTab,
-  saveReadingSource,
-  savedReadingSource,
-  type ReadingSource,
-} from "./components/ReadingTab";
+import { ReadingTab } from "./components/ReadingTab";
 import { ShelfArt } from "./components/ShelfArt";
 import { TidyGenres } from "./components/TidyGenres";
 import { CollectionMenu } from "./components/CollectionMenu";
@@ -141,20 +125,12 @@ import { LibraryFilters } from "./components/LibraryFilters";
 import { SavedSearches } from "./components/SavedSearches";
 import { SearchInside } from "./components/SearchInside";
 import { usePanelBook } from "./panelBook";
-import {
-  colorColumn,
-  generatedColor,
-  useCoverColors,
-  useSettledSort,
-} from "./coverColor";
 import { LibraryRow } from "./components/LibraryRow";
 import {
   SortHeader,
   ViewControls,
   listTracks,
-  useViewState,
 } from "./components/ViewControls";
-import { applySort } from "./sort";
 import { formatSize, libraryReviewGroups } from "./duplicates";
 import {
   addedIds,
@@ -168,12 +144,11 @@ import {
   type ReviewBatch,
 } from "./importReview";
 import { usePresentation } from "./presentation";
-import { rememberView, usePreferences, type View } from "./preferences";
 import {
   duringSetup,
-  sortCommands,
   useMenuCommands,
   type MenuCommands,
+  sortCommands,
 } from "./menu";
 import { useBookProgress, type PrepareRemoval } from "./bookProgress";
 import { BookProgressBar } from "./components/BookProgressBar";
@@ -186,17 +161,16 @@ import { useSetup } from "./setup/setup";
 import { useAnnounce } from "./a11y/announce";
 import { modalOpen } from "./a11y/layers";
 import { tabList } from "./a11y/roving";
+import type { Notice } from "./shell/notice";
+import { useLibrary } from "./shell/useLibrary";
+import { useLibraryView, LIBRARY_KEYS } from "./shell/useLibraryView";
+import { useMainView } from "./shell/useMainView";
 import "./styles.css";
 
 const DEVICE_POLL_MS = 2000;
-const LIBRARY_KEYS = [
-  ...libraryColumns(() => undefined).map((c) => c.key),
-  "color" as const,
-];
 const NEW_COLLECTION = "\u0000new";
 const bookId = (b: Book) => b.id;
 
-type Notice = { kind: "error" | "info"; text: string };
 type KoboChange = "updated" | "removed";
 const NO_KOBO_CHANGES = new Map<number, KoboChange>();
 const NO_DEVICE_COPIES = new Map<number, OnDevice>();
@@ -224,27 +198,16 @@ const unfiled = (outcomes: SendOutcome[]): Sent => ({
 });
 
 export default function App() {
-  const [stored, setBooks] = useState<Book[]>([]);
-  /** Which books are on your Goodreads shelves, by library id. */
-  const [goodreads, setGoodreads] = useState<Record<string, GoodreadsMatch>>(
-    {},
-  );
-  const books = useMemo(
-    () =>
-      stored.map((b) =>
-        goodreads[b.id] ? { ...b, goodreads: goodreads[b.id] } : b,
-      ),
-    [stored, goodreads],
-  );
-  const [loaded, setLoaded] = useState(false);
+  const [notice, setNotice] = useState<Notice | null>(null);
+  const { books, goodreads, loaded, refresh, refreshGoodreads, replace } =
+    useLibrary(setNotice);
   const appRef = useRef<HTMLDivElement>(null);
   const [detected, setDetected] = useState(false);
-  const [view, setView] = useState<View>("library");
-  // Opens on the view Settings says, once it's known.
-  const themed = usePreferences(setView);
-  const setup = useSetup(loaded, books.length);
-  usePresentation(appRef, loaded && detected && themed && setup.known);
   const [device, setDevice] = useState<DeviceInfo | null>(null);
+  const view = useMainView(device !== null);
+  const { show: showView } = view;
+  const setup = useSetup(loaded, books.length);
+  usePresentation(appRef, loaded && detected && view.themed && setup.known);
   /** "Kobo" or "Kindle", for copy about the connected device. */
   const deviceName = brand(device);
   // Setup has its own word about an untested Kobo.
@@ -263,15 +226,6 @@ export default function App() {
   } | null>(null);
   const koboChanges =
     changes?.device === device ? changes.byId : NO_KOBO_CHANGES;
-  const shownOnce = useRef(false);
-  useEffect(() => {
-    // The first render is the default view, not one the user chose.
-    if (!shownOnce.current) {
-      shownOnce.current = true;
-      return;
-    }
-    rememberView(view);
-  }, [view]);
   const [collections, setCollections] = useState<Collection[]>([]);
   const [deviceRevision, setDeviceRevision] = useState(0);
   /** Collection to put sent books in: "" none, NEW_COLLECTION, or a name. */
@@ -283,21 +237,13 @@ export default function App() {
     ids: number[];
     selection: boolean;
   } | null>(null);
-  const [query, setQuery] = useState("");
   /** What searching inside books was opened with; null while it's closed. */
   const [inside, setInside] = useState<string | null>(null);
-  const [bySeries, setBySeries] = useState(false);
-  const [filter, setFilter] = useState<LibraryFilter>(NO_FILTER);
   const [catalog, setCatalog] = useState<{
     device: DeviceInfo;
     byId: Map<string, DeviceBook>;
   } | null>(null);
   const [aboutOpen, setAboutOpen] = useState(false);
-  const { mode, setMode, sort, setSort } = useViewState<LibraryKey>(
-    "library",
-    LIBRARY_KEYS,
-    "grid",
-  );
   const searchRef = useRef<HTMLInputElement>(null);
   const [statuses, setStatuses] = useState<Record<number, SendStatus>>({});
   const [batchTransfer, setBatchTransfer] =
@@ -341,50 +287,14 @@ export default function App() {
   }, []);
   const [fromCalibre, setFromCalibre] = useState(false);
   const [fromGoodreads, setFromGoodreads] = useState(false);
-  const [readingSource, setReadingSourceState] =
-    useState<ReadingSource>(savedReadingSource);
-  const setReadingSource = (source: ReadingSource) => {
-    setReadingSourceState(source);
-    saveReadingSource(source);
-  };
   const [tidying, setTidying] = useState(false);
   /** Bumped when an enhance saves, so an open edit form reloads. */
   const [enhanced, setEnhanced] = useState(0);
-  const [notice, setNotice] = useState<Notice | null>(null);
   /** Added books waiting for review; the first one is open. */
   const [reviews, setReviews] = useState<ReviewBatch[]>([]);
   /** Too many books to open a review for: it's offered instead. */
   const [reviewOffer, setReviewOffer] = useState<ReviewBatch | null>(null);
   const [bookOperation, runBookOperation] = useBookProgress();
-  const refresh = useCallback(async () => {
-    try {
-      setBooks(await listBooks());
-      setGoodreads(await goodreadsMatches().catch(() => ({})));
-    } catch (e) {
-      setNotice({ kind: "error", text: String(e) });
-    } finally {
-      setLoaded(true);
-    }
-  }, []);
-
-  useEffect(() => {
-    goodreadsMatches()
-      .then(setGoodreads)
-      .catch(() => undefined);
-    listBooks()
-      .then(setBooks)
-      .catch((e) => setNotice({ kind: "error", text: String(e) }))
-      .finally(() => setLoaded(true));
-  }, []);
-
-  // A highlight made in a reader window changes the counts shown here.
-  useEffect(() => {
-    const unlisten = onHighlightsChanged(() => void refresh());
-    return () => {
-      void unlisten.then((stop) => stop());
-    };
-  }, [refresh]);
-
   // Poll for a connected Kobo without queuing work behind slow USB reads.
   useEffect(() => {
     let alive = true;
@@ -919,76 +829,18 @@ The pages and cover on your Kobo stay as they are, so comic page settings and co
     }),
     [copyState, onDevice, catalog, device],
   );
-  const columns = useMemo(
-    () => libraryColumns(copyState, deviceName),
-    [copyState, deviceName],
-  );
-  const covers = useMemo(
-    () =>
-      books.flatMap((b) => {
-        const key = coverSrc(b);
-        return key && b.cover ? [{ key, path: b.cover }] : [];
-      }),
-    [books],
-  );
-  const { colorOf, loading: colorsLoading } = useCoverColors(
-    sort?.key === "color",
-    covers,
-  );
-  const sortColumns = useMemo(
-    () => [
-      ...columns,
-      colorColumn<Book, LibraryKey>("color", (b) => {
-        const key = coverSrc(b);
-        return key ? colorOf(key) : generatedColor(b.title);
-      }),
-    ],
-    [columns, colorOf],
-  );
-  const shownSort = useSettledSort(sort, colorsLoading);
-  // Put in order once; searching and filtering keep it.
-  const ordered = useMemo(() => defaultOrder(books), [books]);
-  const searched = useMemo(() => filterBooks(ordered, query), [ordered, query]);
-  // Memoised: a new object each render would refilter and re-sort every book.
-  const shownFilter = useMemo(
-    () => (device ? filter : withoutKobo(filter)),
-    [device, filter],
-  );
-  const facets = useMemo(
-    () => libraryFacets(searched, shownFilter, facts),
-    [searched, shownFilter, facts],
-  );
-  const visible = useMemo(
-    () =>
-      applySort(
-        filterLibrary(searched, shownFilter, facts),
-        shownSort,
-        sortColumns,
-      ),
-    [searched, shownFilter, facts, shownSort, sortColumns],
-  );
-  const groups = useMemo(
-    () => (bySeries ? seriesGroups(visible) : []),
-    [bySeries, visible],
-  );
-  const selectionOrder = useMemo(
-    () =>
-      (bySeries ? groups.flatMap((group) => group.members) : visible).map(
-        (b) => b.id,
-      ),
-    [bySeries, groups, visible],
-  );
+  const listing = useLibraryView(books, facts, deviceName, device !== null);
+  const { query, setQuery, visible, groups } = listing;
+  const { mode, setMode, sort, setSort, bySeries } = listing.layout;
   const { selected, setSelected, clearAnchor, onSelect, onShiftSelect } =
-    useBookSelection(selectionOrder);
+    useBookSelection(listing.order);
   // Notices, and how many books a search or filter leaves.
   useAnnounce(notice?.text, { urgent: notice?.kind === "error", key: notice });
   const changeFilter = (next: LibraryFilter) => {
-    setFilter(next);
+    listing.setFilter(next);
     clearAnchor();
     // Remove and Send act on the selection, so it mustn't hold hidden books.
-    const shown = new Set(
-      filterLibrary(searched, next, facts).map((b) => b.id),
-    );
+    const shown = new Set(listing.matching(next).map((b) => b.id));
     setSelected((prev) => new Set([...prev].filter((id) => shown.has(id))));
   };
   const selectedBooks = useMemo(
@@ -1016,18 +868,13 @@ The pages and cover on your Kobo stay as they are, so comic page settings and co
     }
     return map;
   }, [books, onDevice]);
-  // The Kobo tab only exists while one is connected.
-  const activeView = !device && view === "device" ? "library" : view;
+  const activeView = view.active;
   useAnnounce(
-    activeView === "library" && (query.trim() || isFiltered(shownFilter))
+    activeView === "library" && (query.trim() || isFiltered(listing.filter))
       ? `${visible.length} of ${books.length} books shown`
       : null,
     { delay: 700 },
   );
-  // Reading mounts the first time it's opened and stays, hidden, after that
-  // (engineering/decisions/retained-views.md). Its data is prefetched below.
-  const [readingOpened, setReadingOpened] = useState(false);
-  if (activeView === "reading" && !readingOpened) setReadingOpened(true);
   useEffect(() => {
     if (loaded && detected) prefetchReading();
   }, [loaded, detected]);
@@ -1148,7 +995,7 @@ The pages and cover on your Kobo stay as they are, so comic page settings and co
       if (mod && (key === "1" || key === "2" || key === "3")) {
         e.preventDefault();
         setSelected(new Set());
-        setView(key === "1" ? "library" : key === "2" ? "device" : "reading");
+        showView(key === "1" ? "library" : key === "2" ? "device" : "reading");
         return;
       }
       const typing = (e.target as HTMLElement).closest(
@@ -1174,11 +1021,19 @@ The pages and cover on your Kobo stay as they are, so comic page settings and co
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [visible, chooseFiles, closeDetails, setup.open, query, setSelected]);
+  }, [
+    visible,
+    chooseFiles,
+    closeDetails,
+    setup.open,
+    query,
+    setSelected,
+    showView,
+  ]);
 
   const save = async (id: number, edit: MetadataEdit) => {
     const updated = await updateBook(id, edit);
-    setBooks((bs) => bs.map((b) => (b.id === id ? updated : b)));
+    replace([updated]);
     // Not waited for: the device may be busy with a long send.
     void refreshOnDevice(device);
   };
@@ -1577,7 +1432,7 @@ The pages and cover on your Kobo stay as they are, so comic page settings and co
   const inLibrary = activeView === "library";
   /** Runs `run` in the library view, where its results show. */
   const fromLibrary = (run: () => void) => () => {
-    setView("library");
+    showView("library");
     run();
   };
   const commands: MenuCommands = {
@@ -1599,27 +1454,27 @@ The pages and cover on your Kobo stay as they are, so comic page settings and co
       run: () => setInside(query),
     },
     "view.library": {
-      run: () => setView("library"),
+      run: () => showView("library"),
       checked: activeView === "library",
     },
     "view.device": {
-      run: () => setView("device"),
+      run: () => showView("device"),
       enabled: device !== null,
       checked: activeView === "device",
     },
     "view.reading": {
       run: () => {
-        setView("reading");
-        setReadingSource("kobo");
+        showView("reading");
+        view.setReadingSource("kobo");
       },
-      checked: activeView === "reading" && readingSource === "kobo",
+      checked: activeView === "reading" && view.readingSource === "kobo",
     },
     "view.goodreads": {
       run: () => {
-        setView("reading");
-        setReadingSource("goodreads");
+        showView("reading");
+        view.setReadingSource("goodreads");
       },
-      checked: activeView === "reading" && readingSource === "goodreads",
+      checked: activeView === "reading" && view.readingSource === "goodreads",
     },
     ...(inLibrary && {
       "view.grid": { run: () => setMode("grid"), checked: mode === "grid" },
@@ -1710,7 +1565,7 @@ The pages and cover on your Kobo stay as they are, so comic page settings and co
               aria-selected={activeView === "library"}
               title={`Library (${shortcut("1")})`}
               className={activeView === "library" ? "active" : ""}
-              onClick={() => setView("library")}
+              onClick={() => showView("library")}
             >
               <LibraryBig />
               Library
@@ -1723,7 +1578,7 @@ The pages and cover on your Kobo stay as they are, so comic page settings and co
                 className={activeView === "device" ? "active" : ""}
                 onClick={() => {
                   setSelected(new Set());
-                  setView("device");
+                  showView("device");
                 }}
               >
                 <Tablet />
@@ -1737,7 +1592,7 @@ The pages and cover on your Kobo stay as they are, so comic page settings and co
               className={activeView === "reading" ? "active" : ""}
               onClick={() => {
                 setSelected(new Set());
-                setView("reading");
+                showView("reading");
               }}
             >
               <BookOpen />
@@ -1781,7 +1636,7 @@ The pages and cover on your Kobo stay as they are, so comic page settings and co
 
         {/* Retain loaded data, decoded images and scroll positions across tabs.
           Disconnecting unmounts the device panel, so reconnects read fresh data. */}
-        {readingOpened && (
+        {view.readingOpened && (
           <div
             className="tab-panel"
             role="tabpanel"
@@ -1791,8 +1646,8 @@ The pages and cover on your Kobo stay as they are, so comic page settings and co
             <main className="scroll reading-scroll">
               <ReadingTab
                 active={activeView === "reading"}
-                source={readingSource}
-                onSource={setReadingSource}
+                source={view.readingSource}
+                onSource={view.setReadingSource}
                 mount={device && !isKindle(device) ? device.mount : null}
                 library={books}
                 goodreadsStamp={goodreads}
@@ -1837,7 +1692,7 @@ The pages and cover on your Kobo stay as they are, so comic page settings and co
                 onAboutChange={setAboutOpen}
                 onRevert={() => setReverting("kobo")}
                 active={activeView === "device"}
-                onShow={() => setView("device")}
+                onShow={() => showView("device")}
                 onChanged={() => {
                   refreshOnDevice(device);
                   if (device.capabilities.native_collections)
@@ -1910,7 +1765,9 @@ The pages and cover on your Kobo stay as they are, so comic page settings and co
                     <button
                       className="group-series"
                       aria-pressed={bySeries}
-                      onClick={() => setBySeries((value) => !value)}
+                      onClick={() =>
+                        listing.layout.setBySeries((value) => !value)
+                      }
                     >
                       Group by series
                     </button>
@@ -1919,20 +1776,24 @@ The pages and cover on your Kobo stay as they are, so comic page settings and co
                       onMode={setMode}
                       sort={sort}
                       onSort={setSort}
-                      columns={sortColumns}
-                      note={colorsLoading ? "Reading cover colours…" : null}
+                      columns={listing.layout.sortColumns}
+                      note={
+                        listing.layout.colorsLoading
+                          ? "Reading cover colours…"
+                          : null
+                      }
                     />
                   </div>
                   <LibraryFilters
-                    filter={shownFilter}
-                    facets={facets}
+                    filter={listing.filter}
+                    facets={listing.facets}
                     connected={device !== null}
                     deviceName={deviceName}
                     onChange={changeFilter}
                     leading={
                       <SavedSearches
                         query={query}
-                        filter={shownFilter}
+                        filter={listing.filter}
                         onApply={(saved) => {
                           setQuery(saved.query);
                           changeFilter(saved.filter);
@@ -1977,7 +1838,7 @@ The pages and cover on your Kobo stay as they are, so comic page settings and co
                   </div>
                 ) : visible.length === 0 && loaded ? (
                   <div className="empty">
-                    {isFiltered(shownFilter) ? (
+                    {isFiltered(listing.filter) ? (
                       <>
                         <p className="dropzone-title">Nothing on this shelf</p>
                         <p className="muted">
@@ -2032,11 +1893,13 @@ The pages and cover on your Kobo stay as they are, so comic page settings and co
                     role="group"
                     aria-label="Books"
                     style={
-                      { "--tracks": listTracks(columns) } as React.CSSProperties
+                      {
+                        "--tracks": listTracks(listing.layout.columns),
+                      } as React.CSSProperties
                     }
                   >
                     <SortHeader
-                      columns={columns}
+                      columns={listing.layout.columns}
                       sort={sort}
                       onSort={setSort}
                     />
@@ -2090,14 +1953,13 @@ The pages and cover on your Kobo stay as they are, so comic page settings and co
                   canUpscale={canUpscale}
                   onSave={save}
                   onEnhance={(id) => setEnhancing([id])}
-                  onGoodreadsChanged={() =>
-                    void goodreadsMatches().then(setGoodreads, () => undefined)
-                  }
+                  onGoodreadsChanged={() => void refreshGoodreads()}
                   onChanged={(updated) => {
-                    setBooks((bs) =>
-                      bs.map((b) => (b.id === updated.id ? updated : b)),
-                    );
-                    if (shownFilter.kind && updated.kind !== shownFilter.kind) {
+                    replace([updated]);
+                    if (
+                      listing.filter.kind &&
+                      updated.kind !== listing.filter.kind
+                    ) {
                       setSelected((current) => {
                         const next = new Set(current);
                         next.delete(updated.id);
@@ -2298,7 +2160,7 @@ The pages and cover on your Kobo stay as they are, so comic page settings and co
           onGoodreads={() => setFromGoodreads(true)}
           onFinish={(outcome) => {
             setup.finish(outcome);
-            setView("library");
+            showView("library");
           }}
         />
       )}
@@ -2356,7 +2218,7 @@ The pages and cover on your Kobo stay as they are, so comic page settings and co
         <GoodreadsImport
           onClose={() => setFromGoodreads(false)}
           onImported={(report) => {
-            goodreadsMatches().then(setGoodreads, () => undefined);
+            void refreshGoodreads();
             setNotice({
               kind: "info",
               text: `${goodreadsSummary(report)} See what they say about your reading in Reading › Goodreads.`,
@@ -2393,7 +2255,7 @@ The pages and cover on your Kobo stay as they are, so comic page settings and co
           books={new Map(books.map((b) => [b.id, b]))}
           onShow={(id) => {
             setChecking(false);
-            setView("library");
+            showView("library");
             setSelected(new Set([id]));
           }}
           mount={device?.mount ?? null}
@@ -2486,8 +2348,7 @@ The pages and cover on your Kobo stay as they are, so comic page settings and co
           ids={enhancing}
           mount={device?.mount ?? null}
           onApplied={(updated) => {
-            const byId = new Map(updated.map((b) => [b.id, b]));
-            setBooks((bs) => bs.map((b) => byId.get(b.id) ?? b));
+            replace(updated);
             setEnhanced((n) => n + 1);
           }}
           kobo={
