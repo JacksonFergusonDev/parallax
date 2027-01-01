@@ -13,12 +13,13 @@ use tempfile::TempDir;
 
 use crate::book::json;
 use crate::comics::{self, COMICS_KIND};
+use crate::covers::thumbnail;
 use crate::error::io_err;
 use crate::files::book_dir;
 use crate::time::{now, now_millis};
 use crate::{
     Book, Direction, Error, Format, ImportOutcome, Kind, Library, LibraryHandle, Result, file_hash,
-    normalize_authors, thumbnail,
+    normalize_authors,
 };
 
 const STAGING_DIR: &str = "importing";

@@ -11,7 +11,11 @@ use rusqlite::{OptionalExtension, params};
 use crate::error::io_err;
 use crate::holds::FileHold;
 use crate::time::{now_millis, stamp};
-use crate::{AdjustCover, Book, Error, Format, Library, Result, comics, reencode};
+use crate::{Book, Error, Format, Library, Result, comics};
+
+/// Gives a replacement for a cover being exported, or `None` to keep it;
+/// see [`BookSource::export`].
+pub type AdjustCover<'a> = &'a dyn Fn(&Cover) -> Option<Cover>;
 
 /// What writing a copy of a book needs: its details and custom cover as they
 /// were when it was read, and its file, which stays put until this is dropped.
@@ -164,6 +168,14 @@ impl Library {
         })
     }
 
+    /// Writes the book with its current library metadata (and custom cover)
+    /// applied to `out`; see [`BookSource::export`].
+    pub fn export(&self, id: i64, out: &Path) -> Result<Book> {
+        let source = self.source(id)?;
+        source.export(out, None)?;
+        Ok(source.book)
+    }
+
     /// Notes which book has this id now, for [`Library::source_of`].
     pub fn key(&self, id: i64) -> BookKey {
         let hash = self
@@ -231,6 +243,14 @@ impl Library {
         )?;
         Ok(true)
     }
+}
+
+fn reencode(data: &[u8], format: image::ImageFormat) -> Result<Vec<u8>> {
+    let img = image::load_from_memory(data).map_err(|e| Error::BadImage(e.to_string()))?;
+    let mut out = std::io::Cursor::new(Vec::new());
+    img.write_to(&mut out, format)
+        .map_err(|e| Error::BadImage(e.to_string()))?;
+    Ok(out.into_inner())
 }
 
 fn just_before(time: &str) -> Option<String> {
