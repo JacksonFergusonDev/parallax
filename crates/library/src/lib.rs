@@ -15,10 +15,13 @@
 //! ```
 
 mod authors;
+mod book;
 mod catalogue;
 mod cfi;
 mod color;
 mod comics;
+mod error;
+mod files;
 mod format;
 mod goodreads;
 mod handle;
@@ -35,24 +38,30 @@ mod similar;
 mod snapshots;
 mod source;
 mod stores;
+mod time;
 
 use std::cell::RefCell;
 use std::fs;
-use std::io::{self, Read};
+use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use chrono::{DateTime, SecondsFormat, Utc};
 use parallax_epub::{Contributor, Cover, Epub, Extent, Identifier, MetadataEdit};
 use rayon::prelude::*;
-use rusqlite::{Connection, OptionalExtension, Row, params};
+use rusqlite::{Connection, params};
 use serde::Serialize;
-use sha2::{Digest, Sha256};
+
+use crate::book::json;
+use crate::error::io_err;
+use crate::time::now_millis;
 
 pub use authors::normalize_authors;
+pub use book::Book;
 pub use catalogue::{CatalogueEntry, catalogue, setting_at};
 pub use color::{dominant_color, dominant_colors};
 pub use comics::COMICS_KIND;
+pub use error::{Error, Result};
+pub use files::file_hash;
 pub use format::{Direction, Format, Kind};
 pub use goodreads::{GoodreadsImport, GoodreadsImportRecord, GoodreadsRow, GoodreadsWrite};
 pub use handle::LibraryHandle;
@@ -71,35 +80,6 @@ pub use source::{BookKey, BookSource, BookVersion};
 pub use stores::{
     Annotation, DeviceReaderHighlight, HighlightDraft, ReaderHighlight, ReaderPosition, Reading,
 };
-
-#[derive(Debug, thiserror::Error)]
-pub enum Error {
-    #[error("{path}: {source}")]
-    Io { path: PathBuf, source: io::Error },
-    #[error("library database error: {0}")]
-    Sqlite(#[from] rusqlite::Error),
-    #[error(transparent)]
-    Epub(#[from] parallax_epub::Error),
-    #[error(transparent)]
-    Comic(#[from] parallax_comic::Error),
-    #[error("{0} isn't a comic, so it has no reading direction")]
-    NotAComic(i64),
-    #[error("no book with id {0}")]
-    NotFound(i64),
-    #[error("metadata for book {0} changed while the lookup was being applied")]
-    MetadataChanged(i64),
-    #[error("title can't be empty")]
-    EmptyTitle,
-    #[error("not a supported image: {0}")]
-    BadImage(String),
-    #[error("can't go back to that snapshot: {0}")]
-    CannotRestore(String),
-    /// Its file is held; see [`FileHolds`].
-    #[error("“{0}” is being read or sent. Try again once that's done.")]
-    InUse(String),
-}
-
-pub type Result<T> = std::result::Result<T, Error>;
 
 /// Gives a replacement for a cover being exported, or `None` to keep it;
 /// see [`BookSource::export`].
@@ -133,99 +113,6 @@ impl CoverQuality {
             _ => Self::Low,
         }
     }
-}
-
-#[derive(Debug, Clone, Serialize, PartialEq)]
-pub struct Book {
-    pub id: i64,
-    pub title: String,
-    pub authors: Vec<String>,
-    /// `None` when not read from the EPUB yet; exports then leave the EPUB's
-    /// contributors as they are.
-    pub contributors: Option<Vec<Contributor>>,
-    pub series: Option<String>,
-    pub series_index: Option<String>,
-    pub tags: Vec<String>,
-    pub language: Option<String>,
-    pub publisher: Option<String>,
-    /// ISO 8601, to whatever precision the EPUB gives.
-    pub published: Option<String>,
-    pub description: Option<String>,
-    pub identifiers: Vec<Identifier>,
-    #[serde(skip_serializing_if = "MetadataOrigins::is_empty")]
-    pub metadata_origins: MetadataOrigins,
-    /// `None` when the EPUB couldn't be measured.
-    pub words: Option<u64>,
-    pub pages: Option<u64>,
-    /// The pages were worked out from the words, not listed by the publisher.
-    pub pages_estimated: bool,
-    pub original_name: String,
-    pub file_size: u64,
-    /// The stored file: EPUB, or CBZ for comics.
-    pub format: Format,
-    pub kind: Kind,
-    /// Which way pages turn; books are always left to right.
-    pub direction: Direction,
-    pub has_cover: bool,
-    /// The cover was chosen by the user rather than taken from the EPUB.
-    pub custom_cover: bool,
-    /// The custom cover came from the upscaler.
-    pub cover_upscaled: bool,
-    /// Broken links and cover pages are put right in the copies that are read,
-    /// sent and exported. The stored original stays as it was.
-    pub repaired: bool,
-    pub added_at: String,
-    pub modified_at: String,
-}
-
-impl Book {
-    pub fn metadata_locked(&self, field: MetadataField) -> bool {
-        self.metadata_origins.get(&field) == Some(&MetadataOrigin::Manual)
-    }
-
-    pub fn edit(&self) -> MetadataEdit {
-        MetadataEdit {
-            title: self.title.clone(),
-            authors: self.authors.clone(),
-            series: self.series.clone(),
-            series_index: self.series_index.clone(),
-            tags: self.tags.clone(),
-            contributors: self.contributors.clone(),
-        }
-    }
-
-    pub fn isbn(&self) -> Option<&str> {
-        self.identifier(&["isbn"])
-    }
-
-    /// Amazon's id for the book: calibre stores one read from a Kindle file
-    /// as `mobi-asin:` and one found on Amazon as `amazon:`.
-    pub fn asin(&self) -> Option<&str> {
-        self.identifier(&["mobi-asin", "amazon", "asin"])
-    }
-
-    /// The first identifier with one of these schemes, given either as the
-    /// scheme or as a `scheme:` prefix on the value (how calibre writes some).
-    fn identifier(&self, schemes: &[&str]) -> Option<&str> {
-        identifier_in(&self.identifiers, schemes)
-    }
-}
-
-fn identifier_in<'a>(identifiers: &'a [Identifier], schemes: &[&str]) -> Option<&'a str> {
-    identifiers.iter().find_map(|i| {
-        if let Some(s) = i.scheme.as_deref() {
-            schemes
-                .iter()
-                .any(|w| s.eq_ignore_ascii_case(w))
-                .then_some(i.value.as_str())
-        } else {
-            let (s, value) = i.value.split_once(':')?;
-            schemes
-                .iter()
-                .any(|w| s.eq_ignore_ascii_case(w))
-                .then_some(value.trim())
-        }
-    })
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -384,23 +271,6 @@ impl Library {
             [HIGHEST_ID],
         )?;
         Ok(())
-    }
-
-    pub fn books(&self) -> Result<Vec<Book>> {
-        let mut stmt = self
-            .conn
-            .prepare("SELECT * FROM books ORDER BY title COLLATE NOCASE, id")?;
-        let books = stmt
-            .query_map([], book_from_row)?
-            .collect::<rusqlite::Result<_>>()?;
-        Ok(books)
-    }
-
-    pub fn book(&self, id: i64) -> Result<Book> {
-        self.conn
-            .query_row("SELECT * FROM books WHERE id = ?1", [id], book_from_row)
-            .optional()?
-            .ok_or(Error::NotFound(id))
     }
 
     pub fn update(&mut self, id: i64, edit: &MetadataEdit) -> Result<Book> {
@@ -612,11 +482,6 @@ impl Library {
         Ok(())
     }
 
-    /// The unmodified original: `book.epub`, or `book.cbz` for comics.
-    pub fn book_file(&self, id: i64) -> PathBuf {
-        format::stored_file(&self.book_dir(id))
-    }
-
     /// Width and height of the cover sent to devices: the custom one if set,
     /// else the EPUB's own.
     pub fn cover_size(&self, id: i64) -> Option<(u32, u32)> {
@@ -768,26 +633,6 @@ impl Library {
         )?;
         Ok(())
     }
-
-    fn book_dir(&self, id: i64) -> PathBuf {
-        book_dir(&self.root, id)
-    }
-
-    /// The book made from exactly the file with this [`file_hash`], if any.
-    pub fn book_with_hash(&self, hash: &str) -> Result<Option<Book>> {
-        Ok(self
-            .conn
-            .query_row(
-                "SELECT * FROM books WHERE file_hash = ?1",
-                [hash],
-                book_from_row,
-            )
-            .optional()?)
-    }
-}
-
-fn book_dir(root: &Path, id: i64) -> PathBuf {
-    root.join("books").join(id.to_string())
 }
 
 fn similarity_key(title: &str, authors: &[String]) -> String {
@@ -802,45 +647,6 @@ fn similarity_key(title: &str, authors: &[String]) -> String {
         norm(title),
         norm(authors.first().map_or("", String::as_str))
     )
-}
-
-fn book_from_row(row: &Row) -> rusqlite::Result<Book> {
-    let list = |col: &str| -> rusqlite::Result<Vec<String>> {
-        Ok(serde_json::from_str(&row.get::<_, String>(col)?).unwrap_or_default())
-    };
-    Ok(Book {
-        id: row.get("id")?,
-        title: row.get("title")?,
-        authors: list("authors")?,
-        series: row.get("series")?,
-        series_index: row.get("series_index")?,
-        tags: list("tags")?,
-        contributors: row
-            .get::<_, Option<String>>("contributors")?
-            .and_then(|s| serde_json::from_str(&s).ok()),
-        language: row.get("language")?,
-        publisher: row.get("publisher")?,
-        published: row.get("published")?,
-        description: row.get("description")?,
-        metadata_origins: serde_json::from_str(&row.get::<_, String>("metadata_origins")?)
-            .unwrap_or_default(),
-        identifiers: serde_json::from_str(&row.get::<_, String>("identifiers")?)
-            .unwrap_or_default(),
-        words: row.get("words")?,
-        pages: row.get("pages")?,
-        pages_estimated: row.get("pages_estimated")?,
-        original_name: row.get("original_name")?,
-        file_size: row.get("file_size")?,
-        format: row.get("format")?,
-        kind: row.get("kind")?,
-        direction: row.get("direction")?,
-        has_cover: row.get("has_cover")?,
-        custom_cover: row.get("custom_cover")?,
-        cover_upscaled: row.get("cover_upscaled")?,
-        repaired: row.get("repaired")?,
-        added_at: row.get("added_at")?,
-        modified_at: row.get("modified_at")?,
-    })
 }
 
 /// A book's file, which stays put until this is dropped; see
@@ -931,112 +737,4 @@ fn reencode(data: &[u8], format: image::ImageFormat) -> Result<Vec<u8>> {
     img.write_to(&mut out, format)
         .map_err(|e| Error::BadImage(e.to_string()))?;
     Ok(out.into_inner())
-}
-
-/// The hash a book's row holds for the file at `path`.
-pub fn file_hash(path: &Path) -> Result<String> {
-    hash_file(path).map(|(hash, _)| hash)
-}
-
-fn hash_file(path: &Path) -> Result<(String, u64)> {
-    let mut file = fs::File::open(path).map_err(|e| io_err(path, e))?;
-    let mut hasher = Sha256::new();
-    let mut buf = vec![0u8; 1 << 16];
-    let mut size = 0u64;
-    loop {
-        let n = file.read(&mut buf).map_err(|e| io_err(path, e))?;
-        if n == 0 {
-            break;
-        }
-        hasher.update(&buf[..n]);
-        size += n as u64;
-    }
-    let hex = hasher
-        .finalize()
-        .iter()
-        .map(|b| format!("{b:02x}"))
-        .collect();
-    Ok((hex, size))
-}
-
-fn json<T: Serialize>(value: &T) -> String {
-    serde_json::to_string(value).expect("serialising plain data")
-}
-
-fn now() -> String {
-    Utc::now().to_rfc3339_opts(SecondsFormat::Secs, true)
-}
-
-/// When a book was changed or sent. To the millisecond, as the two are compared
-/// and an edit can come moments after a book was read for sending.
-fn now_millis() -> String {
-    stamp(Utc::now())
-}
-
-fn stamp(time: DateTime<Utc>) -> String {
-    time.to_rfc3339_opts(SecondsFormat::Millis, true)
-}
-
-fn io_err(path: &Path, source: io::Error) -> Error {
-    Error::Io {
-        path: path.to_path_buf(),
-        source,
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn with_ids(ids: &[(Option<&str>, &str)]) -> Book {
-        Book {
-            id: 1,
-            title: "T".into(),
-            authors: vec![],
-            contributors: None,
-            series: None,
-            series_index: None,
-            tags: vec![],
-            language: None,
-            publisher: None,
-            published: None,
-            description: None,
-            metadata_origins: MetadataOrigins::new(),
-            identifiers: ids
-                .iter()
-                .map(|(scheme, value)| Identifier {
-                    scheme: scheme.map(str::to_owned),
-                    value: (*value).to_owned(),
-                })
-                .collect(),
-            words: None,
-            pages: None,
-            pages_estimated: true,
-            original_name: "t.epub".into(),
-            file_size: 1,
-            format: Format::Epub,
-            kind: Kind::Book,
-            direction: Direction::Ltr,
-            has_cover: false,
-            custom_cover: false,
-            cover_upscaled: false,
-            repaired: false,
-            added_at: String::new(),
-            modified_at: String::new(),
-        }
-    }
-
-    #[test]
-    fn identifiers_read_from_scheme_or_value_prefix() {
-        let calibre = with_ids(&[
-            (None, "calibre:106"),
-            (None, "mobi-asin:B0736185ZL"),
-            (None, "isbn:9780441013593"),
-        ]);
-        assert_eq!(calibre.asin(), Some("B0736185ZL"));
-        assert_eq!(calibre.isbn(), Some("9780441013593"));
-        let schemed = with_ids(&[(Some("uuid"), "x"), (Some("AMAZON"), "B01MZI77C0")]);
-        assert_eq!(schemed.asin(), Some("B01MZI77C0"));
-        assert_eq!(schemed.isbn(), None);
-    }
 }

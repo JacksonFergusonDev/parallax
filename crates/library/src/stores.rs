@@ -8,7 +8,8 @@ use parallax_epub::positions::HighlightLocation;
 use rusqlite::{OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 
-use crate::{Library, Result, now};
+use crate::time::now;
+use crate::{Library, Result};
 
 /// A highlight, note or bookmark copied from a device.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

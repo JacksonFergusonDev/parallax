@@ -11,10 +11,14 @@ use parallax_epub::{Contributor, Epub, Identifier, Metadata};
 use rusqlite::params;
 use tempfile::TempDir;
 
+use crate::book::json;
 use crate::comics::{self, COMICS_KIND};
+use crate::error::io_err;
+use crate::files::book_dir;
+use crate::time::{now, now_millis};
 use crate::{
-    Book, Direction, Error, Format, ImportOutcome, Kind, Library, LibraryHandle, Result, book_dir,
-    file_hash, io_err, json, normalize_authors, now, now_millis, thumbnail,
+    Book, Direction, Error, Format, ImportOutcome, Kind, Library, LibraryHandle, Result, file_hash,
+    normalize_authors, thumbnail,
 };
 
 const STAGING_DIR: &str = "importing";

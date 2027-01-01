@@ -11,7 +11,8 @@ use std::collections::{HashMap, HashSet};
 use parallax_epub::Identifier;
 use rusqlite::{OptionalExtension, Row, params};
 
-use crate::{Library, Result, identifier_in, similarity_key};
+use crate::book::identifier_in;
+use crate::{Library, Result, similarity_key};
 
 const WATCH: &str = "
     CREATE TEMP TABLE IF NOT EXISTS similar_stale (id INTEGER PRIMARY KEY);

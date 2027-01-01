@@ -11,7 +11,8 @@ use parallax_epub::{Contributor, Identifier};
 use rusqlite::params;
 
 use crate::format::{Direction, Format, Kind};
-use crate::{Book, Error, Library, Result, normalize_authors, now_millis};
+use crate::time::now_millis;
+use crate::{Book, Error, Library, Result, normalize_authors};
 
 /// `comic` to treat comics without ComicInfo's `Manga` field as Western
 /// comics; otherwise they're manga, read right to left.

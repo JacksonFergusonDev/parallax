@@ -8,10 +8,10 @@ use chrono::{DateTime, Duration, Utc};
 use parallax_epub::{Cover, Epub};
 use rusqlite::{OptionalExtension, params};
 
+use crate::error::io_err;
 use crate::holds::FileHold;
-use crate::{
-    AdjustCover, Book, Error, Format, Library, Result, comics, io_err, now_millis, reencode, stamp,
-};
+use crate::time::{now_millis, stamp};
+use crate::{AdjustCover, Book, Error, Format, Library, Result, comics, reencode};
 
 /// What writing a copy of a book needs: its details and custom cover as they
 /// were when it was read, and its file, which stays put until this is dropped.
