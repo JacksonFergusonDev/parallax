@@ -1,18 +1,24 @@
 //! Copying highlights, notes and bookmarks from a Kobo into the library.
 
 use parallax_device_kobo::{AnnotationKind, KoboDevice};
-use parallax_library::Library;
+use parallax_library::LibraryHandle;
 
 /// Copies highlights, notes and bookmarks for library books on `device` into
 /// the library, and backs up Adobe `.annot` files to
 /// `<library>/annotation-files/<serial>/`. Only reads the device. Returns how
 /// many annotations were new, changed or removed on the device.
 pub fn sync_annotations(
-    library: &mut Library,
+    library: &mut impl LibraryHandle,
     device: &KoboDevice,
 ) -> parallax_device_kobo::Result<usize> {
     let serial = device.version().serial.clone();
-    let copies = library.device_copies(&serial).unwrap_or_default();
+    // Held so that no book here goes, or gives its id to another, before its
+    // annotations are saved.
+    let (copies, _hold) = library.with(|library| {
+        let copies = library.device_copies(&serial).unwrap_or_default();
+        let ids = copies.iter().map(|copy| copy.book_id).collect();
+        (copies, library.hold_files(ids))
+    });
     if copies.is_empty() {
         return Ok(0);
     }
@@ -55,7 +61,7 @@ pub fn sync_annotations(
         let (indices, highlights): (Vec<_>, Vec<_>) = anchors.into_iter().unzip();
         if !highlights.is_empty()
             && let Ok(locations) = kobo_highlight_locations(
-                &library.book_file(copy.book_id),
+                &library.with(|library| library.book_file(copy.book_id)),
                 &device.mount().join(&copy.device_path),
                 &highlights,
             )
@@ -87,12 +93,11 @@ pub fn sync_annotations(
             })
             .collect();
         changed += library
-            .sync_annotations(copy.book_id, &serial, &items)
+            .with(|library| library.sync_annotations(copy.book_id, &serial, &items))
             .unwrap_or(0);
     }
     let backup = library
-        .root()
-        .join("annotation-files")
+        .with(|library| library.root().join("annotation-files"))
         .join(serial.replace(|c: char| !c.is_ascii_alphanumeric(), "_"));
     for (rel, path) in device.annotation_files() {
         let dest = backup.join(&rel);

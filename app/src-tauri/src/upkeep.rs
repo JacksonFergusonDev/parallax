@@ -4,7 +4,7 @@ use std::path::PathBuf;
 
 use parallax_core::duplicates::{DeviceGroup, LibraryGroup};
 use parallax_core::enhance::Accepted;
-use parallax_device_kobo::KoboDevice;
+use parallax_library::LibraryHandle;
 use tauri::{AppHandle, Emitter, State};
 
 use crate::blocking::blocking;
@@ -22,22 +22,21 @@ pub async fn library_check(
     app: AppHandle,
     state: State<'_, AppState>,
 ) -> CmdResult<Vec<parallax_core::health::Finding>> {
-    state
-        .library
-        .run_blocking(move |lib| {
-            parallax_core::health::check_library(lib, |index, total| {
-                let _ = app.emit(
-                    CHECK_PROGRESS,
-                    ImportProgress {
-                        index,
-                        total,
-                        title: String::new(),
-                    },
-                );
-            })
-            .map_err(err)
+    let mut library = state.library.clone();
+    blocking(move || {
+        parallax_core::health::check_library(&mut library, |index, total| {
+            let _ = app.emit(
+                CHECK_PROGRESS,
+                ImportProgress {
+                    index,
+                    total,
+                    title: String::new(),
+                },
+            );
         })
-        .await
+        .map_err(err)
+    })
+    .await
 }
 
 /// Puts broken links and cover pages right in these books; returns them.
@@ -56,22 +55,20 @@ pub async fn library_repair(
 }
 
 /// Starts tuning up the library: saves a snapshot, then makes the fixes that
-/// need no lookup. Reads the books without holding the library.
+/// need no lookup.
 #[tauri::command]
 pub async fn tune_up_start(
     state: State<'_, AppState>,
 ) -> CmdResult<parallax_core::tune_up::Started> {
-    let library = state.library.clone();
+    let mut library = state.library.clone();
     blocking(move || {
-        let (books, files) = {
-            let lib = library.lock();
-            let books = lib.books().map_err(err)?;
-            let files: Vec<_> = books.iter().map(|b| lib.book_files(b.id)).collect();
-            (books, files)
-        };
-        let repairable = parallax_core::tune_up::repairable(&books, &files);
-        let mut lib = library.lock();
-        parallax_core::tune_up::start(&mut lib, &repairable).map_err(err)
+        let _hold = library.hold_ids();
+        let books = library.lock().books().map_err(err)?;
+        let ids: Vec<i64> = books.iter().map(|b| b.id).collect();
+        let repairable = parallax_core::tune_up::repairable(&mut library, &ids).map_err(err)?;
+        library
+            .with(|lib| parallax_core::tune_up::start(lib, &repairable))
+            .map_err(err)
     })
     .await
 }
@@ -79,15 +76,20 @@ pub async fn tune_up_start(
 /// Saves metadata found while tuning up, under the snapshot it started with
 /// (or creates that snapshot when `snapshot` is true).
 #[tauri::command]
-pub fn tune_up_save(
-    state: State<AppState>,
+pub async fn tune_up_save(
+    state: State<'_, AppState>,
     accepted: Vec<Accepted>,
     snapshot: Option<bool>,
 ) -> CmdResult<Vec<LibraryBook>> {
-    let mut lib = state.library.lock();
-    let books = parallax_core::tune_up::save_found(&mut lib, &accepted, snapshot.unwrap_or(false))
-        .map_err(err)?;
-    with_covers(&lib, books)
+    state
+        .library
+        .run_blocking(move |lib| {
+            let snapshot = snapshot.unwrap_or(false);
+            let books =
+                parallax_core::tune_up::save_found(lib, &accepted, snapshot).map_err(err)?;
+            with_covers(lib, books)
+        })
+        .await
 }
 
 /// Probable duplicates in the library.
@@ -105,11 +107,12 @@ pub async fn device_duplicates(
     state: State<'_, AppState>,
     mount: PathBuf,
 ) -> CmdResult<Vec<DeviceGroup>> {
-    let library = state.library.clone();
+    let mut library = state.library.clone();
+    let devices = state.devices.clone();
     blocking(move || {
-        let kobo = KoboDevice::open(&mount).map_err(err)?;
-        let lib = library.lock();
-        parallax_core::duplicates::device_duplicates(&lib, &kobo).map_err(err)
+        devices.with_kobo(&mount, |kobo| {
+            parallax_core::duplicates::device_duplicates(&mut library, kobo).map_err(err)
+        })
     })
     .await
 }
@@ -123,10 +126,11 @@ pub async fn dismiss_duplicates(
     mount: Option<PathBuf>,
 ) -> CmdResult<()> {
     let library = state.library.clone();
+    let devices = state.devices.clone();
     blocking(move || {
         let scope = match mount {
             Some(mount) => parallax_core::duplicates::device_scope(
-                &KoboDevice::open(&mount).map_err(err)?.version().serial,
+                &devices.with_kobo(&mount, |kobo| Ok(kobo.version().serial.clone()))?,
             ),
             None => parallax_core::duplicates::LIBRARY_SCOPE.to_owned(),
         };
@@ -143,14 +147,12 @@ pub async fn genres_plan(
     state: State<'_, AppState>,
     mount: Option<PathBuf>,
 ) -> CmdResult<parallax_core::genres::TidyPlan> {
-    let library = state.library.clone();
+    let mut library = state.library.clone();
+    let devices = state.devices.clone();
     blocking(move || {
-        let kobo = mount
-            .map(|m| KoboDevice::open(&m))
-            .transpose()
-            .map_err(err)?;
-        let lib = library.lock();
-        parallax_core::genres::plan(&lib, kobo.as_ref()).map_err(err)
+        devices.with_any_kobo(mount.as_deref(), |kobo| {
+            parallax_core::genres::plan(&mut library, kobo).map_err(err)
+        })
     })
     .await
 }
@@ -162,15 +164,13 @@ pub async fn genres_apply(
     mount: Option<PathBuf>,
     choice: parallax_core::genres::TidyChoice,
 ) -> CmdResult<parallax_core::genres::TidyResult> {
-    let library = state.library.clone();
+    let mut library = state.library.clone();
     let backups = state.backup_root.clone();
+    let devices = state.devices.clone();
     blocking(move || {
-        let kobo = mount
-            .map(|m| KoboDevice::open(&m))
-            .transpose()
-            .map_err(err)?;
-        let mut lib = library.lock();
-        parallax_core::genres::apply_tidy(&mut lib, kobo.as_ref(), &backups, &choice).map_err(err)
+        devices.with_any_kobo(mount.as_deref(), |kobo| {
+            parallax_core::genres::apply_tidy(&mut library, kobo, &backups, &choice).map_err(err)
+        })
     })
     .await
 }

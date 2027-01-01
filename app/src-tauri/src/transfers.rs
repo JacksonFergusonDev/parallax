@@ -4,17 +4,26 @@ use std::path::PathBuf;
 
 use parallax_convert::Kepubify;
 use parallax_core::device_books::DeviceImportOutcome;
-use parallax_core::kobo::send::{file_sent_books, send_library_books, update_on_device};
-use parallax_core::transfer::SendOutcome;
-use parallax_device_kobo::KoboDevice;
+use parallax_core::kobo::send::{
+    file_sent_books, kepub_options, send_library_books, update_on_device,
+};
+use parallax_core::transfer::{Choose, SendOutcome};
+use serde::Serialize;
 use tauri::ipc::{Channel, JavaScriptChannelId};
 use tauri::{State, Webview};
 
 use crate::blocking::blocking;
 use crate::connected::Connected;
 use crate::error::{CmdResult, err};
+use crate::shared_library::SharedLibrary;
 use crate::state::AppState;
 use crate::{kindle, progress};
+
+/// The Kobo converter, set up as Settings say.
+fn kepubify(library: &SharedLibrary) -> CmdResult<Kepubify> {
+    let options = kepub_options(&library.lock());
+    Ok(Kepubify::locate().map_err(err)?.with_options(options))
+}
 
 #[tauri::command]
 pub async fn comic_transfer_estimate(
@@ -22,18 +31,28 @@ pub async fn comic_transfer_estimate(
     mount: PathBuf,
     ids: Vec<i64>,
 ) -> CmdResult<Option<parallax_core::kobo::comics::TransferEstimate>> {
-    let library = state.library.clone();
+    let mut library = state.library.clone();
+    let devices = state.devices.clone();
     blocking(move || {
         // The estimate and its confirmation describe Kobo preparation;
         // comics go to a Kindle without one.
         if kindle::is_kindle(&mount) {
             return Ok(None);
         }
-        let kobo = KoboDevice::open(&mount).map_err(err)?;
-        let lib = library.lock();
-        parallax_core::kobo::comics::estimate(&lib, &kobo, &ids).map_err(err)
+        devices.with_kobo(&mount, |kobo| {
+            parallax_core::kobo::comics::estimate(&mut library, kobo, &ids).map_err(err)
+        })
     })
     .await
+}
+
+/// What sending books did.
+#[derive(Serialize)]
+pub struct Sent {
+    outcomes: Vec<SendOutcome>,
+    /// Why the books that were sent couldn't be added to collections. They're
+    /// on the device all the same.
+    filing_error: Option<String>,
 }
 
 #[tauri::command]
@@ -44,32 +63,40 @@ pub async fn send_books(
     mount: PathBuf,
     ids: Vec<i64>,
     collection: Option<String>,
-) -> CmdResult<Vec<SendOutcome>> {
+) -> CmdResult<Sent> {
     let progress: Option<Channel<parallax_core::transfer::Progress>> =
         progress.map(|id| id.channel_on(webview));
-    let library = state.library.clone();
+    let mut library = state.library.clone();
     let backups = state.backup_root.clone();
-    let kindles = state.kindles.clone();
+    let devices = state.devices.clone();
     blocking(move || {
-        match Connected::open(&kindles, &mount)? {
+        // Before the wait for the device.
+        let books = ids.choose(&mut library);
+        devices.with(&mount, |connected| match connected {
             // A Kindle has no collections Parallax can reach, so `collection`
             // and grouping rules don't apply.
             Connected::Kindle(kindle) => {
-                kindle::send(&library, &kindle, &ids, false, progress.as_ref())
+                let outcomes = kindle::send(&library, &kindle, books, false, progress.as_ref())?;
+                Ok(Sent {
+                    outcomes,
+                    filing_error: None,
+                })
             }
             Connected::Kobo(kobo) => {
-                let lib = library.lock();
-                let converter = Kepubify::locate()
-                    .map_err(err)?
-                    .with_options(parallax_core::kobo::send::kepub_options(&lib));
-                let outcomes = send_library_books(&lib, &kobo, &converter, &ids, |event| {
-                    progress::send(progress.as_ref(), event);
-                });
-                file_sent_books(&lib, &kobo, &backups, &outcomes, collection.as_deref())
-                    .map_err(err)?;
-                Ok(outcomes)
+                let converter = kepubify(&library)?;
+                let outcomes =
+                    send_library_books(&mut library, &kobo, &converter, books, |event| {
+                        progress::send(progress.as_ref(), event);
+                    });
+                // In the same turn, so nothing else changes the Kobo between.
+                let collection = collection.as_deref();
+                let filed = file_sent_books(&mut library, &kobo, &backups, &outcomes, collection);
+                Ok(Sent {
+                    outcomes,
+                    filing_error: filed.err().map(err),
+                })
             }
-        }
+        })
     })
     .await
 }
@@ -84,21 +111,24 @@ pub async fn update_books(
 ) -> CmdResult<Vec<SendOutcome>> {
     let progress: Option<Channel<parallax_core::transfer::Progress>> =
         progress.map(|id| id.channel_on(webview));
-    let library = state.library.clone();
+    let mut library = state.library.clone();
     let backups = state.backup_root.clone();
-    let kindles = state.kindles.clone();
-    blocking(move || match Connected::open(&kindles, &mount)? {
-        Connected::Kindle(kindle) => kindle::send(&library, &kindle, &ids, true, progress.as_ref()),
-        Connected::Kobo(kobo) => {
-            let lib = library.lock();
-            let converter = Kepubify::locate()
-                .map_err(err)?
-                .with_options(parallax_core::kobo::send::kepub_options(&lib));
-            update_on_device(&lib, &kobo, &converter, &backups, &ids, |event| {
-                progress::send(progress.as_ref(), event);
-            })
-            .map_err(err)
-        }
+    let devices = state.devices.clone();
+    blocking(move || {
+        // Before the wait for the device.
+        let books = ids.choose(&mut library);
+        devices.with(&mount, |connected| match connected {
+            Connected::Kindle(kindle) => {
+                kindle::send(&library, &kindle, books, true, progress.as_ref())
+            }
+            Connected::Kobo(kobo) => {
+                let converter = kepubify(&library)?;
+                update_on_device(&mut library, &kobo, &converter, &backups, books, |event| {
+                    progress::send(progress.as_ref(), event);
+                })
+                .map_err(err)
+            }
+        })
     })
     .await
 }
@@ -114,36 +144,30 @@ pub async fn import_from_device(
     content_ids: Option<Vec<String>>,
 ) -> CmdResult<Vec<DeviceImportOutcome>> {
     let progress = progress.map(|id| id.channel_on(webview));
-    let library = state.library.clone();
-    let kindles = state.kindles.clone();
-    blocking(move || match Connected::open(&kindles, &mount)? {
-        Connected::Kindle(kindle) => {
-            let outcomes = kindle::import(
-                &kindles,
+    let mut library = state.library.clone();
+    let devices = state.devices.clone();
+    blocking(move || {
+        let report = |index: usize, total, title: &str| {
+            progress::report_books(progress.as_ref(), index - 1, total, Some(title));
+        };
+        let outcomes = devices.with(&mount, |connected| match connected {
+            Connected::Kindle(kindle) => kindle::import(
+                &devices.kindles,
                 &library,
                 &kindle,
                 content_ids.as_deref(),
-                |index, total, title| {
-                    progress::report_books(progress.as_ref(), index - 1, total, Some(title));
-                },
-            )?;
-            progress::report_books(progress.as_ref(), outcomes.len(), outcomes.len(), None);
-            Ok(outcomes)
-        }
-        Connected::Kobo(kobo) => {
-            let mut lib = library.lock();
-            let outcomes = parallax_core::kobo::import::import_from_device(
-                &mut lib,
+                report,
+            ),
+            Connected::Kobo(kobo) => parallax_core::kobo::import::import_from_device(
+                &mut library,
                 &kobo,
                 content_ids.as_deref(),
-                |index, total, title| {
-                    progress::report_books(progress.as_ref(), index - 1, total, Some(title));
-                },
+                report,
             )
-            .map_err(err)?;
-            progress::report_books(progress.as_ref(), outcomes.len(), outcomes.len(), None);
-            Ok(outcomes)
-        }
+            .map_err(err),
+        })?;
+        progress::report_books(progress.as_ref(), outcomes.len(), outcomes.len(), None);
+        Ok(outcomes)
     })
     .await
 }

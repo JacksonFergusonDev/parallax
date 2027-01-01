@@ -11,7 +11,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::Path;
 
 use parallax_device_kobo::KoboDevice;
-use parallax_library::Library;
+use parallax_library::{Library, LibraryHandle};
 use parallax_metadata::genres;
 use serde::{Deserialize, Serialize};
 
@@ -99,8 +99,11 @@ pub fn plan_tags(library: &Library) -> parallax_library::Result<Vec<TagChange>> 
 }
 
 /// What would change. Only reads.
-pub fn plan(library: &Library, device: Option<&KoboDevice>) -> Result<TidyPlan, kobo::Error> {
-    let tags = plan_tags(library)?;
+pub fn plan(
+    library: &mut impl LibraryHandle,
+    device: Option<&KoboDevice>,
+) -> Result<TidyPlan, kobo::Error> {
+    let tags = library.with(|library| plan_tags(library))?;
     let mut collections = Vec::new();
     if let Some(device) = device {
         let db = device.open_db()?;
@@ -171,7 +174,7 @@ pub(crate) fn rename_tags(
 /// one backed-up write session. Library books aren't marked as edited (the
 /// Kobo doesn't show tags, so their copies there needn't be updated).
 pub fn apply_tidy(
-    library: &mut Library,
+    library: &mut impl LibraryHandle,
     device: Option<&KoboDevice>,
     backup_root: &Path,
     choice: &TidyChoice,
@@ -183,8 +186,10 @@ pub fn apply_tidy(
         .map(|(from, to)| (from.as_str(), to.as_str()))
         .collect();
     if !renames.is_empty() {
-        library.snapshot("tidy", None)?;
-        result.books = rename_tags(library, &renames)?;
+        result.books = library.with(|library| {
+            library.snapshot("tidy", None)?;
+            rename_tags(library, &renames)
+        })?;
     }
 
     if let Some(device) = device.filter(|_| !choice.collections.is_empty()) {

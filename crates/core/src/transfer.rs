@@ -4,7 +4,7 @@
 use std::fmt::Display;
 
 use parallax_device::DeviceKind;
-use parallax_library::{Book, Library};
+use parallax_library::{BookKey, FileHold, LibraryHandle};
 use serde::Serialize;
 
 #[derive(Debug, Clone, Serialize)]
@@ -195,21 +195,43 @@ pub(crate) fn copy_progress(stage: &mut dyn FnMut(Stage<'_>)) -> impl FnMut(u64,
     }
 }
 
-/// Library books to send, each with its title for [`run_batch`]. One that can't
-/// be read is reported when its turn comes.
-pub(crate) fn library_books(
-    library: &Library,
-    ids: &[i64],
-) -> Vec<(String, (i64, parallax_library::Result<Book>))> {
-    ids.iter()
-        .map(|&id| {
-            let book = library.book(id);
-            let label = book
+/// Library books chosen for a batch, each with its title for [`run_batch`].
+/// Choose them before waiting for a device, so that what's sent is what was
+/// asked for. The books themselves are read when their turns come, so an edit
+/// made meanwhile goes along, and one that has gone is reported. Until this is
+/// dropped, an id can't become another book's.
+pub struct ChosenBooks {
+    pub(crate) books: Vec<(String, BookKey)>,
+    pub(crate) hold: FileHold,
+}
+
+/// What a batch takes: [`ChosenBooks`], or ids where nothing has to wait.
+pub trait Choose {
+    fn choose(self, library: &mut impl LibraryHandle) -> ChosenBooks;
+}
+
+impl Choose for ChosenBooks {
+    fn choose(self, _: &mut impl LibraryHandle) -> ChosenBooks {
+        self
+    }
+}
+
+impl<T: AsRef<[i64]> + ?Sized> Choose for &T {
+    fn choose(self, library: &mut impl LibraryHandle) -> ChosenBooks {
+        library.with(|library| ChosenBooks {
+            books: self
                 .as_ref()
-                .map_or_else(|_| format!("Book {id}"), |b| b.title.clone());
-            (label, (id, book))
+                .iter()
+                .map(|&id| {
+                    let label = library
+                        .book(id)
+                        .map_or_else(|_| format!("Book {id}"), |book| book.title);
+                    (label, library.key(id))
+                })
+                .collect(),
+            hold: library.hold_ids(),
         })
-        .collect()
+    }
 }
 
 /// Runs `send` for each labelled item, wrapping it with stage and result events.

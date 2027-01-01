@@ -29,6 +29,12 @@ What changed in each release of Parallax, for people using it. The release workf
 - If `parallax-cli library send` can't add books to a collection, it still lists what it sent, then ends with an error and leaves your Kobo connected. A blank `--collection` is ignored.
 - `parallax-cli library rules add genre` makes a rule that groups books by genre, as the app can.
 - `parallax-cli library enhance --apply` now keeps the link to a comic's Metron or Mangainfo page when its author was the only thing found there, as the app does.
+- **Your Kobo or Kindle does one thing at a time.** If you eject it, change a collection or tidy it while books are being copied, Parallax finishes the copy first. If you connect a different device while something waits, or partway through a batch, Parallax leaves that one alone and tells you.
+- **Parallax stays usable during long jobs.** You can browse, read and edit your library while it sends, imports, exports, emails or converts books. If you edit a book while it's being sent, its copy is marked as out of date. If you remove one that's being read, it goes once Parallax has finished with its file.
+- **You see which books were sent even if adding them to a collection fails.** Before, Parallax showed only the error. It now shows both, and leaves your Kobo connected.
+- **Error messages are shown in full.** Long ones used to be cut off at the end of the line, where the reason often is.
+- **Adding books from your Kobo no longer mixes up two books.** If you had removed a book from your library but kept it on your Kobo, Parallax could take it for a book you added later, and updating that one replaced the wrong file on your Kobo.
+- Books added while others are being sent, such as from your watched folder, no longer turn **Send** and **Remove** back on before the send is done.
 
 ## 0.2.0 (2026-12-14)
 

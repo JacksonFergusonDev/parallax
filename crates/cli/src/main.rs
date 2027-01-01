@@ -33,7 +33,7 @@ use parallax_core::kobo::send::{
 };
 use parallax_core::kobo::stats::KoReaderStats;
 use parallax_core::kobo::upkeep::{History, health, history, merge_collections};
-use parallax_core::review::{ToReview, review};
+use parallax_core::review::review;
 use parallax_core::transfer::SendOutcome;
 use parallax_device::{DeviceBook, ReadStatus};
 use parallax_device_kobo::{
@@ -795,8 +795,8 @@ fn main() -> Result<()> {
         Command::Kobo(KoboCommand::Rm { books, mount }) => {
             let kobo = find_kobo(mount.as_deref())?;
             let ids: Vec<String> = books.iter().map(|b| content_id_for(b)).collect();
-            let library = Library::open(default_library_root()?).ok();
-            let outcomes = remove_from_device(library.as_ref(), &kobo, &backup_root()?, &ids)?;
+            let mut library = Library::open(default_library_root()?).ok();
+            let outcomes = remove_from_device(library.as_mut(), &kobo, &backup_root()?, &ids)?;
             let mut failed = 0;
             for o in &outcomes {
                 match &o.result {
@@ -934,14 +934,14 @@ fn main() -> Result<()> {
         }) => {
             let kobo = find_kobo(mount.as_deref())?;
             let ids: Vec<String> = books.iter().map(|b| content_id_for(b)).collect();
-            let library = Library::open(default_library_root()?).ok();
+            let mut library = Library::open(default_library_root()?).ok();
             let status = match status {
                 StatusArg::Unread => ReadStatus::Unread,
                 StatusArg::Reading => ReadStatus::Reading,
                 StatusArg::Finished => ReadStatus::Finished,
             };
             let n = change_reading_status(
-                library.as_ref(),
+                library.as_mut(),
                 &kobo,
                 &backup_root()?,
                 &ids,
@@ -953,8 +953,8 @@ fn main() -> Result<()> {
         }
         Command::Kobo(KoboCommand::Duplicates { mount, library }) => {
             let kobo = find_kobo(mount.as_deref())?;
-            let lib = Library::open(library.map_or_else(default_library_root, Ok)?)?;
-            let groups = device_duplicates(&lib, &kobo)?;
+            let mut lib = Library::open(library.map_or_else(default_library_root, Ok)?)?;
+            let groups = device_duplicates(&mut lib, &kobo)?;
             if cli.json {
                 return print_json(&groups);
             }
@@ -983,8 +983,8 @@ fn main() -> Result<()> {
         }
         Command::Kobo(KoboCommand::Stats { mount }) => {
             let kobo = find_kobo(mount.as_deref())?;
-            let library = Library::open(default_library_root()?).ok();
-            let stats = parallax_core::kobo::stats::reading_stats(&kobo, library.as_ref())?;
+            let mut library = Library::open(default_library_root()?).ok();
+            let stats = parallax_core::kobo::stats::reading_stats(&kobo, library.as_mut())?;
             if cli.json {
                 return print_json(&stats);
             }
@@ -1604,15 +1604,15 @@ fn library_command(lib: &mut Library, command: LibraryCommand, json: bool) -> Re
             println!("{} findings", findings.len());
         }
         LibraryCommand::Repair { ids, apply } => {
-            let books = if ids.is_empty() {
-                lib.books()?
+            let ids = if ids.is_empty() {
+                lib.books()?.iter().map(|b| b.id).collect()
             } else {
-                ids.iter()
-                    .map(|&id| lib.book(id))
-                    .collect::<parallax_library::Result<Vec<_>>>()?
+                for &id in &ids {
+                    lib.book(id)?;
+                }
+                ids
             };
-            let files: Vec<_> = books.iter().map(|b| lib.book_files(b.id)).collect();
-            let found = parallax_core::tune_up::repairable(&books, &files);
+            let found = parallax_core::tune_up::repairable(lib, &ids)?;
             if apply {
                 let ids: Vec<i64> = found.iter().map(|f| f.book_id).collect();
                 parallax_core::tune_up::repair(lib, &ids)?;
@@ -1637,7 +1637,10 @@ fn library_command(lib: &mut Library, command: LibraryCommand, json: bool) -> Re
             }
         }
         LibraryCommand::Review { ids } => {
-            let review = review(ToReview::read(lib, &ids)?);
+            for &id in &ids {
+                lib.book(id)?;
+            }
+            let review = review(lib, &ids)?;
             if json {
                 return print_json(&review);
             }
@@ -1929,7 +1932,7 @@ fn library_command(lib: &mut Library, command: LibraryCommand, json: bool) -> Re
     Ok(())
 }
 
-fn rules_command(lib: &Library, command: RulesCommand, json: bool) -> Result<()> {
+fn rules_command(lib: &mut Library, command: RulesCommand, json: bool) -> Result<()> {
     let set_enabled = |id: i64, enabled: bool| -> Result<()> {
         let rule = lib
             .rules()?

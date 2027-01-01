@@ -5,7 +5,7 @@
 use std::path::Path;
 
 use parallax_device_kobo::{Alignment, KoboDevice, Layout, apply_layout};
-use parallax_library::Library;
+use parallax_library::{Library, LibraryHandle};
 
 use crate::settings::{
     self, KOBO_LAYOUT_ALIGNMENT, KOBO_LAYOUT_FONT, KOBO_LAYOUT_LINE_HEIGHT, KOBO_LAYOUT_MARGINS,
@@ -48,11 +48,13 @@ pub fn apply(
 /// Library books on `device` that Nickel has imported and that have no
 /// reading settings of their own.
 pub fn pending(
-    library: &Library,
+    library: &mut impl LibraryHandle,
     device: &KoboDevice,
 ) -> parallax_device_kobo::Result<Vec<String>> {
     let serial = device.version().serial.clone();
-    let copies = library.device_copies(&serial).unwrap_or_default();
+    let copies = library
+        .with(|library| library.device_copies(&serial))
+        .unwrap_or_default();
     if copies.is_empty() {
         return Ok(Vec::new());
     }
@@ -68,11 +70,11 @@ pub fn pending(
 
 /// Gives library books without their own settings the saved layout.
 pub fn apply_to_new(
-    library: &Library,
+    library: &mut impl LibraryHandle,
     device: &KoboDevice,
     backup_root: &Path,
 ) -> parallax_device_kobo::Result<usize> {
-    let layout = saved_layout(library);
+    let layout = library.with(|library| saved_layout(library));
     if layout.is_empty() {
         return Ok(0);
     }

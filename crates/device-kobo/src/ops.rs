@@ -88,6 +88,7 @@ pub fn remove_book_with_progress(
     progress: impl FnMut(u64, u64),
 ) -> Result<()> {
     let device = writer.device();
+    device.check_connected()?;
     let path = device.path_for(content_id).ok_or_else(|| Error::Io {
         path: PathBuf::from(content_id),
         source: std::io::Error::new(
@@ -100,6 +101,8 @@ pub fn remove_book_with_progress(
     {
         writer.hold_removed(&path, rel, progress)?;
     }
+    // Holding a large book for undoing this takes a while.
+    writer.device().check_connected()?;
     let image_id = writer.transaction(|tx| {
         let image_id: Option<String> = tx
             .query_row(
@@ -142,6 +145,7 @@ pub fn remove_book_with_progress(
         Ok(image_id)
     })?;
 
+    device.check_connected()?;
     if path.exists() {
         fs::remove_file(&path).map_err(|e| Error::Io {
             path: path.clone(),

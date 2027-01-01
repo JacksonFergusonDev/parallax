@@ -18,13 +18,14 @@ use parallax_device::{DeviceBook, DeviceKind, ReadStatus};
 use parallax_device_kindle::books::{self, KindleBook, MetaCache};
 use parallax_device_kindle::transfer::file_name;
 use parallax_device_kindle::{Clipping, KindleDevice, Outgoing, clippings, text};
-use parallax_library::{Book, Format, ImportOutcome, Library, Reading};
+use parallax_library::{BookSource, Format, ImportOutcome, Library, LibraryHandle, Reading};
 
 use crate::device_books::{
     CatalogBook, DeviceImport, DeviceImportError, DeviceImportOutcome, OnDevice, RemoveOutcome,
 };
 use crate::transfer::{
-    Progress, SendError, SendOutcome, SentInfo, Stage, copy_progress, library_books, run_batch,
+    Choose, ChosenBooks, Progress, SendError, SendOutcome, SentInfo, Stage, copy_progress,
+    run_batch,
 };
 
 /// Percent read at which a Kindle book counts as finished. A Kindle's own
@@ -84,27 +85,29 @@ pub fn catalog(books: &[KindleBook]) -> Vec<CatalogBook> {
 
 /// Library books whose copy is on the Kindle.
 pub fn books_on_device(
-    library: &Library,
+    library: &mut impl LibraryHandle,
     device: &KindleDevice,
     books: &[KindleBook],
 ) -> parallax_library::Result<Vec<OnDevice>> {
     let present: std::collections::HashSet<&str> = books.iter().map(|b| b.path.as_str()).collect();
-    Ok(library
-        .device_copies(device.serial())?
-        .into_iter()
-        .filter(|c| present.contains(c.device_path.as_str()))
-        .filter_map(|c| {
-            let book = library.book(c.book_id).ok()?;
-            Some(OnDevice {
-                stale: book.modified_at > c.sent_at,
-                original_comic: false,
-                book_id: c.book_id,
-                device_path: c.device_path,
-                content_id: c.content_id,
-                sent_at: c.sent_at,
+    library.with(|library| {
+        Ok(library
+            .device_copies(device.serial())?
+            .into_iter()
+            .filter(|c| present.contains(c.device_path.as_str()))
+            .filter_map(|c| {
+                let book = library.book(c.book_id).ok()?;
+                Some(OnDevice {
+                    stale: book.modified_at > c.sent_at,
+                    original_comic: false,
+                    book_id: c.book_id,
+                    device_path: c.device_path,
+                    content_id: c.content_id,
+                    sent_at: c.sent_at,
+                })
             })
-        })
-        .collect())
+            .collect())
+    })
 }
 
 /// What sending needs from the app.
@@ -117,40 +120,42 @@ pub struct SendOptions<'a> {
 /// Exports a library book with its current details, converts it to AZW3 and
 /// writes it to the Kindle at `file`.
 fn deliver(
-    library: &Library,
+    library: &mut impl LibraryHandle,
     device: &KindleDevice,
     options: &SendOptions,
-    book: &Book,
+    source: BookSource,
     file: &str,
     stage: &mut dyn FnMut(Stage<'_>),
 ) -> Result<SentInfo, SendError> {
     stage(&|index, total, file| Progress::Preparing { index, total, file });
     let work = tempfile::tempdir()?;
     let mut skipped_pages = Vec::new();
-    let data = if book.format == Format::Cbz {
+    let is_comic = source.book.format == Format::Cbz;
+    let data = if is_comic {
         // Comics become fixed-layout AZW3 pages sized for the screen.
         let target = comics::target(library, device)?;
-        let prepared =
-            comics::prepare_azw3(&target, library, book, options.converter, |page, pages| {
-                stage(&|index, total, file| Progress::ProcessingComic {
-                    index,
-                    total,
-                    file,
-                    page,
-                    pages,
-                });
-            })?;
+        let prepared = comics::prepare_azw3(&target, &source, options.converter, |page, pages| {
+            stage(&|index, total, file| Progress::ProcessingComic {
+                index,
+                total,
+                file,
+                page,
+                pages,
+            });
+        })?;
         skipped_pages.clone_from(&prepared.skipped);
         std::fs::read(prepared.path())?
     } else {
         let epub = work.path().join("book.epub");
         let azw3 = work.path().join("book.azw3");
-        library.export(book.id, &epub)?;
+        source.export(&epub, None)?;
         stage(&|index, total, file| Progress::Converting { index, total, file });
         options.converter.convert(&epub, &azw3)?;
         std::fs::read(&azw3)?
     };
-    let cover = library.cover_source(book.id).ok().flatten();
+    let cover = source.cover().ok().flatten();
+    // The copy is made, so the book's own file is no longer needed.
+    drop(source);
     let mut progress = copy_progress(stage);
     let sent = device.send(
         &Outgoing {
@@ -158,7 +163,7 @@ fn deliver(
             data: &data,
             cover: cover.as_deref(),
             // A comic's pages are its page numbers.
-            page_numbers: options.page_numbers && book.format != Format::Cbz,
+            page_numbers: options.page_numbers && !is_comic,
         },
         &mut progress,
     )?;
@@ -171,19 +176,26 @@ fn deliver(
     })
 }
 
-/// Sends library books to the Kindle as AZW3 and records each copy.
+/// Sends library books to the Kindle as AZW3 and records each copy. The library
+/// is only needed between the slow parts, to read each book and to record its
+/// copy. Keep the Kindle to yourself throughout.
 pub fn send_library_books(
-    library: &Library,
+    library: &mut impl LibraryHandle,
     device: &KindleDevice,
     options: &SendOptions,
-    ids: &[i64],
+    books: impl Choose,
     on_progress: impl FnMut(Progress),
 ) -> Vec<SendOutcome> {
-    let batch = library_books(library, ids);
+    let ChosenBooks { books, hold: _hold } = books.choose(library);
     let serial = device.serial().to_owned();
-    let existing = library.device_copies(&serial).unwrap_or_default();
-    run_batch(batch, on_progress, |label, (id, book), stage| {
-        let result = book.map_err(SendError::from).and_then(|book| {
+    let existing = library
+        .with(|library| library.device_copies(&serial))
+        .unwrap_or_default();
+    run_batch(books, on_progress, |label, key, stage| {
+        let id = key.id;
+        let result = (|| {
+            device.check_connected()?;
+            let source = library.with(|library| library.source_of(&key))?;
             let storage = device.storage();
             if let Some(copy) = existing
                 .iter()
@@ -194,7 +206,7 @@ pub fn send_library_books(
                     path: copy.device_path.clone(),
                 });
             }
-            let name = file_name(&book.title, &book.authors, "azw3");
+            let name = file_name(&source.book.title, &source.book.authors, "azw3");
             let path = format!("{}/{name}", parallax_device_kindle::DOCUMENTS_DIR);
             if storage.size(&path)?.is_some() {
                 return Err(SendError::PathTaken {
@@ -202,10 +214,13 @@ pub fn send_library_books(
                     path,
                 });
             }
-            let sent = deliver(library, device, options, &book, &name, stage)?;
-            library.record_device_copy(id, &serial, &sent.device_path, &sent.content_id)?;
+            let version = source.version();
+            let sent = deliver(library, device, options, source, &name, stage)?;
+            library.with(|library| {
+                library.record_sent(&version, &serial, &sent.device_path, &sent.content_id, None)
+            })?;
             Ok(sent)
-        });
+        })();
         SendOutcome {
             source: label.to_owned(),
             book_id: Some(id),
@@ -217,17 +232,22 @@ pub fn send_library_books(
 /// Sends library books again over their copies on the Kindle, keeping each
 /// file name so the Kindle keeps its place and highlights.
 pub fn update_on_device(
-    library: &Library,
+    library: &mut impl LibraryHandle,
     device: &KindleDevice,
     options: &SendOptions,
-    ids: &[i64],
+    books: impl Choose,
     on_progress: impl FnMut(Progress),
 ) -> Vec<SendOutcome> {
-    let batch = library_books(library, ids);
+    let ChosenBooks { books, hold: _hold } = books.choose(library);
     let serial = device.serial().to_owned();
-    let copies = library.device_copies(&serial).unwrap_or_default();
-    run_batch(batch, on_progress, |label, (id, book), stage| {
-        let result = book.map_err(SendError::from).and_then(|book| {
+    let copies = library
+        .with(|library| library.device_copies(&serial))
+        .unwrap_or_default();
+    run_batch(books, on_progress, |label, key, stage| {
+        let id = key.id;
+        let result = (|| {
+            device.check_connected()?;
+            let source = library.with(|library| library.source_of(&key))?;
             let copy = copies
                 .iter()
                 .find(|c| c.book_id == id)
@@ -236,10 +256,13 @@ pub fn update_on_device(
             if books::extension(name) != "azw3" {
                 return Err(SendError::NotReplaceable(copy.device_path.clone()));
             }
-            let sent = deliver(library, device, options, &book, name, stage)?;
-            library.record_device_copy(id, &serial, &sent.device_path, &sent.content_id)?;
+            let version = source.version();
+            let sent = deliver(library, device, options, source, name, stage)?;
+            library.with(|library| {
+                library.record_sent(&version, &serial, &sent.device_path, &sent.content_id, None)
+            })?;
             Ok(sent)
-        });
+        })();
         SendOutcome {
             source: label.to_owned(),
             book_id: Some(id),
@@ -250,14 +273,16 @@ pub fn update_on_device(
 
 /// Removes books (by path) from the Kindle and forgets their library copies.
 pub fn remove_from_device(
-    library: Option<&Library>,
+    mut library: Option<&mut impl LibraryHandle>,
     device: &KindleDevice,
     paths: &[String],
     mut progress: impl FnMut(usize, usize),
 ) -> Vec<RemoveOutcome> {
-    let copies = library
-        .and_then(|l| l.device_copies(device.serial()).ok())
-        .unwrap_or_default();
+    let (copies, _hold) = library
+        .as_mut()
+        .map(|l| l.with(|l| (l.device_copies(device.serial()), l.hold_ids())))
+        .unzip();
+    let copies = copies.and_then(Result::ok).unwrap_or_default();
     let total = paths.len();
     progress(0, total);
     paths
@@ -270,9 +295,9 @@ pub fn remove_from_device(
                 .map(|c| c.book_id);
             let result = device.remove(path).map_err(Into::into);
             if result.is_ok()
-                && let (Some(library), Some(id)) = (library, book_id)
+                && let (Some(library), Some(id)) = (library.as_mut(), book_id)
             {
-                let _ = library.remove_device_copy(id, device.serial());
+                let _ = library.with(|l| l.remove_device_copy(id, device.serial()));
             }
             progress(i + 1, total);
             RemoveOutcome {
@@ -293,7 +318,7 @@ fn skip(reason: &str) -> DeviceImport {
 /// Adds books from the Kindle (all when `paths` is `None`) to the library.
 /// `converter` turns Amazon formats into EPUB. Only reads the Kindle.
 pub fn import_from_device(
-    library: &mut Library,
+    library: &mut impl LibraryHandle,
     device: &KindleDevice,
     books: &[KindleBook],
     paths: Option<&[String]>,
@@ -306,7 +331,7 @@ pub fn import_from_device(
         .collect();
     let total = chosen.len();
     if total > 0 {
-        let _ = library.snapshot("kindle-import", Some(&format!("{total} books")));
+        let _ = library.with(|l| l.snapshot("kindle-import", Some(&format!("{total} books"))));
     }
     chosen
         .into_iter()
@@ -324,13 +349,13 @@ pub fn import_from_device(
 }
 
 fn import_one(
-    library: &mut Library,
+    library: &mut impl LibraryHandle,
     device: &KindleDevice,
     book: &KindleBook,
     converter: &dyn Converter,
 ) -> Result<DeviceImport, DeviceImportError> {
     let serial = device.serial();
-    let copies = library.device_copies(serial)?;
+    let copies = library.with(|library| library.device_copies(serial))?;
     if copies.iter().any(|c| c.content_id == book.path) {
         return Ok(skip("already in your library"));
     }
@@ -350,12 +375,15 @@ fn import_one(
     let local = work.path().join(name);
     let data = device.read(&book.path)?;
     std::fs::write(&local, data)?;
-    let outcome = crate::ingest::import_file(library, converter, &local)?;
-    let (book_id, added) = match outcome {
-        ImportOutcome::Added { book: added, .. } => (added.id, true),
-        ImportOutcome::AlreadyInLibrary { book: existing } => (existing.id, false),
-    };
-    library.record_device_copy(book_id, serial, &book.path, &book.path)?;
+    let staged = crate::ingest::stage_file(library, converter, &local)?;
+    let (book_id, added) = library.with(|library| {
+        let (book_id, added) = match staged.add_to(library)? {
+            ImportOutcome::Added { book: added, .. } => (added.id, true),
+            ImportOutcome::AlreadyInLibrary { book: existing } => (existing.id, false),
+        };
+        library.record_device_copy(book_id, serial, &book.path, &book.path)?;
+        Ok::<_, parallax_library::Error>((book_id, added))
+    })?;
     Ok(if added {
         DeviceImport::Added { book_id }
     } else {
@@ -531,12 +559,18 @@ fn krds_annotations(
 /// from it: from `My Clippings.txt`, matching entries by title, then any
 /// more the book's KRDS sidecar holds. Returns how many were new or changed.
 pub fn sync_annotations(
-    library: &mut Library,
+    library: &mut impl LibraryHandle,
     device: &KindleDevice,
     books: &[KindleBook],
 ) -> parallax_device_kindle::Result<usize> {
     let serial = device.serial().to_owned();
-    let copies = library.device_copies(&serial).unwrap_or_default();
+    // Held so that no book here goes, or gives its id to another, before its
+    // annotations are saved.
+    let (copies, _hold) = library.with(|library| {
+        let copies = library.device_copies(&serial).unwrap_or_default();
+        let ids = copies.iter().map(|copy| copy.book_id).collect();
+        (copies, library.hold_files(ids))
+    });
     if copies.is_empty() {
         return Ok(0);
     }
@@ -546,16 +580,18 @@ pub fn sync_annotations(
         let Some(book) = books.iter().find(|b| b.path == copy.device_path) else {
             continue;
         };
-        let titles = [
-            Some(book.title()),
-            library.book(copy.book_id).ok().map(|b| b.title),
-        ];
+        let (title, known) = library.with(|library| {
+            (
+                library.book(copy.book_id).ok().map(|b| b.title),
+                library.annotations(copy.book_id).unwrap_or_default(),
+            )
+        });
+        let titles = [Some(book.title()), title];
         let book_clips: Vec<&Clipping> = clips
             .iter()
             .filter(|c| titles.iter().flatten().any(|t| same_title(t, &c.title)))
             .collect();
         let mut items: Vec<_> = book_clips.iter().map(|c| annotation(&serial, c)).collect();
-        let known = library.annotations(copy.book_id).unwrap_or_default();
         items.extend(krds_annotations(device, book, &serial, &book_clips, &known));
         let mut seen = std::collections::HashSet::new();
         let items: Vec<_> = items
@@ -563,7 +599,7 @@ pub fn sync_annotations(
             .filter(|a| seen.insert(a.id.clone()))
             .collect();
         changed += library
-            .sync_annotations(copy.book_id, &serial, &items)
+            .with(|library| library.sync_annotations(copy.book_id, &serial, &items))
             .unwrap_or(0);
     }
     Ok(changed)
@@ -580,7 +616,7 @@ pub struct Reconciled {
 /// On connect: puts back covers Amazon replaced, then copies reading
 /// progress and highlights into the library.
 pub fn reconcile(
-    library: &mut Library,
+    library: &mut impl LibraryHandle,
     device: &KindleDevice,
     cache: &mut MetaCache,
 ) -> parallax_device_kindle::Result<Reconciled> {
@@ -588,7 +624,7 @@ pub fn reconcile(
     let books = device.books(cache)?;
     Ok(Reconciled {
         thumbnails,
-        reading: sync_reading(library, device, &books),
+        reading: library.with(|library| sync_reading(library, device, &books)),
         annotations: sync_annotations(library, device, &books)?,
     })
 }

@@ -15,7 +15,7 @@ import type {
   DeviceInfo,
   Progress,
   RemoveOutcome,
-  SendOutcome,
+  Sent,
 } from "./api";
 
 vi.mock("@tauri-apps/api/core", () => ({
@@ -161,6 +161,8 @@ beforeEach(() => {
             grouped: 0,
             places: { to_reader: 0, to_kobo: 0 },
           };
+        case "send_books":
+          return { outcomes: [], filing_error: null };
         case "device_history":
           return {
             device: null,
@@ -348,8 +350,8 @@ describe("book operation progress", () => {
   });
 
   it("replaces transfer progress with an import badge until the Kobo imports the book", async () => {
-    let finish!: (result: SendOutcome[]) => void;
-    const pending = new Promise<SendOutcome[]>((resolve) => {
+    let finish!: (result: Sent) => void;
+    const pending = new Promise<Sent>((resolve) => {
       finish = resolve;
     });
     const normal = vi.mocked(invoke).getMockImplementation()!;
@@ -401,21 +403,24 @@ describe("book operation progress", () => {
     expect(card.textContent).toContain("Transferring 25%");
 
     await act(async () =>
-      finish([
-        {
-          source: "Local book",
-          book_id: localBook.id,
-          result: {
-            Ok: {
-              device_path: "KEpub/book.epub",
-              content_id: koboBook.id,
-              bytes: 100,
-              skipped_pages: [],
-              details_only: false,
+      finish({
+        outcomes: [
+          {
+            source: "Local book",
+            book_id: localBook.id,
+            result: {
+              Ok: {
+                device_path: "KEpub/book.epub",
+                content_id: koboBook.id,
+                bytes: 100,
+                skipped_pages: [],
+                details_only: false,
+              },
             },
           },
-        },
-      ]),
+        ],
+        filing_error: null,
+      }),
     );
     expect(card.querySelector("progress")).toBeNull();
     expect(card.querySelector(".cover-sheen")).toBeNull();
@@ -445,6 +450,215 @@ describe("book operation progress", () => {
       "Eject to import",
     );
     expect(card.querySelector(".on-device")?.textContent).toBe("On Kobo");
+  });
+
+  it("shows which books were sent and why they weren't added to collections", async () => {
+    const normal = vi.mocked(invoke).getMockImplementation()!;
+    vi.mocked(invoke).mockImplementation(async (command, args) => {
+      if (command === "setting_get") return "on";
+      if (command === "send_books")
+        return {
+          outcomes: [
+            {
+              source: "Local book",
+              book_id: localBook.id,
+              result: { Ok: { skipped_pages: [] } },
+            },
+          ],
+          filing_error: "the Kobo's database is busy",
+        };
+      return normal(command, args);
+    });
+    await render();
+    const card =
+      panel("Library").querySelector<HTMLButtonElement>("button.card")!;
+    await click(card);
+    await click(button("Send 1 to Kobo"));
+    expect(document.querySelector(".notice-error")?.textContent).toContain(
+      "Sent. The books on your Kobo couldn't be added to collections: the Kobo's database is busy",
+    );
+    expect(card.textContent).not.toContain("Failed");
+    // You may want to try again before unplugging it.
+    expect(calls("eject_device")).toHaveLength(0);
+  });
+
+  it("says which pages were left out as well as why books weren't filed", async () => {
+    const normal = vi.mocked(invoke).getMockImplementation()!;
+    vi.mocked(invoke).mockImplementation(async (command, args) => {
+      if (command === "send_books")
+        return {
+          outcomes: [
+            {
+              source: "Local book",
+              book_id: localBook.id,
+              result: { Ok: { skipped_pages: ["p7.jpg"] } },
+            },
+          ],
+          filing_error: "the Kobo's database is busy",
+        };
+      return normal(command, args);
+    });
+    await render();
+    await click(panel("Library").querySelector("button.card")!);
+    await click(button("Send 1 to Kobo"));
+    const notice = document.querySelector(".notice-error")?.textContent;
+    expect(notice).toContain(
+      "Damaged pages were left out: Local book (p7.jpg)",
+    );
+    expect(notice).toContain("the Kobo's database is busy");
+  });
+
+  it("saves an edit without waiting for a busy Kobo, and ignores its late answers", async () => {
+    // What the Kobo says about its copies, answered when the test says so.
+    const asked: ((copies: unknown[]) => void)[] = [];
+    let busy = false;
+    const normal = vi.mocked(invoke).getMockImplementation()!;
+    vi.mocked(invoke).mockImplementation(async (command, args) => {
+      if (command === "books_on_device" && busy)
+        return new Promise((resolve) => asked.push(resolve));
+      if (command === "library_update")
+        return { ...localBook, ...(args as { edit: object }).edit };
+      return normal(command, args);
+    });
+    await render();
+    const card =
+      panel("Library").querySelector<HTMLButtonElement>("button.card")!;
+    await click(card);
+    busy = true;
+    const retitle = async (title: string) => {
+      const input = [...container.querySelectorAll("input")].find((i) =>
+        ["Local book", "First edit"].includes(i.value),
+      )!;
+      await act(async () => {
+        Object.getOwnPropertyDescriptor(
+          HTMLInputElement.prototype,
+          "value",
+        )!.set!.call(input, title);
+        input.dispatchEvent(new Event("input", { bubbles: true }));
+      });
+      await click(button("Save"));
+      expect(button("Save").disabled).toBe(true);
+      expect(card.textContent).toContain(title);
+    };
+    await retitle("First edit");
+    await retitle("Second edit");
+    expect(asked).toHaveLength(2);
+
+    const copy = {
+      book_id: localBook.id,
+      device_path: koboBook.path,
+      content_id: koboBook.id,
+      sent_at: "2026-11-01",
+      stale: true,
+    };
+    await act(async () => asked[1]([copy]));
+    expect(card.textContent).toContain("Update available");
+    await act(async () => asked[0]([]));
+    expect(card.textContent).toContain("Update available");
+  });
+
+  describe("adding books during a send", () => {
+    let finishSend: (sent: Sent) => void;
+    let finishImport: () => void;
+    let found: (paths: string[]) => Promise<void>;
+    const adding = () =>
+      container.querySelector(".book-operation:not(.batch-transfer)");
+
+    beforeEach(async () => {
+      const normal = vi.mocked(invoke).getMockImplementation()!;
+      vi.mocked(listen).mockClear();
+      const added = { ...localBook, id: 2, title: "Added book" };
+      let imported = false;
+      vi.mocked(invoke).mockImplementation(async (command, args) => {
+        if (command === "send_books")
+          return new Promise((resolve) => (finishSend = resolve));
+        if (command === "library_import")
+          return new Promise((resolve) => {
+            finishImport = () => {
+              imported = true;
+              resolve([
+                {
+                  path: "/w/added.epub",
+                  outcome: { Ok: { kind: "added", book: added } },
+                },
+              ]);
+            };
+          });
+        if (command === "library_list" && imported) return [localBook, added];
+        if (command === "library_review")
+          return {
+            bulk: false,
+            duplicates: [],
+            findings: [{ book_id: 2, issue: "no_genre", detail: "" }],
+          };
+        return normal(command, args);
+      });
+      await render();
+      await click(panel("Library").querySelector("button.card")!);
+      const handler = vi
+        .mocked(listen)
+        .mock.calls.filter(([event]) => event === "watch-folder-found")
+        .at(-1)![1];
+      found = (paths) =>
+        act(async () => handler({ event: "", id: 0, payload: paths } as never));
+    });
+
+    it("keeps the send's buttons off and its progress shown until it ends", async () => {
+      await click(button("Send 1 to Kobo"));
+      const transfer = () =>
+        container.querySelector(".actions .batch-transfer");
+      await found(["/w/added.epub"]);
+      expect(button("Adding…").disabled).toBe(true);
+      expect(transfer()).not.toBeNull();
+      expect(adding()).not.toBeNull();
+
+      await act(async () => finishImport());
+      expect(adding()).toBeNull();
+      expect(button("Sending…").disabled).toBe(true);
+      expect(button("Remove").disabled).toBe(true);
+      expect(button("Add books…").disabled).toBe(true);
+
+      await act(async () => finishSend({ outcomes: [], filing_error: null }));
+      expect(transfer()).toBeNull();
+      expect(button("Add books…").disabled).toBe(false);
+    });
+
+    it("doesn't take over a send from the review of the added books", async () => {
+      await click(button("Send 1 to Kobo"));
+      await found(["/w/added.epub"]);
+      await act(async () => finishImport());
+      await click(button("Keep as is"));
+      await click(button("Send 1 book"));
+      expect(calls("send_books")).toHaveLength(1);
+      expect(document.querySelector(".modal")?.textContent).toContain(
+        "Parallax is still working on your other books. Try again once it's done.",
+      );
+      await act(async () => finishSend({ outcomes: [], filing_error: null }));
+      await click(button("Send 1 book"));
+      expect(calls("send_books")).toHaveLength(2);
+    });
+
+    it("doesn't offer to revert the library until the send ends", async () => {
+      await click(button("Send 1 to Kobo"));
+      await click(button("Library tools"));
+      const revert = () =>
+        [...container.querySelectorAll<HTMLButtonElement>("button")].find((b) =>
+          b.textContent?.includes("Revert changes"),
+        )!;
+      expect(revert().disabled).toBe(true);
+      await act(async () => finishSend({ outcomes: [], filing_error: null }));
+      expect(revert().disabled).toBe(false);
+    });
+
+    it("keeps adding when the send ends first", async () => {
+      await click(button("Send 1 to Kobo"));
+      await found(["/w/added.epub"]);
+      await act(async () => finishSend({ outcomes: [], filing_error: null }));
+      expect(button("Adding…").disabled).toBe(true);
+      expect(adding()).not.toBeNull();
+      await act(async () => finishImport());
+      expect(button("Add books…").disabled).toBe(false);
+    });
   });
 
   it("marks a removed copy in Library and counts it as off the Kobo", async () => {

@@ -38,11 +38,15 @@ pub struct AboutInfo {
 }
 
 #[tauri::command]
-pub fn about_info(app: AppHandle, state: State<AppState>) -> AboutInfo {
-    AboutInfo {
-        version: app.package_info().version.to_string(),
-        theme: AppTheme::saved(&state.library.lock()),
-    }
+pub async fn about_info(app: AppHandle, state: State<'_, AppState>) -> CmdResult<AboutInfo> {
+    let version = app.package_info().version.to_string();
+    state
+        .library
+        .run_blocking(|lib| {
+            let theme = AppTheme::saved(lib);
+            Ok(AboutInfo { version, theme })
+        })
+        .await
 }
 
 #[tauri::command]

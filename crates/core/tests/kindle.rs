@@ -119,7 +119,7 @@ fn highlights_missing_from_clippings_take_their_text_from_the_book() {
         converter: &EpubToAzw3,
         page_numbers: true,
     };
-    let outcomes = kindle::send_library_books(&library, &device, &options, &[id], |_| {});
+    let outcomes = kindle::send_library_books(&mut library, &device, &options, &[id], |_| {});
     let sent = outcomes[0].result.as_ref().unwrap().clone();
     let file = dir.path().join("Kindle").join(&sent.device_path);
     let text = parallax_device_kindle::text::extract(&fs::read(&file).unwrap()).unwrap();
@@ -181,7 +181,7 @@ fn send_update_sync_and_remove() {
         page_numbers: true,
     };
 
-    let outcomes = kindle::send_library_books(&library, &device, &options, &[id], |_| {});
+    let outcomes = kindle::send_library_books(&mut library, &device, &options, &[id], |_| {});
     let sent = outcomes[0].result.as_ref().unwrap().clone();
     assert!(
         sent.device_path.starts_with("documents/")
@@ -196,7 +196,7 @@ fn send_update_sync_and_remove() {
     assert_eq!(copies[0].content_id, sent.device_path);
 
     // Sending again is refused while the copy is there.
-    let again = kindle::send_library_books(&library, &device, &options, &[id], |_| {});
+    let again = kindle::send_library_books(&mut library, &device, &options, &[id], |_| {});
     assert!(
         again[0]
             .result
@@ -213,7 +213,7 @@ fn send_update_sync_and_remove() {
     let mut cache = MetaCache::new();
     let books = device.books(&mut cache).unwrap();
     assert_eq!(books.len(), 1);
-    let on = kindle::books_on_device(&library, &device, &books).unwrap();
+    let on = kindle::books_on_device(&mut library, &device, &books).unwrap();
     assert_eq!(on.len(), 1);
     assert_eq!(on[0].book_id, id);
     let catalog = kindle::catalog(&books);
@@ -252,7 +252,7 @@ fn send_update_sync_and_remove() {
     );
 
     // Updating replaces the file in place and keeps the sidecar folder.
-    let updated = kindle::update_on_device(&library, &device, &options, &[id], |_| {});
+    let updated = kindle::update_on_device(&mut library, &device, &options, &[id], |_| {});
     assert_eq!(
         updated[0].result.as_ref().unwrap().device_path,
         sent.device_path
@@ -265,7 +265,7 @@ fn send_update_sync_and_remove() {
     );
 
     let removed = kindle::remove_from_device(
-        Some(&library),
+        Some(&mut library),
         &device,
         std::slice::from_ref(&sent.device_path),
         |_, _| {},
@@ -276,7 +276,7 @@ fn send_update_sync_and_remove() {
     assert!(library.device_copies(device.serial()).unwrap().is_empty());
 
     // With the copy gone there's nothing to update.
-    let updated = kindle::update_on_device(&library, &device, &options, &[id], |_| {});
+    let updated = kindle::update_on_device(&mut library, &device, &options, &[id], |_| {});
     assert!(matches!(
         updated[0].result,
         Err(SendError::NotOnDevice(DeviceKind::Kindle))
@@ -315,7 +315,7 @@ fn comics_are_sent_as_fixed_layout_azw3() {
         converter: &EpubToAzw3,
         page_numbers: true,
     };
-    let outcomes = kindle::send_library_books(&library, &device, &options, &[id], |_| {});
+    let outcomes = kindle::send_library_books(&mut library, &device, &options, &[id], |_| {});
     let sent = outcomes[0].result.as_ref().unwrap();
     assert!(
         Path::new(&sent.device_path)
@@ -442,7 +442,7 @@ fn a_report_describes_the_kindle_without_its_serial_or_titles() {
         converter: &EpubToAzw3,
         page_numbers: false,
     };
-    let sent = kindle::send_library_books(&library, &device, &options, &[id], |_| {});
+    let sent = kindle::send_library_books(&mut library, &device, &options, &[id], |_| {});
     assert!(sent[0].result.is_ok());
 
     let books = device.books(&mut MetaCache::new()).unwrap();

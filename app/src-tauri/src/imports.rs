@@ -3,9 +3,9 @@
 use std::path::PathBuf;
 
 use parallax_convert::amazon::ChildProcess;
-use parallax_core::ingest::{import_archive, import_comic_folder, import_file, is_book_archive};
-use parallax_core::review::{Review, ToReview, review};
-use parallax_library::ImportOutcome;
+use parallax_core::ingest::import_path;
+use parallax_core::review::{Review, review};
+use parallax_library::{ImportOutcome, LibraryHandle};
 use serde::Serialize;
 use tauri::ipc::JavaScriptChannelId;
 use tauri::{State, Webview};
@@ -30,10 +30,10 @@ pub async fn library_import(
     comic_folder: Option<bool>,
 ) -> CmdResult<Vec<ImportResult>> {
     let progress = progress.map(|id| id.channel_on(webview));
-    let library = state.library.clone();
+    let comic_folder = comic_folder == Some(true);
+    let mut library = state.library.clone();
     blocking(move || {
         let amazon = ChildProcess::current().map_err(err)?;
-        let mut lib = library.lock();
         let total = paths.len();
         let mut outcomes = Vec::new();
         for (index, path) in paths.into_iter().enumerate() {
@@ -43,24 +43,13 @@ pub async fn library_import(
                 total,
                 path.file_name().and_then(|n| n.to_str()),
             );
-            let outcome = if comic_folder == Some(true) {
-                import_comic_folder(&mut lib, &path).map_err(err)
-            } else if is_book_archive(&path) {
-                outcomes.extend(
-                    import_archive(&mut lib, &amazon, &path, |name| {
-                        progress::report_books(progress.as_ref(), index, total, Some(name));
-                    })
-                    .into_iter()
-                    .map(|(path, outcome)| ImportResult {
-                        path,
-                        outcome: outcome.map_err(err),
-                    }),
-                );
-                continue;
-            } else {
-                import_file(&mut lib, &amazon, &path).map_err(err)
-            };
-            outcomes.push(ImportResult { path, outcome });
+            let added = import_path(&mut library, &amazon, &path, comic_folder, |name| {
+                progress::report_books(progress.as_ref(), index, total, Some(name));
+            });
+            outcomes.extend(added.into_iter().map(|(path, outcome)| ImportResult {
+                path,
+                outcome: outcome.map_err(err),
+            }));
         }
         progress::report_books(progress.as_ref(), total, total, None);
         Ok(outcomes)
@@ -68,19 +57,11 @@ pub async fn library_import(
     .await
 }
 
-/// What's worth raising about books just added. Holds the library only to
-/// list them, not while their files are read.
+/// What's worth raising about books just added.
 #[tauri::command]
 pub async fn library_review(state: State<'_, AppState>, ids: Vec<i64>) -> CmdResult<Review> {
-    let library = state.library.clone();
-    blocking(move || {
-        let added = {
-            let lib = library.lock();
-            ToReview::read(&lib, &ids).map_err(err)?
-        };
-        Ok(review(added))
-    })
-    .await
+    let mut library = state.library.clone();
+    blocking(move || review(&mut library, &ids).map_err(err)).await
 }
 
 /// calibre's current library folder, if there is one.
@@ -95,11 +76,10 @@ pub async fn calibre_preview(
     state: State<'_, AppState>,
     path: PathBuf,
 ) -> CmdResult<parallax_core::calibre::CalibrePreview> {
-    let library = state.library.clone();
+    let mut library = state.library.clone();
     blocking(move || {
         let books = parallax_core::calibre::read_library(&path).map_err(err)?;
-        let lib = library.lock();
-        Ok(parallax_core::calibre::preview(&lib, &books))
+        Ok(library.with(|lib| parallax_core::calibre::preview(lib, &books)))
     })
     .await
 }
@@ -113,13 +93,12 @@ pub async fn calibre_import(
     path: PathBuf,
 ) -> CmdResult<Vec<parallax_core::calibre::CalibreImportOutcome>> {
     let progress = progress.map(|id| id.channel_on(webview));
-    let library = state.library.clone();
+    let mut library = state.library.clone();
     blocking(move || {
         let books = parallax_core::calibre::read_library(&path).map_err(err)?;
         let amazon = ChildProcess::current().map_err(err)?;
-        let mut lib = library.lock();
         let outcomes =
-            parallax_core::calibre::import(&mut lib, &amazon, &books, |index, total, title| {
+            parallax_core::calibre::import(&mut library, &amazon, &books, |index, total, title| {
                 progress::report_books(progress.as_ref(), index - 1, total, Some(title));
             });
         progress::report_books(progress.as_ref(), outcomes.len(), outcomes.len(), None);

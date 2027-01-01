@@ -75,22 +75,22 @@ fn of(findings: &[Finding], check: Check) -> Vec<i64> {
 #[test]
 fn findings_belong_to_the_right_books_in_library_order() {
     let dir = tempfile::tempdir().unwrap();
-    let (library, ids) = library(dir.path());
-    let findings = check_library(&library, |_, _| {}).unwrap();
+    let (mut library, ids) = library(dir.path());
+    let findings = check_library(&mut library, |_, _| {}).unwrap();
 
     assert_eq!(of(&findings, Check::Unreadable), [ids[7]]);
     // `books()` order, however the reads were scheduled.
     let listed: Vec<i64> = library.books().unwrap().iter().map(|b| b.id).collect();
     assert_eq!(of(&findings, Check::NoCover), listed);
-    assert_eq!(findings, check_library(&library, |_, _| {}).unwrap());
+    assert_eq!(findings, check_library(&mut library, |_, _| {}).unwrap());
 }
 
 #[test]
 fn progress_counts_every_book_exactly_once() {
     let dir = tempfile::tempdir().unwrap();
-    let (library, _) = library(dir.path());
+    let (mut library, _) = library(dir.path());
     let seen = Mutex::new(Vec::new());
-    check_library(&library, |done, total| {
+    check_library(&mut library, |done, total| {
         seen.lock().unwrap().push((done, total));
     })
     .unwrap();
@@ -101,9 +101,9 @@ fn progress_counts_every_book_exactly_once() {
 #[test]
 fn an_empty_library_has_no_findings() {
     let dir = tempfile::tempdir().unwrap();
-    let library = Library::open(dir.path().join("library")).unwrap();
+    let mut library = Library::open(dir.path().join("library")).unwrap();
     assert!(
-        check_library(&library, |_, _| panic!("no books"))
+        check_library(&mut library, |_, _| panic!("no books"))
             .unwrap()
             .is_empty()
     );

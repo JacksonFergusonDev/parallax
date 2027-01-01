@@ -9,7 +9,7 @@ use std::path::Path;
 
 use parallax_comic::{Cbz, SkipReason};
 use parallax_epub::{Inspection, RepairCounts, inspect, repairs};
-use parallax_library::{Book, BookFiles, CoverQuality, Library};
+use parallax_library::{Book, BookFiles, CoverQuality, LibraryHandle};
 use rayon::prelude::*;
 use serde::Serialize;
 
@@ -44,69 +44,105 @@ pub struct Finding {
     pub repairs: Option<RepairCounts>,
 }
 
+/// Books whose files are read before a held one can be removed.
+const READ_AT_ONCE: usize = 32;
+
+/// Reads these books' files with `read`, across the CPU's cores. The library is
+/// only needed in between, and a few books are held at a time, so nobody waits
+/// long to remove one. Books that have gone are left out.
+pub(crate) fn read_files<T: Send>(
+    library: &mut impl LibraryHandle,
+    ids: &[i64],
+    read: impl Fn(&Book, &BookFiles) -> T + Sync,
+) -> parallax_library::Result<Vec<(Book, T)>> {
+    let mut out = Vec::with_capacity(ids.len());
+    for ids in ids.chunks(READ_AT_ONCE) {
+        let held = library.with(|library| {
+            ids.iter()
+                .filter_map(|&id| match library.book(id) {
+                    Ok(book) => Some(Ok((book, library.book_files(id)))),
+                    Err(parallax_library::Error::NotFound(_)) => None,
+                    Err(error) => Some(Err(error)),
+                })
+                .collect::<parallax_library::Result<Vec<_>>>()
+        })?;
+        out.par_extend(held.into_par_iter().map(|(book, files)| {
+            let found = read(&book, &files);
+            (book, found)
+        }));
+    }
+    Ok(out)
+}
+
 /// Runs every check. Book files are read across the CPU's cores;
 /// `on_progress(done, total)` follows each one, in the order they finish.
 /// Findings come out in the same order however the reads were scheduled.
 pub fn check_library(
-    library: &Library,
+    library: &mut impl LibraryHandle,
     on_progress: impl FnMut(usize, usize) + Send,
 ) -> parallax_library::Result<Vec<Finding>> {
-    let books = library.books()?;
-    let files: Vec<BookFiles> = books.iter().map(|b| library.book_files(b.id)).collect();
-    let mut out = check_files(&books, &files, on_progress);
+    let ids: Vec<i64> = library
+        .with(|library| library.books())?
+        .iter()
+        .map(|book| book.id)
+        .collect();
+    let (books, mut out) = check_books(library, &ids, on_progress)?;
     out.extend(series_gaps(&books));
     out.sort_by_key(|f| f.check);
     Ok(out)
 }
 
-/// The checks on each of `books`, whose files are `files`, leaving out those
-/// that compare books. Needs no library, so a caller can let go of it first.
-pub fn check_files(
-    books: &[Book],
-    files: &[BookFiles],
+/// The checks on each of these books, leaving out those that compare books.
+/// Also returns the books, without any that have gone.
+pub fn check_books(
+    library: &mut impl LibraryHandle,
+    ids: &[i64],
     on_progress: impl FnMut(usize, usize) + Send,
-) -> Vec<Finding> {
+) -> parallax_library::Result<(Vec<Book>, Vec<Finding>)> {
     let progress = Mutex::new((0, on_progress));
-    let reads: Vec<FileRead> = files
-        .par_iter()
-        .map(|file| {
-            let read = if is_comic(&file.book) {
-                comic_read(&file.book, file.cover_size())
-            } else {
-                let inspection = inspect(&file.book).map_err(|e| e.to_string());
-                let broken = inspection
-                    .as_ref()
-                    .is_ok_and(|found| !found.broken_links.is_empty());
-                let (repairs, remaining_links) = broken
-                    .then(|| repairs(&file.book).ok())
-                    .flatten()
-                    .map_or_else(
-                        || (RepairCounts::default(), Vec::new()),
-                        |r| (r.counts, r.remaining),
-                    );
-                FileRead {
-                    repairs,
-                    remaining_links,
-                    inspection,
-                    cover_size: file.cover_size(),
-                    damaged_pages: Vec::new(),
-                }
-            };
-            let mut progress = progress
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
-            progress.0 += 1;
-            let done = progress.0;
-            (progress.1)(done, books.len());
-            read
+    let reads = read_files(library, ids, |_, file| {
+        let read = read_file(file);
+        let mut progress = progress
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        progress.0 += 1;
+        let done = progress.0;
+        (progress.1)(done, ids.len());
+        read
+    })?;
+    let mut out = Vec::new();
+    let books = reads
+        .into_iter()
+        .map(|(book, read)| {
+            book_findings(&book, read, &mut out);
+            book
         })
         .collect();
+    Ok((books, out))
+}
 
-    let mut out = Vec::new();
-    for (book, read) in books.iter().zip(reads) {
-        book_findings(book, read, &mut out);
+fn read_file(file: &BookFiles) -> FileRead {
+    if is_comic(&file.book) {
+        return comic_read(&file.book, file.cover_size());
     }
-    out
+    let inspection = inspect(&file.book).map_err(|e| e.to_string());
+    let broken = inspection
+        .as_ref()
+        .is_ok_and(|found| !found.broken_links.is_empty());
+    let (repairs, remaining_links) = broken
+        .then(|| repairs(&file.book).ok())
+        .flatten()
+        .map_or_else(
+            || (RepairCounts::default(), Vec::new()),
+            |r| (r.counts, r.remaining),
+        );
+    FileRead {
+        repairs,
+        remaining_links,
+        inspection,
+        cover_size: file.cover_size(),
+        damaged_pages: Vec::new(),
+    }
 }
 
 /// What the checks need from a book's files.

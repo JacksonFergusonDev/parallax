@@ -5,52 +5,67 @@ use parallax_library::{BookDetail, ListedBookSummary, Snapshot, SnapshotRestore}
 use tauri::ipc::JavaScriptChannelId;
 use tauri::{AppHandle, Manager, State, Webview};
 
+use crate::blocking::blocking;
 use crate::error::{CmdResult, err};
 use crate::library_book::{LibraryBook, with_cover};
 use crate::state::AppState;
 use crate::{progress, reader};
 
-// Off the main thread: a large library takes long enough to read that the
-// window would otherwise stop responding.
-#[tauri::command(async)]
-pub fn library_list(state: State<AppState>) -> CmdResult<Vec<ListedBookSummary>> {
-    state.library.lock().list_summaries().map_err(err)
-}
-
-#[tauri::command(async)]
-pub fn library_book_detail(state: State<AppState>, id: i64) -> CmdResult<BookDetail> {
-    state.library.lock().book_detail(id).map_err(err)
+#[tauri::command]
+pub async fn library_list(state: State<'_, AppState>) -> CmdResult<Vec<ListedBookSummary>> {
+    state
+        .library
+        .run_blocking(|lib| lib.list_summaries().map_err(err))
+        .await
 }
 
 #[tauri::command]
-pub fn library_update(
-    state: State<AppState>,
+pub async fn library_book_detail(state: State<'_, AppState>, id: i64) -> CmdResult<BookDetail> {
+    state
+        .library
+        .run_blocking(move |lib| lib.book_detail(id).map_err(err))
+        .await
+}
+
+#[tauri::command]
+pub async fn library_update(
+    state: State<'_, AppState>,
     id: i64,
     edit: MetadataEdit,
 ) -> CmdResult<LibraryBook> {
-    let mut lib = state.library.lock();
-    let book = lib.update(id, &edit).map_err(err)?;
-    Ok(with_cover(&lib, book))
+    state
+        .library
+        .run_blocking(move |lib| {
+            let book = lib.update(id, &edit).map_err(err)?;
+            Ok(with_cover(lib, book))
+        })
+        .await
 }
 
 #[tauri::command]
-pub fn library_set_comic_kind(
-    state: State<AppState>,
+pub async fn library_set_comic_kind(
+    state: State<'_, AppState>,
     id: i64,
     kind: parallax_library::Kind,
     direction: parallax_library::Direction,
 ) -> CmdResult<LibraryBook> {
-    let mut lib = state.library.lock();
-    let book = lib.set_comic_kind(id, kind, direction).map_err(err)?;
-    Ok(with_cover(&lib, book))
+    state
+        .library
+        .run_blocking(move |lib| {
+            let book = lib.set_comic_kind(id, kind, direction).map_err(err)?;
+            Ok(with_cover(lib, book))
+        })
+        .await
 }
 
 #[tauri::command]
 pub async fn library_comic_spreads(state: State<'_, AppState>, id: i64) -> CmdResult<usize> {
-    state
-        .library
-        .run_blocking(move |lib| lib.comic_spreads(id).map_err(err))
-        .await
+    let library = state.library.clone();
+    blocking(move || {
+        let source = library.lock().source(id).map_err(err)?;
+        source.comic_spreads().map_err(err)
+    })
+    .await
 }
 
 #[tauri::command]
@@ -63,30 +78,37 @@ pub async fn library_remove(
 ) -> CmdResult<()> {
     reader::close_windows(&app, Some(&ids));
     let progress = progress.map(|id| id.channel_on(webview));
-    state
-        .library
-        .run_blocking(move |lib| {
-            app.state::<reader::OpenBooks>().release(Some(&ids));
-            let detail = match ids.as_slice() {
-                [id] => lib.book(*id).map_err(err)?.title,
-                _ => format!("{} books", ids.len()),
-            };
-            lib.snapshot("remove", Some(&detail)).map_err(err)?;
-            let total = ids.len();
-            progress::report_books(progress.as_ref(), 0, total, None);
-            for (index, id) in ids.into_iter().enumerate() {
-                lib.remove(id).map_err(err)?;
-                progress::report_books(progress.as_ref(), index + 1, total, None);
-            }
-            Ok(())
-        })
-        .await
+    let library = state.library.clone();
+    blocking(move || {
+        let mut lib = library.lock_unread(Some(&ids));
+        // Again, for any opened during the wait.
+        reader::close_windows(&app, Some(&ids));
+        app.state::<reader::OpenBooks>().release(Some(&ids));
+        let detail = match ids.as_slice() {
+            [id] => lib.book(*id).map_err(err)?.title,
+            _ => format!("{} books", ids.len()),
+        };
+        lib.snapshot("remove", Some(&detail)).map_err(err)?;
+        let total = ids.len();
+        progress::report_books(progress.as_ref(), 0, total, None);
+        for (index, id) in ids.into_iter().enumerate() {
+            lib.remove(id).map_err(err)?;
+            progress::report_books(progress.as_ref(), index + 1, total, None);
+        }
+        Ok(())
+    })
+    .await
 }
 
 /// Points the library can go back to, newest first.
 #[tauri::command]
-pub fn library_snapshots(state: State<AppState>) -> Vec<Snapshot> {
-    state.library.lock().snapshots()
+pub async fn library_snapshots(state: State<'_, AppState>) -> CmdResult<Vec<Snapshot>> {
+    let library = state.library.clone();
+    blocking(move || {
+        let root = library.lock().root().to_owned();
+        Ok(parallax_library::snapshots(&root))
+    })
+    .await
 }
 
 #[tauri::command]
@@ -96,13 +118,15 @@ pub async fn library_restore(
     file: String,
 ) -> CmdResult<SnapshotRestore> {
     reader::close_windows(&app, None);
-    state
-        .library
-        .run_blocking(move |lib| {
-            app.state::<reader::OpenBooks>().release(None);
-            lib.restore_snapshot(&file).map_err(err)
-        })
-        .await
+    let library = state.library.clone();
+    blocking(move || {
+        let mut lib = library.lock_unread(None);
+        // Again, for any opened during the wait.
+        reader::close_windows(&app, None);
+        app.state::<reader::OpenBooks>().release(None);
+        lib.restore_snapshot(&file).map_err(err)
+    })
+    .await
 }
 
 #[cfg(test)]
@@ -132,7 +156,7 @@ mod tests {
                     library: library.clone(),
                     backup_root: dir.path().to_path_buf(),
                     upscaler: Arc::new(Upscaler::new(None, dir.path().join("previews"))),
-                    kindles: Arc::default(),
+                    devices: Arc::default(),
                 })
                 .invoke_handler(tauri::generate_handler![library_list])
                 .build(tauri::generate_context!(test = true))

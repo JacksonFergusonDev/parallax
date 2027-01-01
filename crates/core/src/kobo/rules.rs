@@ -13,7 +13,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::Path;
 
 use parallax_device_kobo::KoboDevice;
-use parallax_library::{Library, Rule, RuleKind};
+use parallax_library::{LibraryHandle, Rule, RuleKind};
 use serde::Serialize;
 
 use crate::kobo::collections::{CollectionChange, apply};
@@ -45,7 +45,7 @@ pub struct PlannedCollection {
 /// What enabled `rules` would add on `device`, largest additions first.
 pub fn plan(
     rules: &[Rule],
-    library: &Library,
+    library: &mut impl LibraryHandle,
     device: &KoboDevice,
 ) -> parallax_device_kobo::Result<Vec<PlannedCollection>> {
     let rules: Vec<&Rule> = rules.iter().filter(|r| r.enabled).collect();
@@ -139,14 +139,19 @@ fn keys(kind: RuleKind, item: &Item) -> Vec<String> {
 /// Device books, with library metadata for books the library sent (including
 /// ones Nickel hasn't imported yet: their collection rows can be written now).
 fn items(
-    library: &Library,
+    library: &mut impl LibraryHandle,
     device: &KoboDevice,
     device_books: Vec<parallax_device::DeviceBook>,
     memberships: &HashMap<String, Vec<String>>,
 ) -> Vec<Item> {
-    let copies = library
-        .device_copies(&device.version().serial)
-        .unwrap_or_default();
+    let copies: Vec<_> = library.with(|library| {
+        library
+            .device_copies(&device.version().serial)
+            .unwrap_or_default()
+            .into_iter()
+            .filter_map(|copy| Some((library.book(copy.book_id).ok()?, copy)))
+            .collect()
+    });
     let mut by_id: HashMap<String, Item> = device_books
         .into_iter()
         .map(|b| {
@@ -163,13 +168,10 @@ fn items(
             (b.id, item)
         })
         .collect();
-    for copy in copies {
+    for (book, copy) in copies {
         if !device.mount().join(&copy.device_path).is_file() {
             continue;
         }
-        let Ok(book) = library.book(copy.book_id) else {
-            continue;
-        };
         // ShelfContent also covers books Nickel hasn't imported yet.
         let collections = memberships
             .get(&copy.content_id)
@@ -226,12 +228,12 @@ pub enum Trigger {
 /// Plans and applies enabled rules; opens no write session if there's
 /// nothing to do.
 pub fn run(
-    library: &Library,
+    library: &mut impl LibraryHandle,
     device: &KoboDevice,
     backup_root: &Path,
     trigger: Trigger,
 ) -> parallax_device_kobo::Result<usize> {
-    let rules = library.rules().unwrap_or_default();
+    let rules = library.with(|library| library.rules()).unwrap_or_default();
     let mut planned = plan(&rules, library, device)?;
     if trigger == Trigger::Automatic {
         planned.retain(|p| !p.new);

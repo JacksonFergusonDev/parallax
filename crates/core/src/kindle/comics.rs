@@ -3,7 +3,7 @@
 use parallax_comic::prepare::{Prepared, Spreads, prepare_as};
 use parallax_convert::Converter;
 use parallax_device_kindle::KindleDevice;
-use parallax_library::{Book, Library};
+use parallax_library::{BookSource, LibraryHandle};
 
 use crate::comics::ComicTarget;
 use crate::transfer::SendError;
@@ -11,10 +11,11 @@ use crate::transfer::SendError;
 /// How comics are prepared for this Kindle's screen: the same page
 /// preparation as for a Kobo, with every page as JPEG for the AZW3.
 pub(crate) fn target(
-    library: &Library,
+    library: &mut impl LibraryHandle,
     device: &KindleDevice,
 ) -> parallax_library::Result<ComicTarget> {
-    let mut target = ComicTarget::for_screen(library, device.info().screen)?;
+    let screen = device.info().screen;
+    let mut target = library.with(|library| ComicTarget::for_screen(library, screen))?;
     target.options.jpeg = true;
     Ok(target)
 }
@@ -24,21 +25,20 @@ pub(crate) fn target(
 /// gains KindleGen's comic header records.
 pub(crate) fn prepare_azw3(
     target: &ComicTarget,
-    library: &Library,
-    book: &Book,
+    source: &BookSource,
     converter: &dyn Converter,
     progress: impl FnMut(usize, usize),
 ) -> Result<Prepared, SendError> {
-    let options = target.options(book);
+    let options = target.options(&source.book);
     let layout = parallax_device_kindle::mobi::FixedLayout {
         width: target.profile.width,
         height: target.profile.height,
         rtl: options.rtl,
         portrait: options.spreads != Spreads::KeepWhole,
     };
-    ComicTarget::with_metadata(library, book, |metadata| {
+    ComicTarget::with_metadata(source, |metadata| {
         prepare_as(
-            &library.book_file(book.id),
+            source.file(),
             metadata,
             target.profile,
             options,

@@ -3,7 +3,7 @@ use std::io::{Cursor, Write};
 use std::path::{Path, PathBuf};
 
 use parallax_epub::{Contributor, Epub, MetadataEdit};
-use parallax_library::{Error, ImportOutcome, Library};
+use parallax_library::{CoverImage, Error, ImportOutcome, Library, stage};
 use zip::ZipWriter;
 use zip::write::SimpleFileOptions;
 
@@ -405,7 +405,8 @@ fn upscaled_covers_are_remembered_until_replaced() {
         .unwrap();
     assert_eq!(lib.cover_source(book.id).unwrap().unwrap(), original.data);
 
-    let upscaled = lib.set_upscaled_cover(book.id, &jpeg(40, 60)).unwrap();
+    let upscale = CoverImage::read(&jpeg(40, 60)).unwrap();
+    let upscaled = lib.store_cover(book.id, &upscale, true).unwrap();
     assert!(upscaled.custom_cover && upscaled.cover_upscaled);
     assert_eq!(lib.book(book.id).unwrap(), upscaled);
     assert_eq!(lib.cover_size(book.id), Some((40, 60)));
@@ -416,7 +417,7 @@ fn upscaled_covers_are_remembered_until_replaced() {
     let source = image::load_from_memory(&source).unwrap();
     assert_eq!((source.width(), source.height()), (20, 30));
 
-    lib.set_upscaled_cover(book.id, &jpeg(40, 60)).unwrap();
+    lib.store_cover(book.id, &upscale, true).unwrap();
     let reset = lib.reset_cover(book.id).unwrap();
     assert!(!reset.custom_cover && !reset.cover_upscaled);
 }
@@ -578,6 +579,8 @@ mod snapshots {
         let file = lib.snapshot("remove", None).unwrap();
         let file = file.file_name().unwrap().to_string_lossy().into_owned();
         lib.remove(id).unwrap();
+        // As older versions did.
+        lib.set_setting("highest_book_id", None).unwrap();
         let reused = add(&mut lib, dir.path(), "A much longer title than the first");
         assert_eq!(reused, id);
 
@@ -731,4 +734,213 @@ fn reader_highlights_stay_with_their_own_book() {
     assert_eq!(texts(&lib, a.id), ["start", "end"]);
     lib.remove(a.id).unwrap();
     assert!(texts(&lib, a.id).is_empty());
+}
+
+/// A library with one book in it.
+fn with_a_book(dir: &Path) -> (Library, i64) {
+    let mut lib = Library::open(dir.join("lib")).unwrap();
+    let path = epub(dir, "a.epub", "Dune", "Frank Herbert", None, "a");
+    let id = added(lib.import(&path).unwrap()).0.id;
+    (lib, id)
+}
+
+fn retitle(lib: &mut Library, id: i64, title: &str) {
+    let mut edit = lib.book(id).unwrap().edit();
+    edit.title = title.into();
+    lib.update(id, &edit).unwrap();
+}
+
+fn out_of_date(lib: &Library, id: i64) -> bool {
+    let copies = lib.device_copies("KOBO").unwrap();
+    lib.book(id).unwrap().modified_at > copies[0].sent_at
+}
+
+#[test]
+fn a_copy_records_the_state_of_the_book_it_was_made_from() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut lib, id) = with_a_book(dir.path());
+
+    let source = lib.source(id).unwrap();
+    assert!(
+        lib.record_sent(&source.version(), "KOBO", "a", "a", None)
+            .unwrap()
+    );
+    assert!(!out_of_date(&lib, id));
+
+    // Edited while the copy was being made, even within the same second.
+    let source = lib.source(id).unwrap();
+    retitle(&mut lib, id, "Dune Messiah");
+    assert_eq!(source.book.title, "Dune");
+    assert!(
+        lib.record_sent(&source.version(), "KOBO", "a", "a", None)
+            .unwrap()
+    );
+    assert!(out_of_date(&lib, id));
+
+    // Tags aren't shown on devices, so tidying them doesn't count.
+    let source = lib.source(id).unwrap();
+    lib.retag(id, &["Fantasy".to_owned()]).unwrap();
+    lib.record_sent(&source.version(), "KOBO", "a", "a", None)
+        .unwrap();
+    assert!(!out_of_date(&lib, id));
+}
+
+#[test]
+fn a_copy_sent_before_going_back_to_a_snapshot_is_out_of_date() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut lib, id) = with_a_book(dir.path());
+    lib.snapshot("test", None).unwrap();
+    std::thread::sleep(std::time::Duration::from_millis(2));
+    retitle(&mut lib, id, "Dune Messiah");
+    let version = lib.source(id).unwrap().version();
+    let snapshot = lib.snapshots()[0].file.clone();
+    lib.restore_snapshot(&snapshot).unwrap();
+    assert!(lib.record_sent(&version, "KOBO", "a", "a", None).unwrap());
+    assert!(out_of_date(&lib, id));
+}
+
+#[test]
+fn no_copy_is_recorded_for_a_book_that_has_gone_or_its_ids_next_owner() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut lib, id) = with_a_book(dir.path());
+    let version = lib.source(id).unwrap().version();
+    lib.remove(id).unwrap();
+    assert!(!lib.record_sent(&version, "KOBO", "a", "a", None).unwrap());
+    // As older versions did.
+    lib.set_setting("highest_book_id", None).unwrap();
+    let other = epub(dir.path(), "b.epub", "Emma", "Jane Austen", None, "b");
+    let (other, _) = added(lib.import(&other).unwrap());
+    assert_eq!(other.id, id, "the id is reused");
+    assert!(!lib.record_sent(&version, "KOBO", "a", "a", None).unwrap());
+    assert!(lib.device_copies("KOBO").unwrap().is_empty());
+}
+
+#[test]
+fn an_id_means_one_book_for_good() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut lib, id) = with_a_book(dir.path());
+    let key = lib.key(id);
+    let snapshot = lib.snapshot("test", None).unwrap();
+    let snapshot = snapshot.file_name().unwrap().to_string_lossy().into_owned();
+    lib.remove(id).unwrap();
+    let add = |lib: &mut Library, name: &str| {
+        let path = epub(dir.path(), name, name, "Jane Austen", None, name);
+        added(lib.import(&path).unwrap()).0.id
+    };
+    let emma = add(&mut lib, "Emma");
+    assert!(emma > id);
+    assert!(matches!(lib.source_of(&key), Err(Error::NotFound(gone)) if gone == id));
+
+    // Going back would give ids back, so it waits for whoever carries them;
+    // removing a book doesn't.
+    let hold = lib.hold_ids();
+    assert!(matches!(
+        lib.restore_snapshot(&snapshot),
+        Err(Error::CannotRestore(_))
+    ));
+    lib.remove(emma).unwrap();
+    drop(hold);
+    lib.restore_snapshot(&snapshot).unwrap();
+    assert_eq!(lib.source_of(&key).unwrap().book.title, "Dune");
+    // Nor are the ids of books the snapshot never knew given out again, or of
+    // ones another process added and this one removed.
+    let elsewhere = add(&mut Library::open(lib.root()).unwrap(), "Sanditon");
+    lib.remove(elsewhere).unwrap();
+    let susan = add(&mut lib, "Lady Susan");
+    assert!(susan > elsewhere);
+
+    // Nor after everything has gone and the library is opened again.
+    for book in lib.books().unwrap() {
+        lib.remove(book.id).unwrap();
+    }
+    let root = lib.root().to_owned();
+    drop(lib);
+    let mut lib = Library::open(root).unwrap();
+    let watsons = add(&mut lib, "The Watsons");
+    assert!(watsons > susan);
+    // A library from before the highest id was kept starts from its books.
+    lib.set_setting("highest_book_id", None).unwrap();
+    lib.remove(watsons).unwrap();
+    assert!(add(&mut lib, "Catharine") > watsons);
+    assert!(add(&mut lib, "Persuasion") > emma);
+}
+
+#[test]
+fn a_book_being_read_stays_where_it_is() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut lib, id) = with_a_book(dir.path());
+    let snapshot = lib.snapshot("test", None).unwrap();
+    let snapshot = snapshot.file_name().unwrap().to_str().unwrap().to_owned();
+    let source = lib.source(id).unwrap();
+    assert!(matches!(lib.remove(id), Err(Error::InUse(title)) if title == "Dune"));
+    assert!(matches!(
+        lib.restore_snapshot(&snapshot),
+        Err(Error::CannotRestore(_))
+    ));
+    let out = dir.path().join("out.epub");
+    source.export(&out, None).unwrap();
+    assert_eq!(
+        Epub::open(&out).unwrap().metadata().title.as_deref(),
+        Some("Dune")
+    );
+
+    // Whoever wants to move the file can wait for it, without the library.
+    let holds = lib.file_holds();
+    assert!(holds.any(Some(&[id])) && holds.any(None) && !holds.any(Some(&[id + 1])));
+    std::thread::scope(|s| {
+        let waiting = s.spawn(|| holds.wait(Some(&[id])));
+        drop(source);
+        waiting.join().unwrap();
+    });
+    let all = lib.hold_all_files();
+    assert!(lib.remove(id).is_err());
+    drop(all);
+    lib.remove(id).unwrap();
+}
+
+#[test]
+fn the_same_file_read_twice_at_once_is_added_once() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("lib");
+    let mut lib = Library::open(&root).unwrap();
+    let path = epub(dir.path(), "a.epub", "Dune", "Frank Herbert", None, "a");
+    let similar = epub(dir.path(), "b.epub", "DUNE", "Frank Herbert", None, "b");
+    let first = stage(&mut lib, &path).unwrap();
+    let second = stage(&mut lib, &path).unwrap();
+    let similar = stage(&mut lib, &similar).unwrap();
+    let (book, _) = added(first.add_to(&mut lib).unwrap());
+    let ImportOutcome::AlreadyInLibrary { book: same } = second.add_to(&mut lib).unwrap() else {
+        panic!("added twice")
+    };
+    assert_eq!(same.id, book.id);
+    let (_, duplicate_of) = added(similar.add_to(&mut lib).unwrap());
+    assert_eq!(duplicate_of, Some(book.id));
+    assert_eq!(lib.books().unwrap().len(), 2);
+    // Nothing is left of the copies made along the way.
+    assert_eq!(fs::read_dir(root.join("importing")).unwrap().count(), 0);
+    let kept = fs::read(lib.book_file(book.id)).unwrap();
+    assert_eq!(kept, fs::read(&path).unwrap());
+}
+
+#[test]
+fn a_file_whose_book_goes_before_it_is_added_says_so() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut lib, id) = with_a_book(dir.path());
+    let staged = stage(&mut lib, &dir.path().join("a.epub")).unwrap();
+    lib.remove(id).unwrap();
+    assert!(matches!(staged.add_to(&mut lib), Err(Error::NotFound(gone)) if gone == id));
+}
+
+#[test]
+fn a_folder_no_book_claims_is_set_aside() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut lib = Library::open(dir.path().join("lib")).unwrap();
+    let stray = lib.root().join("books/1");
+    fs::create_dir_all(&stray).unwrap();
+    fs::write(stray.join("custom-cover.jpg"), "another book's").unwrap();
+    let path = epub(dir.path(), "a.epub", "Dune", "Frank Herbert", None, "a");
+    let (book, _) = added(lib.import(&path).unwrap());
+    assert_eq!(book.id, 1);
+    assert!(!stray.join("custom-cover.jpg").exists());
+    assert_eq!(fs::read_dir(lib.root().join("removed")).unwrap().count(), 1);
 }

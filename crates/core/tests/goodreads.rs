@@ -397,7 +397,7 @@ mod saved {
         let refused = goodreads::import_file(&mut lib, &empty, &Resolutions::default());
         assert!(matches!(refused, Err(GoodreadsError::Empty)));
         assert!(matches!(
-            goodreads::plan_file(&lib, &empty),
+            goodreads::plan_file(&mut lib, &empty),
             Err(GoodreadsError::Empty)
         ));
         let other = dir.path().join("other.csv");

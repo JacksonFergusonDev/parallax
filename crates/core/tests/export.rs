@@ -59,7 +59,7 @@ fn entry_names(path: &Path) -> Vec<String> {
 }
 
 fn export(
-    library: &Library,
+    library: &mut Library,
     id: i64,
     options: &ExportOptions,
     to: &Path,
@@ -80,11 +80,11 @@ fn export(
 #[test]
 fn an_archive_brings_back_details_the_epub_cannot_carry() {
     let dir = tempfile::tempdir().unwrap();
-    let (source, book) = library(&dir.path().join("source"));
+    let (mut source, book) = library(&dir.path().join("source"));
     let archive = dir.path().join("Library.zip");
     let settings = BTreeMap::from([("theme".to_owned(), "dark".to_owned())]);
     export(
-        &source,
+        &mut source,
         book.id,
         &ExportOptions {
             template: DEFAULT_TEMPLATE.into(),
@@ -132,10 +132,10 @@ fn an_archive_brings_back_details_the_epub_cannot_carry() {
 #[test]
 fn settings_are_left_out_unless_asked_for() {
     let dir = tempfile::tempdir().unwrap();
-    let (source, book) = library(&dir.path().join("source"));
+    let (mut source, book) = library(&dir.path().join("source"));
     let archive = dir.path().join("Library.zip");
     export(
-        &source,
+        &mut source,
         book.id,
         &ExportOptions {
             template: DEFAULT_TEMPLATE.into(),
@@ -152,10 +152,10 @@ fn settings_are_left_out_unless_asked_for() {
 #[test]
 fn a_folder_export_has_no_manifest() {
     let dir = tempfile::tempdir().unwrap();
-    let (source, book) = library(&dir.path().join("source"));
+    let (mut source, book) = library(&dir.path().join("source"));
     let folder = dir.path().join("Books");
     let exported = export_books(
-        &source,
+        &mut source,
         &[book.id, book.id],
         &ExportOptions {
             template: "{genre}/{title}".into(),
@@ -183,11 +183,11 @@ fn a_folder_export_has_no_manifest() {
 #[test]
 fn a_kepub_export_imports_back_as_a_plain_epub() {
     let dir = tempfile::tempdir().unwrap();
-    let (source, book) = library(&dir.path().join("source"));
+    let (mut source, book) = library(&dir.path().join("source"));
     let archive = dir.path().join("Kobo.zip");
     let kepubify = Kepubify::locate().unwrap();
     export(
-        &source,
+        &mut source,
         book.id,
         &ExportOptions {
             template: "{title}".into(),
@@ -219,9 +219,9 @@ fn a_kepub_export_imports_back_as_a_plain_epub() {
 #[test]
 fn kepub_needs_a_converter() {
     let dir = tempfile::tempdir().unwrap();
-    let (source, book) = library(&dir.path().join("source"));
+    let (mut source, book) = library(&dir.path().join("source"));
     let error = export_books(
-        &source,
+        &mut source,
         &[book.id],
         &ExportOptions {
             template: DEFAULT_TEMPLATE.into(),
@@ -260,10 +260,10 @@ fn library_with_two(dir: &Path) -> (Library, Vec<i64>) {
 #[test]
 fn exports_books_into_folders_without_overwriting() {
     let dir = tempfile::tempdir().unwrap();
-    let (library, ids) = library_with_two(dir.path());
+    let (mut library, ids) = library_with_two(dir.path());
     let out = dir.path().join("out");
     let exported = export_books(
-        &library,
+        &mut library,
         &ids,
         &ExportOptions {
             template: DEFAULT_TEMPLATE.into(),
@@ -289,10 +289,10 @@ fn exports_books_into_folders_without_overwriting() {
 #[test]
 fn exports_books_into_one_archive_stored_as_they_are() {
     let dir = tempfile::tempdir().unwrap();
-    let (library, ids) = library_with_two(dir.path());
+    let (mut library, ids) = library_with_two(dir.path());
     let archive = dir.path().join("Books.zip");
     let exported = export_books(
-        &library,
+        &mut library,
         &ids,
         &ExportOptions {
             template: "{title}".into(),
@@ -331,11 +331,11 @@ fn exports_books_into_one_archive_stored_as_they_are() {
 #[test]
 fn kepub_books_convert_side_by_side_without_taking_each_others_names() {
     let dir = tempfile::tempdir().unwrap();
-    let (library, ids) = library_with_two(dir.path());
+    let (mut library, ids) = library_with_two(dir.path());
     let kepubify = Kepubify::locate().unwrap();
     let folder = dir.path().join("Kobo");
     let exported = export_books(
-        &library,
+        &mut library,
         &ids,
         &ExportOptions {
             template: "{title}".into(),

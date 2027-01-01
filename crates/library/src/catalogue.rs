@@ -14,7 +14,7 @@ use crate::{Result, book_dir, format};
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CatalogueEntry {
     pub id: i64,
-    /// Of the stored file, so an id that gets reused is told apart.
+    /// Of the stored file, so an id an older version reused is told apart.
     pub hash: String,
     pub title: String,
     pub authors: Vec<String>,

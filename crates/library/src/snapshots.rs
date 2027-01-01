@@ -14,7 +14,7 @@ use std::path::{Path, PathBuf};
 
 use chrono::{Duration, SecondsFormat, Utc};
 use rusqlite::backup::{Backup, Progress};
-use rusqlite::{Connection, MAIN_DB, params};
+use rusqlite::{Connection, MAIN_DB, OpenFlags, params};
 use serde::{Deserialize, Serialize};
 
 use crate::{Error, Library, Result, book_dir, io_err, schema};
@@ -31,7 +31,7 @@ const PREFIX: &str = "library-";
 const EXTENSION: &str = ".sqlite";
 const STAMP: &str = "%Y%m%d-%H%M%S%.3f";
 
-/// A point the library can go back to, newest first in [`Library::snapshots`].
+/// A point the library can go back to, newest first in [`snapshots`].
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Snapshot {
     #[serde(default)]
@@ -107,22 +107,9 @@ impl Library {
         Ok(path)
     }
 
-    /// Snapshots, newest first.
+    /// This library's [`snapshots`].
     pub fn snapshots(&self) -> Vec<Snapshot> {
-        let dir = self.snapshot_dir();
-        let mut names = snapshot_names(&dir);
-        names.reverse();
-        names
-            .into_iter()
-            .filter_map(|file| {
-                let path = dir.join(&file);
-                let bytes = fs::read(path.with_extension("json")).ok()?;
-                let mut note: Snapshot = serde_json::from_slice(&bytes).ok()?;
-                note.blocked = restore_blocker(&path);
-                note.file = file;
-                Some(note)
-            })
-            .collect()
+        snapshots(&self.root)
     }
 
     /// Takes the library back to `file`, a name from [`Library::snapshots`].
@@ -136,7 +123,13 @@ impl Library {
         if let Some(why) = restore_blocker(&path) {
             return Err(Error::CannotRestore(why));
         }
+        if self.holds.any(None) {
+            return Err(Error::CannotRestore(
+                "books are being read or sent; try again once that's done".to_owned(),
+            ));
+        }
 
+        self.note_highest_id()?;
         let before = self.book_notes()?;
         let settings = self.all_settings()?;
         let safety = self.snapshot("restore", Some(file))?;
@@ -153,6 +146,8 @@ impl Library {
                 params![key, value],
             )?;
         }
+        // The snapshot's own books too: some may turn out to be lost.
+        self.note_highest_id()?;
 
         let mut outcome = self.match_files_to_rows(&before)?;
         outcome.safety_snapshot = safety
@@ -174,7 +169,7 @@ impl Library {
                 .collect::<rusqlite::Result<_>>()?
         };
 
-        // Book ids get reused, so a folder only belongs to a row of its size.
+        // Older versions reused ids, so a folder only belongs to a row of its size.
         let books = self.root.join("books");
         for entry in fs::read_dir(&books)
             .map_err(|e| io_err(&books, e))?
@@ -332,6 +327,26 @@ impl Library {
     }
 }
 
+/// The snapshots of the library at `root`, newest first. Each is checked, which
+/// takes a while, so this doesn't need the library itself.
+pub fn snapshots(root: &Path) -> Vec<Snapshot> {
+    let dir = root.join(SNAPSHOT_DIR);
+    let mut names = snapshot_names(&dir);
+    names.reverse();
+    names
+        .into_iter()
+        .filter_map(|file| {
+            let path = dir.join(&file);
+            // Written last, so a snapshot being taken isn't listed yet.
+            let bytes = fs::read(path.with_extension("json")).ok()?;
+            let mut note: Snapshot = serde_json::from_slice(&bytes).ok()?;
+            note.blocked = restore_blocker(&path);
+            note.file = file;
+            Some(note)
+        })
+        .collect()
+}
+
 fn is_snapshot(name: &str) -> bool {
     name.starts_with(PREFIX) && name.ends_with(EXTENSION) && !name.contains(['/', '\\'])
 }
@@ -350,7 +365,11 @@ fn snapshot_names(dir: &Path) -> Vec<String> {
 
 fn restore_blocker(path: &Path) -> Option<String> {
     let check = || -> rusqlite::Result<(String, usize)> {
-        let conn = Connection::open(path)?;
+        // Never creates one, in case it was tidied away since it was listed.
+        let conn = Connection::open_with_flags(
+            path,
+            OpenFlags::default() - OpenFlags::SQLITE_OPEN_CREATE,
+        )?;
         let check = conn.query_row("PRAGMA quick_check", [], |r| r.get(0))?;
         let version = conn.pragma_query_value(None, "user_version", |r| r.get(0))?;
         Ok((check, version))

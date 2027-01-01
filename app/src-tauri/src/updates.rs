@@ -25,6 +25,7 @@ use tauri_plugin_dialog::{DialogExt, MessageDialogKind};
 use tauri_plugin_updater::{Update, UpdaterExt};
 
 use crate::app_windows::{self, MAIN};
+use crate::blocking::blocking;
 use crate::error::{CmdResult, err};
 use crate::preferences;
 use crate::state::AppState;
@@ -101,7 +102,7 @@ pub fn start(app: &AppHandle) {
     tauri::async_runtime::spawn(async move {
         tokio::time::sleep(FIRST_CHECK).await;
         loop {
-            if is_on(&app, UPDATES_AUTO) {
+            if is_on(&app, UPDATES_AUTO).await {
                 check(&app, false).await;
             }
             tokio::time::sleep(CHECK_EVERY).await;
@@ -109,8 +110,10 @@ pub fn start(app: &AppHandle) {
     });
 }
 
-fn is_on(app: &AppHandle, key: &str) -> bool {
-    core_settings::is_on(&app.state::<AppState>().library.lock(), key)
+async fn is_on(app: &AppHandle, key: &'static str) -> bool {
+    let library = app.state::<AppState>().library.clone();
+    let on = library.run_blocking(|lib| Ok(core_settings::is_on(lib, key)));
+    on.await.unwrap_or_default()
 }
 
 /// Whether an automatic check should stay quiet about `version`.
@@ -134,13 +137,14 @@ pub async fn check(app: &AppHandle, manual: bool) {
     };
     match found {
         Ok(Some(update)) => {
-            let skip =
-                core_settings::read(&app.state::<AppState>().library.lock(), UPDATES_SKIPPED);
+            let library = app.state::<AppState>().library.clone();
+            let skip = library.run_blocking(|lib| Ok(core_settings::read(lib, UPDATES_SKIPPED)));
+            let skip = skip.await.unwrap_or_default();
             if skipped(skip.as_deref(), &update.version, manual) {
                 return;
             }
             let mut downloaded = None;
-            if downloads_first(is_on(app, UPDATES_DOWNLOAD), manual) {
+            if downloads_first(is_on(app, UPDATES_DOWNLOAD).await, manual) {
                 let pending = app.state::<Pending>();
                 let already = pending.lock().as_ref().is_some_and(|found| {
                     found.downloaded.is_some() && found.update.version == update.version
@@ -232,13 +236,12 @@ pub async fn update_install(app: AppHandle, pending: State<'_, Pending>) -> CmdR
 
 /// Stops offering `version`. A later version is still offered.
 #[tauri::command]
-pub fn update_skip(
+pub async fn update_skip(
     app: AppHandle,
-    state: State<AppState>,
-    pending: State<Pending>,
+    pending: State<'_, Pending>,
     version: String,
 ) -> CmdResult<()> {
-    preferences::store(&app, &state, UPDATES_SKIPPED, Some(version))?;
+    blocking(move || preferences::store(&app, UPDATES_SKIPPED, Some(version))).await?;
     pending.lock().take();
     Ok(())
 }

@@ -5,12 +5,12 @@
 
 use std::path::Path;
 
-use parallax_library::{Book, BookFiles, Library};
+use parallax_library::LibraryHandle;
 use serde::Serialize;
 
 use crate::duplicates::{LibraryGroup, library_duplicates};
 use crate::enhance::has_genre;
-use crate::health::{Check, check_files};
+use crate::health::{Check, check_books};
 
 /// More books than this are offered for review rather than opening it and
 /// looking them up unasked.
@@ -45,35 +45,12 @@ pub struct Review {
     pub bulk: bool,
 }
 
-/// What the library says about books to review: copies, so callers needn't
-/// hold the library while [`review`] reads the files.
-pub struct ToReview {
-    books: Vec<Book>,
-    files: Vec<BookFiles>,
-    duplicates: Vec<LibraryGroup>,
-}
-
-impl ToReview {
-    pub fn read(library: &Library, ids: &[i64]) -> parallax_library::Result<Self> {
-        Ok(Self {
-            books: ids
-                .iter()
-                .map(|&id| library.book(id))
-                .collect::<parallax_library::Result<_>>()?,
-            files: ids.iter().map(|&id| library.book_files(id)).collect(),
-            duplicates: library_duplicates(library)?,
-        })
-    }
-}
-
-/// Reviews books just added.
-pub fn review(added: ToReview) -> Review {
-    let ToReview {
-        books,
-        files,
-        duplicates,
-    } = added;
-    let mut findings: Vec<ReviewFinding> = check_files(&books, &files, |_, _| {})
+/// Reviews books just added, leaving out any that have gone. The library is
+/// only needed between reading files.
+pub fn review(library: &mut impl LibraryHandle, ids: &[i64]) -> parallax_library::Result<Review> {
+    let (books, findings) = check_books(library, ids, |_, _| {})?;
+    let duplicates = library.with(|library| library_duplicates(library))?;
+    let mut findings: Vec<ReviewFinding> = findings
         .into_iter()
         .filter_map(|f| {
             let issue = match f.check {
@@ -108,14 +85,14 @@ pub fn review(added: ToReview) -> Review {
     }
     findings.sort_by_key(|f| (f.issue, f.book_id));
     let ids: Vec<i64> = books.iter().map(|b| b.id).collect();
-    Review {
+    Ok(Review {
         findings,
         duplicates: duplicates
             .into_iter()
             .filter(|g| g.members.iter().any(|m| ids.contains(&m.book_id)))
             .collect(),
         bulk: books.len() > AUTO_REVIEW_LIMIT,
-    }
+    })
 }
 
 /// Whether a title is really a file name, as when a book names no title of

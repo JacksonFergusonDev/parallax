@@ -1149,18 +1149,24 @@ export function installMockBackend(label = "main") {
             onDevice.set(id, new Date().toISOString());
             pendingImport.add(id);
           }
-          return ids.map((id) => ({
-            source: String(id),
-            book_id: id,
-            result: {
-              Ok: {
-                device_path: "KEpub/x.kepub.epub",
-                content_id: contentId(id),
-                bytes: 1_000_000,
-                skipped_pages: [],
+          return {
+            // `?unfiled` sends books that then can't join their collections.
+            filing_error: params.has("unfiled")
+              ? "your Kobo's database is in use by another program. Quit calibre and any other program that opens it, then try again"
+              : null,
+            outcomes: ids.map((id) => ({
+              source: String(id),
+              book_id: id,
+              result: {
+                Ok: {
+                  device_path: "KEpub/x.kepub.epub",
+                  content_id: contentId(id),
+                  bytes: 1_000_000,
+                  skipped_pages: [],
+                },
               },
-            },
-          }));
+            })),
+          };
         }
         case "genres_plan":
           return {

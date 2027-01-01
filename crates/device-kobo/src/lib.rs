@@ -88,6 +88,16 @@ impl KoboDevice {
         })
     }
 
+    /// Checks that this Kobo is still the one at its mount. Work can go on for
+    /// long enough to unplug it and connect another, which gets the same mount,
+    /// so writing does this first.
+    pub fn check_connected(&self) -> Result<()> {
+        match Self::open(&self.mount) {
+            Ok(now) if now.version.serial == self.version.serial => Ok(()),
+            _ => Err(Error::Disconnected),
+        }
+    }
+
     /// Every Kobo currently mounted on this computer.
     pub fn detect_mounted() -> Vec<Self> {
         Self::detect_in_volumes(&parallax_device::mounted_volumes())

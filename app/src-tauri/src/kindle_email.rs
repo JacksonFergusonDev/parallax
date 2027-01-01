@@ -6,6 +6,7 @@ use serde::{Deserialize, Serialize};
 use tauri::ipc::{Channel, JavaScriptChannelId};
 use tauri::{State, Webview};
 
+use crate::blocking::blocking;
 use crate::error::{CmdResult, err};
 use crate::progress;
 use crate::state::AppState;
@@ -19,12 +20,17 @@ pub struct EmailSettingsView {
 }
 
 #[tauri::command]
-pub fn kindle_email_settings(state: State<AppState>) -> EmailSettingsView {
-    let settings = EmailSettings::load(&state.library.lock());
-    EmailSettingsView {
-        password_saved: email::has_password(settings.user.trim()),
-        settings,
-    }
+pub async fn kindle_email_settings(state: State<'_, AppState>) -> CmdResult<EmailSettingsView> {
+    let library = state.library.clone();
+    blocking(move || {
+        let settings = EmailSettings::load(&library.lock());
+        // The keychain can wait for you to unlock it.
+        Ok(EmailSettingsView {
+            password_saved: email::has_password(settings.user.trim()),
+            settings,
+        })
+    })
+    .await
 }
 
 #[derive(Deserialize)]
@@ -40,22 +46,25 @@ pub async fn kindle_email_settings_set(
     state: State<'_, AppState>,
     update: EmailSettingsUpdate,
 ) -> CmdResult<()> {
-    state
-        .library
-        .run_blocking(move |lib| {
-            let old_user = EmailSettings::load(lib).user;
-            update.settings.save(lib).map_err(err)?;
-            let user = update.settings.user.trim().to_owned();
-            if let Some(password) = update.password {
-                email::set_password(&user, &password).map_err(err)?;
-            }
-            // The password belongs to the old account name; don't leave it behind.
-            if !old_user.trim().is_empty() && old_user.trim() != user {
-                let _ = email::set_password(old_user.trim(), "");
-            }
-            Ok(())
-        })
-        .await
+    let library = state.library.clone();
+    blocking(move || {
+        let old_user = {
+            let lib = library.lock();
+            let old_user = EmailSettings::load(&lib).user;
+            update.settings.save(&lib).map_err(err)?;
+            old_user
+        };
+        let user = update.settings.user.trim().to_owned();
+        if let Some(password) = update.password {
+            email::set_password(&user, &password).map_err(err)?;
+        }
+        // The password belongs to the old account name; don't leave it behind.
+        if !old_user.trim().is_empty() && old_user.trim() != user {
+            let _ = email::set_password(old_user.trim(), "");
+        }
+        Ok(())
+    })
+    .await
 }
 
 /// Emails library books to the Kindle address in Settings.
@@ -67,14 +76,13 @@ pub async fn kindle_email_send(
     ids: Vec<i64>,
 ) -> CmdResult<Vec<SendOutcome<email::BookError>>> {
     let progress: Option<Channel<Progress>> = progress.map(|id| id.channel_on(webview));
-    state
-        .library
-        .run_blocking(move |lib| {
-            let settings = EmailSettings::load(lib);
-            email::send_books(lib, &settings, &ids, |event| {
-                progress::send(progress.as_ref(), event);
-            })
-            .map_err(err)
+    let mut library = state.library.clone();
+    blocking(move || {
+        let settings = EmailSettings::load(&library.lock());
+        email::send_books(&mut library, &settings, &ids, |event| {
+            progress::send(progress.as_ref(), event);
         })
-        .await
+        .map_err(err)
+    })
+    .await
 }

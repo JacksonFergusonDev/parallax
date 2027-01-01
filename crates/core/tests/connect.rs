@@ -76,9 +76,15 @@ impl Setup {
         }
     }
 
-    fn send(&self) -> Vec<SendOutcome> {
+    fn send(&mut self) -> Vec<SendOutcome> {
         let converter = Kepubify::locate().unwrap();
-        let sent = send_library_books(&self.library, &self.kobo, &converter, &[self.book], |_| {});
+        let sent = send_library_books(
+            &mut self.library,
+            &self.kobo,
+            &converter,
+            &[self.book],
+            |_| {},
+        );
         assert!(sent[0].result.is_ok());
         sent
     }
@@ -91,7 +97,7 @@ impl Setup {
     /// The book was 42% read on another Kobo, then sent here, where Nickel
     /// has just imported it, and was read last on the desktop, to 30%.
     fn connected() -> Self {
-        let setup = Self::new();
+        let mut setup = Self::new();
         let content_id = setup.send()[0].result.as_ref().unwrap().content_id.clone();
         let (db, library) = (setup.db(), &setup.library);
         db.execute(
@@ -229,28 +235,52 @@ fn places_are_put_back_then_read_then_matched() {
 
 #[test]
 fn sent_books_are_filed_by_rules_unless_turned_off() {
-    let setup = Setup::new();
+    let mut setup = Setup::new();
     let sent = setup.send();
-    let file = |collection| {
-        let (library, kobo) = (&setup.library, &setup.kobo);
+    let file = |setup: &mut Setup, collection| {
+        let (library, kobo) = (&mut setup.library, &setup.kobo);
         file_sent_books(library, kobo, &setup.backups, &sent, collection).unwrap()
     };
     setup.library.set_setting(KOBO_RULES, Some("off")).unwrap();
-    assert_eq!(file(None), Filed::default());
+    assert_eq!(file(&mut setup, None), Filed::default());
     assert_eq!(setup.collected(), 0);
 
     setup.library.set_setting(KOBO_RULES, None).unwrap();
-    let filed = file(Some("  "));
+    let filed = file(&mut setup, Some("  "));
     assert_eq!((filed.collected, filed.grouped), (0, 1));
     assert_eq!(setup.collected(), 1);
 }
 
 #[test]
+fn unplugging_after_a_send_only_matters_if_there_is_something_to_file() {
+    let mut setup = Setup::new();
+    let sent = setup.send();
+    std::fs::remove_dir_all(setup.kobo.mount()).unwrap();
+    let file = |setup: &mut Setup, collection| {
+        let (library, kobo) = (&mut setup.library, &setup.kobo);
+        file_sent_books(library, kobo, &setup.backups, &sent, collection)
+    };
+    let gone = |filed| matches!(filed, Err(parallax_device_kobo::Error::Disconnected));
+    assert!(gone(file(&mut setup, None)), "there's a rule");
+
+    setup.library.set_setting(KOBO_RULES, Some("off")).unwrap();
+    assert_eq!(file(&mut setup, None).unwrap(), Filed::default());
+    assert!(gone(file(&mut setup, Some("Saga"))));
+
+    // Nor if rules are on but there are none.
+    setup.library.set_setting(KOBO_RULES, None).unwrap();
+    for rule in setup.library.rules().unwrap() {
+        setup.library.delete_rule(rule.id).unwrap();
+    }
+    assert_eq!(file(&mut setup, None).unwrap(), Filed::default());
+}
+
+#[test]
 fn a_chosen_collection_is_used_whatever_the_rules_setting() {
-    let setup = Setup::new();
+    let mut setup = Setup::new();
     let sent = setup.send();
     setup.library.set_setting(KOBO_RULES, Some("off")).unwrap();
-    let (library, kobo) = (&setup.library, &setup.kobo);
+    let (library, kobo) = (&mut setup.library, &setup.kobo);
     let filed = file_sent_books(library, kobo, &setup.backups, &sent, Some("Saga")).unwrap();
     assert_eq!((filed.collected, filed.grouped), (1, 0));
     assert_eq!(setup.collected(), 1);
@@ -258,7 +288,7 @@ fn a_chosen_collection_is_used_whatever_the_rules_setting() {
 
 #[test]
 fn history_tells_changed_books_from_missing_ones() {
-    let setup = Setup::new();
+    let mut setup = Setup::new();
     let sent = setup.send();
     let sent = sent[0].result.as_ref().unwrap();
     let file = setup.kobo.mount().join(&sent.device_path);

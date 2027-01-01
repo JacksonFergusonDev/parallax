@@ -242,6 +242,13 @@ export interface SendOutcome {
     | { Err: string };
 }
 
+/** What sending books did. */
+export interface Sent {
+  outcomes: SendOutcome[];
+  /** Why the books that were sent couldn't be added to collections. */
+  filing_error: string | null;
+}
+
 /** A library book whose copy is on the connected device. */
 export interface OnDevice {
   book_id: number;
@@ -702,7 +709,7 @@ export const archiveSettings = (path: string) =>
   invoke<number>("archive_settings", { path });
 /** Uses an exported archive's settings in place of yours. */
 export const applyArchiveSettings = (path: string) =>
-  invoke<number>("archive_use_settings", { path });
+  inTurn(() => invoke<number>("archive_use_settings", { path }));
 export const setComicKind = (
   id: number,
   kind: Book["kind"],
@@ -1090,7 +1097,7 @@ export const sendBooks = (
   collection: string | null = null,
   report?: (p: Progress) => void,
 ) =>
-  write<SendOutcome[]>(
+  write<Sent>(
     "send_books",
     { mount, ids, collection, ...progressArgs(report) },
     [deviceTag(mount)],
@@ -1247,14 +1254,26 @@ export const COMIC_PAGE_SETTINGS = [
 /** Opens a Help page in the browser, as the Help menu does. */
 export const openHelp = (page: "devices" | "issue" | "releases") =>
   invoke<void>("open_help", { page });
+let lastSave: Promise<unknown> = Promise.resolve();
+/** Commands run side by side, so saves that could overwrite each other go one
+ * at a time: the last thing you chose is what's kept. */
+function inTurn<T>(save: () => Promise<T>): Promise<T> {
+  const saved = lastSave.then(save);
+  lastSave = saved.catch(() => undefined);
+  return saved;
+}
+/** Reads what this window has saved so far, not what was there before. */
+const onceSaved = <T>(command: string, args?: Record<string, unknown>) =>
+  lastSave.then(() => invoke<T>(command, args));
+
 export const getSetting = (key: SettingKey) =>
-  invoke<string | null>("setting_get", { key });
+  onceSaved<string | null>("setting_get", { key });
 export const setSetting = (key: SettingKey, value: string | null) =>
-  invoke<void>("setting_set", { key, value });
+  inTurn(() => invoke<void>("setting_set", { key, value }));
 export const allSettings = () =>
-  invoke<Partial<Record<SettingKey, string | null>>>("settings_all");
+  onceSaved<Partial<Record<SettingKey, string | null>>>("settings_all");
 /** Puts preferences back to their defaults; keeps the Google Books key. */
-export const resetSettings = () => invoke<void>("settings_reset");
+export const resetSettings = () => inTurn(() => invoke<void>("settings_reset"));
 export interface SettingChange {
   key: SettingKey;
   value: string | null;
@@ -1325,9 +1344,9 @@ export const showFolder = (folder: "library" | "backups" | "data") =>
 
 export type { ReaderPlace, Settings as ReaderSettings } from "./reader/backend";
 export const readerSettings = () =>
-  invoke<ReaderSettings>("reader_settings_get");
+  onceSaved<ReaderSettings>("reader_settings_get");
 export const setReaderSettings = (settings: ReaderSettings) =>
-  invoke<void>("reader_settings_set", { settings });
+  inTurn(() => invoke<void>("reader_settings_set", { settings }));
 /** Reader appearance changes, including those made in a reader. */
 export const onReaderSettingsChange = (
   handler: (settings: ReaderSettings) => void,
@@ -1514,16 +1533,17 @@ export async function reconcileDevice(mount: string) {
     throw e;
   }
 }
-export const rulesList = () => read<Rule[]>("rules_list", {}, ["rules"]);
+export const rulesList = () => readCurrent<Rule[]>("rules_list", ["rules"]);
 export const rulesSave = (rule: Rule) =>
-  write<Rule>("rules_save", { rule }, ["rules", "plans"]);
+  inTurn(() => write<Rule>("rules_save", { rule }, ["rules", "plans"]));
 export const rulesDelete = (id: number) =>
-  write<void>("rules_delete", { id }, ["rules", "plans"]);
+  inTurn(() => write<void>("rules_delete", { id }, ["rules", "plans"]));
 export const rulesPreview = (mount: string) =>
-  read<PlannedCollection[]>("rules_preview", { mount }, [
-    deviceTag(mount),
-    "plans",
-  ]);
+  readCurrent<PlannedCollection[]>(
+    "rules_preview",
+    [deviceTag(mount), "plans"],
+    { mount },
+  );
 export const rulesApply = (mount: string) =>
   write<number>("rules_apply", { mount }, [deviceTag(mount)]);
 export const searchCovers = (id: number) =>

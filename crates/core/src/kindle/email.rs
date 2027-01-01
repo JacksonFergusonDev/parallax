@@ -13,13 +13,13 @@ use lettre::message::{Attachment, Mailbox, MultiPart, SinglePart};
 use lettre::transport::smtp;
 use lettre::transport::smtp::authentication::Credentials;
 use lettre::{Message, SmtpTransport, Transport};
-use parallax_library::{Book, Format, Library};
+use parallax_library::{Book, Format, Library, LibraryHandle};
 use serde::{Deserialize, Serialize};
 
 use crate::settings::{
     self, KINDLE_EMAIL_TO, SMTP_FROM, SMTP_HOST, SMTP_PORT, SMTP_SECURITY, SMTP_USER,
 };
-use crate::transfer::{Progress, SendOutcome, SentInfo, library_books, run_batch};
+use crate::transfer::{Choose, ChosenBooks, Progress, SendOutcome, SentInfo, run_batch};
 
 /// Where the system keychain holds the SMTP password.
 pub const KEYCHAIN_SERVICE: &str = "Parallax SMTP";
@@ -274,7 +274,7 @@ pub fn attachment_name(book: &Book) -> String {
 /// Emails each library book to the Kindle address. Comics aren't sent:
 /// Send to Kindle doesn't take CBZ.
 pub fn send_books(
-    library: &Library,
+    library: &mut impl LibraryHandle,
     settings: &EmailSettings,
     ids: &[i64],
     on_progress: impl FnMut(Progress),
@@ -289,16 +289,32 @@ pub fn send_books(
             e => Error::Keychain(e.into()),
         })?;
     let mailer = transport(settings, password)?;
-    let batch = library_books(library, ids);
-    Ok(run_batch(batch, on_progress, |label, (id, book), stage| {
-        let result = book.map_err(BookError::from).and_then(|book| {
-            if book.format == Format::Cbz {
+    let send = |email: &Message| mailer.send(email).map(drop).map_err(BookError::Send);
+    Ok(send_each(library, settings, ids, send, on_progress))
+}
+
+fn send_each(
+    library: &mut impl LibraryHandle,
+    settings: &EmailSettings,
+    ids: &[i64],
+    mut send: impl FnMut(&Message) -> Result<(), BookError>,
+    on_progress: impl FnMut(Progress),
+) -> Vec<SendOutcome<BookError>> {
+    let ChosenBooks { books, hold: _hold } = ids.choose(library);
+    run_batch(books, on_progress, |label, key, stage| {
+        let id = key.id;
+        let result = (|| {
+            let source = library.with(|library| library.source_of(&key))?;
+            if source.book.format == Format::Cbz {
                 return Err(BookError::Comic);
             }
             stage(&|index, total, file| Progress::Preparing { index, total, file });
             let work = tempfile::tempdir()?;
             let epub = work.path().join("book.epub");
-            library.export(book.id, &epub)?;
+            source.export(&epub, None)?;
+            // The copy is made, so the book's own file is no longer needed.
+            let book = source.book.clone();
+            drop(source);
             let data = std::fs::read(&epub)?;
             let bytes = data.len() as u64;
             // Base64 makes attachments a third larger.
@@ -313,7 +329,7 @@ pub fn send_books(
                 total_bytes: bytes,
             });
             let email = message(settings, &book, data)?;
-            mailer.send(&email).map_err(BookError::Send)?;
+            send(&email)?;
             Ok(SentInfo {
                 device_path: settings.to.trim().to_owned(),
                 content_id: String::new(),
@@ -321,13 +337,13 @@ pub fn send_books(
                 skipped_pages: Vec::new(),
                 details_only: false,
             })
-        });
+        })();
         SendOutcome {
             source: label.to_owned(),
             book_id: Some(id),
             result,
         }
-    }))
+    })
 }
 
 #[cfg(test)]
@@ -460,6 +476,85 @@ mod tests {
             serde_json::to_string(&outcome).unwrap(),
             r#"{"source":"Dune","book_id":1,"result":{"Err":"Send to Kindle doesn't take comics (CBZ)"}}"#
         );
+    }
+
+    /// Emailing a book takes long enough to change the library meanwhile.
+    #[test]
+    fn a_book_that_goes_before_its_turn_isnt_replaced_by_its_ids_next_owner() {
+        #[derive(Clone)]
+        struct Shared(std::rc::Rc<std::cell::RefCell<Library>>);
+        impl LibraryHandle for Shared {
+            fn with<T>(&mut self, step: impl FnOnce(&mut Library) -> T) -> T {
+                step(&mut self.0.borrow_mut())
+            }
+        }
+
+        let dir = tempfile::tempdir().unwrap();
+        let titled = |title: &str| {
+            let mut scratch = Library::open(dir.path().join("scratch")).unwrap();
+            let epub = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../../tests/fixtures/epub/minimal.epub");
+            scratch.import(&epub).unwrap();
+            let book = scratch.books().unwrap().remove(0);
+            let mut edit = book.edit();
+            edit.title = title.to_owned();
+            scratch.update(book.id, &edit).unwrap();
+            let out = dir.path().join(format!("{title}.epub"));
+            scratch.source(book.id).unwrap().export(&out, None).unwrap();
+            out
+        };
+        let files = ["First", "Second", "Third"].map(titled);
+        for reused in [false, true] {
+            let root = dir.path().join(format!("library-{reused}"));
+            let mut library = Library::open(&root).unwrap();
+            let import = |library: &mut Library, file| match library.import(file).unwrap() {
+                parallax_library::ImportOutcome::Added { book, .. }
+                | parallax_library::ImportOutcome::AlreadyInLibrary { book } => book.id,
+            };
+            let first = import(&mut library, &files[0]);
+            let second = import(&mut library, &files[1]);
+            library.snapshot("test", None).unwrap();
+            let mut library = Shared(std::rc::Rc::new(std::cell::RefCell::new(library)));
+            let mut other = library.clone();
+            let mut sent = 0;
+            let outcomes = send_each(
+                &mut library,
+                &EmailSettings {
+                    to: "me@kindle.com".into(),
+                    user: "me@example.com".into(),
+                    ..EmailSettings::default()
+                },
+                &[first, second],
+                |_| {
+                    sent += 1;
+                    if reused {
+                        // As an older version would.
+                        let mut again = Library::open(&root).unwrap();
+                        again.remove(second).unwrap();
+                        again.set_setting("highest_book_id", None).unwrap();
+                        assert_eq!(import(&mut again, &files[2]), second);
+                    } else {
+                        other.with(|library| {
+                            let snapshot = library.snapshots()[0].file.clone();
+                            assert!(matches!(
+                                library.restore_snapshot(&snapshot),
+                                Err(parallax_library::Error::CannotRestore(_))
+                            ));
+                            library.remove(second).unwrap();
+                            import(library, &files[2]);
+                        });
+                    }
+                    Ok(())
+                },
+                |_| {},
+            );
+            assert_eq!(sent, 1, "only the first is emailed");
+            assert!(outcomes[0].result.is_ok());
+            assert!(matches!(
+                outcomes[1].result,
+                Err(BookError::Library(parallax_library::Error::NotFound(id))) if id == second
+            ));
+        }
     }
 
     fn test_book() -> Book {

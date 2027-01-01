@@ -12,6 +12,7 @@ use tauri::{AppHandle, Emitter, EventTarget, Manager, State};
 use crate::app_windows;
 use crate::blocking::blocking;
 use crate::error::{CmdResult, err};
+use crate::shared_library::SharedLibrary;
 use crate::state::AppState;
 
 /// How often the folder is looked at. Two looks a file holds still across
@@ -20,8 +21,8 @@ const EVERY: Duration = Duration::from_secs(4);
 /// The event the main window adds books from.
 const FOUND: &str = "watch-folder-found";
 
-fn folder(state: &AppState) -> Option<PathBuf> {
-    settings::read(&state.library.lock(), WATCH_FOLDER)
+fn folder(library: &SharedLibrary) -> Option<PathBuf> {
+    settings::read(&library.lock(), WATCH_FOLDER)
         .map(PathBuf::from)
         .filter(|p| p.is_dir())
 }
@@ -36,7 +37,7 @@ pub fn start(app: &AppHandle) -> tauri::Result<()> {
             let mut watcher = Watcher::load(record);
             loop {
                 std::thread::sleep(EVERY);
-                let Some(folder) = folder(&app.state()) else {
+                let Some(folder) = folder(&app.state::<AppState>().library) else {
                     continue;
                 };
                 let found = watcher.scan(&folder);
@@ -53,18 +54,22 @@ pub fn start(app: &AppHandle) -> tauri::Result<()> {
 /// when Settings asks for that. Only files directly in that folder.
 #[tauri::command]
 pub async fn watch_folder_added(state: State<'_, AppState>, paths: Vec<PathBuf>) -> CmdResult<()> {
-    if !settings::is_on(&state.library.lock(), WATCH_FOLDER_TRASH) {
-        return Ok(());
-    }
-    let Some(folder) = folder(&state) else {
-        return Ok(());
-    };
-    let inside: Vec<PathBuf> = paths
-        .into_iter()
-        .filter(|p| p.parent() == Some(folder.as_path()) && p.is_file())
-        .collect();
-    if inside.is_empty() {
-        return Ok(());
-    }
-    blocking(move || trash::delete_all(&inside).map_err(err)).await
+    let library = state.library.clone();
+    blocking(move || {
+        if !settings::is_on(&library.lock(), WATCH_FOLDER_TRASH) {
+            return Ok(());
+        }
+        let Some(folder) = folder(&library) else {
+            return Ok(());
+        };
+        let inside: Vec<PathBuf> = paths
+            .into_iter()
+            .filter(|p| p.parent() == Some(folder.as_path()) && p.is_file())
+            .collect();
+        if inside.is_empty() {
+            return Ok(());
+        }
+        trash::delete_all(&inside).map_err(err)
+    })
+    .await
 }

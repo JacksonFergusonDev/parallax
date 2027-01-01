@@ -101,7 +101,7 @@ pub fn run() {
                 library: SharedLibrary::new(library),
                 backup_root: data.join("device-backups"),
                 upscaler: Arc::new(Upscaler::new(models, previews)),
-                kindles: kindle::Shared::default(),
+                devices: Arc::default(),
             });
             app.manage(reader::OpenBooks::default());
             // On its own line, so the library is free again before windows change.

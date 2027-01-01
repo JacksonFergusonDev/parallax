@@ -183,7 +183,7 @@ fn imports_sideloads_cleaned_and_skips_the_rest() {
     }
 
     // It shows as on the Kobo, up to date, without being sent again.
-    let on = books_on_device(&library, &kobo).unwrap();
+    let on = books_on_device(&mut library, &kobo).unwrap();
     assert_eq!(on.len(), 1);
     assert_eq!(on[0].content_id, cid(KEPUB));
     assert!(!on[0].stale);
@@ -221,9 +221,90 @@ fn links_books_the_library_already_has() {
     );
     assert_eq!(library.books().unwrap().len(), 1, "no duplicate");
     assert_eq!(
-        books_on_device(&library, &kobo).unwrap()[0].book_id,
+        books_on_device(&mut library, &kobo).unwrap()[0].book_id,
         book.id
     );
+}
+
+/// Parallax's note on the Kobo says which library book it sent, by id. In
+/// another library, or after an older version reused it, that's another book,
+/// and the next update of it would have replaced this one's file on the Kobo.
+#[test]
+fn a_book_is_only_linked_by_id_if_it_is_the_same_one() {
+    let dir = tempfile::tempdir().unwrap();
+    let kobo = fake_kobo(dir.path());
+    fs::remove_file(kobo.mount().join(KEPUB)).unwrap();
+    let mut library = Library::open(dir.path().join("lib")).unwrap();
+    let import = |library: &mut Library| match library.import(&fixture("minimal.epub")).unwrap() {
+        parallax_library::ImportOutcome::Added { book, .. }
+        | parallax_library::ImportOutcome::AlreadyInLibrary { book } => book,
+    };
+    let noted = |library: &mut Library, title: &str| {
+        let book = library.books().unwrap().remove(0);
+        let mut edit = book.edit();
+        edit.title = title.to_owned();
+        library.update(book.id, &edit).unwrap();
+        book.id
+    };
+    let id = import(&mut library).id;
+    kobo.send_file_for(&fixture("minimal-v4.kepub.epub"), KEPUB, Some(id))
+        .unwrap();
+
+    // The id is another book's by now: the one on the Kobo is added.
+    noted(&mut library, "Third");
+    let only = [cid(KEPUB)];
+    let run = |library: &mut Library| {
+        let outcomes = import_from_device(library, &kobo, Some(&only), |_, _, _| {}).unwrap();
+        outcome_for(&outcomes, &only[0]).clone()
+    };
+    let DeviceImport::Added { book_id } = run(&mut library) else {
+        panic!("linked to another book");
+    };
+    assert_ne!(book_id, id);
+    assert_eq!(library.book(id).unwrap().title, "Third");
+    assert!(
+        !library
+            .device_copies("N000000000001")
+            .unwrap()
+            .iter()
+            .any(|copy| copy.book_id == id)
+    );
+
+    // The id says which of two books with the same title was sent.
+    library.remove(book_id).unwrap();
+    noted(&mut library, "parallax test book!");
+    assert_eq!(run(&mut library), DeviceImport::Linked { book_id: id });
+}
+
+/// EPUBs name authors in many ways, which are tidied as they're read. What you
+/// typed in the library isn't.
+#[test]
+fn a_book_is_known_however_its_authors_were_typed() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut library = Library::open(dir.path().join("lib")).unwrap();
+    library.import(&fixture("minimal.epub")).unwrap();
+    let book = library.books().unwrap().remove(0);
+    for (typed, same) in [
+        ("A One & B Two", true),
+        ("Herbert, Frank", true),
+        ("Someone Else", false),
+    ] {
+        let mut edit = book.edit();
+        edit.authors = vec![typed.to_owned()];
+        library.update(book.id, &edit).unwrap();
+        // As sent, with the edited details.
+        let sent = dir.path().join("sent.epub");
+        library
+            .source(book.id)
+            .unwrap()
+            .export(&sent, None)
+            .unwrap();
+        let mut meta = parallax_epub::Epub::open(&sent).unwrap().metadata();
+        if !same {
+            meta.authors = vec!["Frank Herbert".to_owned()];
+        }
+        assert_eq!(library.is_same_work(book.id, &meta), same, "{typed}");
+    }
 }
 
 #[test]
@@ -245,7 +326,7 @@ fn reading_progress_reaches_the_library() {
             [cid(KEPUB)],
         )
         .unwrap();
-    assert_eq!(sync_reading(&library, &kobo).unwrap(), 1);
+    assert_eq!(sync_reading(&mut library, &kobo).unwrap(), 1);
     let r = library.reading(book_id).unwrap().unwrap();
     assert_eq!(
         (
@@ -258,7 +339,7 @@ fn reading_progress_reaches_the_library() {
     );
     assert!(r.last_read.unwrap().starts_with("2026-10-30T20:00:00"));
     // Nothing changed since: nothing written.
-    assert_eq!(sync_reading(&library, &kobo).unwrap(), 0);
+    assert_eq!(sync_reading(&mut library, &kobo).unwrap(), 0);
 }
 
 #[test]

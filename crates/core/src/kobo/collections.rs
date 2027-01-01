@@ -10,7 +10,7 @@ use parallax_device_kobo::{
     BOOKS_DIR, KoboDevice, LogEntry, add_to_collection, create_collection, delete_collection,
     remove_from_collection, rename_collection, set_series,
 };
-use parallax_library::Library;
+use parallax_library::LibraryHandle;
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -133,13 +133,14 @@ pub struct PendingSeries {
 }
 
 pub fn pending_series(
-    library: &Library,
+    library: &mut impl LibraryHandle,
     device: &KoboDevice,
 ) -> parallax_device_kobo::Result<Vec<PendingSeries>> {
-    let copies = library
-        .device_copies(&device.version().serial)
-        .unwrap_or_default();
-    if copies.is_empty() {
+    let serial = &device.version().serial;
+    let no_copies = library
+        .with(|library| library.device_copies(serial))
+        .is_ok_and(|copies| copies.is_empty());
+    if no_copies {
         return Ok(Vec::new());
     }
     let shown: BTreeMap<String, (Option<String>, Option<String>)> = device
@@ -148,22 +149,26 @@ pub fn pending_series(
         .into_iter()
         .map(|b| (b.id, (b.series, b.series_number)))
         .collect();
-    Ok(copies
-        .into_iter()
-        .filter_map(|copy| {
-            let book = library.book(copy.book_id).ok()?;
-            let series = book.series?;
-            let (on_device, number) = shown.get(&copy.content_id)?; // not imported yet
-            let index = book.series_index;
-            let same = on_device.as_deref() == Some(series.as_str())
-                && number.as_deref().map(normalise_index) == index.as_deref().map(normalise_index);
-            (!same).then_some(PendingSeries {
-                content_id: copy.content_id,
-                series,
-                series_index: index,
+    Ok(library.with(|library| {
+        let copies = library.device_copies(serial).unwrap_or_default();
+        copies
+            .into_iter()
+            .filter_map(|copy| {
+                let book = library.book(copy.book_id).ok()?;
+                let series = book.series?;
+                let (on_device, number) = shown.get(&copy.content_id)?; // not imported yet
+                let index = book.series_index;
+                let same = on_device.as_deref() == Some(series.as_str())
+                    && number.as_deref().map(normalise_index)
+                        == index.as_deref().map(normalise_index);
+                (!same).then_some(PendingSeries {
+                    content_id: copy.content_id,
+                    series,
+                    series_index: index,
+                })
             })
-        })
-        .collect())
+            .collect()
+    }))
 }
 
 /// "1.0" and "1" are the same position.
@@ -175,7 +180,7 @@ fn normalise_index(s: &str) -> String {
 /// Writes pending series to the device. No write session is opened when
 /// nothing is pending. Returns how many books were updated.
 pub fn reconcile_series(
-    library: &Library,
+    library: &mut impl LibraryHandle,
     device: &KoboDevice,
     backup_root: &Path,
 ) -> parallax_device_kobo::Result<usize> {

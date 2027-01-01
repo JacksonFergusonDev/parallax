@@ -8,7 +8,7 @@ use parallax_core::enhance::{self, Accepted, DeviceClues};
 use parallax_core::health::{Check, check_library};
 use parallax_core::tune_up;
 use parallax_epub::inspect;
-use parallax_library::{Book, BookFiles, ImportOutcome, Library, MetadataField, MetadataOrigin};
+use parallax_library::{Book, ImportOutcome, Library, MetadataField, MetadataOrigin};
 use parallax_metadata::{Fetch, FetchError};
 use zip::ZipWriter;
 use zip::write::SimpleFileOptions;
@@ -47,11 +47,7 @@ fn add(library: &mut Library, dir: &Path, file: &str, title: &str, body: &str) -
     }
 }
 
-fn files(library: &Library, books: &[Book]) -> Vec<BookFiles> {
-    books.iter().map(|b| library.book_files(b.id)).collect()
-}
-
-fn broken(library: &Library) -> Vec<i64> {
+fn broken(library: &mut Library) -> Vec<i64> {
     check_library(library, |_, _| {})
         .unwrap()
         .into_iter()
@@ -75,11 +71,11 @@ fn tuning_up_is_undone_by_one_snapshot() {
     library.update(fine.id, &edit).unwrap();
     let original = fs::read(library.book_file(wrong.id)).unwrap();
 
-    let books = library.books().unwrap();
-    let found = tune_up::repairable(&books, &files(&library, &books));
+    let ids = [wrong.id, lost.id, fine.id];
+    let found = tune_up::repairable(&mut library, &ids).unwrap();
     assert_eq!(found.len(), 1);
     assert_eq!((found[0].book_id, found[0].counts.paths), (wrong.id, 1));
-    assert_eq!(broken(&library), [lost.id, wrong.id]);
+    assert_eq!(broken(&mut library), [lost.id, wrong.id]);
 
     let started = tune_up::start(&mut library, &found).unwrap();
     assert_eq!((started.repaired, started.retagged), (1, 1));
@@ -107,13 +103,13 @@ fn tuning_up_is_undone_by_one_snapshot() {
     );
 
     // What can't be put right is still reported; what was isn't.
-    assert_eq!(broken(&library), [lost.id]);
+    assert_eq!(broken(&mut library), [lost.id]);
     let out = dir.path().join("out.epub");
     library.export(wrong.id, &out).unwrap();
     assert!(inspect(&out).unwrap().broken_links.is_empty());
     assert_eq!(fs::read(library.book_file(wrong.id)).unwrap(), original);
-    let books = library.books().unwrap();
-    assert!(tune_up::repairable(&books, &files(&library, &books)).is_empty());
+    let repairable = tune_up::repairable(&mut library, &ids).unwrap();
+    assert!(repairable.is_empty());
 
     let snapshots = library.snapshots();
     assert_eq!(snapshots.len(), 1);
@@ -254,7 +250,7 @@ fn clean_tune_up_takes_no_snapshot_and_repaired_detail_lists_only_remaining() {
     );
     let _ = clean;
     tune_up::repair(&mut library, &[mixed.id]).unwrap();
-    let finding = check_library(&library, |_, _| {})
+    let finding = check_library(&mut library, |_, _| {})
         .unwrap()
         .into_iter()
         .find(|f| f.check == Check::BrokenLinks && f.book_ids == [mixed.id])

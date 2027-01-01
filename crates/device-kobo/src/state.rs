@@ -241,7 +241,9 @@ impl KoboDevice {
         if record.entries.is_empty() && record.books.is_empty() {
             return;
         }
-        let _ = self.try_record(record);
+        if self.check_connected().is_ok() {
+            let _ = self.try_record(record);
+        }
     }
 
     fn try_record(&self, record: Record) -> std::io::Result<()> {

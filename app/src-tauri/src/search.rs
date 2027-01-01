@@ -10,7 +10,7 @@ use std::path::Path;
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
-use parallax_library::Library;
+use parallax_library::FileHold;
 use parallax_search::{
     Cancel, Info, LowSpace, Options, Results, SETTING, Search, Stamp, library_stamp, setting_value,
 };
@@ -77,10 +77,10 @@ struct Last {
     unavailable: Option<Instant>,
 }
 
-/// Holds the library still while a file in it is open. Only Windows needs it:
-/// there a folder can't be moved or removed while a file in it is open.
-fn guard<'a>(library: &'a SharedLibrary) -> impl Fn() -> Option<MutexGuard<'a, Library>> {
-    || cfg!(windows).then(|| library.lock())
+/// Keeps books' files in place while one is open. Only Windows needs it: there
+/// a folder can't be moved or removed while a file in it is open.
+fn guard(library: &SharedLibrary) -> impl Fn() -> Option<FileHold> {
+    || cfg!(windows).then(|| library.lock().hold_all_files())
 }
 
 impl Indexer {
@@ -285,13 +285,11 @@ pub async fn search_set_enabled(
     enabled: bool,
 ) -> CmdResult<Info> {
     let value = setting_value(enabled).map(str::to_owned);
-    preferences::store(&app, &app.state::<AppState>(), SETTING, value)?;
     let indexer = indexer.inner().clone();
-    if !enabled {
-        indexer.supersede();
-    }
     blocking(move || {
+        preferences::store(&app, SETTING, value)?;
         if !enabled {
+            indexer.supersede();
             indexer.search.delete().map_err(err)?;
         }
         indexer.wake();

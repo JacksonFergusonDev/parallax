@@ -4,17 +4,17 @@
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
+use std::sync::Mutex;
 
 use parallax_core::kindle as core_kindle;
 use parallax_core::settings::{KINDLE_PAGE_NUMBERS, is_on};
-use parallax_core::transfer::{Progress, SendOutcome};
+use parallax_core::transfer::{ChosenBooks, Progress, SendOutcome};
 use parallax_device::{Capabilities, DeviceInfo, DeviceKind, Transport};
 use parallax_device_kindle::detect::{self, Unavailable};
 use parallax_device_kindle::{
     Connections, KindleBook, KindleDevice, MTP_PREFIX, MetaCache, models,
 };
-use parallax_library::Library;
+use parallax_library::LibraryHandle;
 use serde::Serialize;
 use tauri::ipc::Channel;
 use tauri::{AppHandle, Manager};
@@ -33,20 +33,22 @@ pub struct Kindles {
 
 impl Kindles {
     fn scan(&self, device: &KindleDevice) -> parallax_device_kindle::Result<Vec<KindleBook>> {
-        let mut caches = self
-            .cache
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        let cache = caches.entry(device.serial().to_owned()).or_default();
-        device.books(cache)
+        self.with_cache(device, |cache| device.books(cache))
     }
 
+    /// Lends `f` this Kindle's headers. They're taken out meanwhile, so a scan
+    /// over a slow cable holds nothing another Kindle needs; this one's turn
+    /// keeps anything else from missing them.
     fn with_cache<T>(&self, device: &KindleDevice, f: impl FnOnce(&mut MetaCache) -> T) -> T {
-        let mut caches = self
-            .cache
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        f(caches.entry(device.serial().to_owned()).or_default())
+        let caches = || {
+            self.cache
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+        };
+        let mut cache = caches().remove(device.serial()).unwrap_or_default();
+        let result = f(&mut cache);
+        caches().insert(device.serial().to_owned(), cache);
+        result
     }
 }
 
@@ -145,7 +147,7 @@ pub fn books_on_device(
     device: &KindleDevice,
 ) -> CmdResult<Vec<parallax_core::device_books::OnDevice>> {
     let books = kindles.scan(device).map_err(err)?;
-    core_kindle::books_on_device(&library.lock(), device, &books).map_err(err)
+    core_kindle::books_on_device(&mut library.clone(), device, &books).map_err(err)
 }
 
 fn converter() -> CmdResult<parallax_convert::amazon::ChildProcess> {
@@ -157,33 +159,33 @@ fn converter() -> CmdResult<parallax_convert::amazon::ChildProcess> {
 pub fn send(
     library: &SharedLibrary,
     device: &KindleDevice,
-    ids: &[i64],
+    books: ChosenBooks,
     update: bool,
     progress: Option<&Channel<Progress>>,
 ) -> CmdResult<Vec<SendOutcome>> {
-    let lib = library.lock();
+    let mut library = library.clone();
     let converter = converter()?;
     let options = core_kindle::SendOptions {
         converter: &converter,
-        page_numbers: is_on(&lib, KINDLE_PAGE_NUMBERS),
+        page_numbers: library.with(|lib| is_on(lib, KINDLE_PAGE_NUMBERS)),
     };
     let report = |event| {
         progress::send(progress, event);
     };
     Ok(if update {
-        core_kindle::update_on_device(&lib, device, &options, ids, report)
+        core_kindle::update_on_device(&mut library, device, &options, books, report)
     } else {
-        core_kindle::send_library_books(&lib, device, &options, ids, report)
+        core_kindle::send_library_books(&mut library, device, &options, books, report)
     })
 }
 
 pub fn remove(
-    library: &Library,
+    library: &SharedLibrary,
     device: &KindleDevice,
     paths: &[String],
     mut progress: impl FnMut(usize, usize),
 ) -> Vec<parallax_core::device_books::RemoveOutcome> {
-    core_kindle::remove_from_device(Some(library), device, paths, &mut progress)
+    core_kindle::remove_from_device(Some(&mut library.clone()), device, paths, &mut progress)
 }
 
 pub fn import(
@@ -195,9 +197,13 @@ pub fn import(
 ) -> CmdResult<Vec<parallax_core::device_books::DeviceImportOutcome>> {
     let books = kindles.scan(device).map_err(err)?;
     let converter = parallax_convert::amazon::ChildProcess::current().map_err(err)?;
-    let mut lib = library.lock();
     Ok(core_kindle::import_from_device(
-        &mut lib, device, &books, paths, &converter, progress,
+        &mut library.clone(),
+        device,
+        &books,
+        paths,
+        &converter,
+        progress,
     ))
 }
 
@@ -206,10 +212,9 @@ pub fn reconcile(
     library: &SharedLibrary,
     device: &KindleDevice,
 ) -> CmdResult<core_kindle::Reconciled> {
-    let mut lib = library.lock();
     kindles
         .with_cache(device, |cache| {
-            core_kindle::reconcile(&mut lib, device, cache)
+            core_kindle::reconcile(&mut library.clone(), device, cache)
         })
         .map_err(err)
 }
@@ -237,5 +242,3 @@ pub fn cover_cache(app: &AppHandle) -> CmdResult<PathBuf> {
         .map_err(err)?
         .join("device-covers"))
 }
-
-pub type Shared = Arc<Kindles>;

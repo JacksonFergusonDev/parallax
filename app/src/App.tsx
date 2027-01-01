@@ -60,6 +60,7 @@ import {
   type Progress,
   type ReportBookProgress,
   type SendOutcome,
+  type Sent,
   type Collection,
   type OnDevice,
   listCollections,
@@ -212,6 +213,12 @@ function firmwareMessage(update: FirmwareUpdate) {
   return `Kobo software ${update.available} is available for your Kobo, which has ${update.current}. To install it, connect your Kobo to Wi-Fi and sync.${caveat}`;
 }
 
+/** A transfer that doesn't add books to collections. */
+const unfiled = (outcomes: SendOutcome[]): Sent => ({
+  outcomes,
+  filing_error: null,
+});
+
 export default function App() {
   const [stored, setBooks] = useState<Book[]>([]);
   /** Which books are on your Goodreads shelves, by library id. */
@@ -292,8 +299,10 @@ export default function App() {
   const [statuses, setStatuses] = useState<Record<number, SendStatus>>({});
   const [batchTransfer, setBatchTransfer] =
     useState<BatchTransferProgress | null>(null);
-  const [busy, setBusy] = useState<
-    | "importing"
+  /** Adding books. Apart from the rest, since dropped files and the watched
+   *  folder can add some while books are being sent. */
+  const [importing, setImporting] = useState(false);
+  const [working, setWorking] = useState<
     | "removing"
     | "sending"
     | "updating"
@@ -302,6 +311,7 @@ export default function App() {
     | "emailing"
     | null
   >(null);
+  const busy = working ?? (importing ? "importing" : null);
   const [dragging, setDragging] = useState(false);
   /** Kobos asked about new software this session, by mount. */
   const firmwareAsked = useRef(new Set<string>());
@@ -657,14 +667,14 @@ The pages and cover on your Kobo stay as they are, so comic page settings and co
 
   const runTransfer = async (
     ids: number[],
-    action: (report: (p: Progress) => void) => Promise<SendOutcome[]>,
+    action: (report: (p: Progress) => void) => Promise<Sent>,
   ) => {
     const estimate = new TransferEstimate(ids.length);
     setBatchTransfer(estimate.initial());
     setStatuses(Object.fromEntries(ids.map((id) => [id, { stage: "queued" }])));
     let active = true;
     try {
-      const outcomes = await action((p) => {
+      const sent = await action((p) => {
         if (active) {
           setBatchTransfer(estimate.record(p, performance.now()));
           setStatuses((current) => applyProgress(current, ids, p));
@@ -672,7 +682,7 @@ The pages and cover on your Kobo stay as they are, so comic page settings and co
       });
       setStatuses((current) => {
         const next = { ...current };
-        for (const { book_id, result } of outcomes) {
+        for (const { book_id, result } of sent.outcomes) {
           if (book_id !== null)
             next[book_id] =
               "Ok" in result
@@ -681,7 +691,7 @@ The pages and cover on your Kobo stay as they are, so comic page settings and co
         }
         return next;
       });
-      return outcomes;
+      return sent;
     } catch (error) {
       setStatuses((current) => {
         const next = { ...current };
@@ -700,8 +710,12 @@ The pages and cover on your Kobo stay as they are, so comic page settings and co
 
   /** Sends books from the review, showing progress on them as usual. */
   const sendReviewed = async (ids: number[]) => {
-    if (!writable) return [];
-    setBusy("sending");
+    if (!writable) return unfiled([]);
+    // Books added during a send can be reviewed while it's still running. A
+    // string, like the errors commands give.
+    if (working)
+      throw "Parallax is still working on your other books. Try again once it's done.";
+    setWorking("sending");
     try {
       if (!(await confirmComicTransfer(writable, ids))) return null;
       return await runTransfer(ids, (report) =>
@@ -711,7 +725,7 @@ The pages and cover on your Kobo stay as they are, so comic page settings and co
       await refreshOnDevice(writable);
       if (activeKobo.current === writable)
         setDeviceRevision((revision) => revision + 1);
-      setBusy(null);
+      setWorking(null);
     }
   };
 
@@ -791,9 +805,13 @@ The pages and cover on your Kobo stay as they are, so comic page settings and co
       }
       setNotice(null);
       try {
-        const results = await runBookOperation("Adding", (report) => {
-          setBusy("importing");
-          return importBooks(files, comicFolder, report);
+        const results = await runBookOperation("Adding", async (report) => {
+          setImporting(true);
+          try {
+            return await importBooks(files, comicFolder, report);
+          } finally {
+            setImporting(false);
+          }
         });
         setNotice({ kind: "info", text: summarizeImport(results) });
         await refresh();
@@ -802,8 +820,6 @@ The pages and cover on your Kobo stay as they are, so comic page settings and co
         return results;
       } catch (e) {
         setNotice({ kind: "error", text: String(e) });
-      } finally {
-        setBusy(null);
       }
     },
     [offerArchiveSettings, refresh, reviewAdded, runBookOperation],
@@ -1076,7 +1092,7 @@ The pages and cover on your Kobo stay as they are, so comic page settings and co
     setNotice(null);
     try {
       const exported = await runBookOperation("Exporting", (report) => {
-        setBusy("exporting");
+        setWorking("exporting");
         return exportBooks(ids, destination, request, report);
       });
       const failed = exported.filter((s) => "Err" in s.result);
@@ -1095,7 +1111,7 @@ The pages and cover on your Kobo stay as they are, so comic page settings and co
     } catch (e) {
       setNotice({ kind: "error", text: String(e) });
     } finally {
-      setBusy(null);
+      setWorking(null);
     }
   };
   const exportLibrary = () => {
@@ -1195,13 +1211,14 @@ The pages and cover on your Kobo stay as they are, so comic page settings and co
   const save = async (id: number, edit: MetadataEdit) => {
     const updated = await updateBook(id, edit);
     setBooks((bs) => bs.map((b) => (b.id === id ? updated : b)));
-    await refreshOnDevice(device);
+    // Not waited for: the device may be busy with a long send.
+    void refreshOnDevice(device);
   };
 
   const transfer = async (kind: "sending" | "updating", ids: number[]) => {
     if (!device || ids.length === 0) return;
     let thenEject = false;
-    setBusy(kind);
+    setWorking(kind);
     setNotice(null);
     try {
       if (kind === "updating" && !(await confirmOriginalComics(ids))) return;
@@ -1220,11 +1237,14 @@ The pages and cover on your Kobo stay as they are, so comic page settings and co
         : sendCollection === NEW_COLLECTION
           ? newCollection.trim() || null
           : sendCollection || null;
-      const outcomes = await runTransfer(ids, (report) =>
-        kind === "sending"
-          ? sendBooks(device.mount, ids, collection, report)
-          : updateOnKobo(device, ids, report),
+      const { outcomes, filing_error } = await runTransfer(
+        ids,
+        async (report) =>
+          kind === "sending"
+            ? sendBooks(device.mount, ids, collection, report)
+            : unfiled(await updateOnKobo(device, ids, report)),
       );
+      let filingError = filing_error;
       if (kind === "sending" && collection && alreadyOnKobo.length > 0) {
         // Selected books that were already on the Kobo join the collection too.
         await changeCollections(device.mount, [
@@ -1235,9 +1255,9 @@ The pages and cover on your Kobo stay as they are, so comic page settings and co
               (b) => onDevice.get(b.id)!.content_id,
             ),
           },
-        ]);
+        ]).catch((e) => (filingError ??= String(e)));
       }
-      if (kind === "sending" && collection) {
+      if (kind === "sending" && collection && !filingError) {
         setCollections(await listCollections(device.mount).catch(() => []));
         setSendCollection(collection);
         setNewCollection("");
@@ -1246,12 +1266,22 @@ The pages and cover on your Kobo stay as they are, so comic page settings and co
       thenEject =
         kind === "sending" &&
         failed === 0 &&
+        !filingError &&
         (await getSetting("eject_after_send").catch(() => null)) === "on";
       setNotice(
-        failed
+        failed || filingError
           ? {
               kind: "error",
-              text: `${failed} of ${outcomes.length} failed. Hover a book to see why.`,
+              text: [
+                failed
+                  ? `${failed} of ${outcomes.length} failed. Hover a book to see why.`
+                  : "Sent.",
+                skippedPagesNote(outcomes),
+                filingError &&
+                  `The books on your ${deviceName} couldn't be added to collections: ${filingError}`,
+              ]
+                .filter(Boolean)
+                .join(" "),
             }
           : {
               kind: "info",
@@ -1275,7 +1305,7 @@ The pages and cover on your Kobo stay as they are, so comic page settings and co
         listCollections(device.mount)
           .then(setCollections)
           .catch(() => {});
-      setBusy(null);
+      setWorking(null);
     }
     if (thenEject) await eject();
   };
@@ -1389,7 +1419,7 @@ The pages and cover on your Kobo stay as they are, so comic page settings and co
 
   const remove = async () => {
     if (!selected.size || busy) return;
-    setBusy("removing");
+    setWorking("removing");
     try {
       const removal = await prepareLibraryRemoval([...selected]);
       if (!removal) return;
@@ -1398,7 +1428,7 @@ The pages and cover on your Kobo stay as they are, so comic page settings and co
     } catch (e) {
       setNotice({ kind: "error", text: String(e) });
     } finally {
-      setBusy(null);
+      setWorking(null);
     }
   };
 
@@ -1420,11 +1450,11 @@ The pages and cover on your Kobo stay as they are, so comic page settings and co
   const emailBooks = async () => {
     const ids = [...selected];
     if (!ids.length || busy) return;
-    setBusy("emailing");
+    setWorking("emailing");
     setNotice(null);
     try {
-      const outcomes = await runTransfer(ids, (report) =>
-        emailToKindle(ids, report),
+      const { outcomes } = await runTransfer(ids, async (report) =>
+        unfiled(await emailToKindle(ids, report)),
       );
       const sent = outcomes.filter((o) => "Ok" in o.result).length;
       const failed = outcomes.length - sent;
@@ -1442,13 +1472,13 @@ The pages and cover on your Kobo stay as they are, so comic page settings and co
     } catch (e) {
       setNotice({ kind: "error", text: String(e) });
     } finally {
-      setBusy(null);
+      setWorking(null);
     }
   };
 
   const eject = async () => {
     if (!device) return;
-    setBusy("ejecting");
+    setWorking("ejecting");
     try {
       await ejectDevice(device.mount);
       setDevice(null);
@@ -1463,7 +1493,7 @@ The pages and cover on your Kobo stay as they are, so comic page settings and co
     } catch (e) {
       setNotice({ kind: "error", text: String(e) });
     } finally {
-      setBusy(null);
+      setWorking(null);
     }
   };
 
@@ -1543,6 +1573,7 @@ The pages and cover on your Kobo stay as they are, so comic page settings and co
           name: "Revert changes",
           about: "Go back to how your library was before a change.",
           art: "revert",
+          disabled: busy !== null,
           onPick: () => setReverting("library"),
         },
       ],
@@ -1648,7 +1679,10 @@ The pages and cover on your Kobo stay as they are, so comic page settings and co
       run: () => void remove(),
       enabled: inLibrary && selected.size > 0 && busy === null,
     },
-    "library.revert": { run: () => setReverting("library") },
+    "library.revert": {
+      run: () => setReverting("library"),
+      enabled: busy === null,
+    },
     "kobo.send": {
       run: () =>
         void transfer(
@@ -2136,7 +2170,7 @@ The pages and cover on your Kobo stay as they are, so comic page settings and co
               disabled={busy !== null}
             >
               <Plus />
-              {busy === "importing" ? "Adding…" : "Add books…"}
+              {importing ? "Adding…" : "Add books…"}
             </button>
             {bookOperation ? (
               <BookProgressBar operation={bookOperation} />
@@ -2288,7 +2322,7 @@ The pages and cover on your Kobo stay as they are, so comic page settings and co
           device={device}
           libraryBooks={books.length}
           onKobo={onDevice.size}
-          adding={busy === "importing"}
+          adding={importing}
           onLibraryChanged={refresh}
           onChooseFiles={() => void chooseFiles()}
           onChooseComicFolder={() => void chooseComicFolder()}

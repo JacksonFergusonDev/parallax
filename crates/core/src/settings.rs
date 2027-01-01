@@ -442,6 +442,20 @@ mod tests {
             .collect()
     }
 
+    /// Kept in the settings table, but the library's own.
+    #[test]
+    fn the_highest_book_id_is_not_a_setting() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut library = Library::open(dir.path()).unwrap();
+        let epub = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../tests/fixtures/epub/minimal.epub");
+        library.import(&epub).unwrap();
+        let key = "highest_book_id";
+        assert_eq!(library.setting(key).unwrap().as_deref(), Some("1"));
+        assert!(find(key).is_err());
+        assert!(exported(&library).unwrap().is_empty());
+    }
+
     /// Every setting that isn't an ordinary preference. Adding a key here is
     /// a decision about someone's credentials, folders or data.
     #[test]

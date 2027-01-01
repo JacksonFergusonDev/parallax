@@ -18,7 +18,7 @@ import {
   updateBook,
   type Book,
   type Proposal,
-  type SendOutcome,
+  type Sent,
 } from "../api";
 import { TransferProgress } from "./TransferProgress";
 import { BatchTransferBar } from "./BatchTransferBar";
@@ -89,7 +89,7 @@ interface Props {
   /** A connected Kobo that books can be sent to. */
   kobo: {
     name: string;
-    send: (ids: number[]) => Promise<SendOutcome[] | null>;
+    send: (ids: number[]) => Promise<Sent | null>;
   } | null;
   /** Progress of books being sent, by book. */
   statuses: Record<number, SendStatus>;
@@ -203,6 +203,7 @@ export function ImportReview({
     sent: 0,
   });
   const [unsent, setUnsent] = useState<string[]>([]);
+  const [filingError, setFilingError] = useState<string | null>(null);
   const [toSend, setToSend] = useState(() =>
     initialSend(sendableIds(batch, new Set(), onKobo), review),
   );
@@ -380,8 +381,9 @@ export function ImportReview({
     setSending(true);
     setError(null);
     try {
-      const outcomes = await kobo.send(sendList.filter((id) => toSend.has(id)));
-      if (!outcomes) return;
+      const sent = await kobo.send(sendList.filter((id) => toSend.has(id)));
+      if (!sent) return;
+      const { outcomes } = sent;
       const failed = outcomes.filter((o) => "Err" in o.result);
       const changes = { ...done, sent: outcomes.length - failed.length };
       setDone(changes);
@@ -392,6 +394,7 @@ export function ImportReview({
             : (books.get(o.book_id)?.title ?? o.source),
         ),
       );
+      setFilingError(sent.filing_error);
       setScreen("done");
     } catch (e) {
       setError(String(e));
@@ -1088,6 +1091,16 @@ export function ImportReview({
                       {plural(unsent.length, "book")} couldn't be sent
                     </div>
                     <div className="muted">{unsent.join(", ")}</div>
+                  </div>
+                </li>
+              )}
+              {filingError && (
+                <li className="warning">
+                  <div>
+                    <div className="review-line">
+                      The books on your Kobo couldn't be added to collections
+                    </div>
+                    <div className="muted">{filingError}</div>
                   </div>
                 </li>
               )}

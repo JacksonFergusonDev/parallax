@@ -1000,8 +1000,11 @@ label .hint {
   min-width: 0;
 }
 
+/* What went wrong often comes last, so it's never cut off. */
 .notice-error {
   color: var(--danger);
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 
 .notice-info {
@@ -4095,6 +4098,10 @@ button.icon {
 .actions .notice {
   flex: 1;
   min-width: 160px;
+}
+/* Takes its own line when there isn't much room beside the buttons. */
+.actions .notice-error {
+  flex-basis: 360px;
 }
 @media (max-width: 900px) {
   .actions {

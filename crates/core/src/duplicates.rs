@@ -16,7 +16,7 @@ use std::path::Path;
 
 use parallax_device::{DeviceBook, ReadStatus};
 use parallax_device_kobo::KoboDevice;
-use parallax_library::{Book, Library, normalize_authors};
+use parallax_library::{Book, Library, LibraryHandle, normalize_authors};
 use serde::Serialize;
 use sha2::{Digest, Sha256};
 
@@ -248,12 +248,13 @@ pub struct DeviceGroup {
 /// Probable duplicates on a device, minus groups dismissed for it. Only
 /// reads the device; files are hashed only when their sizes match.
 pub fn device_duplicates(
-    library: &Library,
+    library: &mut impl LibraryHandle,
     device: &KoboDevice,
 ) -> parallax_device_kobo::Result<Vec<DeviceGroup>> {
     let books = device.open_db()?.books()?;
+    let scope = device_scope(&device.version().serial);
     let dismissed = library
-        .dismissed_duplicates(&device_scope(&device.version().serial))
+        .with(|library| library.dismissed_duplicates(&scope))
         .unwrap_or_default();
     let sizes: Vec<Option<u64>> = books
         .iter()

@@ -289,6 +289,8 @@ fn a_reused_id_gets_the_new_books_text() {
     let first = f.add("First", &[&["alpha"]]);
     f.sync();
     f.library.remove(first).unwrap();
+    // As older versions did.
+    f.library.set_setting("highest_book_id", None).unwrap();
     let second = f.add("Second", &[&["beta"]]);
     assert_eq!(first, second, "the id is reused");
     assert!(f.find("alpha").books.is_empty());

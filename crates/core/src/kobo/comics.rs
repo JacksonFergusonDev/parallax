@@ -5,7 +5,7 @@ use parallax_comic::prepare::{Prepared, prepare};
 use parallax_convert::Converter;
 use parallax_device::{DeviceKind, ScreenSource};
 use parallax_device_kobo::KoboDevice;
-use parallax_library::{Book, Format, Library};
+use parallax_library::{Book, BookSource, Format, LibraryHandle};
 use serde::Serialize;
 use sha2::{Digest, Sha256};
 
@@ -15,10 +15,11 @@ use crate::transfer::SendError;
 
 /// How comics are prepared for this Kobo's screen.
 pub(crate) fn target(
-    library: &Library,
+    library: &mut impl LibraryHandle,
     device: &KoboDevice,
 ) -> parallax_library::Result<ComicTarget> {
-    ComicTarget::for_screen(library, device.version().screen(device.mount()))
+    let screen = device.version().screen(device.mount());
+    library.with(|library| ComicTarget::for_screen(library, screen))
 }
 
 /// A hash of what shapes the prepared file. A guessed screen (from cover
@@ -42,17 +43,16 @@ pub(crate) fn fingerprint(target: &ComicTarget, book: &Book) -> String {
 
 pub(crate) fn prepare_kepub(
     target: &ComicTarget,
-    library: &Library,
-    book: &Book,
+    source: &BookSource,
     converter: &dyn Converter,
     progress: impl FnMut(usize, usize),
 ) -> Result<Prepared, SendError> {
-    ComicTarget::with_metadata(library, book, |metadata| {
+    ComicTarget::with_metadata(source, |metadata| {
         prepare(
-            &library.book_file(book.id),
+            source.file(),
             metadata,
             target.profile,
-            target.options(book),
+            target.options(&source.book),
             converter,
             progress,
         )
@@ -71,14 +71,15 @@ pub struct TransferEstimate {
 /// Approximate transfer size when the batch contains comics. The final
 /// output is measured again just before each write.
 pub fn estimate(
-    library: &Library,
+    library: &mut impl LibraryHandle,
     device: &KoboDevice,
     ids: &[i64],
 ) -> Result<Option<TransferEstimate>, Error> {
-    let books = ids
-        .iter()
-        .map(|&id| library.book(id))
-        .collect::<Result<Vec<_>, _>>()?;
+    let books = library.with(|library| {
+        ids.iter()
+            .map(|&id| library.book(id))
+            .collect::<Result<Vec<_>, _>>()
+    })?;
     if !books.iter().any(|b| b.format == Format::Cbz) {
         return Ok(None);
     }
@@ -134,7 +135,7 @@ mod tests {
 
     use parallax_comic::prepare::Options;
     use parallax_device::Screen;
-    use parallax_library::{Direction, ImportOutcome};
+    use parallax_library::{Direction, ImportOutcome, Library};
 
     use super::*;
     use crate::settings::{
