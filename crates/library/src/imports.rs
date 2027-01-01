@@ -7,19 +7,38 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use parallax_comic::{Cbz, Manga};
-use parallax_epub::{Contributor, Epub, Identifier, Metadata};
+use parallax_epub::{Contributor, Epub, Identifier};
 use rusqlite::params;
+use serde::Serialize;
 use tempfile::TempDir;
 
+use crate::book::json;
 use crate::comics::{self, COMICS_KIND};
+use crate::covers::thumbnail;
+use crate::error::io_err;
+use crate::files::book_dir;
+use crate::removal::HIGHEST_ID;
+use crate::time::{now, now_millis};
 use crate::{
-    Book, Direction, Error, Format, ImportOutcome, Kind, Library, LibraryHandle, Result, book_dir,
-    file_hash, io_err, json, normalize_authors, now, now_millis, thumbnail,
+    Book, Direction, Error, Format, Kind, Library, LibraryHandle, Result, file_hash,
+    normalize_authors,
 };
 
 const STAGING_DIR: &str = "importing";
 /// A folder this old was left by an import that was cut off.
 const ABANDONED: Duration = Duration::from_hours(24);
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum ImportOutcome {
+    Added {
+        book: Book,
+        /// Another book with the same ISBN or title and first author.
+        possible_duplicate_of: Option<i64>,
+    },
+    /// The exact same file is already in the library.
+    AlreadyInLibrary { book: Book },
+}
 
 /// A file read for the library, to be added in one step.
 pub struct StagedBook(Staged);
@@ -315,7 +334,7 @@ impl Library {
                 d.format,
                 kind,
                 direction,
-                crate::HIGHEST_ID,
+                HIGHEST_ID,
             ],
         )?;
         let id = tx.last_insert_rowid();
@@ -353,35 +372,6 @@ impl Library {
                 let _ = fs::remove_dir_all(entry.path());
             }
         }
-    }
-
-    /// A different book that is probably the same work: same ISBN, or same
-    /// title and first author ignoring case and punctuation.
-    fn find_similar(&self, book: &Book) -> Result<Option<i64>> {
-        self.find_matching(&book.title, &book.authors, book.isbn(), Some(book.id))
-    }
-
-    /// Whether book `id` has the title and first author of an EPUB's metadata,
-    /// ignoring case and punctuation.
-    pub fn is_same_work(&self, id: i64, meta: &Metadata) -> bool {
-        let title = meta.title.as_deref().unwrap_or_default();
-        let key = crate::similarity_key(title, &normalize_authors(&meta.authors));
-        self.book(id).is_ok_and(|book| {
-            // You can type several authors as one, or a surname first.
-            crate::similarity_key(&book.title, &normalize_authors(&book.authors)) == key
-        })
-    }
-
-    /// A library book with the same ISBN, or the same title and first
-    /// author, as an EPUB's metadata.
-    pub fn find_similar_to(&self, meta: &Metadata) -> Result<Option<i64>> {
-        let isbn = meta
-            .identifiers
-            .iter()
-            .find(|i| i.scheme.as_deref() == Some("isbn"))
-            .map(|i| i.value.as_str());
-        let title = meta.title.as_deref().unwrap_or_default();
-        self.find_matching(title, &normalize_authors(&meta.authors), isbn, None)
     }
 }
 

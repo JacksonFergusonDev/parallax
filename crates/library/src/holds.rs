@@ -18,6 +18,8 @@
 use std::collections::HashMap;
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 
+use crate::Library;
+
 #[derive(Debug, Default)]
 struct Held {
     /// Holds of any kind.
@@ -114,5 +116,28 @@ impl Drop for FileHold {
         }
         drop(held);
         self.holds.freed.notify_all();
+    }
+}
+
+impl Library {
+    /// Which books' files are being read, for waiting until they can be moved.
+    pub fn file_holds(&self) -> Arc<FileHolds> {
+        self.holds.clone()
+    }
+
+    /// Keeps every book's file where it is, for reading them by path.
+    pub fn hold_all_files(&self) -> FileHold {
+        self.holds.hold(None)
+    }
+
+    /// Keeps these books' files where they are, for reading them by path.
+    pub fn hold_files(&self, ids: Vec<i64>) -> FileHold {
+        self.holds.hold(Some(ids))
+    }
+
+    /// Keeps every id meaning the same book, for work that carries ids from one
+    /// step to a later one. Books can still be edited, added and removed.
+    pub fn hold_ids(&self) -> FileHold {
+        self.hold_files(Vec::new())
     }
 }

@@ -17,7 +17,9 @@ use rusqlite::backup::{Backup, Progress};
 use rusqlite::{Connection, MAIN_DB, OpenFlags, params};
 use serde::{Deserialize, Serialize};
 
-use crate::{Error, Library, Result, book_dir, io_err, schema};
+use crate::error::io_err;
+use crate::files::book_dir;
+use crate::{Error, Library, Result, schema};
 
 /// Snapshots kept; older ones are deleted.
 pub const SNAPSHOTS_KEPT: usize = 30;

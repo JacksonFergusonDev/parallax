@@ -378,15 +378,6 @@ impl Library {
         Ok(counts)
     }
 
-    /// Each book's file hash, which names it for good, unlike its id.
-    pub fn file_hashes(&self) -> Result<HashMap<i64, String>> {
-        let mut stmt = self.conn.prepare("SELECT id, file_hash FROM books")?;
-        let hashes = stmt
-            .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
-            .collect::<rusqlite::Result<_>>()?;
-        Ok(hashes)
-    }
-
     fn stored_reader_highlights(&self, book_id: Option<i64>) -> Result<Vec<Stored>> {
         let mut stmt = self.conn.prepare(
             "SELECT id, book_id, cfi, href, fraction, text, note, color, created_at, updated_at

@@ -8,7 +8,8 @@ use std::time::Duration;
 
 use rusqlite::{Connection, OpenFlags, OptionalExtension};
 
-use crate::{Result, book_dir, format};
+use crate::files::book_dir;
+use crate::{Result, format};
 
 /// One book, as far as background work needs to know it.
 #[derive(Debug, Clone, PartialEq, Eq)]
