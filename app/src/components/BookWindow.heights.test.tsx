@@ -10,21 +10,35 @@ const VIEW = 700;
 const ROW = 64;
 const TALL = 74;
 
-function heightOf(element: Element): number {
-  const own =
-    element.getAttribute("data-h") ?? (element as HTMLElement).style.height;
-  if (own) return parseFloat(own);
-  return [...element.children].reduce((sum, e) => sum + heightOf(e), 0);
-}
+const ownHeight = (element: Element) =>
+  element.getAttribute("data-h") ?? (element as HTMLElement).style.height;
 
-/** Where an element's top is in the scroller's content. */
-function offsetOf(element: Element): number {
-  if (element.matches(".scroll")) return 0;
-  let top = offsetOf(element.parentElement!);
-  for (let e = element.previousElementSibling; e; e = e.previousElementSibling)
-    top += heightOf(e);
-  return top;
+/** Where everything is, worked out in one pass and kept until the page
+ * changes. Measuring every row from scratch, as the list does at each step,
+ * made these sweeps too slow for a busy machine. */
+let layout: Map<Element, { top: number; height: number }> | null = null;
+/** Hears of changes as soon as it's asked, as a browser's layout does. */
+const changes = new MutationObserver(() => (layout = null));
+
+function laidOut(element: Element) {
+  if (changes.takeRecords().length) layout = null;
+  if (!layout) {
+    const places = (layout = new Map());
+    const place = (e: Element, top: number): number => {
+      let height = 0;
+      for (const child of e.children) height += place(child, top + height);
+      const own = ownHeight(e);
+      if (own) height = parseFloat(own);
+      places.set(e, { top, height });
+      return height;
+    };
+    place(view.querySelector(".scroll")!, 0);
+  }
+  return layout.get(element)!;
 }
+const heightOf = (element: Element) => laidOut(element).height;
+/** Where an element's top is in the scroller's content. */
+const offsetOf = (element: Element) => laidOut(element).top;
 
 let view: HTMLDivElement;
 let root: Root;
@@ -63,11 +77,18 @@ beforeEach(() => {
     },
   );
   view = document.body.appendChild(document.createElement("div"));
+  changes.observe(view, {
+    childList: true,
+    subtree: true,
+    attributeFilter: ["data-h", "style"],
+  });
   root = createRoot(view, { onUncaughtError: (e) => errors.push(e) });
 });
 
 afterEach(async () => {
   await act(async () => root.unmount());
+  changes.disconnect();
+  layout = null;
   view.remove();
   vi.restoreAllMocks();
 });
