@@ -1,0 +1,25 @@
+/* Desktop density and responsive layout: adapt regions, never shrink text. */
+
+.search {
+  min-width: 120px;
+}
+button.icon {
+  min-height: var(--control-compact);
+  min-width: var(--control-compact);
+}
+.view-toolbar,
+.device-toolbar,
+.filter-bar {
+  flex-wrap: wrap;
+}
+.view-toolbar button,
+.device-toolbar button,
+.segmented button,
+.sidebar-foot button.link,
+.menu button {
+  min-height: var(--control-compact);
+}
+.modal {
+  max-height: calc(100dvh - 48px);
+  overflow-y: auto;
+}

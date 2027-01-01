@@ -1,0 +1,42 @@
+.form {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+
+.form label {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  font-size: var(--text-small);
+  color: var(--muted);
+}
+
+.form .row {
+  display: flex;
+  gap: var(--space-2);
+}
+
+.form .grow {
+  flex: 1;
+}
+
+.form .narrow {
+  width: 64px;
+}
+
+.hint {
+  color: var(--muted);
+  font-size: var(--text-small);
+  margin: 0;
+}
+
+label .hint {
+  opacity: 0.8;
+}
+
+.form-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: var(--space-2);
+}

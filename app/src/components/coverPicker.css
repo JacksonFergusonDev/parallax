@@ -1,0 +1,63 @@
+/* Cover picker */
+
+.picker-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(130px, 1fr));
+  gap: var(--space-4);
+  overflow: auto;
+  padding: var(--space-1);
+}
+
+.picker-item {
+  all: unset;
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  cursor: pointer;
+}
+
+.picker-item img {
+  width: 100%;
+  aspect-ratio: 2 / 3;
+  object-fit: cover;
+  border-radius: var(--radius-small);
+  background: var(--sunken);
+  outline: 3px solid transparent;
+  outline-offset: 2px;
+}
+
+.picker-item:hover img,
+.picker-item:focus-visible img,
+.picker-item.picking img {
+  outline-color: var(--accent);
+}
+
+.picker-item:disabled {
+  cursor: default;
+}
+
+.picker-meta {
+  display: flex;
+  justify-content: space-between;
+  font-size: var(--text-small);
+}
+
+.size.sharp {
+  color: var(--ok);
+  font-weight: 600;
+}
+
+.size.soft {
+  color: var(--warn);
+}
+
+.picker-item .overlay {
+  bottom: auto;
+  top: 6px;
+}
+
+.picker-item:hover img {
+  transform: translateY(-7px);
+  box-shadow: var(--shadow-book-lift);
+}

@@ -1,0 +1,49 @@
+.modal-backdrop {
+  position: fixed;
+  inset: 0;
+  background: rgb(0 0 0 / 45%);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  z-index: 10;
+}
+
+.modal {
+  width: min(860px, calc(100vw - 48px));
+  max-height: calc(100vh - 48px);
+  display: flex;
+  flex-direction: column;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-large);
+  box-shadow: 0 20px 60px rgb(0 0 0 / 35%);
+  padding: var(--space-4) var(--space-6) var(--space-6);
+}
+
+.modal-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  margin-bottom: var(--space-4);
+}
+
+.modal-head h2 {
+  font-weight: 600;
+  font-size: var(--text-heading);
+  margin: 0 0 var(--space-1);
+}
+
+.modal-empty {
+  padding: 48px 0;
+  text-align: center;
+}
+
+.modal.small {
+  width: min(420px, calc(100vw - 48px));
+  gap: var(--space-3);
+}
+
+.modal.small h2 {
+  font-size: var(--text-body);
+  margin: 0;
+}

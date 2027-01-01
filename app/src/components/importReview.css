@@ -1,0 +1,303 @@
+.review-summary {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  border-top: 1px solid var(--border);
+}
+.review-summary > li {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: var(--space-4);
+  padding: var(--space-3) var(--space-1);
+  border-bottom: 1px solid var(--border);
+}
+.review-line {
+  font-weight: 600;
+}
+.review-summary .warning .review-line {
+  color: var(--warn);
+}
+.review-summary .muted {
+  overflow-wrap: anywhere;
+}
+.review-actions {
+  align-items: center;
+}
+.review-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  font-size: var(--text-small);
+}
+.review-field {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding: 3px 0;
+}
+.review-field input {
+  flex: 1;
+  min-width: 0;
+}
+.review-offer {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-3);
+}
+
+/* The review after adding books: one large window that stays the same size
+   from step to step, so its buttons don't move. */
+.modal.review-large {
+  width: min(1080px, calc(100vw - 32px));
+  height: min(800px, calc(100vh - 32px));
+  max-height: none;
+  padding: var(--space-8) var(--space-8);
+  gap: var(--space-4);
+  font-size: var(--text-label);
+}
+.review-large .modal-head {
+  margin-bottom: 0;
+}
+.review-large .modal-head h2 {
+  font-size: var(--text-display);
+  margin-bottom: var(--space-2);
+}
+.review-large .modal-head p {
+  font-size: var(--text-label);
+  margin: 0;
+}
+.review-large .icon {
+  font-size: var(--text-display);
+  width: 40px;
+  height: 40px;
+}
+.review-large .form-actions {
+  margin-top: auto;
+  flex-shrink: 0;
+  gap: var(--space-3);
+}
+.review-large .form-actions button {
+  font-size: var(--text-label);
+  padding: var(--space-3) var(--space-6);
+  border-radius: var(--radius);
+}
+.review-large input[type="checkbox"],
+.review-large input[type="radio"] {
+  width: 20px;
+  height: 20px;
+  flex-shrink: 0;
+}
+.review-large .review-field input {
+  font-size: var(--text-label);
+  padding: var(--space-3) var(--space-3);
+}
+.review-large .row-title {
+  font-size: var(--text-heading);
+  font-weight: 600;
+}
+.review-large .row-sub {
+  font-size: var(--text-body);
+}
+.review-large .enhance-list {
+  flex: 1;
+  min-height: 0;
+}
+.review-large .enhance-list > li {
+  grid-template-columns: 96px 1fr;
+  gap: var(--space-6);
+  padding: var(--space-4) 0;
+}
+.review-large .thumb {
+  width: 96px;
+  height: 144px;
+}
+.review-large .enhance-book {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  min-width: 0;
+}
+.review-large .enhance-change {
+  gap: var(--space-3);
+  padding: 3px 0;
+}
+.review-large .enhance-field {
+  font-size: var(--text-small);
+  min-width: 56px;
+}
+.review-large .enhance-problems {
+  font-size: var(--text-body);
+  margin: 0;
+}
+.review-large .review-summary {
+  flex: 1;
+  min-height: 0;
+}
+.review-large .review-summary > li {
+  padding: var(--space-4) var(--space-1);
+}
+.review-large .review-line {
+  font-size: var(--text-heading);
+  margin-bottom: var(--space-1);
+}
+.review-large .review-toggle {
+  font-size: var(--text-body);
+}
+.review-large .modal-empty {
+  flex: 1;
+}
+
+.review-large .upscale-compare {
+  flex: 1;
+}
+.review-large .compare-stage {
+  flex: 1;
+  height: auto;
+  min-height: 0;
+}
+
+.review-tracker {
+  list-style: none;
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2) var(--space-8);
+  margin: 0;
+  padding: 0 0 var(--space-4);
+  border-bottom: 1px solid var(--border);
+  color: var(--muted);
+  font-size: var(--text-body);
+}
+.review-tracker li {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+}
+.review-tracker .current {
+  color: var(--fg);
+  font-weight: 600;
+}
+.review-tracker-number {
+  display: inline-grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  border: 1px solid var(--border);
+  font-size: var(--text-body);
+}
+.review-tracker .current .review-tracker-number {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--accent-fg);
+}
+.review-tracker .finished .review-tracker-number {
+  color: var(--ok);
+  border-color: var(--ok);
+}
+
+.review-covers {
+  list-style: none;
+  flex: 1;
+  min-height: 0;
+  margin: 0;
+  padding: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  border-top: 1px solid var(--border);
+}
+.review-covers > li {
+  padding: var(--space-4) 0 22px;
+  border-bottom: 1px solid var(--border);
+}
+.review-cover-options {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: stretch;
+  gap: var(--space-4);
+  margin-top: var(--space-4);
+}
+button.review-cover-option {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--space-2);
+  width: 232px;
+  padding: var(--space-4);
+  border: 2px solid var(--border);
+  border-radius: var(--radius-large);
+  background: transparent;
+  white-space: normal;
+}
+button.review-cover-option.selected {
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 10%, transparent);
+}
+.review-cover-label {
+  font-size: var(--text-label);
+  font-weight: 600;
+}
+.review-cover-image {
+  display: block;
+  width: 200px;
+  height: 300px;
+  overflow: hidden;
+  border-radius: 3px;
+  background: var(--sunken);
+  box-shadow: 0 2px 8px rgb(0 0 0 / 30%);
+}
+.review-cover-image img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.review-cover-detail {
+  font-size: var(--text-body);
+  color: var(--muted);
+  text-align: center;
+}
+.review-cover-check {
+  font-size: var(--text-body);
+  font-weight: 600;
+  color: var(--accent);
+}
+button.review-cover-more {
+  width: 160px;
+  border-style: dashed;
+  border-radius: var(--radius-large);
+  font-size: var(--text-body);
+  white-space: normal;
+}
+.review-cover-searching {
+  align-self: center;
+  padding: 0 var(--space-6);
+}
+
+.review-send > li {
+  display: block;
+  padding: 0;
+}
+.review-large .review-send > li {
+  display: block;
+  padding: var(--space-3) 0;
+}
+.review-send label {
+  display: flex;
+  align-items: center;
+  gap: var(--space-4);
+  cursor: pointer;
+}
+.review-send .enhance-book {
+  flex: 1;
+}
+.review-send-status {
+  display: grid;
+  gap: var(--space-1);
+  width: min(10rem, 28%);
+}
+.review-send .unsure {
+  align-self: flex-start;
+}

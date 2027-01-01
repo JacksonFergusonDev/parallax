@@ -1,5 +1,5 @@
 /* The Settings window: a tab bar like other Mac apps' Settings, then a form
-   of labelled rows. Controls come from styles.css. */
+   of labelled rows. Controls come from design/, through styles.css. */
 
 body {
   background: var(--bg);

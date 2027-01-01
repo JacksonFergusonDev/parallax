@@ -1,0 +1,10 @@
+/* A Kobo the app only reads. */
+.read-only-banner {
+  margin: var(--space-3) var(--space-4) 0;
+  white-space: normal;
+  color: var(--warn);
+  line-height: 1.4;
+}
+.badge.read-only .dot {
+  background: var(--warn);
+}

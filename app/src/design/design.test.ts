@@ -2,26 +2,19 @@ import { describe, expect, it } from "vitest";
 import { paletteOf } from "../reader/appearance";
 import { APP_THEMES, isDark, shownTheme, type ShownTheme } from "./theme";
 // @ts-expect-error Node types are not part of the browser application.
-import { readFileSync, readdirSync } from "node:fs";
-const tokens: string = readFileSync(
-  new URL("./tokens.css", import.meta.url),
-  "utf8",
-);
+import { readFileSync } from "node:fs";
+import {
+  importsOf,
+  mainStyles,
+  sourceFiles,
+  sourceRoot,
+  stylesheets,
+} from "./testing";
 
-// Inspect every authored stylesheet so new screens cannot silently bypass the scale.
-const sourceRoot = new URL("../", import.meta.url);
-const styles = Object.fromEntries(
-  (readdirSync(sourceRoot, { recursive: true }) as string[])
-    .filter((path) => path.endsWith(".css"))
-    .map((path) => [
-      path,
-      readFileSync(new URL(path, sourceRoot), "utf8") as string,
-    ]),
-);
+const tokens = stylesheets["design/tokens.css"];
+
 // api/bindings.ts is generated and only types; the reader's settings have a fontSize.
-const authoredFiles = (
-  readdirSync(sourceRoot, { recursive: true }) as string[]
-).filter(
+const authoredFiles = sourceFiles.filter(
   (path) =>
     /\.tsx?$/.test(path) &&
     path !== "api/bindings.ts" &&
@@ -60,7 +53,8 @@ describe("Parallax design contract", () => {
     expect(web).toBe(packaged);
   });
 
-  for (const [path, css] of Object.entries(styles)) {
+  // Every stylesheet, so new screens cannot silently bypass the scale.
+  for (const [path, css] of Object.entries(stylesheets)) {
     if (path.endsWith("/tokens.css")) continue;
     it(`${path} uses the shared type scale and radii`, () => {
       const clean = css.replace(/\/\*[\s\S]*?\*\//g, "");
@@ -192,14 +186,37 @@ describe("Parallax design contract", () => {
 });
 
 describe("styles the markup depends on", () => {
-  const main = styles["styles.css"];
-
   it("leaves the window's title to .brand, though it's a heading", () => {
-    expect(main).not.toMatch(/\.topbar h1/);
-    expect(main).toMatch(/\n\.brand \{\n {2}margin: 0;/);
+    expect(mainStyles).not.toMatch(/\.topbar h1/);
+    expect(mainStyles).toMatch(/\n\.brand \{\n {2}margin: 0;/);
   });
 
   it("keeps Tune up's progress line to one line", () => {
-    expect(main).toMatch(/\.tune-up-progress \{[^}]*white-space: nowrap/);
+    expect(mainStyles).toMatch(/\.tune-up-progress \{[^}]*white-space: nowrap/);
+  });
+});
+
+describe("how stylesheets are loaded", () => {
+  it("keeps styles.css an ordered list of imports", () => {
+    const rest = stylesheets["styles.css"]
+      .replace(/\/\*[\s\S]*?\*\//g, "")
+      .replace(/^@import "\.\/[^"]+\.css";$/gm, "");
+    expect(rest.trim()).toBe("");
+    const imported = importsOf("styles.css");
+    expect(new Set(imported).size).toBe(imported.length);
+  });
+
+  it("loads every stylesheet", () => {
+    const loaded = new Set(Object.keys(stylesheets).flatMap(importsOf));
+    for (const path of authoredFiles) {
+      const source: string = readFileSync(new URL(path, sourceRoot), "utf8");
+      for (const [, to] of source.matchAll(/^import "(\.[^"]+\.css)";$/gm))
+        loaded.add(
+          new URL(to, new URL(path, sourceRoot)).href.slice(
+            sourceRoot.href.length,
+          ),
+        );
+    }
+    expect([...loaded].sort()).toEqual(Object.keys(stylesheets).sort());
   });
 });

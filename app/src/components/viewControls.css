@@ -1,0 +1,25 @@
+/* The toolbars above the library and a device's books, and their sort
+   controls. */
+
+.device-toolbar,
+.view-toolbar {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  padding: var(--space-3) var(--space-6);
+  font-size: var(--text-small);
+  flex-shrink: 0;
+}
+.view-controls {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+.sort-dir {
+  min-width: var(--control-compact);
+}
+
+.sort-note {
+  font-size: var(--text-small);
+  white-space: nowrap;
+}

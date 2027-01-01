@@ -1,0 +1,130 @@
+/* Collections sidebar */
+
+.sidebar {
+  width: var(--sidebar-width);
+  flex-shrink: 0;
+  border-right: 1px solid var(--border);
+  padding: var(--space-4) var(--space-3);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  overflow: auto;
+}
+
+/* Rows keep their height; with many collections only the list scrolls,
+   so the actions below stay in view (the whole sidebar scrolls only when
+   the window is too short for even a few rows). */
+.sidebar > * {
+  flex-shrink: 0;
+}
+
+.sidebar > .shelf-list {
+  flex: 0 1 auto;
+  min-height: 120px;
+  overflow: auto;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+}
+
+.shelf-list > .shelf {
+  flex-shrink: 0;
+}
+
+.shelf {
+  all: unset;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--radius-small);
+  cursor: default;
+  white-space: nowrap;
+}
+
+.shelf-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.shelf:hover {
+  background: var(--sunken);
+}
+
+.shelf.active {
+  background: color-mix(in srgb, var(--accent) 16%, transparent);
+  font-weight: 500;
+}
+
+.sidebar-heading {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin: var(--space-4) var(--space-3) var(--space-1);
+  font-size: var(--text-small);
+  color: var(--muted);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.sidebar-heading .icon {
+  font-size: var(--text-label);
+}
+
+.sidebar-empty {
+  font-size: var(--text-small);
+  padding: var(--space-1) var(--space-3);
+}
+
+/* Kobo tools share one surface; sections separate book work from device care. */
+.sidebar-foot {
+  margin-top: auto;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface);
+}
+
+.sidebar-tool-group {
+  padding: var(--space-2);
+  display: flex;
+  flex-direction: column;
+}
+
+.sidebar-tool-group + .sidebar-tool-group {
+  border-top: 1px solid var(--border);
+}
+
+.sidebar-tool-group h2 {
+  margin: var(--space-1) var(--space-2) var(--space-2);
+  color: var(--muted);
+  font-size: var(--text-small);
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+}
+
+.sidebar-foot button.link {
+  width: 100%;
+  min-height: 30px;
+  padding: var(--space-2);
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--fg);
+  font-size: var(--text-small);
+  font-weight: 400;
+  box-shadow: none;
+  text-align: left;
+  white-space: normal;
+}
+
+.sidebar-foot button.link > .lucide {
+  color: var(--muted);
+}
+
+.sidebar-foot button.link:not(:disabled):hover {
+  background: var(--sunken);
+  color: var(--accent);
+}

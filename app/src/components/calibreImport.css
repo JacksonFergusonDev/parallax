@@ -1,0 +1,36 @@
+/* Import from calibre */
+
+.calibre-import {
+  width: min(560px, 100%);
+}
+
+.calibre-path {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: var(--space-3);
+  margin: var(--space-1) 0 var(--space-4);
+}
+
+.calibre-path code {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--text-small);
+}
+
+.calibre-preview,
+.calibre-problems {
+  list-style: none;
+  margin: 0 0 var(--space-2);
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+}
+
+.calibre-problems {
+  max-height: 200px;
+  overflow: auto;
+  font-size: var(--text-small);
+}

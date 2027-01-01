@@ -1,5 +1,5 @@
 // Small drawings of what each library tool does, in the style of the empty
-// library's shelf. Their colours are the classes in styles.css, so they keep
+// library's shelf. Their colours are the classes in toolArt.css, so they keep
 // their contrast in every theme.
 
 type Tone = "rust" | "navy" | "gold" | "green" | "wine" | "paper";

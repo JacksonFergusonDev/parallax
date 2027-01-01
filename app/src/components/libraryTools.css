@@ -1,0 +1,77 @@
+/* Library tools: large cards, each with a drawing of what it does */
+
+.modal.library-tools {
+  width: min(880px, calc(100vw - 48px));
+  gap: var(--space-3);
+  overflow: auto;
+  overscroll-behavior: contain;
+  outline: none;
+}
+.modal.library-tools .modal-head {
+  margin-bottom: 0;
+}
+.library-tools section h3 {
+  margin: var(--space-1) 0 var(--space-2);
+  font-size: var(--text-body);
+  font-weight: 600;
+}
+.tool-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: var(--space-3);
+}
+.tool-grid.two {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+button.tool-card {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  justify-content: flex-start;
+  gap: 0;
+  min-width: 0;
+  padding: 0;
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface);
+  color: var(--fg);
+  text-align: left;
+  white-space: normal;
+}
+button.tool-card:hover:not(:disabled),
+button.tool-card[aria-expanded="true"] {
+  border-color: var(--accent);
+}
+button.tool-card[aria-expanded="true"] {
+  background: color-mix(in srgb, var(--accent) 10%, var(--surface));
+}
+.tool-card-text {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  padding: var(--space-3);
+}
+.tool-card-name {
+  font-size: var(--text-label);
+  font-weight: 600;
+}
+.tool-card-about {
+  color: var(--muted);
+}
+.tool-card-scope {
+  color: var(--accent);
+  font-size: var(--text-small);
+}
+button.tool-card.wide {
+  flex-direction: row;
+  flex-shrink: 0;
+  border-color: var(--accent);
+}
+.tool-card.wide .tool-art {
+  width: 200px;
+  flex-shrink: 0;
+}
+.tool-card.wide .tool-card-text {
+  justify-content: center;
+}

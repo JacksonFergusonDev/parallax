@@ -1,0 +1,99 @@
+/* Cover grid */
+
+.grid {
+  display: grid;
+  padding-top: var(--space-2);
+  /* Fixed-width columns and gaps: covers keep their size and spacing when
+     the edit panel opens and the grid narrows; leftover width stays at the
+     right instead of stretching columns or gaps. */
+  grid-template-columns: repeat(auto-fill, 148px);
+  gap: 22px var(--space-4);
+}
+
+.card {
+  /* Keep cards laid out: skipped subtrees can flash blank during fast scrolling
+     in WKWebView. */
+  all: unset;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  cursor: default;
+  min-width: 0;
+}
+
+.book-warp-defs {
+  position: absolute;
+}
+
+.cover {
+  position: relative;
+  aspect-ratio: 2 / 3;
+  border-radius: 2px 5px 5px 2px;
+  margin-bottom: var(--space-3);
+  outline: 3px solid transparent;
+  outline-offset: 3px;
+}
+
+/* WKWebView can fall behind while rasterizing filtered covers during scroll,
+   even when all thumbnails are loaded. Shade the grid spines with CSS. */
+.card > .cover {
+  box-shadow: var(--shadow-book);
+  transition:
+    outline-color 80ms,
+    transform 420ms var(--ease-lift),
+    box-shadow 420ms var(--ease-lift);
+}
+
+.card > .cover::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  pointer-events: none;
+  background: linear-gradient(
+    90deg,
+    rgb(0 0 0 / 22%) 0,
+    rgb(255 255 255 / 18%) 2.5%,
+    rgb(0 0 0 / 12%) 5%,
+    transparent 9%,
+    transparent 94%,
+    rgb(255 255 255 / 6%) 100%
+  );
+  box-shadow: inset 0 0 0 1px rgb(0 0 0 / 6%);
+}
+
+.cover img,
+.cover .gen-cover,
+.now-cover img,
+.now-cover .gen-cover {
+  border-radius: inherit;
+}
+
+.duplicate-cards .cover img,
+.duplicate-cards .cover .gen-cover,
+.now-cover img,
+.now-cover .gen-cover {
+  filter: url(#book-warp);
+}
+
+.card:hover > .cover,
+.card.selected > .cover {
+  transform: translateY(-7px);
+  box-shadow: var(--shadow-book-lift);
+}
+
+.card.selected .cover {
+  outline-color: var(--accent);
+}
+
+.card:focus-visible .cover {
+  outline-color: color-mix(in srgb, var(--accent) 50%, transparent);
+}
+
+.cover img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+  background: var(--sunken);
+}

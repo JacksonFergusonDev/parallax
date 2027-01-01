@@ -1,0 +1,39 @@
+/* Footer */
+
+.actions {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding: var(--space-3) var(--space-4);
+  flex-wrap: wrap;
+  flex-shrink: 0;
+  border-top: 1px solid var(--border);
+}
+
+.actions > button,
+.actions > .menu-root {
+  flex-shrink: 0;
+}
+
+.actions .notice {
+  flex: 1;
+  min-width: 160px;
+}
+
+/* Takes its own line when there isn't much room beside the buttons. */
+.actions .notice-error {
+  flex-basis: 360px;
+}
+
+.collection-select {
+  font: inherit;
+  color: var(--fg);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-small);
+  padding: var(--space-2) var(--space-2);
+}
+
+.new-collection {
+  width: 160px;
+}

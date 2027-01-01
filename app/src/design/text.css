@@ -1,0 +1,13 @@
+.muted {
+  color: var(--muted);
+  margin: 0;
+}
+
+.empty {
+  text-align: center;
+  margin-top: 48px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--space-1);
+}
