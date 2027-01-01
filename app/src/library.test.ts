@@ -6,6 +6,7 @@ import {
   applyProgress,
   filterBooks,
   fromForm,
+  ROLES,
   defaultOrder,
   isbnOf,
   languageLabel,
@@ -183,6 +184,40 @@ describe("edit form", () => {
       "Science Fiction",
       "Classics",
       "Favourites",
+    ]);
+  });
+
+  it("offers each role by name, in order", () => {
+    expect(ROLES).toEqual([
+      ["trl", "Translator"],
+      ["ill", "Illustrator"],
+      ["edt", "Editor"],
+      ["art", "Artist"],
+      ["clr", "Colourist"],
+      ["nrt", "Narrator"],
+      ["aui", "Introduction by"],
+      ["aft", "Afterword by"],
+      ["cov", "Cover designer"],
+      ["pht", "Photographer"],
+      ["ann", "Annotator"],
+      ["ctb", "Contributor"],
+    ]);
+  });
+
+  it("saves roles trimmed and lowercased, whatever they are", () => {
+    const f = toForm(
+      book(1, "T", ["A"], {
+        contributors: [
+          { name: "a", role: " TRL " },
+          { name: "b", role: "Free Text" },
+          { name: "c", role: "  " },
+        ],
+      }),
+    );
+    expect(fromForm(f).contributors?.map((c) => c.role)).toEqual([
+      "trl",
+      "free text",
+      "ctb",
     ]);
   });
 

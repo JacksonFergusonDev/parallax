@@ -430,6 +430,7 @@ mod tests {
         let j = json!({"docs": [{"cover_i": 12345}, {"title": "no cover"}]});
         let c = parse_open_library(&j);
         assert_eq!(c.len(), 1);
+        assert_eq!(c[0].candidate.source, "Open Library");
         assert_eq!(
             c[0].candidate.url,
             "https://covers.openlibrary.org/b/id/12345-L.jpg"

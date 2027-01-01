@@ -1028,4 +1028,63 @@ mod tests {
         );
         assert_eq!(p.series, None);
     }
+
+    /// The text each source is sent to the windows and the CLI as.
+    #[test]
+    fn every_source_is_named_as_before() {
+        let clues = DeviceClues::from_books(
+            &[device_book("c", "Books/Fantasy/T.epub", Some("Saga"))],
+            &HashMap::from([(&ContentId::from("c"), BookId::new(1))]),
+        );
+        let all = [
+            Source::Wikidata,
+            Source::OpenLibrary,
+            Source::GoogleBooks,
+            Source::AppleBooks,
+            Source::Mangainfo,
+            Source::Metron,
+        ];
+        let named = [
+            "Wikidata",
+            "Open Library",
+            "Google Books",
+            "Apple Books",
+            "Mangainfo",
+            "Metron",
+        ];
+        let mut found = lookup(None, &[("Horror", Confidence::High)]);
+        found.genres[0].sources = all.to_vec();
+        found.series = Some(SeriesFound {
+            name: "Saga".into(),
+            index: None,
+            source: Source::Wikidata,
+            confidence: Confidence::High,
+        });
+        let mut unnamed = book(BookId::new(1), None, None, &[]);
+        unnamed.authors = Vec::new();
+        let json = serde_json::to_value(proposal(&unnamed, &clues, Some(&found))).unwrap();
+        assert_eq!(json["series"]["source"], "Kobo");
+        assert_eq!(
+            json["genres"][0]["sources"],
+            serde_json::json!(["Kobo folder"])
+        );
+        assert_eq!(json["genres"][1]["sources"], serde_json::json!(named));
+        for (source, name) in all.into_iter().zip(named) {
+            found.series.as_mut().unwrap().source = source;
+            let json =
+                serde_json::to_value(proposal(&unnamed, &DeviceClues::default(), Some(&found)))
+                    .unwrap();
+            assert_eq!(json["series"]["source"], name);
+        }
+
+        let chosen = choose_authors(
+            None,
+            Some(&vec!["Ann Lee".to_owned()]),
+            Some("Ann Lee".into()),
+        );
+        assert_eq!(
+            serde_json::to_value(chosen).unwrap()["sources"],
+            serde_json::json!(["Same series in your library", "File name"])
+        );
+    }
 }
