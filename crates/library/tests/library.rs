@@ -3,7 +3,9 @@ use std::io::{Cursor, Write};
 use std::path::{Path, PathBuf};
 
 use parallax_epub::{Contributor, Epub, MetadataEdit};
-use parallax_library::{CoverImage, Error, ImportOutcome, Library, stage};
+use parallax_library::{
+    CoverImage, Error, ImportOutcome, Library, file_hash, stage, stage_converted,
+};
 use zip::ZipWriter;
 use zip::write::SimpleFileOptions;
 
@@ -587,6 +589,62 @@ mod snapshots {
         lib.restore_snapshot(&file).unwrap();
         assert_eq!(titles(&lib), ["Dune"]);
         assert_eq!(fs::read(lib.book_file(id)).unwrap(), bytes);
+    }
+
+    #[test]
+    fn a_reused_id_with_a_file_of_the_same_size_isnt_mistaken_for_the_book() {
+        // Zeros after a zip's end are ignored, and make the sizes equal.
+        fn add_padded(lib: &mut Library, dir: &Path, title: &str) -> (i64, Vec<u8>) {
+            let file = format!("{title}.epub");
+            let path = epub(dir, &file, title, "An Author", None, title);
+            let padded = File::options().write(true).open(&path).unwrap();
+            padded.set_len(8192).unwrap();
+            let id = added(lib.import(&path).unwrap()).0.id;
+            (id, fs::read(lib.book_file(id)).unwrap())
+        }
+
+        let dir = tempfile::tempdir().unwrap();
+        let mut lib = Library::open(dir.path().join("lib")).unwrap();
+        let (id, first) = add_padded(&mut lib, dir.path(), "Dune");
+        let file = lib.snapshot("remove", None).unwrap();
+        let file = file.file_name().unwrap().to_string_lossy().into_owned();
+        lib.remove(id).unwrap();
+        // As older versions did.
+        lib.set_setting("highest_book_id", None).unwrap();
+        let (reused, second) = add_padded(&mut lib, dir.path(), "Emma");
+        assert_eq!(reused, id);
+        assert_eq!(first.len(), second.len());
+        assert_ne!(first, second);
+
+        let outcome = lib.restore_snapshot(&file).unwrap();
+        assert_eq!(titles(&lib), ["Dune"]);
+        assert_eq!(fs::read(lib.book_file(id)).unwrap(), first);
+        assert_eq!((outcome.restored, outcome.set_aside), (1, 1));
+
+        lib.restore_snapshot(&outcome.safety_snapshot).unwrap();
+        assert_eq!(titles(&lib), ["Emma"]);
+        assert_eq!(fs::read(lib.book_file(id)).unwrap(), second);
+    }
+
+    /// A converted book's hash is of the file it was made from, not of the one
+    /// kept, so its folder can't be recognised by hashing what's in it.
+    #[test]
+    fn going_back_keeps_a_converted_books_file_in_place() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut lib = Library::open(dir.path().join("lib")).unwrap();
+        let converted = epub(dir.path(), "a.epub", "Dune", "An Author", None, "a");
+        let original = dir.path().join("a.azw3");
+        fs::write(&original, b"the original").unwrap();
+        let hash = file_hash(&original).unwrap();
+        let staged = stage_converted(&mut lib, &converted, &original, hash).unwrap();
+        let id = added(staged.add_to(&mut lib).unwrap()).0.id;
+        let file = lib.snapshot("tidy", None).unwrap();
+        let file = file.file_name().unwrap().to_string_lossy().into_owned();
+
+        let outcome = lib.restore_snapshot(&file).unwrap();
+        assert!(outcome.lost.is_empty());
+        assert_eq!((outcome.restored, outcome.set_aside), (0, 0));
+        assert!(lib.book_file(id).is_file());
     }
 
     #[test]
