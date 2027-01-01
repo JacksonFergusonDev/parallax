@@ -1,227 +1,218 @@
+// The library window. This puts together what src/shell holds: the state each
+// part of it owns (the use… hooks), what can be done with it, and the pieces of
+// the window that show it. Work that takes turns is noted in `working` here.
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import {
-  BookOpen,
-  SlidersHorizontal,
-  WandSparkles,
-  Eject,
-  LibraryBig,
-  Mail,
-  Plus,
-  RefreshCw,
-  Send,
-  Tablet,
-  Trash2,
-} from "lucide-react";
+import { useAnnounce } from "./a11y/announce";
 import type { MetadataEdit } from "./api/bindings";
 import { coverSrc, upscaleAvailable } from "./api/covers";
 import { type Book, updateBook } from "./api/library";
 import { prefetchReading } from "./api/reading";
-import { dismissDuplicates, libraryDuplicates } from "./api/upkeep";
-import { brand, isKindle } from "./device";
-import { isFiltered, NO_FILTER, type LibraryFilter } from "./libraryFilter";
-import { shortcut } from "./platform";
-import { useBookSelection } from "./bookSelection";
-import { only, selectionHint } from "./selection";
-import { BatchTransferBar } from "./components/BatchTransferBar";
-import { BookCard } from "./components/BookCard";
-import { BookGrid, BookRows, BookShelves } from "./components/BookWindow";
-import { CalibreImport } from "./components/CalibreImport";
-import { ExportLibrary } from "./components/ExportLibrary";
-import { GoodreadsImport } from "./components/GoodreadsImport";
-import { goodreadsSummary } from "./goodreads";
-import { ReadingTab } from "./components/ReadingTab";
-import { ShelfArt } from "./components/ShelfArt";
-import { TidyGenres } from "./components/TidyGenres";
-import { CollectionMenu } from "./components/CollectionMenu";
-import { NameDialog } from "./components/NameDialog";
-import { DeviceBadge } from "./components/DeviceBadge";
-import { DeviceView } from "./components/DeviceView";
-import { EnhanceReview } from "./components/EnhanceReview";
-import { ImportReview } from "./components/ImportReview";
-import { LibraryCheck } from "./components/LibraryCheck";
-import { TuneUp } from "./components/TuneUp";
-import { RevertChanges } from "./components/RevertChanges";
-import { DuplicateReview } from "./components/DuplicateReview";
-import { EditPanel } from "./components/EditPanel";
-import { LibraryFilters } from "./components/LibraryFilters";
-import { SavedSearches } from "./components/SavedSearches";
-import { SearchInside } from "./components/SearchInside";
-import { usePanelBook } from "./panelBook";
-import { LibraryRow } from "./components/LibraryRow";
-import {
-  SortHeader,
-  ViewControls,
-  listTracks,
-} from "./components/ViewControls";
-import { libraryReviewGroups } from "./duplicates";
-import { flaggedCount, plural } from "./importReview";
-import { usePresentation } from "./presentation";
+import { libraryDuplicates } from "./api/upkeep";
 import { useBookProgress } from "./bookProgress";
-import { BookProgressBar } from "./components/BookProgressBar";
-import { SetupFlow } from "./setup/SetupFlow";
+import { useBookSelection } from "./bookSelection";
+import { DeviceView } from "./components/DeviceView";
 import { KoboNotice } from "./components/KoboNotice";
-import { useKoboNotice } from "./koboNotice";
+import { ReadingTab } from "./components/ReadingTab";
 import { UpdateNotice } from "./components/UpdateNotice";
-import { useUpdate } from "./updates";
+import { brand, isKindle } from "./device";
+import { libraryReviewGroups } from "./duplicates";
+import { useKoboNotice } from "./koboNotice";
+import { isFiltered, NO_FILTER, type LibraryFilter } from "./libraryFilter";
+import { usePresentation } from "./presentation";
+import type { View } from "./preferences";
 import { useSetup } from "./setup/setup";
-import { useAnnounce } from "./a11y/announce";
-import { tabList } from "./a11y/roving";
+import { SetupFlow } from "./setup/SetupFlow";
+import { BookReviews } from "./shell/BookReviews";
+import { DetailsPanel } from "./shell/DetailsPanel";
+import { deviceChanges } from "./shell/deviceChanges";
+import { runExport } from "./shell/exportBooks";
+import { LibraryBooks } from "./shell/LibraryBooks";
+import { LibraryDialogs } from "./shell/LibraryDialogs";
+import { LibraryFooter, LibraryStatus } from "./shell/LibraryFooter";
+import { LibraryToolsWindow } from "./shell/LibraryToolsWindow";
+import { LibraryToolbar } from "./shell/LibraryToolbar";
+import { useLibraryMenu, type LibraryActions } from "./shell/useLibraryMenu";
 import type { Notice } from "./shell/notice";
+import { libraryRemoval } from "./shell/removal";
+import { TopBar } from "./shell/TopBar";
+import { useConnectedDevice } from "./shell/useConnectedDevice";
+import { useDeviceContents } from "./shell/useDeviceContents";
+import { useDialogs } from "./shell/useDialogs";
+import { useEmailToKindle } from "./shell/useEmailToKindle";
+import { useImports } from "./shell/useImports";
 import { useLibrary } from "./shell/useLibrary";
 import { useLibraryView } from "./shell/useLibraryView";
 import { useMainView } from "./shell/useMainView";
-import { useConnectedDevice } from "./shell/useConnectedDevice";
-import { useDeviceContents } from "./shell/useDeviceContents";
 import { useReconcile } from "./shell/useReconcile";
-import { useTransferProgress } from "./shell/useTransferProgress";
-import { deviceChanges } from "./shell/deviceChanges";
-import { useSending, NEW_COLLECTION } from "./shell/useSending";
-import { useEmailToKindle } from "./shell/useEmailToKindle";
-import { libraryRemoval } from "./shell/removal";
-import { runExport } from "./shell/exportBooks";
-import type { Work } from "./shell/work";
 import { useReviewQueue } from "./shell/useReviewQueue";
-import { useImports } from "./shell/useImports";
-import { useDialogs } from "./shell/useDialogs";
+import { useSending } from "./shell/useSending";
 import { useShortcuts } from "./shell/useShortcuts";
-import { useLibraryMenu, type LibraryActions } from "./shell/useLibraryMenu";
-import { LibraryToolsWindow } from "./shell/LibraryToolsWindow";
+import { useTransferProgress } from "./shell/useTransferProgress";
+import type { Work } from "./shell/work";
+import { useUpdate } from "./updates";
 import "./styles.css";
 
-const bookId = (b: Book) => b.id;
+const idsOf = (books: Book[]) => books.map((b) => b.id);
 
 export default function App() {
-  const [notice, setNotice] = useState<Notice | null>(null);
-  const { books, goodreads, loaded, refresh, refreshGoodreads, replace } =
-    useLibrary(setNotice);
   const appRef = useRef<HTMLDivElement>(null);
+  const searchRef = useRef<HTMLInputElement>(null);
+  const toolsButton = useRef<HTMLButtonElement>(null);
+  const [notice, notify] = useState<Notice | null>(null);
+  const [working, setWorking] = useState<Work | null>(null);
+  const [bookOperation, runBookOperation] = useBookProgress();
+  const dialogs = useDialogs();
+  const { show, close } = dialogs;
+
+  const library = useLibrary(notify);
+  const { books, loaded, refresh, replace } = library;
   const { device, detected, disconnect } = useConnectedDevice();
   const view = useMainView(device !== null);
-  const { show: showView } = view;
   const setup = useSetup(loaded, books.length);
   usePresentation(appRef, loaded && detected && view.themed && setup.known);
-  /** "Kobo" or "Kindle", for copy about the connected device. */
-  const deviceName = brand(device);
   // Setup has its own word about an untested Kobo.
   const koboNotice = useKoboNotice(setup.open ? null : device);
   const update = useUpdate();
-  const contents = useDeviceContents(device, books);
-  const { onDevice, collections, refreshCopies, refreshCollections, touch } =
-    contents;
-  useReconcile(device, contents, refresh, setNotice);
-  const transfers = useTransferProgress();
-  const { statuses } = transfers;
-  const dialogs = useDialogs();
-  const { open, show, close } = dialogs;
-  const { exporting } = open;
-  const [aboutOpen, setAboutOpen] = useState(false);
-  const searchRef = useRef<HTMLInputElement>(null);
-  const [working, setWorking] = useState<Work | null>(null);
   const [canUpscale, setCanUpscale] = useState(false);
   useEffect(() => {
     upscaleAvailable()
       .then(setCanUpscale)
       .catch(() => {});
   }, []);
-  /** Bumped when an enhance saves, so an open edit form reloads. */
-  const [enhanced, setEnhanced] = useState(0);
-  const [bookOperation, runBookOperation] = useBookProgress();
+  useEffect(() => {
+    if (loaded && detected) prefetchReading();
+  }, [loaded, detected]);
+
+  /** "Kobo" or "Kindle", for copy about the connected device. */
+  const deviceName = brand(device);
   /** The connected Kobo, if books can be sent to it. */
   const writable =
     device?.read_only === null && !device.unavailable ? device : null;
-  const reviews = useReviewQueue(writable, setNotice);
-  const { importing, dragging, chooseFiles, chooseComicFolder } = useImports({
-    runBookOperation,
-    refresh,
-    review: reviews.add,
-    notify: setNotice,
-  });
-  const busy = working ?? (importing ? "importing" : null);
+  const contents = useDeviceContents(device, books);
+  const { onDevice, refreshCopies } = contents;
+  useReconcile(device, contents, refresh, notify);
+  const [aboutOpen, setAboutOpen] = useState(false);
+
   const listing = useLibraryView(
     books,
     contents.facts,
     deviceName,
     device !== null,
   );
-  const { query, setQuery, visible, groups } = listing;
-  const { mode, setMode, sort, setSort, bySeries } = listing.layout;
+  const { query, visible } = listing;
   const { selected, setSelected, clearAnchor, onSelect, onShiftSelect } =
     useBookSelection(listing.order);
-  // Notices, and how many books a search or filter leaves.
-  useAnnounce(notice?.text, { urgent: notice?.kind === "error", key: notice });
+  const deselect = useCallback(() => setSelected(new Set()), [setSelected]);
   const changeFilter = (next: LibraryFilter) => {
     listing.setFilter(next);
     clearAnchor();
     // Remove and Send act on the selection, so it mustn't hold hidden books.
-    const shown = new Set(listing.matching(next).map((b) => b.id));
+    const shown = new Set(idsOf(listing.matching(next)));
     setSelected((prev) => new Set([...prev].filter((id) => shown.has(id))));
   };
   const selectedBooks = useMemo(
     () => books.filter((b) => selected.has(b.id)),
     [books, selected],
   );
-  const panel = usePanelBook(
-    selectedBooks.length === 1 ? selectedBooks[0] : null,
-  );
   // Memoised: a transfer's progress renders this often, and goes through every
   // book shown.
-  const { toSend, toUpdate, alreadyOnKobo } = useMemo(() => {
+  const { toSend, toUpdate, alreadyThere } = useMemo(() => {
     const chosen = visible.filter((b) => selected.has(b.id));
     return {
       toSend: chosen.filter((b) => !onDevice.has(b.id)),
       toUpdate: chosen.filter((b) => onDevice.get(b.id)?.stale),
-      alreadyOnKobo: chosen.filter((b) => onDevice.has(b.id)),
+      alreadyThere: chosen.filter((b) => onDevice.has(b.id)),
     };
   }, [visible, selected, onDevice]);
+
+  const reviews = useReviewQueue(writable, notify);
+  const { importing, dragging, chooseFiles, chooseComicFolder } = useImports({
+    runBookOperation,
+    refresh,
+    review: reviews.add,
+    notify,
+  });
+  const busy = working ?? (importing ? "importing" : null);
+  const transfers = useTransferProgress();
   const changes = deviceChanges({
     device,
     disconnect,
     contents,
     transfers,
     setWorking,
-    notify: setNotice,
+    notify,
   });
   const sending = useSending({
     device,
     writable,
     books,
-    alreadyThere: alreadyOnKobo,
+    alreadyThere,
     contents,
     changes,
     transfers,
     working,
     setWorking,
-    notify: setNotice,
+    notify,
   });
   const email = useEmailToKindle({
     selected,
     busy: busy !== null,
     transfers,
     setWorking,
-    notify: setNotice,
+    notify,
   });
-  const prepareLibraryRemoval = libraryRemoval({
+  const prepareRemoval = libraryRemoval({
     writable,
     contents,
     changes,
-    onRemoved: () => setSelected(new Set()),
+    onRemoved: deselect,
     refresh,
   });
-  const activeView = view.active;
-  useAnnounce(
-    activeView === "library" && (query.trim() || isFiltered(listing.filter))
-      ? `${visible.length} of ${books.length} books shown`
-      : null,
-    { delay: 700 },
-  );
-  useEffect(() => {
-    if (loaded && detected) prefetchReading();
-  }, [loaded, detected]);
+  const remove = async () => {
+    if (!selected.size || busy) return;
+    setWorking("removing");
+    try {
+      const removal = await prepareRemoval([...selected]);
+      if (!removal) return;
+      notify(null);
+      await runBookOperation("Removing", removal.run, removal.starting);
+    } catch (e) {
+      notify({ kind: "error", text: String(e) });
+    } finally {
+      setWorking(null);
+    }
+  };
+
+  /** Bumped when an enhance saves, so an open edit form reloads. */
+  const [enhanced, setEnhanced] = useState(0);
+  const onEnhanced = () => setEnhanced((n) => n + 1);
+  /** Books were fixed: reload them, and any open edit form. */
+  const onFixed = () => {
+    void refresh();
+    onEnhanced();
+    void refreshCopies(device);
+  };
+  const save = async (id: number, edit: MetadataEdit) => {
+    replace([await updateBook(id, edit)]);
+    // Not waited for: the device may be busy with a long send.
+    void refreshCopies(device);
+  };
+  const onEdited = (updated: Book) => {
+    replace([updated]);
+    if (listing.filter.kind && updated.kind !== listing.filter.kind) {
+      setSelected((current) => {
+        const next = new Set(current);
+        next.delete(updated.id);
+        return next;
+      });
+    }
+    void refreshCopies(device);
+  };
 
   /** Clears the selection. From the details panel, which goes with it, or with
    * the keyboard nowhere (a Save button that disabled itself drops it), the
    * keyboard goes back to the book. */
-  const closeDetails = useCallback(() => {
+  const closeDetails = () => {
     const app = appRef.current;
     const active = document.activeElement;
     const book =
@@ -231,47 +222,17 @@ export default function App() {
             '.tab-panel:not([hidden]) :is(.card, .list-row)[aria-pressed="true"]',
           )
         : null;
-    setSelected(new Set());
+    deselect();
     clearAnchor();
     book?.focus();
-  }, [clearAnchor, setSelected]);
-
-  const save = async (id: number, edit: MetadataEdit) => {
-    const updated = await updateBook(id, edit);
-    replace([updated]);
-    // Not waited for: the device may be busy with a long send.
-    void refreshCopies(device);
-  };
-
-  const remove = async () => {
-    if (!selected.size || busy) return;
-    setWorking("removing");
-    try {
-      const removal = await prepareLibraryRemoval([...selected]);
-      if (!removal) return;
-      setNotice(null);
-      await runBookOperation("Removing", removal.run, removal.starting);
-    } catch (e) {
-      setNotice({ kind: "error", text: String(e) });
-    } finally {
-      setWorking(null);
-    }
-  };
-
-  const toolsButton = useRef<HTMLButtonElement>(null);
-  /** Books were fixed: reload them, and any open edit form. */
-  const libraryChanged = () => {
-    void refresh();
-    setEnhanced((n) => n + 1);
-    void refreshCopies(device);
   };
   const closeTools = useCallback(() => {
     close("tools");
     toolsButton.current?.focus();
   }, [close]);
+
   /** What the tools act on: the selected books, or all shown without any. */
-  const chosen = () =>
-    selected.size ? [...selected] : visible.map((b) => b.id);
+  const chosen = () => (selected.size ? [...selected] : idsOf(visible));
   const actions: LibraryActions = {
     addFiles: () => void chooseFiles(),
     addComicFolder: () => void chooseComicFolder(),
@@ -296,10 +257,11 @@ export default function App() {
       );
     },
     remove: () => void remove(),
-    send: () => void sending.send(toSend.map((b) => b.id)),
-    update: () => void sending.update(toUpdate.map((b) => b.id)),
+    send: () => void sending.send(idsOf(toSend)),
+    update: () => void sending.update(idsOf(toUpdate)),
     eject: () => void changes.eject(),
   };
+
   // Setup has the window to itself, so its shortcuts would act unseen.
   useShortcuts(!setup.open, {
     focusSearch: actions.focusSearch,
@@ -310,10 +272,10 @@ export default function App() {
         ?.focus(),
     addFiles: actions.addFiles,
     show: (next) => {
-      setSelected(new Set());
-      showView(next);
+      deselect();
+      view.show(next);
     },
-    selectAll: () => setSelected(new Set(visible.map((b) => b.id))),
+    selectAll: () => setSelected(new Set(idsOf(visible))),
     closeDetails,
   });
   useLibraryMenu({
@@ -330,88 +292,34 @@ export default function App() {
     busy: busy !== null,
   });
 
-  const transferStatus = (id: number) => {
-    const status = device ? statuses[id] : undefined;
-    return status?.stage === "sent" ? undefined : status;
-  };
-  const renderCard = (b: Book) => (
-    <BookCard
-      key={b.id}
-      book={b}
-      selected={selected.has(b.id)}
-      deviceState={contents.stateOf(b)}
-      deviceName={deviceName}
-      status={transferStatus(b.id)}
-      onSelect={onSelect}
-    />
+  // Notices, and how many books a search or filter leaves.
+  useAnnounce(notice?.text, { urgent: notice?.kind === "error", key: notice });
+  useAnnounce(
+    view.active === "library" && (query.trim() || isFiltered(listing.filter))
+      ? `${visible.length} of ${books.length} books shown`
+      : null,
+    { delay: 700 },
   );
+
+  const openTab = (next: View) => {
+    if (next !== "library") deselect();
+    view.show(next);
+  };
 
   return (
     <div ref={appRef} className={`app ${dragging ? "dragging" : ""}`}>
       {/* Setup covers the window; what's behind it keeps its state. */}
       <div className="app-main" inert={setup.open}>
-        <header className="topbar">
-          <h1 className="brand">
-            <img src="/parallax.svg" alt="" />
-            <span>Parallax</span>
-          </h1>
-          <div className="tabs" role="tablist" aria-label="View" ref={tabList}>
-            <button
-              role="tab"
-              aria-selected={activeView === "library"}
-              title={`Library (${shortcut("1")})`}
-              className={activeView === "library" ? "active" : ""}
-              onClick={() => showView("library")}
-            >
-              <LibraryBig />
-              Library
-            </button>
-            {device && (
-              <button
-                role="tab"
-                aria-selected={activeView === "device"}
-                title={`On ${deviceName} (${shortcut("2")})`}
-                className={activeView === "device" ? "active" : ""}
-                onClick={() => {
-                  setSelected(new Set());
-                  showView("device");
-                }}
-              >
-                <Tablet />
-                On {deviceName}
-              </button>
-            )}
-            <button
-              role="tab"
-              aria-selected={activeView === "reading"}
-              title={`Reading (${shortcut("3")})`}
-              className={activeView === "reading" ? "active" : ""}
-              onClick={() => {
-                setSelected(new Set());
-                showView("reading");
-              }}
-            >
-              <BookOpen />
-              Reading
-            </button>
-          </div>
-          <input
-            ref={searchRef}
-            className="search"
-            type="search"
-            aria-label="Search"
-            placeholder={`Search title, author, series, tag  (${shortcut("F")})`}
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
-            onKeyDown={(e) => {
-              // While composing, Enter picks a candidate.
-              if (e.nativeEvent.isComposing || e.keyCode === 229) return;
-              if (e.key === "Enter" && query.trim())
-                show("searchInside", query);
-            }}
-          />
-          <DeviceBadge device={device} onOpen={() => setAboutOpen(true)} />
-        </header>
+        <TopBar
+          active={view.active}
+          onView={openTab}
+          device={device}
+          onAbout={() => setAboutOpen(true)}
+          query={query}
+          onQuery={listing.setQuery}
+          onSearchInside={actions.searchInside}
+          searchRef={searchRef}
+        />
         {update.update && !setup.open && (
           <UpdateNotice
             update={update.update}
@@ -438,16 +346,16 @@ export default function App() {
             className="tab-panel"
             role="tabpanel"
             aria-label="Reading"
-            hidden={activeView !== "reading"}
+            hidden={view.active !== "reading"}
           >
             <main className="scroll reading-scroll">
               <ReadingTab
-                active={activeView === "reading"}
+                active={view.active === "reading"}
                 source={view.readingSource}
                 onSource={view.setReadingSource}
                 mount={device && !isKindle(device) ? device.mount : null}
                 library={books}
-                goodreadsStamp={goodreads}
+                goodreadsStamp={library.goodreads}
                 onGoodreadsImport={() => show("goodreads")}
               />
             </main>
@@ -458,7 +366,7 @@ export default function App() {
             className="tab-panel"
             role="tabpanel"
             aria-label={`On ${deviceName}`}
-            hidden={activeView !== "device"}
+            hidden={view.active !== "device"}
           >
             {device.unavailable ? (
               <div className="body">
@@ -488,12 +396,12 @@ export default function App() {
                 about={aboutOpen}
                 onAboutChange={setAboutOpen}
                 onRevert={() => show("reverting", "kobo")}
-                active={activeView === "device"}
-                onShow={() => showView("device")}
+                active={view.active === "device"}
+                onShow={() => view.show("device")}
                 onChanged={() => {
-                  refreshCopies(device);
+                  void refreshCopies(device);
                   if (device.capabilities.native_collections)
-                    void refreshCollections(device);
+                    void contents.refreshCollections(device);
                 }}
                 onEjected={() => {
                   changes.ejected(
@@ -510,419 +418,85 @@ export default function App() {
           className="tab-panel"
           role="tabpanel"
           aria-label="Library"
-          hidden={activeView !== "library"}
+          hidden={view.active !== "library"}
         >
           <div className="body">
             <main className="content">
               {books.length > 0 && (
-                <section
-                  className="library-toolbar"
-                  aria-label="Library controls"
-                >
-                  <div className="view-toolbar">
-                    <span className="muted">
-                      {visible.length === books.length
-                        ? `${books.length} ${books.length === 1 ? "book" : "books"}`
-                        : `${visible.length} of ${books.length}`}
-                    </span>
-                    {query.trim() && (
-                      <button
-                        className="link"
-                        onClick={() => show("searchInside", query)}
-                      >
-                        Search inside books
-                      </button>
-                    )}
-                    <button
-                      className="secondary"
-                      ref={toolsButton}
-                      aria-haspopup="dialog"
-                      aria-expanded={open.tools ?? false}
-                      onClick={() => show("tools")}
-                    >
-                      <SlidersHorizontal />
-                      Library tools
-                    </button>
-                    <button
-                      className="secondary"
-                      disabled={busy !== null}
-                      title="Fix everything that can be fixed across your library"
-                      onClick={() => show("tuningUp")}
-                    >
-                      <WandSparkles />
-                      Tune up library
-                    </button>
-                    <span className="spacer" />
-                    {selected.size > 0 && (
-                      <span className="muted">{selected.size} selected</span>
-                    )}
-                    <button
-                      className="group-series"
-                      aria-pressed={bySeries}
-                      onClick={() =>
-                        listing.layout.setBySeries((value) => !value)
-                      }
-                    >
-                      Group by series
-                    </button>
-                    <ViewControls
-                      mode={mode}
-                      onMode={setMode}
-                      sort={sort}
-                      onSort={setSort}
-                      columns={listing.layout.sortColumns}
-                      note={
-                        listing.layout.colorsLoading
-                          ? "Reading cover colours…"
-                          : null
-                      }
-                    />
-                  </div>
-                  <LibraryFilters
-                    filter={listing.filter}
-                    facets={listing.facets}
-                    connected={device !== null}
-                    deviceName={deviceName}
-                    onChange={changeFilter}
-                    leading={
-                      <SavedSearches
-                        query={query}
-                        filter={listing.filter}
-                        onApply={(saved) => {
-                          setQuery(saved.query);
-                          changeFilter(saved.filter);
-                        }}
-                      />
-                    }
-                  />
-                </section>
-              )}
-              <div
-                className="scroll"
-                onClick={(e) =>
-                  e.target === e.currentTarget && setSelected(new Set())
-                }
-              >
-                {loaded && books.length === 0 ? (
-                  <div className="dropzone">
-                    <ShelfArt />
-                    <p className="dropzone-title">Your shelves are empty</p>
-                    <p className="muted">
-                      Drop EPUBs, DRM-free Kindle books, comics, or archives of
-                      books here.
-                    </p>
-                    <div className="dropzone-actions">
-                      <button
-                        className="secondary"
-                        onClick={() => void chooseComicFolder()}
-                        disabled={busy !== null}
-                      >
-                        Add comic folder…
-                      </button>
-                      <button className="secondary" onClick={chooseFiles}>
-                        Choose files…
-                      </button>
-                      <button
-                        className="secondary"
-                        onClick={() => show("calibre")}
-                      >
-                        Import from calibre…
-                      </button>
-                    </div>
-                  </div>
-                ) : visible.length === 0 && loaded ? (
-                  <div className="empty">
-                    {isFiltered(listing.filter) ? (
-                      <>
-                        <p className="dropzone-title">Nothing on this shelf</p>
-                        <p className="muted">
-                          No books match these filters
-                          {query.trim() && ` and “${query}”`}.
-                        </p>
-                        <button
-                          className="secondary"
-                          onClick={() => changeFilter(NO_FILTER)}
-                        >
-                          Clear filters
-                        </button>
-                      </>
-                    ) : (
-                      <>
-                        <p className="dropzone-title">
-                          Nothing on the shelf by that name
-                        </p>
-                        <p className="muted">No books match “{query}”.</p>
-                        <button
-                          className="secondary"
-                          onClick={() => show("searchInside", query)}
-                        >
-                          Search inside books
-                        </button>
-                      </>
-                    )}
-                  </div>
-                ) : bySeries && mode === "grid" ? (
-                  <BookShelves
-                    groups={groups}
-                    keyOf={bookId}
-                    size={books.length}
-                    keep={only(selected)}
-                    onShiftSelect={onShiftSelect}
-                    onNavigate={clearAnchor}
-                    render={renderCard}
-                  />
-                ) : mode === "grid" ? (
-                  <BookGrid
-                    items={visible}
-                    keyOf={bookId}
-                    size={books.length}
-                    keep={only(selected)}
-                    onShiftSelect={onShiftSelect}
-                    onNavigate={clearAnchor}
-                    render={renderCard}
-                  />
-                ) : (
-                  <div
-                    className="book-list library-list"
-                    role="group"
-                    aria-label="Books"
-                    style={
-                      {
-                        "--tracks": listTracks(listing.layout.columns),
-                      } as React.CSSProperties
-                    }
-                  >
-                    <SortHeader
-                      columns={listing.layout.columns}
-                      sort={sort}
-                      onSort={setSort}
-                    />
-                    <BookRows
-                      groups={
-                        bySeries ? groups : [{ name: null, members: visible }]
-                      }
-                      keyOf={bookId}
-                      size={books.length}
-                      keep={only(selected)}
-                      onShiftSelect={onShiftSelect}
-                      onNavigate={clearAnchor}
-                      heading={
-                        bySeries
-                          ? ({ name, members }) => (
-                              <div
-                                role="heading"
-                                aria-level={2}
-                                className="series-row"
-                              >
-                                <span>
-                                  {name ?? "Without a series"} ·{" "}
-                                  {members.length}
-                                </span>
-                              </div>
-                            )
-                          : undefined
-                      }
-                      render={(b) => (
-                        <LibraryRow
-                          key={b.id}
-                          book={b}
-                          selected={selected.has(b.id)}
-                          deviceState={contents.stateOf(b)}
-                          deviceName={deviceName}
-                          status={transferStatus(b.id)}
-                          onSelect={onSelect}
-                        />
-                      )}
-                    />
-                  </div>
-                )}
-              </div>
-            </main>
-            <div className="panel-slot">
-              {panel ? (
-                <EditPanel
-                  key={`${panel.book.id}-${enhanced}`}
-                  book={panel.book}
-                  cover={panel.cover}
-                  canUpscale={canUpscale}
-                  onSave={save}
-                  onEnhance={(id) => show("enhancing", [id])}
-                  onGoodreadsChanged={() => void refreshGoodreads()}
-                  onChanged={(updated) => {
-                    replace([updated]);
-                    if (
-                      listing.filter.kind &&
-                      updated.kind !== listing.filter.kind
-                    ) {
-                      setSelected((current) => {
-                        const next = new Set(current);
-                        next.delete(updated.id);
-                        return next;
-                      });
-                    }
-                    refreshCopies(device);
-                  }}
-                  onClose={closeDetails}
+                <LibraryToolbar
+                  listing={listing}
+                  total={books.length}
+                  selected={selected.size}
+                  connected={device !== null}
+                  deviceName={deviceName}
+                  onFilter={changeFilter}
+                  onSearchInside={actions.searchInside}
+                  toolsButton={toolsButton}
+                  toolsOpen={dialogs.open.tools ?? false}
+                  onTools={() => show("tools")}
+                  onTuneUp={() => show("tuningUp")}
+                  busy={busy !== null}
                 />
-              ) : (
-                <aside className="panel panel-empty" aria-label="Book details">
-                  <BookOpen aria-hidden="true" />
-                  <h2>
-                    {selectedBooks.length > 1
-                      ? `${selectedBooks.length} books selected`
-                      : selectedBooks.length === 1
-                        ? "Loading book details…"
-                        : "Select a book"}
-                  </h2>
-                  <p className="muted">
-                    {selectedBooks.length > 1
-                      ? "Select one book to view and edit its details."
-                      : "View and edit its details here."}
-                  </p>
-                </aside>
               )}
-            </div>
+              <LibraryBooks
+                listing={listing}
+                loaded={loaded}
+                total={books.length}
+                deviceName={deviceName}
+                stateOf={contents.stateOf}
+                statuses={device && transfers.statuses}
+                selected={selected}
+                onSelect={onSelect}
+                onShiftSelect={onShiftSelect}
+                onNavigate={clearAnchor}
+                onDeselect={deselect}
+                onClearFilters={() => changeFilter(NO_FILTER)}
+                onSearchInside={actions.searchInside}
+                adding={{
+                  onFiles: actions.addFiles,
+                  onComicFolder: actions.addComicFolder,
+                  onCalibre: () => show("calibre"),
+                  busy: busy !== null,
+                }}
+              />
+            </main>
+            <DetailsPanel
+              books={selectedBooks}
+              version={enhanced}
+              canUpscale={canUpscale}
+              onSave={save}
+              onChanged={onEdited}
+              onEnhance={(id) => show("enhancing", [id])}
+              onGoodreadsChanged={() => void library.refreshGoodreads()}
+              onClose={closeDetails}
+            />
           </div>
 
-          <footer className="actions">
-            {transfers.batch && !reviews.current && (
-              <BatchTransferBar progress={transfers.batch} />
-            )}
-            <button
-              className="secondary"
-              onClick={chooseFiles}
-              disabled={busy !== null}
-            >
-              <Plus />
-              {importing ? "Adding…" : "Add books…"}
-            </button>
-            {bookOperation ? (
-              <BookProgressBar operation={bookOperation} />
-            ) : reviews.offer ? (
-              <span className="notice notice-info review-offer">
-                {plural(reviews.offer.ids.length, "book")} added ·{" "}
-                {flaggedCount(reviews.offer)} could use attention
-                <button className="link" onClick={reviews.acceptOffer}>
-                  Review
-                </button>
-                <button className="link" onClick={reviews.declineOffer}>
-                  Not now
-                </button>
-              </span>
-            ) : notice ? (
-              <span
-                className={`notice notice-${notice.kind}`}
-                title={notice.text}
-              >
-                {notice.text}
-              </span>
-            ) : (
-              <span className="notice notice-info">{selectionHint()}</span>
-            )}
-            <span className="spacer" />
-            {selected.size > 0 && (
-              <button
-                className="secondary danger"
-                onClick={remove}
-                disabled={busy !== null}
-              >
-                <Trash2 />
-                Remove
-              </button>
-            )}
-            {email.to && selected.size > 0 && (
-              <button
-                className="secondary"
-                onClick={email.send}
-                disabled={busy !== null}
-                title={`Email the selected books to ${email.to} with Send to Kindle`}
-              >
-                <Mail />
-                {busy === "emailing" ? "Emailing…" : "Email to Kindle"}
-              </button>
-            )}
-            {device && contents.ejectShowsChanges && (
-              <button
-                className="secondary"
-                onClick={changes.eject}
-                disabled={busy !== null}
-              >
-                <Eject />
-                {busy === "ejecting" ? "Ejecting…" : `Eject ${deviceName}`}
-              </button>
-            )}
-            {toUpdate.length > 0 && (
-              <button
-                className="secondary"
-                onClick={() => sending.update(toUpdate.map((b) => b.id))}
-                disabled={!device || busy !== null}
-                title={`Send your edits to the copies on your ${deviceName}, keeping reading progress`}
-              >
-                <RefreshCw />
-                {busy === "updating"
-                  ? "Updating…"
-                  : `Update ${toUpdate.length} on ${deviceName}`}
-              </button>
-            )}
-            {device?.capabilities.native_collections && toSend.length > 0 && (
-              <>
-                <select
-                  className="collection-select"
-                  aria-label="Collection for sent books"
-                  value={sending.into}
-                  onChange={(e) => sending.setInto(e.target.value)}
-                  disabled={busy !== null}
-                >
-                  <option value="">No collection</option>
-                  {collections.map((c) => (
-                    <option key={c.name} value={c.name}>
-                      Into “{c.name}”
-                    </option>
-                  ))}
-                  <option value={NEW_COLLECTION}>New collection…</option>
-                </select>
-                {sending.into === NEW_COLLECTION && (
-                  <input
-                    className="new-collection"
-                    aria-label="Collection name"
-                    placeholder="Collection name"
-                    value={sending.newCollection}
-                    onChange={(e) => sending.setNewCollection(e.target.value)}
-                    autoFocus
-                  />
-                )}
-              </>
-            )}
-            {device?.capabilities.native_collections &&
-              device.read_only === null &&
-              toSend.length === 0 &&
-              alreadyOnKobo.length > 0 && (
-                <CollectionMenu
-                  label={`Add ${alreadyOnKobo.length} to collection`}
-                  collections={collections}
-                  disabled={busy !== null}
-                  onPick={sending.addToCollection}
-                  onNew={() => show("newCollection")}
-                />
-              )}
-            <button
-              className="primary"
-              onClick={() => sending.send(toSend.map((b) => b.id))}
-              disabled={!writable || toSend.length === 0 || busy !== null}
-              title={
-                !device
-                  ? "Connect your Kobo or Kindle to send books"
-                  : (device.unavailable ?? device.read_only ?? undefined)
-              }
-            >
-              <Send />
-              {busy === "sending"
-                ? "Sending…"
-                : toSend.length > 0
-                  ? `Send ${toSend.length} to ${deviceName}`
-                  : `Send to ${deviceName}`}
-            </button>
-          </footer>
+          <LibraryFooter
+            device={device}
+            selected={selected.size}
+            toSend={toSend.length}
+            toUpdate={toUpdate.length}
+            alreadyThere={alreadyThere.length}
+            ejectShowsChanges={contents.ejectShowsChanges}
+            collections={contents.collections}
+            sending={sending}
+            onNewCollection={() => show("newCollection")}
+            email={email}
+            actions={actions}
+            busy={busy}
+            importing={importing}
+            batch={transfers.batch}
+            reviewing={reviews.current !== undefined}
+          >
+            <LibraryStatus
+              operation={bookOperation}
+              offer={reviews.offer}
+              onAccept={reviews.acceptOffer}
+              onDecline={reviews.declineOffer}
+              notice={notice}
+            />
+          </LibraryFooter>
         </div>
       </div>
       {setup.open && (
@@ -932,145 +506,17 @@ export default function App() {
           onKobo={onDevice.size}
           adding={importing}
           onLibraryChanged={refresh}
-          onChooseFiles={() => void chooseFiles()}
-          onChooseComicFolder={() => void chooseComicFolder()}
+          onChooseFiles={actions.addFiles}
+          onChooseComicFolder={actions.addComicFolder}
           onCalibre={() => show("calibre")}
           onGoodreads={() => show("goodreads")}
           onFinish={(outcome) => {
             setup.finish(outcome);
-            showView("library");
+            view.show("library");
           }}
         />
       )}
-      {open.searchInside !== undefined && (
-        <SearchInside
-          initial={open.searchInside}
-          books={books}
-          onClose={() => close("searchInside")}
-        />
-      )}
-      {open.newCollection && (
-        <NameDialog
-          title={`New collection with ${alreadyOnKobo.length} ${alreadyOnKobo.length === 1 ? "book" : "books"}`}
-          confirmLabel="Create"
-          onClose={() => close("newCollection")}
-          onSubmit={sending.addToCollection}
-        />
-      )}
-      {open.tidyingGenres && (
-        <TidyGenres
-          mount={
-            device && device.read_only === null && !isKindle(device)
-              ? device.mount
-              : null
-          }
-          onDone={() => {
-            refresh();
-            if (device && !isKindle(device)) {
-              touch();
-              void refreshCollections(device);
-            }
-          }}
-          onClose={() => close("tidyingGenres")}
-        />
-      )}
-      {exporting && (
-        <ExportLibrary
-          count={exporting.ids.length}
-          selection={exporting.selection}
-          onExport={(request) => {
-            close("exporting");
-            void runExport(exporting.ids, request, {
-              runBookOperation,
-              setWorking,
-              notify: setNotice,
-            });
-          }}
-          onClose={() => close("exporting")}
-        />
-      )}
-      {open.calibre && (
-        <CalibreImport
-          onImported={(ids) => {
-            void refresh().then(() => reviews.add(ids, [], "calibre"));
-          }}
-          onClose={() => close("calibre")}
-        />
-      )}
-      {open.goodreads && (
-        <GoodreadsImport
-          onClose={() => close("goodreads")}
-          onImported={(report) => {
-            void refreshGoodreads();
-            setNotice({
-              kind: "info",
-              text: `${goodreadsSummary(report)} See what they say about your reading in Reading › Goodreads.`,
-            });
-          }}
-        />
-      )}
-      {open.reverting && (
-        <RevertChanges
-          device={device}
-          start={open.reverting}
-          onReverted={(scope, text) => {
-            close("reverting");
-            setSelected(new Set());
-            setNotice({ kind: "info", text });
-            if (scope === "library") void refresh();
-            if (device) {
-              if (scope === "kobo") {
-                contents.clearChanges();
-                transfers.clear();
-              }
-              touch();
-              refreshCopies(device);
-              void refreshCollections(device);
-            }
-          }}
-          onClose={() => close("reverting")}
-        />
-      )}
-      {open.checking && (
-        <LibraryCheck
-          books={new Map(books.map((b) => [b.id, b]))}
-          onShow={(id) => {
-            close("checking");
-            showView("library");
-            setSelected(new Set([id]));
-          }}
-          mount={device?.mount ?? null}
-          onCovers={(findings) => {
-            close("checking");
-            const ids = findings.flatMap((f) => f.book_ids);
-            show("fixing", {
-              purpose: { kind: "covers" },
-              batch: {
-                ids,
-                failed: [],
-                review: {
-                  findings: findings.flatMap((f) =>
-                    f.check === "no_cover" || f.check === "small_cover"
-                      ? [
-                          {
-                            issue: f.check,
-                            book_id: f.book_ids[0],
-                            detail: f.detail,
-                          },
-                        ]
-                      : [],
-                  ),
-                  duplicates: [],
-                  bulk: true,
-                },
-              },
-            });
-          }}
-          onChanged={libraryChanged}
-          onClose={() => close("checking")}
-        />
-      )}
-      {open.tools && (
+      {dialogs.open.tools && (
         <LibraryToolsWindow
           actions={actions}
           show={show}
@@ -1081,101 +527,42 @@ export default function App() {
           onClose={closeTools}
         />
       )}
-      {open.tuningUp && (
-        <TuneUp
-          ids={books.map((b) => b.id)}
-          mount={device?.mount ?? null}
-          onChanged={async () => {
-            await refresh();
-            setEnhanced((n) => n + 1);
-            void refreshCopies(device);
-          }}
-          onDone={({ review, ...left }) => {
-            close("tuningUp");
-            show("fixing", {
-              purpose: { kind: "tune-up", ...left },
-              batch: {
-                ids: books.map((b) => b.id),
-                failed: [],
-                review: { ...review, bulk: true },
-              },
-            });
-          }}
-          onClose={() => close("tuningUp")}
-        />
-      )}
-      {open.fixing && (
-        <ImportReview
-          batch={open.fixing.batch}
-          purpose={open.fixing.purpose}
-          books={new Map(books.map((b) => [b.id, b]))}
-          mount={device?.mount ?? null}
-          canUpscale={canUpscale}
-          onKobo={(id) => onDevice.has(id)}
-          kobo={null}
-          statuses={statuses}
-          batchTransfer={null}
-          prepareRemove={prepareLibraryRemoval}
-          onChanged={libraryChanged}
-          onClose={() => close("fixing")}
-        />
-      )}
-      {open.enhancing && (
-        <EnhanceReview
-          ids={open.enhancing}
-          mount={device?.mount ?? null}
-          onApplied={(updated) => {
-            replace(updated);
-            setEnhanced((n) => n + 1);
-          }}
-          kobo={
-            device
-              ? {
-                  isOnKobo: (id) => onDevice.has(id),
-                  update: async (ids) => {
-                    const outcomes = await changes.update(device, ids);
-                    await refreshCopies(device);
-                    touch();
-                    const failed = outcomes.find((o) => "Err" in o.result);
-                    if (failed && "Err" in failed.result)
-                      throw new Error(failed.result.Err);
-                  },
-                }
-              : undefined
-          }
-          onClose={() => close("enhancing")}
-        />
-      )}
-      {reviews.current && (
-        <ImportReview
-          key={reviews.current.ids.join()}
-          batch={reviews.current}
-          books={new Map(books.map((b) => [b.id, b]))}
-          mount={device?.mount ?? null}
-          canUpscale={canUpscale}
-          onKobo={(id) => onDevice.has(id)}
-          kobo={
-            writable
-              ? { name: writable.model, send: sending.sendReviewed }
-              : null
-          }
-          statuses={statuses}
-          batchTransfer={transfers.batch}
-          prepareRemove={prepareLibraryRemoval}
-          onChanged={libraryChanged}
-          onClose={reviews.next}
-        />
-      )}
-      {open.duplicates && (
-        <DuplicateReview
-          place="library"
-          groups={open.duplicates}
-          prepareRemove={(ids) => prepareLibraryRemoval(ids.map(Number))}
-          dismiss={(key) => dismissDuplicates(key, null)}
-          onChanged={refresh}
-          onClose={() => close("duplicates")}
-        />
-      )}
+      <LibraryDialogs
+        dialogs={dialogs}
+        library={library}
+        device={device}
+        contents={contents}
+        transfers={transfers}
+        collecting={alreadyThere.length}
+        onNewCollection={sending.addToCollection}
+        onExport={(ids, request) =>
+          void runExport(ids, request, { runBookOperation, setWorking, notify })
+        }
+        onAdded={reviews.add}
+        onShowBook={(id) => {
+          view.show("library");
+          setSelected(new Set([id]));
+        }}
+        onReverted={deselect}
+        onFixed={onFixed}
+        onEnhanced={onEnhanced}
+        notify={notify}
+      />
+      <BookReviews
+        dialogs={dialogs}
+        library={library}
+        reviews={reviews}
+        device={device}
+        writable={writable}
+        contents={contents}
+        changes={changes}
+        transfers={transfers}
+        canUpscale={canUpscale}
+        prepareRemove={prepareRemoval}
+        onSend={sending.sendReviewed}
+        onFixed={onFixed}
+        onEnhanced={onEnhanced}
+      />
     </div>
   );
 }
