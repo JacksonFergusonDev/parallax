@@ -36,6 +36,7 @@ pub struct Extent {
 
 /// Reading extent of one spine document, in reading order.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "bindings", derive(specta::Type))]
 pub struct SectionExtent {
     /// Zip entry path relative to the archive root, matching foliate's section id.
     pub href: String,

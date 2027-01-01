@@ -35,6 +35,7 @@ const STAMP: &str = "%Y%m%d-%H%M%S%.3f";
 
 /// A point the library can go back to, newest first in [`snapshots`].
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "bindings", derive(specta::Type))]
 pub struct Snapshot {
     #[serde(default)]
     pub file: String,
@@ -52,6 +53,7 @@ pub struct Snapshot {
 }
 
 #[derive(Debug, Clone, Default, Serialize)]
+#[cfg_attr(feature = "bindings", derive(specta::Type))]
 pub struct SnapshotRestore {
     /// The snapshot of how the library was just before going back.
     pub safety_snapshot: String,

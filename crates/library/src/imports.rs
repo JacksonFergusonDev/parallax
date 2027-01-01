@@ -29,6 +29,7 @@ const STAGING_DIR: &str = "importing";
 const ABANDONED: Duration = Duration::from_hours(24);
 
 #[derive(Debug, Clone, Serialize)]
+#[cfg_attr(feature = "bindings", derive(specta::Type))]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum ImportOutcome {
     Added {

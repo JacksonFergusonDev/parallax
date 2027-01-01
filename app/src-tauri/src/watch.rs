@@ -7,11 +7,12 @@ use std::time::Duration;
 
 use parallax_core::settings::{self, WATCH_FOLDER, WATCH_FOLDER_TRASH};
 use parallax_core::watch::Watcher;
-use tauri::{AppHandle, Emitter, EventTarget, Manager, State};
+use tauri::{AppHandle, Manager, State};
 
 use crate::app_windows;
 use crate::blocking::blocking;
 use crate::error::{CmdResult, err};
+use crate::events::Event;
 use crate::shared_library::SharedLibrary;
 use crate::state::AppState;
 
@@ -19,7 +20,7 @@ use crate::state::AppState;
 /// decide it's finished, so a book shows up within about twice this.
 const EVERY: Duration = Duration::from_secs(4);
 /// The event the main window adds books from.
-const FOUND: &str = "watch-folder-found";
+pub const FOUND: Event<Vec<PathBuf>> = Event::new("watch-folder-found");
 
 fn folder(library: &SharedLibrary) -> Option<PathBuf> {
     settings::read(&library.lock(), WATCH_FOLDER)
@@ -42,8 +43,7 @@ pub fn start(app: &AppHandle) -> tauri::Result<()> {
                 };
                 let found = watcher.scan(&folder);
                 if !found.is_empty() {
-                    let _ =
-                        app.emit_to(EventTarget::webview_window(app_windows::MAIN), FOUND, found);
+                    FOUND.emit_to(&app, app_windows::MAIN, &found);
                 }
             }
         })?;

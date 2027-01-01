@@ -45,6 +45,7 @@ pub enum GoodreadsError {
 
 /// The exclusive shelf every Goodreads book is on.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[cfg_attr(feature = "bindings", derive(specta::Type))]
 #[serde(rename_all = "snake_case")]
 pub enum Shelf {
     Read,
@@ -76,6 +77,7 @@ impl Shelf {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "bindings", derive(specta::Type))]
 pub struct Series {
     pub name: String,
     /// As Goodreads writes it: "1", "0.5", or a range like "1-3".
@@ -84,6 +86,7 @@ pub struct Series {
 
 /// A place on a shelf, with its 1-based position when the export gave one.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "bindings", derive(specta::Type))]
 pub struct OnShelf {
     pub name: String,
     pub position: Option<u32>,
@@ -91,6 +94,7 @@ pub struct OnShelf {
 
 /// Saved as JSON in the library, so a field added later needs a default.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "bindings", derive(specta::Type))]
 pub struct Book {
     pub goodreads_id: String,
     /// The title without its trailing "(Series, #N)".
@@ -337,6 +341,7 @@ fn shelves(names: &str, with_positions: &str) -> Vec<OnShelf> {
 
 /// Fields you can change here that an export can also change.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "bindings", derive(specta::Type))]
 #[serde(rename_all = "snake_case")]
 pub enum Field {
     Shelf,
@@ -484,6 +489,7 @@ fn rebuild_shelves(out: &mut Book, mine: &Book, theirs: &Book, custom: &BTreeSet
 
 /// Who wins when you and the export both changed the same thing.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "bindings", derive(specta::Type))]
 #[serde(rename_all = "snake_case")]
 pub enum Pick {
     /// Keep what you set here. The recommended choice.
@@ -493,6 +499,7 @@ pub enum Pick {
 
 /// What to do with a saved book a newer export no longer has.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "bindings", derive(specta::Type))]
 #[serde(rename_all = "snake_case")]
 pub enum MissingPick {
     /// Keep it as a book of your own. The recommended choice.
@@ -504,6 +511,7 @@ pub enum MissingPick {
 /// recommended choice, so `Resolutions::default()` is "use the recommended
 /// choices for everything" and no import is ever left half-decided.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "bindings", derive(specta::Type))]
 pub struct Resolutions {
     #[serde(default)]
     pub conflicts: BTreeMap<String, Pick>,
@@ -522,6 +530,7 @@ impl Resolutions {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "bindings", derive(specta::Type))]
 pub struct FieldChange {
     pub field: Field,
     pub label: &'static str,
@@ -533,6 +542,7 @@ pub struct FieldChange {
 
 /// A book you changed here and the export changed too, differently.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "bindings", derive(specta::Type))]
 pub struct Conflict {
     pub goodreads_id: String,
     pub title: String,
@@ -542,6 +552,7 @@ pub struct Conflict {
 
 /// A saved book the export no longer has.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "bindings", derive(specta::Type))]
 pub struct MissingBook {
     pub goodreads_id: String,
     pub title: String,
@@ -552,6 +563,7 @@ pub struct MissingBook {
 
 /// What importing an export would do, before anything is saved.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "bindings", derive(specta::Type))]
 pub struct ImportPlan {
     pub added: usize,
     pub updated: usize,
@@ -567,6 +579,7 @@ pub struct ImportPlan {
 /// What an export holds: how many books, on which shelves, and how many are
 /// already in the library.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "bindings", derive(specta::Type))]
 pub struct ExportSummary {
     pub books: usize,
     pub read: usize,
@@ -579,6 +592,7 @@ pub struct ExportSummary {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "bindings", derive(specta::Type))]
 pub struct ShelfSummary {
     pub name: String,
     pub books: usize,
@@ -637,6 +651,7 @@ impl ImportPlan {
 
 /// What importing did.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "bindings", derive(specta::Type))]
 pub struct ImportReport {
     pub added: usize,
     pub updated: usize,
@@ -918,6 +933,7 @@ pub fn saved(lib: &Library) -> Result<Vec<Book>, GoodreadsError> {
 
 /// What your Goodreads shelves say about a book in the library.
 #[derive(Debug, Clone, PartialEq, Serialize)]
+#[cfg_attr(feature = "bindings", derive(specta::Type))]
 pub struct LibraryMatch {
     pub goodreads_id: String,
     pub shelf: Shelf,
@@ -979,6 +995,7 @@ pub fn library_matches(
 
 /// A change you make here. Anything left out stays as it is.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "bindings", derive(specta::Type))]
 pub struct Edit {
     pub shelf: Option<Shelf>,
     /// 1 to 5; 0 clears it.

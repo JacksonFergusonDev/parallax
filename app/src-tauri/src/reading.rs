@@ -11,9 +11,12 @@ use crate::kindle;
 use crate::state::AppState;
 
 #[derive(Serialize)]
+#[cfg_attr(test, derive(specta::Type))]
 pub struct SavedStats {
     device_serial: String,
     taken_at: String,
+    /// As saved, so stats from an older version lack what was added since.
+    #[cfg_attr(test, specta(type = parallax_core::kobo::stats::ReadingStats))]
     stats: serde_json::Value,
 }
 

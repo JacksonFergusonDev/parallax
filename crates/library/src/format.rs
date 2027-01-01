@@ -7,6 +7,7 @@ use serde::{Deserialize, Serialize};
 
 /// The stored file's format; comics are always kept as CBZ.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "bindings", derive(specta::Type))]
 #[serde(rename_all = "snake_case")]
 pub enum Format {
     Epub,
@@ -24,6 +25,7 @@ impl Format {
 
 /// What the user thinks of it as, for filtering and defaults.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "bindings", derive(specta::Type))]
 #[serde(rename_all = "snake_case")]
 pub enum Kind {
     Book,
@@ -33,6 +35,7 @@ pub enum Kind {
 
 /// Which way pages turn.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "bindings", derive(specta::Type))]
 #[serde(rename_all = "snake_case")]
 pub enum Direction {
     Ltr,

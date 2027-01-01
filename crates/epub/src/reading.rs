@@ -15,6 +15,7 @@ const MAX_ENTRY: u64 = 256 * 1024 * 1024;
 
 /// A file inside a book.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "bindings", derive(specta::Type))]
 pub struct Entry {
     pub name: String,
     pub size: u64,

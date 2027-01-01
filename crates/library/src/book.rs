@@ -9,6 +9,7 @@ use crate::{
 };
 
 #[derive(Debug, Clone, Serialize, PartialEq)]
+#[cfg_attr(feature = "bindings", derive(specta::Type))]
 pub struct Book {
     pub id: i64,
     pub title: String,

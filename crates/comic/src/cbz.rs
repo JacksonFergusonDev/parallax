@@ -53,6 +53,7 @@ pub struct Page {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+#[cfg_attr(feature = "bindings", derive(specta::Type))]
 pub struct Chapter {
     /// Zero-based page in reading order.
     pub page: usize,

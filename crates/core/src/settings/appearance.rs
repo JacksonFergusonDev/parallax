@@ -8,6 +8,7 @@ use super::{READER, SettingError, THEME};
 
 /// The whole app's appearance. Readers follow it unless they choose otherwise.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "bindings", derive(specta::Type))]
 #[serde(rename_all = "lowercase")]
 pub enum AppTheme {
     /// Light or dark as macOS is.
@@ -44,6 +45,7 @@ impl AppTheme {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "bindings", derive(specta::Type))]
 #[serde(rename_all = "lowercase")]
 enum Theme {
     /// As the app is.
@@ -58,6 +60,7 @@ enum Theme {
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "bindings", derive(specta::Type))]
 #[serde(rename_all = "lowercase")]
 enum Flow {
     #[default]
@@ -66,6 +69,7 @@ enum Flow {
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "bindings", derive(specta::Type))]
 #[serde(rename_all = "lowercase")]
 enum Measure {
     Narrow,
@@ -75,6 +79,7 @@ enum Measure {
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "bindings", derive(specta::Type))]
 #[serde(rename_all = "lowercase")]
 enum Spread {
     /// Two pages side by side when the window is wide enough.
@@ -84,6 +89,7 @@ enum Spread {
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "bindings", derive(specta::Type))]
 #[serde(rename_all = "lowercase")]
 enum Spacing {
     /// The publisher's line height.
@@ -96,6 +102,7 @@ enum Spacing {
 /// Each field falls back to its default, so settings saved by an older build
 /// still load. Unknown values are refused.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "bindings", derive(specta::Type))]
 #[serde(rename_all = "camelCase", default)]
 pub struct ReaderSettings {
     /// Percent of the book's own text size.

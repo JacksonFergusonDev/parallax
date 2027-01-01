@@ -20,20 +20,21 @@ use parallax_core::settings::{
     self as core_settings, UPDATES_AUTO, UPDATES_DOWNLOAD, UPDATES_SKIPPED,
 };
 use serde::Serialize;
-use tauri::{AppHandle, Emitter, EventTarget, Manager, State};
+use tauri::{AppHandle, Manager, State};
 use tauri_plugin_dialog::{DialogExt, MessageDialogKind};
 use tauri_plugin_updater::{Update, UpdaterExt};
 
 use crate::app_windows::{self, MAIN};
 use crate::blocking::blocking;
 use crate::error::{CmdResult, err};
+use crate::events::Event;
 use crate::preferences;
 use crate::state::AppState;
 
 /// The event the main window gets when an update is found.
-const AVAILABLE: &str = "update-available";
+pub const AVAILABLE: Event<Available> = Event::new("update-available");
 /// The event the main window gets as an update downloads.
-const PROGRESS: &str = "update-progress";
+pub const PROGRESS: Event<Progress> = Event::new("update-progress");
 const FIRST_CHECK: Duration = Duration::from_secs(8);
 const CHECK_EVERY: Duration = Duration::from_hours(24);
 
@@ -64,6 +65,7 @@ impl Pending {
 
 /// What the main window shows about an update.
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+#[cfg_attr(test, derive(specta::Type))]
 #[serde(rename_all = "camelCase")]
 pub struct Available {
     pub version: String,
@@ -86,8 +88,9 @@ impl From<&Update> for Available {
 }
 
 #[derive(Debug, Clone, Serialize)]
+#[cfg_attr(test, derive(specta::Type))]
 #[serde(rename_all = "camelCase")]
-struct Progress {
+pub struct Progress {
     downloaded: u64,
     total: Option<u64>,
 }
@@ -165,7 +168,7 @@ pub async fn check(app: &AppHandle, manual: bool) {
             if manual {
                 let _ = app_windows::show_library(app);
             }
-            let _ = app.emit_to(EventTarget::webview_window(MAIN), AVAILABLE, available);
+            AVAILABLE.emit_to(app, MAIN, &available);
         }
         Ok(None) if manual => {
             let version = app.package_info().version.to_string();
@@ -221,11 +224,7 @@ pub async fn update_install(app: AppHandle, pending: State<'_, Pending>) -> CmdR
         .download_and_install(
             |chunk, total| {
                 downloaded += chunk as u64;
-                let _ = app.emit_to(
-                    EventTarget::webview_window(MAIN),
-                    PROGRESS,
-                    Progress { downloaded, total },
-                );
+                PROGRESS.emit_to(&app, MAIN, &Progress { downloaded, total });
             },
             || {},
         )

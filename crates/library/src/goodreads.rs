@@ -52,6 +52,7 @@ pub enum GoodreadsWrite {
 
 /// An export you imported, as recorded when you imported it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "bindings", derive(specta::Type))]
 pub struct GoodreadsImport {
     pub imported_at: DateTime<Utc>,
     pub file_name: Option<String>,

@@ -10,7 +10,9 @@ use serde_json::Value;
 
 const SERVICE: &str = "https://api.kobobooks.com/1.0/UpgradeCheck/Device";
 
+/// Newer software than a Kobo has.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "bindings", derive(specta::Type))]
 pub struct FirmwareUpdate {
     pub current: String,
     pub available: String,

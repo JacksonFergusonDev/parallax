@@ -6,6 +6,10 @@ edition.workspace = true
 publish.workspace = true
 license.workspace = true
 
+[features]
+# Describes the types the app's windows see, for app/src/api/bindings.ts.
+bindings = ["dep:specta"]
+
 [dependencies]
 parallax-epub.workspace = true
 parallax-library.workspace = true
@@ -14,6 +18,7 @@ rusqlite = { workspace = true, features = ["hooks"] }
 serde.workspace = true
 thiserror.workspace = true
 unicode-normalization.workspace = true
+specta = { workspace = true, optional = true }
 
 [dev-dependencies]
 serde_json.workspace = true

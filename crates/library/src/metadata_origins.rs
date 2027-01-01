@@ -5,6 +5,7 @@ use serde::{Deserialize, Serialize};
 use crate::Book;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[cfg_attr(feature = "bindings", derive(specta::Type))]
 #[serde(rename_all = "snake_case")]
 pub enum MetadataField {
     Authors,
@@ -54,6 +55,7 @@ impl MetadataField {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "bindings", derive(specta::Type))]
 #[serde(tag = "kind", content = "sources", rename_all = "snake_case")]
 pub enum MetadataOrigin {
     Manual,

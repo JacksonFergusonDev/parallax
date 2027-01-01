@@ -13,6 +13,7 @@ use crate::db::{KoboDb, columns};
 use crate::error::Result;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "bindings", derive(specta::Type))]
 #[serde(rename_all = "snake_case")]
 pub enum AnnotationKind {
     Highlight,

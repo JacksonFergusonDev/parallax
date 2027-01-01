@@ -7,6 +7,7 @@ use serde::{Deserialize, Serialize};
 use crate::{Error, Library, Result};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "bindings", derive(specta::Type))]
 #[serde(rename_all = "snake_case")]
 pub enum RuleKind {
     /// One collection per series.
@@ -43,6 +44,7 @@ impl RuleKind {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "bindings", derive(specta::Type))]
 pub struct Rule {
     /// 0 for a rule not saved yet.
     pub id: i64,

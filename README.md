@@ -86,6 +86,7 @@ Run `just sync` to set up the checkout and `prek install` to enable the Git hook
 ```bash
 just          # list available recipes
 just sync     # native kepubify sidecar and locked UI dependencies
+just bindings # TypeScript types from the Rust commands, after changing one
 just dev      # run the app with hot reload
 just dev-optimized # build and run it as a release behaves (slower to build, no hot reload)
 just check-scripts # Python formatting, lint, types and tests

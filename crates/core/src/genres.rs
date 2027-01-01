@@ -40,6 +40,7 @@ pub fn normalize_tags(tags: &[String]) -> Vec<String> {
 
 /// A tag to rename across the library.
 #[derive(Debug, Clone, PartialEq, Serialize)]
+#[cfg_attr(feature = "bindings", derive(specta::Type))]
 pub struct TagChange {
     pub from: String,
     pub to: String,
@@ -51,6 +52,7 @@ pub struct TagChange {
 
 /// A Kobo collection to rename, or merge into the standard one.
 #[derive(Debug, Clone, PartialEq, Serialize)]
+#[cfg_attr(feature = "bindings", derive(specta::Type))]
 pub struct CollectionTidy {
     pub from: String,
     pub to: String,
@@ -61,6 +63,7 @@ pub struct CollectionTidy {
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize)]
+#[cfg_attr(feature = "bindings", derive(specta::Type))]
 pub struct TidyPlan {
     pub tags: Vec<TagChange>,
     pub collections: Vec<CollectionTidy>,
@@ -129,12 +132,14 @@ pub fn plan(
 
 /// The changes the user chose: (from, to) pairs from a [`TidyPlan`].
 #[derive(Debug, Clone, Default, Deserialize)]
+#[cfg_attr(feature = "bindings", derive(specta::Type))]
 pub struct TidyChoice {
     pub tags: Vec<(String, String)>,
     pub collections: Vec<(String, String)>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize)]
+#[cfg_attr(feature = "bindings", derive(specta::Type))]
 pub struct TidyResult {
     /// Library books whose tags changed.
     pub books: usize,

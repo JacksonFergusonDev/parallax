@@ -477,6 +477,7 @@ fn read_existing(path: &Path, name: &str) -> Option<Existing> {
 
 /// A file left alone, and where this export went instead.
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+#[cfg_attr(feature = "bindings", derive(specta::Type))]
 pub struct Kept {
     pub file: String,
     pub written_as: String,
@@ -484,6 +485,7 @@ pub struct Kept {
 
 /// What a folder export did, by file name.
 #[derive(Debug, Default, Clone, Serialize, PartialEq, Eq)]
+#[cfg_attr(feature = "bindings", derive(specta::Type))]
 pub struct FolderReport {
     pub created: Vec<String>,
     pub updated: Vec<String>,
@@ -696,6 +698,7 @@ pub fn export_folder<S: std::hash::BuildHasher>(
 
 /// How to write highlights out.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Deserialize)]
+#[cfg_attr(feature = "bindings", derive(specta::Type))]
 #[serde(rename_all = "lowercase")]
 pub enum Format {
     /// A Markdown file for each book, in a folder.
@@ -718,6 +721,7 @@ pub enum Error {
 }
 
 #[derive(Debug, Clone, Serialize)]
+#[cfg_attr(feature = "bindings", derive(specta::Type))]
 pub struct Exported {
     pub highlights: usize,
     pub books: usize,

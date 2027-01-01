@@ -15,13 +15,13 @@ use tauri::ipc::Response;
 use tauri::utils::config::BackgroundThrottlingPolicy;
 use tauri::webview::NewWindowResponse;
 use tauri::{
-    AppHandle, Emitter, EventTarget, Manager, State, Url, Webview, WebviewUrl,
-    WebviewWindowBuilder, WindowEvent,
+    AppHandle, Manager, State, Url, Webview, WebviewUrl, WebviewWindowBuilder, WindowEvent,
 };
 
 use crate::app_windows::READER_PREFIX;
 use crate::blocking::blocking;
 use crate::error::{CmdResult, err};
+use crate::events::Event;
 use crate::reader_place::{self, Places, ReaderPlace};
 use crate::state::AppState;
 use crate::{app_windows, menu, preferences};
@@ -101,6 +101,7 @@ pub fn close_windows(app: &AppHandle, ids: Option<&[i64]>) {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(specta::Type))]
 #[serde(rename_all = "lowercase")]
 enum HighlightColor {
     Yellow,
@@ -123,6 +124,7 @@ impl HighlightColor {
 /// A highlight as the reader sends it: typed and bounded, as it comes from
 /// the same window as the book.
 #[derive(Debug, Clone, PartialEq, Deserialize)]
+#[cfg_attr(test, derive(specta::Type))]
 pub struct HighlightInput {
     cfi: String,
     href: String,
@@ -163,6 +165,7 @@ impl HighlightInput {
 }
 
 #[derive(Serialize)]
+#[cfg_attr(test, derive(specta::Type))]
 pub struct ReaderBook {
     title: String,
     entries: Vec<Entry>,
@@ -179,6 +182,7 @@ pub struct ReaderBook {
 }
 
 #[derive(Serialize)]
+#[cfg_attr(test, derive(specta::Type))]
 struct ComicBook {
     direction: Direction,
     cover: usize,
@@ -187,6 +191,7 @@ struct ComicBook {
 }
 
 #[derive(Serialize)]
+#[cfg_attr(test, derive(specta::Type))]
 struct ComicPage {
     width: u32,
     height: u32,
@@ -513,6 +518,7 @@ pub async fn reader_save_settings(
 }
 
 #[derive(Serialize)]
+#[cfg_attr(test, derive(specta::Type))]
 #[serde(untagged)]
 pub enum StoredHighlight {
     Device(DeviceReaderHighlight),
@@ -600,13 +606,13 @@ pub async fn reader_define(
     blocking(move || Ok(parallax_dictionary::lookup(&query))).await
 }
 
+/// The event the main window gets when a reader makes, changes or removes a
+/// highlight.
+pub const HIGHLIGHTS_CHANGED: Event<()> = Event::new("highlights-changed");
+
 /// Tells the library window, which shows highlights and counts them.
 fn highlights_changed(app: &AppHandle) {
-    let _ = app.emit_to(
-        EventTarget::webview_window(app_windows::MAIN),
-        "highlights-changed",
-        (),
-    );
+    HIGHLIGHTS_CHANGED.emit_to(app, app_windows::MAIN, &());
 }
 
 #[cfg(test)]

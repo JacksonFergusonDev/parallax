@@ -4,17 +4,18 @@ use std::path::PathBuf;
 
 use parallax_core::enhance::{Accepted, DeviceClues, Proposal};
 use parallax_library::LibraryHandle;
-use tauri::{AppHandle, Emitter, State};
+use tauri::{AppHandle, State};
 use tauri_plugin_opener::OpenerExt;
 
 use crate::blocking::blocking;
 use crate::error::{CmdResult, err};
+use crate::events::Event;
 use crate::library_book::{LibraryBook, with_covers};
 use crate::progress::ImportProgress;
 use crate::state::AppState;
 
 /// Event carrying [`ImportProgress`] while series and genres are looked up.
-const ENHANCE_PROGRESS: &str = "enhance-progress";
+pub const ENHANCE_PROGRESS: Event<ImportProgress> = Event::new("enhance-progress");
 
 /// Metadata proposals for `ids`, using a connected Kobo's series and
 /// folders too when `mount` is given.
@@ -63,9 +64,9 @@ pub async fn enhance_propose(
                 if metron_issue.is_some() {
                     return;
                 }
-                let _ = app.emit(
-                    ENHANCE_PROGRESS,
-                    ImportProgress {
+                ENHANCE_PROGRESS.emit(
+                    &app,
+                    &ImportProgress {
                         index,
                         total,
                         title: title.to_owned(),

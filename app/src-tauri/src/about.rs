@@ -32,6 +32,7 @@ pub fn open_window(app: &AppHandle) -> tauri::Result<()> {
 }
 
 #[derive(Serialize)]
+#[cfg_attr(test, derive(specta::Type))]
 pub struct AboutInfo {
     version: String,
     theme: AppTheme,

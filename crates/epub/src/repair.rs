@@ -37,6 +37,7 @@ const MAX_REPAIRED: usize = 256 << 20;
 
 /// How many broken links and pictures can be put right, and how.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "bindings", derive(specta::Type))]
 pub struct RepairCounts {
     /// Cover pages that will show the book's cover again.
     pub covers: usize,

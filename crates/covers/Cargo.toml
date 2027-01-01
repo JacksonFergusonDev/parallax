@@ -6,12 +6,17 @@ edition.workspace = true
 publish.workspace = true
 license.workspace = true
 
+[features]
+# Describes the types the app's windows see, for app/src/api/bindings.ts.
+bindings = ["dep:specta"]
+
 [dependencies]
 parallax-metadata.workspace = true
 reqwest.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
+specta = { workspace = true, optional = true }
 
 [lints]
 workspace = true

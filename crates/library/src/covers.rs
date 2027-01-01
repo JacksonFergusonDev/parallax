@@ -23,6 +23,7 @@ const SMALL_COVER_HEIGHT: u32 = 1200;
 
 /// How well a cover will fill an e-reader's screen.
 #[derive(Debug, Clone, Copy, Serialize, PartialEq, Eq)]
+#[cfg_attr(feature = "bindings", derive(specta::Type))]
 #[serde(rename_all = "snake_case")]
 pub enum CoverQuality {
     /// Visibly soft or pixellated.

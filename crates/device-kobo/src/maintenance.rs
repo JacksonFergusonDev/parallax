@@ -95,6 +95,7 @@ pub fn set_read_status(
 
 /// Collections that exist more than once under the same name.
 #[derive(Debug, Clone, PartialEq, Serialize)]
+#[cfg_attr(feature = "bindings", derive(specta::Type))]
 pub struct DuplicateCollection {
     pub name: String,
     pub copies: usize,
@@ -219,6 +220,7 @@ pub fn remove_orphaned_images(device: &KoboDevice) -> Result<(usize, u64)> {
 
 /// A database entry whose file is gone, or a file the database doesn't list.
 #[derive(Debug, Clone, PartialEq, Serialize)]
+#[cfg_attr(feature = "bindings", derive(specta::Type))]
 pub struct Mismatch {
     /// Relative to the mount point.
     pub path: String,

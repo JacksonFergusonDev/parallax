@@ -16,6 +16,7 @@ const DATABASE: &str = "statistics.sqlite3";
 const SETTINGS: &str = ".adds/koreader/settings";
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
+#[cfg_attr(feature = "bindings", derive(specta::Type))]
 #[serde(tag = "status", rename_all = "snake_case")]
 pub enum KoReaderStats {
     Available {
@@ -26,6 +27,7 @@ pub enum KoReaderStats {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
+#[cfg_attr(feature = "bindings", derive(specta::Type))]
 pub struct KoReaderBook {
     pub id: i64,
     pub title: String,

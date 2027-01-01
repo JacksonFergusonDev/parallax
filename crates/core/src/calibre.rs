@@ -443,6 +443,7 @@ fn format_index(index: f64) -> String {
 
 /// What importing the library would do, without changing anything.
 #[derive(Debug, Clone, Default, PartialEq, Serialize)]
+#[cfg_attr(feature = "bindings", derive(specta::Type))]
 pub struct CalibrePreview {
     pub total: usize,
     /// Books with an EPUB (or KEPUB) not yet in this library.
@@ -511,6 +512,7 @@ fn identifiers(book: &CalibreBook) -> Vec<Identifier> {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
+#[cfg_attr(feature = "bindings", derive(specta::Type))]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum CalibreImport {
     Added {
@@ -526,10 +528,12 @@ pub enum CalibreImport {
 }
 
 #[derive(Debug, Serialize)]
+#[cfg_attr(feature = "bindings", derive(specta::Type))]
 pub struct CalibreImportOutcome {
     pub calibre_id: i64,
     pub title: String,
     #[serde(serialize_with = "crate::wire::result")]
+    #[cfg_attr(feature = "bindings", specta(type = Result<CalibreImport, String>))]
     pub result: Result<CalibreImport, ingest::Error>,
 }
 

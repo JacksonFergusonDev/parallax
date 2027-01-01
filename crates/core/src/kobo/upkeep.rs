@@ -10,6 +10,7 @@ use serde::Serialize;
 
 /// What "Check this Kobo" found. Only reads the device.
 #[derive(Debug, Clone, Serialize)]
+#[cfg_attr(feature = "bindings", derive(specta::Type))]
 pub struct Health {
     /// Entries whose file is gone: they show as books that won't open.
     pub missing_files: Vec<Mismatch>,
@@ -60,6 +61,7 @@ pub fn merge_collections(
 
 /// What Parallax's `/.parallax/` records say about a Kobo.
 #[derive(Debug, Serialize)]
+#[cfg_attr(feature = "bindings", derive(specta::Type))]
 pub struct History {
     #[serde(flatten)]
     pub state: DeviceState,

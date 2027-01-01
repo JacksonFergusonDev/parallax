@@ -5,16 +5,17 @@ use std::path::PathBuf;
 use parallax_convert::Kepubify;
 use parallax_library::LibraryHandle;
 use serde::Deserialize;
-use tauri::ipc::JavaScriptChannelId;
 use tauri::{AppHandle, State, Webview};
 
 use crate::blocking::blocking;
 use crate::error::{CmdResult, err};
+use crate::progress::{BookProgress, ReportTo};
 use crate::state::AppState;
 use crate::{preferences, progress};
 
 /// How the Export Library dialog asks for books to be exported.
 #[derive(Debug, Deserialize)]
+#[cfg_attr(test, derive(specta::Type))]
 pub struct ExportRequest {
     /// `true` for one ZIP archive, `false` for a folder.
     archive: bool,
@@ -30,14 +31,14 @@ pub struct ExportRequest {
 #[tauri::command]
 pub async fn library_export(
     webview: Webview,
-    progress: Option<JavaScriptChannelId>,
+    progress: ReportTo<BookProgress>,
     state: State<'_, AppState>,
     ids: Vec<i64>,
     destination: PathBuf,
     request: ExportRequest,
 ) -> CmdResult<Vec<parallax_core::export::Exported>> {
     use parallax_core::export::{BookFormat, Destination, ExportOptions, export_books};
-    let progress = progress.map(|id| id.channel_on(webview));
+    let progress = progress.open(webview);
     let mut library = state.library.clone();
     blocking(move || {
         let settings = if request.archive && request.settings {

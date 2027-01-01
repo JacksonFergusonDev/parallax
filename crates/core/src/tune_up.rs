@@ -61,6 +61,7 @@ pub fn repair(library: &mut Library, ids: &[i64]) -> parallax_library::Result<Ve
 
 /// What tuning up fixed before looking anything up.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "bindings", derive(specta::Type))]
 pub struct Started {
     pub repaired: usize,
     /// Books whose genres got their standard names.

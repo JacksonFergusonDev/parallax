@@ -5,16 +5,17 @@ use std::path::PathBuf;
 use parallax_core::duplicates::{DeviceGroup, LibraryGroup};
 use parallax_core::enhance::Accepted;
 use parallax_library::LibraryHandle;
-use tauri::{AppHandle, Emitter, State};
+use tauri::{AppHandle, State};
 
 use crate::blocking::blocking;
 use crate::error::{CmdResult, err};
+use crate::events::Event;
 use crate::library_book::{LibraryBook, with_covers};
 use crate::progress::ImportProgress;
 use crate::state::AppState;
 
 /// Event carrying [`ImportProgress`] while the library is checked.
-const CHECK_PROGRESS: &str = "check-progress";
+pub const CHECK_PROGRESS: Event<ImportProgress> = Event::new("check-progress");
 
 /// "Check library": every book's cover, metadata and EPUB structure.
 #[tauri::command]
@@ -25,9 +26,9 @@ pub async fn library_check(
     let mut library = state.library.clone();
     blocking(move || {
         parallax_core::health::check_library(&mut library, |index, total| {
-            let _ = app.emit(
-                CHECK_PROGRESS,
-                ImportProgress {
+            CHECK_PROGRESS.emit(
+                &app,
+                &ImportProgress {
                     index,
                     total,
                     title: String::new(),

@@ -17,6 +17,7 @@ use crate::health::{Check, check_books};
 pub const AUTO_REVIEW_LIMIT: usize = 25;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize)]
+#[cfg_attr(feature = "bindings", derive(specta::Type))]
 #[serde(rename_all = "snake_case")]
 pub enum Issue {
     /// The file is unusable or has parts missing.
@@ -30,13 +31,16 @@ pub enum Issue {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
+#[cfg_attr(feature = "bindings", derive(specta::Type))]
 pub struct ReviewFinding {
     pub issue: Issue,
     pub book_id: i64,
     pub detail: String,
 }
 
+/// What's worth raising about books just added.
 #[derive(Debug, Clone, Serialize)]
+#[cfg_attr(feature = "bindings", derive(specta::Type))]
 pub struct Review {
     pub findings: Vec<ReviewFinding>,
     /// Probable duplicates involving these books.

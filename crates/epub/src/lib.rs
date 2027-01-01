@@ -73,9 +73,11 @@ pub struct Metadata {
 /// The editable subset of [`Metadata`]. Writing replaces all of these fields,
 /// except `contributors`, which is left as it is when `None`.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "bindings", derive(specta::Type))]
 pub struct MetadataEdit {
     pub title: String,
     pub authors: Vec<String>,
+    /// `None` leaves the book's contributors as they are.
     #[serde(default)]
     pub contributors: Option<Vec<Contributor>>,
     pub series: Option<String>,

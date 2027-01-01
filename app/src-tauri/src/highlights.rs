@@ -16,7 +16,9 @@ use crate::state::AppState;
 /// A highlight with its key, which only this window gets: written out, it
 /// would give away the device's serial number.
 #[derive(Serialize)]
+#[cfg_attr(test, derive(specta::Type))]
 pub struct Listed {
+    /// Stable while the highlight is.
     key: String,
     #[serde(flatten)]
     highlight: Highlight,

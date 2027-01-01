@@ -8,31 +8,37 @@ use parallax_core::settings::{
     self, AppTheme, READER, ReaderSettings, SETTINGS, Setting, SettingError, THEME,
 };
 use serde::Serialize;
-use tauri::{AppHandle, Emitter, EventTarget, Manager};
+use tauri::{AppHandle, Manager};
 
 use crate::error::{CmdResult, err};
+use crate::events::Event;
 use crate::state::AppState;
 use crate::{app_windows, reader_events, theme};
 
 /// The event main and Settings windows get when a setting changes.
-const CHANGED: &str = "setting-changed";
+pub const CHANGED: Event<Changed> = Event::new("setting-changed");
+/// The event the Settings window gets when the reader's appearance changes.
+pub const READER_CHANGED: Event<ReaderSettings> = Event::new("reader-settings-changed");
+
+/// A setting's new value.
+#[derive(Serialize)]
+#[cfg_attr(test, derive(specta::Type))]
+pub struct Changed {
+    key: String,
+    value: Option<String>,
+}
 
 /// The windows that may hear about settings: never a reader.
 const TRUSTED: [&str; 2] = [app_windows::MAIN, app_windows::SETTINGS];
 
 /// Tells the main and Settings windows, and sends theme changes to About and readers.
 fn announce(app: &AppHandle, key: &str, value: Option<&str>) {
-    #[derive(Clone, Serialize)]
-    struct Changed<'a> {
-        key: &'a str,
-        value: Option<&'a str>,
-    }
+    let changed = Changed {
+        key: key.to_owned(),
+        value: value.map(str::to_owned),
+    };
     for label in TRUSTED {
-        let _ = app.emit_to(
-            EventTarget::webview_window(label),
-            CHANGED,
-            Changed { key, value },
-        );
+        CHANGED.emit_to(app, label, &changed);
     }
     if key == THEME {
         let theme = AppTheme::parse(value);
@@ -121,11 +127,7 @@ pub fn store_reader(
         .lock()
         .set_setting(READER, Some(&json))
         .map_err(err)?;
-    let _ = app.emit_to(
-        EventTarget::webview_window(app_windows::SETTINGS),
-        "reader-settings-changed",
-        settings,
-    );
+    READER_CHANGED.emit_to(app, app_windows::SETTINGS, settings);
     reader_events::push_settings(app, &json, from);
     Ok(())
 }

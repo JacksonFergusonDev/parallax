@@ -30,6 +30,11 @@ sync:
     pnpm --dir app install --frozen-lockfile
     pnpm --dir site install --frozen-lockfile
 
+# Write app/src/api/bindings.ts from the Rust commands, events and types
+bindings:
+    PARALLAX_WRITE_BINDINGS=1 {{ in_turn }} cargo test --locked -p parallax-app --lib bindings::
+    pnpm --dir app typecheck
+
 # Format Rust, frontend, and Python code
 format: sync
     printf "\n{{ blue }}=== Formatting Code ==={{ nc }}\n"
