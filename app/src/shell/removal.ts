@@ -76,10 +76,13 @@ export function libraryRemoval({
     const transferring = working === "sending" || working === "updating";
     const read = target && !transferring ? await readCopies(target) : null;
     const reachable = target !== null && contents.isConnected(target);
-    // Not just one for each book: it can have several copies there.
+    // Not just one for each book: it can have several copies there. Without a
+    // current list, the library still shows copies it read earlier, but others
+    // may have come since.
+    const current =
+      read ?? (reachable ? knownBooksOnDevice(target.mount) : undefined);
     const copies = reachable
-      ? (read ??
-        knownBooksOnDevice(target.mount) ?? [...contents.onDevice.values()])
+      ? (current ?? [...contents.onDevice.values()])
       : [];
     const selected = new Set(ids);
     const copied = new Set(copies.map((copy) => copy.book_id));
@@ -91,11 +94,8 @@ export function libraryRemoval({
     const unsure =
       !reachable || read
         ? 0
-        : ids.filter(
-            (id) =>
-              !copied.has(id) &&
-              (!transferring || !contents.copiesRead || mayHaveLanded(id)),
-          ).length;
+        : ids.filter((id) => !copied.has(id) && (!current || mayHaveLanded(id)))
+            .length;
     const contentIds = [
       ...new Set(
         copies

@@ -1,7 +1,7 @@
 import { ask, message } from "@tauri-apps/plugin-dialog";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { OnDevice } from "../api/bindings";
-import { booksOnDevice } from "../api/devices";
+import { booksOnDevice, knownBooksOnDevice } from "../api/devices";
 import { removeBooks } from "../api/library";
 import type { SendStatus } from "../library";
 import type { DeviceChanges } from "./deviceChanges";
@@ -16,27 +16,30 @@ vi.mock("../api/devices");
 vi.mock("../api/library");
 
 const remove = vi.fn<DeviceChanges["remove"]>();
-/** Books 1 and 2 were on the Kobo when it was last read. */
+/** Books 1 and 2 were on the Kobo when it was last read. `current` says nothing
+ * has changed since. */
 const prepare = (
   working: Work | null,
   {
-    copiesRead = true,
+    current = true,
     statuses = {},
-  }: { copiesRead?: boolean; statuses?: Record<number, SendStatus> } = {},
-) =>
-  libraryRemoval({
+  }: { current?: boolean; statuses?: Record<number, SendStatus> } = {},
+) => {
+  const copies = [copyOf(1), copyOf(2)];
+  vi.mocked(knownBooksOnDevice).mockReturnValue(current ? copies : undefined);
+  return libraryRemoval({
     writable: kobo(),
     working,
     contents: {
       isConnected: () => true,
-      onDevice: new Map(copiesRead ? [1, 2].map((id) => [id, copyOf(id)]) : []),
-      copiesRead,
+      onDevice: new Map(copies.map((copy) => [copy.book_id, copy])),
     } as Partial<DeviceContents> as DeviceContents,
     transfers: { statuses } as Partial<Transfers> as Transfers,
     changes: { remove } as Partial<DeviceChanges> as DeviceChanges,
     onRemoved: () => {},
     refresh: async () => {},
   });
+};
 const question = () => vi.mocked(ask).mock.lastCall![0];
 const choice = () => vi.mocked(message).mock.lastCall![0];
 const LOSES =
@@ -93,7 +96,7 @@ describe("during a send", () => {
     expect(question()).toContain("check whether 2 of them have copies on");
   });
 
-  it("says nothing of books that can't be there", async () => {
+  it("asks plainly about books the current list shows aren't there", async () => {
     await prepare("sending", { statuses })([5, 6]);
     expect(question()).toBe("Remove 2 books from your library?");
   });
@@ -112,16 +115,22 @@ describe("during a send", () => {
     );
   });
 
-  it("claims nothing before the Kobo has been read", async () => {
-    await prepare("sending", { copiesRead: false })([1]);
-    expect(question()).toContain("check whether it has a copy on your Kobo");
+  it("vouches for no others once the last reading is out of date", async () => {
+    vi.mocked(message).mockResolvedValue(undefined as never);
+    // 5 couldn't be sent and 6 isn't part of it, but either may have come from
+    // the Kobo since.
+    await prepare("sending", { statuses, current: false })([5, 6]);
+    expect(question()).toContain("check whether they have copies on your Kobo");
+    await prepare("sending", { statuses, current: false })([1, 6]);
+    expect(choice()).toContain("One selected book has a copy on your Kobo.");
+    expect(choice()).toContain("check whether 1 other book has a copy there");
   });
 });
 
 it("stops waiting for a Kobo that's slow to answer", async () => {
   const copies = later<OnDevice[]>();
   vi.mocked(booksOnDevice).mockReturnValue(copies.promise);
-  const removal = prepare(null)([6]);
+  const removal = prepare(null, { current: false })([6]);
   await vi.advanceTimersByTimeAsync(PATIENCE - 1);
   expect(ask).not.toHaveBeenCalled();
   await vi.advanceTimersByTimeAsync(1);
@@ -134,7 +143,7 @@ it("stops waiting for a Kobo that's slow to answer", async () => {
 
 it("says so when the Kobo can't be read", async () => {
   vi.mocked(booksOnDevice).mockRejectedValue("Damaged database");
-  await prepare(null)([6]);
+  await prepare(null, { current: false })([6]);
   expect(question()).toContain("couldn't check whether it has a copy");
 });
 
