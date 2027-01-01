@@ -91,11 +91,6 @@ impl Library {
         self.book(id)
     }
 
-    /// The best image of the book's current cover; see [`BookSource::cover`].
-    pub fn cover_source(&self, id: i64) -> Result<Option<Vec<u8>>> {
-        self.source(id)?.cover()
-    }
-
     /// Goes back to the cover inside the EPUB.
     pub fn reset_cover(&mut self, id: i64) -> Result<Book> {
         self.book(id)?;

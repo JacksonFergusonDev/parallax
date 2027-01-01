@@ -1,6 +1,6 @@
-//! Small stores used by `parallax-core` workflows: which books are on a device,
-//! duplicate groups the user dismissed, app settings, reading progress,
-//! reading statistics and annotations seen on devices, and calibre imports.
+//! Small stores used by `parallax-core` workflows: duplicate groups the user
+//! dismissed, app settings, reading progress, reading statistics and annotations
+//! seen on devices, and calibre imports.
 
 use std::collections::HashSet;
 
@@ -130,17 +130,6 @@ fn highlight_row(r: &rusqlite::Row) -> rusqlite::Result<ReaderHighlight> {
 }
 
 impl Library {
-    /// Ids of books with a copy on any device.
-    pub fn books_on_any_device(&self) -> Result<HashSet<i64>> {
-        let mut stmt = self
-            .conn
-            .prepare("SELECT DISTINCT book_id FROM device_copies")?;
-        let ids = stmt
-            .query_map([], |r| r.get(0))?
-            .collect::<rusqlite::Result<_>>()?;
-        Ok(ids)
-    }
-
     /// Remembers that the group `members` (a key from `parallax-core`) in `scope`
     /// isn't a set of duplicates.
     pub fn dismiss_duplicates(&self, scope: &str, members: &str) -> Result<()> {

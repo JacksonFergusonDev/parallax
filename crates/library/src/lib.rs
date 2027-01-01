@@ -111,17 +111,3 @@ impl Library {
         &self.root
     }
 }
-
-fn similarity_key(title: &str, authors: &[String]) -> String {
-    let norm = |s: &str| {
-        s.chars()
-            .filter(|c| c.is_alphanumeric())
-            .flat_map(char::to_lowercase)
-            .collect::<String>()
-    };
-    format!(
-        "{}|{}",
-        norm(title),
-        norm(authors.first().map_or("", String::as_str))
-    )
-}

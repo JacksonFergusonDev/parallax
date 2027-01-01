@@ -168,6 +168,11 @@ impl Library {
         })
     }
 
+    /// The best image of the book's current cover; see [`BookSource::cover`].
+    pub fn cover_source(&self, id: i64) -> Result<Option<Vec<u8>>> {
+        self.source(id)?.cover()
+    }
+
     /// Writes the book with its current library metadata (and custom cover)
     /// applied to `out`; see [`BookSource::export`].
     pub fn export(&self, id: i64, out: &Path) -> Result<Book> {

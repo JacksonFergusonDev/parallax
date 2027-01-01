@@ -1,6 +1,8 @@
 //! Which books are on which devices, as far as the library knows. Copies made
 //! from the library are recorded in `source`.
 
+use std::collections::HashSet;
+
 use rusqlite::params;
 use serde::Serialize;
 
@@ -60,6 +62,17 @@ impl Library {
             })?
             .collect::<rusqlite::Result<_>>()?;
         Ok(copies)
+    }
+
+    /// Ids of books with a copy on any device.
+    pub fn books_on_any_device(&self) -> Result<HashSet<i64>> {
+        let mut stmt = self
+            .conn
+            .prepare("SELECT DISTINCT book_id FROM device_copies")?;
+        let ids = stmt
+            .query_map([], |r| r.get(0))?
+            .collect::<rusqlite::Result<_>>()?;
+        Ok(ids)
     }
 
     /// Forgets that a book is on a device (after removing it there).

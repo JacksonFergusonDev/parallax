@@ -1,5 +1,6 @@
 //! Where books' files are, and telling books apart by what's in them.
 
+use std::collections::HashMap;
 use std::fs;
 use std::io::Read;
 use std::path::{Path, PathBuf};
@@ -31,6 +32,15 @@ impl Library {
                 book_from_row,
             )
             .optional()?)
+    }
+
+    /// Each book's file hash, which names it for good, unlike its id.
+    pub fn file_hashes(&self) -> Result<HashMap<i64, String>> {
+        let mut stmt = self.conn.prepare("SELECT id, file_hash FROM books")?;
+        let hashes = stmt
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
+            .collect::<rusqlite::Result<_>>()?;
+        Ok(hashes)
     }
 }
 

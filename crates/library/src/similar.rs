@@ -8,11 +8,11 @@
 
 use std::collections::{HashMap, HashSet};
 
-use parallax_epub::Identifier;
+use parallax_epub::{Identifier, Metadata};
 use rusqlite::{OptionalExtension, Row, params};
 
 use crate::book::identifier_in;
-use crate::{Library, Result, similarity_key};
+use crate::{Book, Library, Result, normalize_authors};
 
 const WATCH: &str = "
     CREATE TEMP TABLE IF NOT EXISTS similar_stale (id INTEGER PRIMARY KEY);
@@ -86,11 +86,54 @@ impl SimilarIndex {
     }
 }
 
+fn similarity_key(title: &str, authors: &[String]) -> String {
+    let norm = |s: &str| {
+        s.chars()
+            .filter(|c| c.is_alphanumeric())
+            .flat_map(char::to_lowercase)
+            .collect::<String>()
+    };
+    format!(
+        "{}|{}",
+        norm(title),
+        norm(authors.first().map_or("", String::as_str))
+    )
+}
+
 const COLUMNS: &str = "SELECT id, title, authors, identifiers FROM books";
 
 impl Library {
+    /// A different book that is probably the same work: same ISBN, or same
+    /// title and first author ignoring case and punctuation.
+    pub(crate) fn find_similar(&self, book: &Book) -> Result<Option<i64>> {
+        self.find_matching(&book.title, &book.authors, book.isbn(), Some(book.id))
+    }
+
+    /// Whether book `id` has the title and first author of an EPUB's metadata,
+    /// ignoring case and punctuation.
+    pub fn is_same_work(&self, id: i64, meta: &Metadata) -> bool {
+        let title = meta.title.as_deref().unwrap_or_default();
+        let key = similarity_key(title, &normalize_authors(&meta.authors));
+        self.book(id).is_ok_and(|book| {
+            // You can type several authors as one, or a surname first.
+            similarity_key(&book.title, &normalize_authors(&book.authors)) == key
+        })
+    }
+
+    /// A library book with the same ISBN, or the same title and first
+    /// author, as an EPUB's metadata.
+    pub fn find_similar_to(&self, meta: &Metadata) -> Result<Option<i64>> {
+        let isbn = meta
+            .identifiers
+            .iter()
+            .find(|i| i.scheme.as_deref() == Some("isbn"))
+            .map(|i| i.value.as_str());
+        let title = meta.title.as_deref().unwrap_or_default();
+        self.find_matching(title, &normalize_authors(&meta.authors), isbn, None)
+    }
+
     /// Another book with this ISBN, or this title and first author.
-    pub(crate) fn find_matching(
+    fn find_matching(
         &self,
         title: &str,
         authors: &[String],
