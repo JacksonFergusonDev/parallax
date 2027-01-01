@@ -5,6 +5,7 @@ pub mod annotations;
 pub mod app_data;
 pub mod calibre;
 pub mod comics;
+pub mod covers;
 pub mod device_books;
 pub mod duplicates;
 pub mod enhance;

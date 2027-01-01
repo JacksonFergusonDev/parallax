@@ -22,19 +22,22 @@ use parallax_core::duplicates::{Reason, device_duplicates, library_duplicates};
 use parallax_core::enhance;
 use parallax_core::health::check_library;
 use parallax_core::ingest::import_file;
-use parallax_core::kobo::collections::{self, CollectionChange, folder_groups, reconcile_series};
-use parallax_core::kobo::device::{
-    change_reading_status, health, merge_collections, remove_from_device, restore_positions,
-    sync_annotations, sync_reader_places, sync_reading,
-};
+use parallax_core::kobo::catalog::remove_from_device;
+use parallax_core::kobo::collections::{self, CollectionChange, folder_groups};
+use parallax_core::kobo::connect::{Done, reconcile};
 use parallax_core::kobo::import::import_from_device;
+use parallax_core::kobo::reading::change_reading_status;
 use parallax_core::kobo::rules;
-use parallax_core::kobo::send::{kepub_options, send_books, send_library_books, update_on_device};
+use parallax_core::kobo::send::{
+    file_sent_books, kepub_options, send_books, send_library_books, update_on_device,
+};
 use parallax_core::kobo::stats::KoReaderStats;
+use parallax_core::kobo::upkeep::{History, health, history, merge_collections};
+use parallax_core::review::{ToReview, review};
 use parallax_core::transfer::SendOutcome;
 use parallax_device::{DeviceBook, ReadStatus};
 use parallax_device_kobo::{
-    BookCheck, KoboDb, KoboDevice, ONBOARD_PREFIX, remove_orphaned_images, tidy_apple_double,
+    KoboDb, KoboDevice, ONBOARD_PREFIX, remove_orphaned_images, tidy_apple_double,
 };
 use parallax_epub::{Contributor, MetadataEdit};
 use parallax_library::{ImportOutcome, Library, Rule, RuleKind};
@@ -193,7 +196,8 @@ enum CollectionCommand {
 #[derive(Subcommand)]
 enum RulesCommand {
     Ls,
-    /// Add a rule: `series`, `tag` or `author`.
+    /// Add a rule: `series`, `tag`, `author` or `genre`. A genre rule uses
+    /// tags that are genres, or the genre folder a book is in on the Kobo.
     Add {
         kind: String,
         /// Only make a collection once this many books share the value.
@@ -326,7 +330,7 @@ enum LibraryCommand {
         #[arg(long)]
         zip: bool,
     },
-    /// Automatic grouping rules (series/tag/author → collection).
+    /// Automatic grouping rules (series/tag/author/genre → collection).
     #[command(subcommand)]
     Rules(RulesCommand),
     /// List probable duplicate books in the library.
@@ -410,14 +414,22 @@ enum LibraryCommand {
         #[arg(long)]
         dry_run: bool,
     },
-    /// Apply series to books the Kobo has imported since they were sent (writes,
-    /// with a backup), copy reading progress into the library, and keep each
-    /// book's place the same on the Kobo and in the desktop reader.
+    /// Do what the app does when a Kobo connects, following its Settings.
+    /// Writes, with a backup.
+    ///
+    /// Applies series, grouping rules, saved places and the reading layout to
+    /// books on the Kobo, copies reading progress and highlights into the
+    /// library, and keeps each book's place the same on the Kobo and in the
+    /// desktop reader. Leaves out what's turned off in the app's Settings.
     Reconcile {
         #[arg(long)]
         mount: Option<PathBuf>,
     },
     /// Send books to the Kobo with their edited metadata, then eject. Writes files.
+    ///
+    /// Your grouping rules then add books to collections the Kobo already has,
+    /// unless you've turned that off in the app's Settings. Collections are
+    /// changed with a backup.
     Send {
         #[arg(required = true)]
         ids: Vec<i64>,
@@ -1077,9 +1089,12 @@ fn main() -> Result<()> {
         }
         Command::Kobo(KoboCommand::History { mount, limit }) => {
             let kobo = find_kobo(mount.as_deref())?;
-            let mut state = kobo.parallax_state();
+            let History {
+                state,
+                changed,
+                missing,
+            } = history(&kobo, limit);
             if cli.json {
-                state.log.truncate(limit);
                 return print_json(&state);
             }
             match &state.device {
@@ -1096,18 +1111,16 @@ fn main() -> Result<()> {
                 }
                 None => println!("Parallax has not changed this Kobo yet."),
             }
-            let checks = state.check(kobo.mount());
-            let count = |c: BookCheck| checks.iter().filter(|(_, k)| *k == c).count();
             println!(
                 "books           {} written by Parallax ({} changed since, {} gone)",
-                checks.len(),
-                count(BookCheck::Changed),
-                count(BookCheck::Missing)
+                state.books.len(),
+                changed.len(),
+                missing.len()
             );
             for problem in &state.problems {
                 println!("problem         {problem}");
             }
-            for e in state.log.iter().take(limit) {
+            for e in &state.log {
                 let what = e.detail.clone().unwrap_or_else(|| {
                     e.content_ids
                         .iter()
@@ -1266,13 +1279,7 @@ fn library_command(lib: &mut Library, command: LibraryCommand, json: bool) -> Re
             println!("{} #{} {}", success("updated"), book.id, book.title);
         }
         LibraryCommand::Covers { id } => {
-            let book = lib.book(id)?;
-            let found = parallax_covers::search(&parallax_covers::CoverQuery {
-                title: book.title.clone(),
-                author: book.authors.first().cloned(),
-                isbn: book.isbn().map(str::to_owned),
-                asin: book.asin().map(str::to_owned),
-            });
+            let found = parallax_covers::search(&parallax_core::covers::query(&lib.book(id)?));
             if json {
                 return print_json(&found);
             }
@@ -1553,59 +1560,7 @@ fn library_command(lib: &mut Library, command: LibraryCommand, json: bool) -> Re
                 for problem in &p.problems {
                     println!("  ! {problem}");
                 }
-                let catalog = p.record.as_ref().map(|r| r.catalog.label());
-                let record = p
-                    .record
-                    .as_ref()
-                    .filter(|_| {
-                        p.details.as_ref().is_some_and(|d| d.confident)
-                            || p.series
-                                .as_ref()
-                                .is_some_and(|s| s.confident && Some(s.source.as_str()) == catalog)
-                            || p.genres.iter().any(|g| {
-                                g.confident && g.sources.iter().any(|s| Some(s.as_str()) == catalog)
-                            })
-                    })
-                    .cloned();
-                let authors = p.authors.as_ref().filter(|a| a.confident);
-                accepted.push(enhance::Accepted {
-                    book_id: p.book_id,
-                    authors: authors.map_or_default(|a| a.names.clone()),
-                    author_sources: authors.map_or_default(|a| a.sources.clone()),
-                    series: p
-                        .series
-                        .as_ref()
-                        .filter(|s| s.confident)
-                        .map(|s| (s.name.clone(), s.index.clone())),
-                    genres: p
-                        .genres
-                        .iter()
-                        .filter(|g| g.confident)
-                        .map(|g| g.name.clone())
-                        .collect(),
-                    details: p
-                        .details
-                        .as_ref()
-                        .filter(|d| d.confident)
-                        .map(|d| d.values.clone()),
-                    series_source: p
-                        .series
-                        .as_ref()
-                        .filter(|s| s.confident)
-                        .map(|series| series.source.clone()),
-                    genre_sources: p
-                        .genres
-                        .iter()
-                        .filter(|g| g.confident)
-                        .map(|g| (g.name.clone(), g.sources.clone()))
-                        .collect(),
-                    details_source: p
-                        .details
-                        .as_ref()
-                        .filter(|d| d.confident)
-                        .and_then(|details| details.source.clone()),
-                    record,
-                });
+                accepted.push(p.confident());
             }
             let with = proposals.iter().filter(|p| !p.is_empty()).count();
             println!(
@@ -1682,13 +1637,7 @@ fn library_command(lib: &mut Library, command: LibraryCommand, json: bool) -> Re
             }
         }
         LibraryCommand::Review { ids } => {
-            let books = ids
-                .iter()
-                .map(|&id| lib.book(id))
-                .collect::<parallax_library::Result<Vec<_>>>()?;
-            let files: Vec<_> = ids.iter().map(|&id| lib.book_files(id)).collect();
-            let duplicates = parallax_core::duplicates::library_duplicates(lib)?;
-            let review = parallax_core::review::review(&books, &files, duplicates);
+            let review = review(ToReview::read(lib, &ids)?);
             if json {
                 return print_json(&review);
             }
@@ -1926,27 +1875,7 @@ fn library_command(lib: &mut Library, command: LibraryCommand, json: bool) -> Re
         }
         LibraryCommand::Reconcile { mount } => {
             let kobo = find_kobo(mount.as_deref())?;
-            println!(
-                "applied series to {} books",
-                reconcile_series(lib, &kobo, &backup_root()?)?
-            );
-            println!(
-                "put back the place in {} books sent again",
-                restore_positions(lib, &kobo, &backup_root()?)?
-            );
-            println!(
-                "updated reading progress for {} books",
-                sync_reading(lib, &kobo)?
-            );
-            let places = sync_reader_places(lib, &kobo, &backup_root()?)?;
-            println!(
-                "moved the place in {} books to the Kobo's and {} to the desktop reader's",
-                places.to_reader, places.to_kobo
-            );
-            println!(
-                "copied {} new or changed highlights, notes and bookmarks",
-                sync_annotations(lib, &kobo)?
-            );
+            reconcile(lib, &kobo, &backup_root()?, print_reconciled)?;
         }
         LibraryCommand::Send {
             ids,
@@ -1955,6 +1884,8 @@ fn library_command(lib: &mut Library, command: LibraryCommand, json: bool) -> Re
             no_eject,
         } => {
             let kobo = find_kobo(mount.as_deref())?;
+            // Before anything is sent, so failing here can't hide what was.
+            let backups = backup_root()?;
             let progress = Reporter::new(json);
             let outcomes = send_library_books(
                 lib,
@@ -1964,21 +1895,32 @@ fn library_command(lib: &mut Library, command: LibraryCommand, json: bool) -> Re
                 |p| progress.send(p),
             );
             drop(progress);
-            if let Some(name) = collection {
-                let content_ids: Vec<String> = outcomes
-                    .iter()
-                    .filter_map(|o| o.result.as_ref().ok().map(|s| s.content_id.clone()))
-                    .collect();
-                if !content_ids.is_empty() {
-                    collections::apply(
-                        &kobo,
-                        &backup_root()?,
-                        &[CollectionChange::Add {
-                            name: name.clone(),
-                            content_ids,
-                        }],
-                    )?;
-                    eprintln!("added to collection “{name}”");
+            let filed = file_sent_books(lib, &kobo, &backups, &outcomes, collection.as_deref());
+            match filed {
+                Ok(filed) => {
+                    if let Some(name) = collection.filter(|_| filed.collected > 0) {
+                        eprintln!("added to collection “{name}”");
+                    }
+                    if filed.grouped > 0 {
+                        eprintln!(
+                            "grouping rules added {} books to collections",
+                            filed.grouped
+                        );
+                    }
+                }
+                // Books already on the Kobo stay there, so still say which.
+                Err(e) => {
+                    print_sent(&outcomes, json)?;
+                    let sent = outcomes.iter().any(|o| o.result.is_ok());
+                    return Err(e).context(match (sent, no_eject) {
+                        (true, false) => {
+                            "the books were sent, but filing them into collections failed, so the Kobo wasn't ejected"
+                        }
+                        (true, true) => {
+                            "the books were sent, but filing them into collections failed"
+                        }
+                        (false, _) => "no books were sent, and filing into collections failed",
+                    });
                 }
             }
             finish_send(&kobo, &outcomes, no_eject, json)?;
@@ -2025,11 +1967,8 @@ fn rules_command(lib: &Library, command: RulesCommand, json: bool) -> Result<()>
             }
         }
         RulesCommand::Add { kind, min, prefix } => {
-            let kind = match kind.as_str() {
-                "series" => RuleKind::Series,
-                "tag" => RuleKind::Tag,
-                "author" => RuleKind::Author,
-                other => bail!("unknown rule kind {other:?}; use series, tag or author"),
+            let Some(kind) = RuleKind::parse(&kind) else {
+                bail!("unknown rule kind {kind:?}; use series, tag, author or genre");
             };
             let rule = lib.save_rule(&Rule {
                 id: 0,
@@ -2119,13 +2058,25 @@ fn content_id_for(book: &str) -> String {
     }
 }
 
-fn finish_send(
-    kobo: &KoboDevice,
-    outcomes: &[SendOutcome],
-    no_eject: bool,
-    json: bool,
-) -> Result<()> {
-    let failed = outcomes.iter().filter(|o| o.result.is_err()).count();
+/// What a finished step of `library reconcile` did.
+fn print_reconciled(step: Done) {
+    match step {
+        Done::Series(n) => println!("applied series to {n} books"),
+        Done::Grouped(n) => println!("grouping rules added {n} books to collections"),
+        Done::Positions(n) => println!("put back the place in {n} books sent again"),
+        Done::Layout(n) => println!("set the reading layout on {n} books"),
+        Done::Reading(n) => println!("updated reading progress for {n} books"),
+        Done::Places(places) => println!(
+            "moved the place in {} books to the Kobo's and {} to the desktop reader's",
+            places.to_reader, places.to_kobo
+        ),
+        Done::Annotations(n) => {
+            println!("copied {n} new or changed highlights, notes and bookmarks");
+        }
+    }
+}
+
+fn print_sent(outcomes: &[SendOutcome], json: bool) -> Result<()> {
     if json {
         print_json(&outcomes)?;
     } else if !outcomes.is_empty() {
@@ -2156,6 +2107,17 @@ fn finish_send(
         }
         println!("{rows}");
     }
+    Ok(())
+}
+
+fn finish_send(
+    kobo: &KoboDevice,
+    outcomes: &[SendOutcome],
+    no_eject: bool,
+    json: bool,
+) -> Result<()> {
+    let failed = outcomes.iter().filter(|o| o.result.is_err()).count();
+    print_sent(outcomes, json)?;
     if !no_eject && failed < outcomes.len() {
         kobo.eject()?;
         eprintln!("Ejected. Unplug the Kobo and let it import the new books.");

@@ -84,6 +84,36 @@ impl Proposal {
             && self.details.is_none()
             && self.issues.is_empty()
     }
+
+    /// Accepts only what this is confident of.
+    pub fn confident(&self) -> Accepted {
+        let authors = self.authors.as_ref().filter(|a| a.confident);
+        let series = self.series.as_ref().filter(|s| s.confident);
+        let genres = || self.genres.iter().filter(|g| g.confident);
+        let details = self.details.as_ref().filter(|d| d.confident);
+        // The catalog's record belongs with anything taken from it.
+        let record = self.record.as_ref().filter(|r| {
+            let catalog = r.catalog.label();
+            details.is_some()
+                || authors.is_some_and(|a| a.sources.iter().any(|s| s == catalog))
+                || series.is_some_and(|s| s.source == catalog)
+                || genres().any(|g| g.sources.iter().any(|s| s == catalog))
+        });
+        Accepted {
+            book_id: self.book_id,
+            authors: authors.map_or_default(|a| a.names.clone()),
+            author_sources: authors.map_or_default(|a| a.sources.clone()),
+            series: series.map(|s| (s.name.clone(), s.index.clone())),
+            genres: genres().map(|g| g.name.clone()).collect(),
+            details: details.map(|d| d.values.clone()),
+            record: record.cloned(),
+            series_source: series.map(|s| s.source.clone()),
+            genre_sources: genres()
+                .map(|g| (g.name.clone(), g.sources.clone()))
+                .collect(),
+            details_source: details.and_then(|d| d.source.clone()),
+        }
+    }
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -873,6 +903,52 @@ mod tests {
                 confident: false
             }]
         );
+    }
+
+    #[test]
+    fn only_confident_proposals_are_accepted() {
+        let label = Catalog::Metron.label();
+        let genre = |name: &str, confident| ProposedGenre {
+            name: name.into(),
+            sources: vec!["Open Library".into()],
+            confident,
+        };
+        let mut p = Proposal {
+            book_id: 1,
+            authors: Some(ProposedAuthors {
+                names: vec!["Ann".into()],
+                sources: vec![label.into()],
+                confident: true,
+            }),
+            series: Some(ProposedSeries {
+                name: "Saga".into(),
+                index: None,
+                source: label.into(),
+                confident: false,
+            }),
+            genres: vec![genre("Fantasy", true), genre("Horror", false)],
+            details: None,
+            record: Some(CatalogRecord {
+                catalog: Catalog::Metron,
+                url: "https://metron.cloud/issue/1/".into(),
+                issue_id: Some(1),
+            }),
+            issues: vec![],
+            problems: vec![],
+        };
+        let accepted = p.confident();
+        assert_eq!(accepted.authors, ["Ann"]);
+        assert_eq!(accepted.series, None);
+        assert_eq!(accepted.series_source, None);
+        assert_eq!(accepted.genres, ["Fantasy"]);
+        assert_eq!(accepted.genre_sources.len(), 1);
+        // The author came from the catalog, so its record is kept.
+        assert_eq!(accepted.record, p.record);
+
+        p.authors.as_mut().unwrap().confident = false;
+        let accepted = p.confident();
+        assert!(accepted.authors.is_empty());
+        assert_eq!(accepted.record, None, "nothing taken from it");
     }
 
     #[test]

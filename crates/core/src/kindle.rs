@@ -8,6 +8,7 @@
 
 mod comics;
 pub mod email;
+pub mod report;
 
 use std::collections::HashMap;
 use std::path::Path;

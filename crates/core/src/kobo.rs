@@ -4,12 +4,16 @@
 //! Kobo and Kindle workflows never import each other. What both need is in
 //! `device_books`, `transfer` and `comics`.
 
+pub mod annotations;
+pub mod catalog;
 pub mod collections;
 pub mod comics;
-pub mod device;
+pub mod connect;
 pub mod firmware;
 pub mod import;
 pub mod layout;
+pub mod reading;
 pub mod rules;
 pub mod send;
 pub mod stats;
+pub mod upkeep;

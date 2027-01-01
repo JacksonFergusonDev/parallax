@@ -30,7 +30,8 @@ impl RuleKind {
         }
     }
 
-    fn parse(s: &str) -> Option<Self> {
+    /// The kind called `s`, as it's saved.
+    pub fn parse(s: &str) -> Option<Self> {
         match s {
             "series" => Some(RuleKind::Series),
             "tag" => Some(RuleKind::Tag),

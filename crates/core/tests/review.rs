@@ -4,8 +4,7 @@ use std::fs::File;
 use std::io::Write;
 use std::path::Path;
 
-use parallax_core::duplicates::library_duplicates;
-use parallax_core::review::{AUTO_REVIEW_LIMIT, Issue, Review, review};
+use parallax_core::review::{AUTO_REVIEW_LIMIT, Issue, Review, ToReview, review};
 use parallax_library::{ImportOutcome, Library};
 use zip::ZipWriter;
 use zip::write::SimpleFileOptions;
@@ -55,9 +54,7 @@ fn add(library: &mut Library, path: &Path) -> i64 {
 }
 
 fn run(library: &Library, ids: &[i64]) -> Review {
-    let books: Vec<_> = ids.iter().map(|&id| library.book(id).unwrap()).collect();
-    let files: Vec<_> = ids.iter().map(|&id| library.book_files(id)).collect();
-    review(&books, &files, library_duplicates(library).unwrap())
+    review(ToReview::read(library, ids).unwrap())
 }
 
 fn issues(review: &Review, id: i64) -> Vec<Issue> {

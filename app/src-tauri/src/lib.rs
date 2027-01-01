@@ -13,20 +13,18 @@ use parallax_core::device_books::{CatalogBook, DeviceImportOutcome, OnDevice, Re
 use parallax_core::duplicates::{DeviceGroup, LibraryGroup};
 use parallax_core::enhance::{Accepted, DeviceClues, Proposal};
 use parallax_core::ingest::{import_archive, import_comic_folder, import_file, is_book_archive};
+use parallax_core::kobo::catalog::device_catalog;
 use parallax_core::kobo::collections::{CollectionChange, FolderGroup};
-use parallax_core::kobo::device::device_catalog;
+use parallax_core::kobo::connect::{Reconciled, reconcile};
 use parallax_core::kobo::rules::{PlannedCollection, Trigger};
-use parallax_core::kobo::send::{send_library_books, update_on_device};
-use parallax_core::settings::{
-    AppTheme, KOBO_FIRMWARE_CHECK, KOBO_LAYOUT, KOBO_POSITIONS, KOBO_READER_SYNC, KOBO_RULES,
-    KOBO_SERIES, is_on,
-};
+use parallax_core::kobo::send::{file_sent_books, send_library_books, update_on_device};
+use parallax_core::kobo::upkeep::{History, history};
+use parallax_core::review::{Review, ToReview, review};
+use parallax_core::settings::{AppTheme, KOBO_FIRMWARE_CHECK, is_on};
 use parallax_core::transfer::SendOutcome;
-use parallax_covers::{Candidate, CoverQuery};
+use parallax_covers::Candidate;
 use parallax_device::{Collection, DeviceInfo};
-use parallax_device_kobo::{
-    BackupInfo, BookCheck, DeviceState, KoboDevice, RestoreOutcome, tidy_apple_double,
-};
+use parallax_device_kobo::{BackupInfo, KoboDevice, RestoreOutcome, tidy_apple_double};
 use parallax_epub::MetadataEdit;
 use parallax_library::{
     Book, BookDetail, CUSTOM_COVER_MAX_HEIGHT, CoverQuality, ImportOutcome, Library,
@@ -547,7 +545,7 @@ async fn books_on_device(state: State<'_, AppState>, mount: PathBuf) -> CmdResul
         let lib = library
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        parallax_core::kobo::device::books_on_device(&lib, &kobo).map_err(err)
+        parallax_core::kobo::catalog::books_on_device(&lib, &kobo).map_err(err)
     })
     .await
     .map_err(err)?
@@ -639,7 +637,7 @@ async fn remove_from_device(
         if expected_serial.is_some_and(|serial| serial != kobo.version().serial) {
             return Err("A different Kobo is connected. Confirm the removal again.".into());
         }
-        parallax_core::kobo::device::remove_from_device_with_progress(
+        parallax_core::kobo::catalog::remove_from_device_with_progress(
             Some(&lib),
             &kobo,
             &backups,
@@ -711,16 +709,6 @@ async fn tidy_device(mount: PathBuf) -> CmdResult<usize> {
 /// Log entries the app shows; the full log stays on the device.
 const HISTORY_SHOWN: usize = 200;
 
-#[derive(Serialize)]
-struct DeviceHistory {
-    #[serde(flatten)]
-    state: DeviceState,
-    /// ContentIDs of Parallax-written books changed by something else since.
-    changed: Vec<String>,
-    /// ContentIDs of Parallax-written books no longer on the device.
-    missing: Vec<String>,
-}
-
 /// Saves a device report (model, firmware, database layout; no titles,
 /// serial or reading data) to `path`. Only reads the device.
 #[tauri::command]
@@ -740,24 +728,10 @@ async fn device_report(state: State<'_, AppState>, mount: PathBuf, path: PathBuf
 
 /// What Parallax's `/.parallax/` records say about the device.
 #[tauri::command]
-async fn device_history(mount: PathBuf) -> CmdResult<DeviceHistory> {
+async fn device_history(mount: PathBuf) -> CmdResult<History> {
     tauri::async_runtime::spawn_blocking(move || {
         let kobo = KoboDevice::open(&mount).map_err(err)?;
-        let mut state = kobo.parallax_state();
-        let checks = state.check(kobo.mount());
-        let ids = |want: BookCheck| {
-            checks
-                .iter()
-                .filter(|(_, c)| *c == want)
-                .map(|(id, _)| id.clone())
-                .collect()
-        };
-        state.log.truncate(HISTORY_SHOWN);
-        Ok(DeviceHistory {
-            changed: ids(BookCheck::Changed),
-            missing: ids(BookCheck::Missing),
-            state,
-        })
+        Ok(history(&kobo, HISTORY_SHOWN))
     })
     .await
     .map_err(err)?
@@ -799,7 +773,6 @@ async fn send_books(
         progress.map(|id| id.channel_on(webview));
     let library = state.library.clone();
     let backups = state.backup_root.clone();
-    let rules = is_on(&state.library(), KOBO_RULES);
     let kindles = state.kindles.clone();
     tauri::async_runtime::spawn_blocking(move || {
         // A Kindle has no collections Parallax can reach, so `collection`
@@ -819,27 +792,7 @@ async fn send_books(
                 let _ = channel.send(event);
             }
         });
-        // Collection rows can be written before Nickel imports the books.
-        if let Some(name) = collection.filter(|n| !n.trim().is_empty()) {
-            let content_ids: Vec<String> = outcomes
-                .iter()
-                .filter_map(|o| o.result.as_ref().ok().map(|s| s.content_id.clone()))
-                .collect();
-            if !content_ids.is_empty() {
-                parallax_core::kobo::collections::apply(
-                    &kobo,
-                    &backups,
-                    &[CollectionChange::Add { name, content_ids }],
-                )
-                .map_err(err)?;
-            }
-        }
-        // Enabled grouping rules file the new books into existing collections
-        // too (no-op otherwise), unless turned off in Settings.
-        if rules {
-            parallax_core::kobo::rules::run(&lib, &kobo, &backups, Trigger::Automatic)
-                .map_err(err)?;
-        }
+        file_sent_books(&lib, &kobo, &backups, &outcomes, collection.as_deref()).map_err(err)?;
         Ok(outcomes)
     })
     .await
@@ -905,9 +858,9 @@ async fn library_check(
 
 /// "Check this Kobo": mismatches, duplicate collections, leftover covers.
 #[tauri::command]
-async fn kobo_health(mount: PathBuf) -> CmdResult<parallax_core::kobo::device::Health> {
+async fn kobo_health(mount: PathBuf) -> CmdResult<parallax_core::kobo::upkeep::Health> {
     tauri::async_runtime::spawn_blocking(move || {
-        parallax_core::kobo::device::health(&KoboDevice::open(&mount).map_err(err)?).map_err(err)
+        parallax_core::kobo::upkeep::health(&KoboDevice::open(&mount).map_err(err)?).map_err(err)
     })
     .await
     .map_err(err)?
@@ -930,7 +883,7 @@ async fn merge_collections(state: State<'_, AppState>, mount: PathBuf) -> CmdRes
     let backups = state.backup_root.clone();
     tauri::async_runtime::spawn_blocking(move || {
         let kobo = KoboDevice::open(&mount).map_err(err)?;
-        parallax_core::kobo::device::merge_collections(&kobo, &backups).map_err(err)
+        parallax_core::kobo::upkeep::merge_collections(&kobo, &backups).map_err(err)
     })
     .await
     .map_err(err)?
@@ -1097,7 +1050,7 @@ async fn set_reading_status(
         let lib = library
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        parallax_core::kobo::device::change_reading_status(
+        parallax_core::kobo::reading::change_reading_status(
             Some(&lib),
             &kobo,
             &backups,
@@ -1115,26 +1068,16 @@ async fn set_reading_status(
 /// What's worth raising about books just added. Holds the library only to
 /// list them, not while their files are read.
 #[tauri::command]
-async fn library_review(
-    state: State<'_, AppState>,
-    ids: Vec<i64>,
-) -> CmdResult<parallax_core::review::Review> {
+async fn library_review(state: State<'_, AppState>, ids: Vec<i64>) -> CmdResult<Review> {
     let library = state.library.clone();
     tauri::async_runtime::spawn_blocking(move || {
-        let (books, files, duplicates) = {
+        let added = {
             let lib = library
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
-            let books = ids
-                .iter()
-                .map(|&id| lib.book(id))
-                .collect::<parallax_library::Result<Vec<_>>>()
-                .map_err(err)?;
-            let files: Vec<_> = ids.iter().map(|&id| lib.book_files(id)).collect();
-            let duplicates = parallax_core::duplicates::library_duplicates(&lib).map_err(err)?;
-            (books, files, duplicates)
+            ToReview::read(&lib, &ids).map_err(err)?
         };
-        Ok(parallax_core::review::review(&books, &files, duplicates))
+        Ok(review(added))
     })
     .await
     .map_err(err)?
@@ -1557,96 +1500,26 @@ async fn folder_groups(mount: PathBuf) -> CmdResult<Vec<FolderGroup>> {
     .map_err(err)?
 }
 
-#[derive(Serialize)]
-struct Reconciled {
-    /// Books whose series was applied.
-    series: usize,
-    /// Books added to collections by grouping rules.
-    grouped: usize,
-    /// Books sent again whose place was put back.
-    positions: usize,
-    /// Books given the reading layout from Settings.
-    layout: usize,
-    /// Books whose place moved between the Kobo and the desktop reader.
-    places: parallax_core::kobo::device::PlacesSynced,
-    /// Library books whose reading progress changed.
-    reading: usize,
-    /// Highlights, notes and bookmarks new, changed or removed on the device.
-    annotations: usize,
-}
-
-/// On connect: applies series to books Nickel has imported since they were
-/// sent, runs enabled grouping rules and puts back places in books sent
-/// again, each unless turned off in Settings, then copies reading progress
-/// and annotations into the library. Opens no write session when there's nothing to do.
+/// Everything that happens when a device connects, as Settings say.
 #[tauri::command]
 async fn reconcile_device(state: State<'_, AppState>, mount: PathBuf) -> CmdResult<Reconciled> {
     let library = state.library.clone();
     let backups = state.backup_root.clone();
-    let series = is_on(&state.library(), KOBO_SERIES);
-    let rules = is_on(&state.library(), KOBO_RULES);
-    let positions = is_on(&state.library(), KOBO_POSITIONS);
-    let places = is_on(&state.library(), KOBO_READER_SYNC);
-    let layout = is_on(&state.library(), KOBO_LAYOUT);
     let kindles = state.kindles.clone();
     tauri::async_runtime::spawn_blocking(move || {
         if let Some(device) = kindle::open(&kindles, &mount) {
             let done = kindle::reconcile(&kindles, &library, &device)?;
             return Ok(Reconciled {
-                series: 0,
-                grouped: 0,
-                positions: 0,
-                layout: 0,
-                places: parallax_core::kobo::device::PlacesSynced::default(),
                 reading: done.reading,
                 annotations: done.annotations,
+                ..Reconciled::default()
             });
         }
         let kobo = KoboDevice::open(&mount).map_err(err)?;
         let mut lib = library
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        let series = if series {
-            parallax_core::kobo::collections::reconcile_series(&lib, &kobo, &backups)
-                .map_err(err)?
-        } else {
-            0
-        };
-        let grouped = if rules {
-            parallax_core::kobo::rules::run(&lib, &kobo, &backups, Trigger::Automatic)
-                .map_err(err)?
-        } else {
-            0
-        };
-        // Before reading progress is synced, which would record a book
-        // sent again as unread.
-        let positions = if positions {
-            parallax_core::kobo::device::restore_positions(&lib, &kobo, &backups).map_err(err)?
-        } else {
-            0
-        };
-        let layout = if layout {
-            parallax_core::kobo::layout::apply_to_new(&lib, &kobo, &backups).map_err(err)?
-        } else {
-            0
-        };
-        let reading = parallax_core::kobo::device::sync_reading(&lib, &kobo).map_err(err)?;
-        // After reading progress, so the place the Kobo reports is current.
-        let places = if places {
-            parallax_core::kobo::device::sync_reader_places(&lib, &kobo, &backups).map_err(err)?
-        } else {
-            parallax_core::kobo::device::PlacesSynced::default()
-        };
-        Ok(Reconciled {
-            series,
-            grouped,
-            positions,
-            layout,
-            places,
-            reading,
-            annotations: parallax_core::kobo::device::sync_annotations(&mut lib, &kobo)
-                .map_err(err)?,
-        })
+        reconcile(&mut lib, &kobo, &backups, |_| {}).map_err(err)
     })
     .await
     .map_err(err)?
@@ -1719,12 +1592,7 @@ async fn eject_device(state: State<'_, AppState>, mount: PathBuf) -> CmdResult<(
 #[tauri::command]
 async fn cover_search(state: State<'_, AppState>, id: i64) -> CmdResult<Vec<Candidate>> {
     let book = state.library().book(id).map_err(err)?;
-    let query = CoverQuery {
-        title: book.title.clone(),
-        author: book.authors.first().cloned(),
-        isbn: book.isbn().map(str::to_owned),
-        asin: book.asin().map(str::to_owned),
-    };
+    let query = parallax_core::covers::query(&book);
     tauri::async_runtime::spawn_blocking(move || parallax_covers::search(&query))
         .await
         .map_err(err)

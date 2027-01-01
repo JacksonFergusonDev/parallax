@@ -5,10 +5,10 @@
 
 use std::path::Path;
 
-use parallax_library::{Book, BookFiles};
+use parallax_library::{Book, BookFiles, Library};
 use serde::Serialize;
 
-use crate::duplicates::LibraryGroup;
+use crate::duplicates::{LibraryGroup, library_duplicates};
 use crate::enhance::has_genre;
 use crate::health::{Check, check_files};
 
@@ -45,10 +45,35 @@ pub struct Review {
     pub bulk: bool,
 }
 
-/// Reviews `books`. Takes copies so callers needn't hold the library while
-/// the files are read.
-pub fn review(books: &[Book], files: &[BookFiles], duplicates: Vec<LibraryGroup>) -> Review {
-    let mut findings: Vec<ReviewFinding> = check_files(books, files, |_, _| {})
+/// What the library says about books to review: copies, so callers needn't
+/// hold the library while [`review`] reads the files.
+pub struct ToReview {
+    books: Vec<Book>,
+    files: Vec<BookFiles>,
+    duplicates: Vec<LibraryGroup>,
+}
+
+impl ToReview {
+    pub fn read(library: &Library, ids: &[i64]) -> parallax_library::Result<Self> {
+        Ok(Self {
+            books: ids
+                .iter()
+                .map(|&id| library.book(id))
+                .collect::<parallax_library::Result<_>>()?,
+            files: ids.iter().map(|&id| library.book_files(id)).collect(),
+            duplicates: library_duplicates(library)?,
+        })
+    }
+}
+
+/// Reviews books just added.
+pub fn review(added: ToReview) -> Review {
+    let ToReview {
+        books,
+        files,
+        duplicates,
+    } = added;
+    let mut findings: Vec<ReviewFinding> = check_files(&books, &files, |_, _| {})
         .into_iter()
         .filter_map(|f| {
             let issue = match f.check {
@@ -66,7 +91,7 @@ pub fn review(books: &[Book], files: &[BookFiles], duplicates: Vec<LibraryGroup>
             })
         })
         .collect();
-    for book in books {
+    for book in &books {
         let mut add = |issue| {
             findings.push(ReviewFinding {
                 issue,
