@@ -276,6 +276,37 @@ fn a_book_is_only_linked_by_id_if_it_is_the_same_one() {
     assert_eq!(run(&mut library), DeviceImport::Linked { book_id: id });
 }
 
+/// EPUBs name authors in many ways, which are tidied as they're read. What you
+/// typed in the library isn't.
+#[test]
+fn a_book_is_known_however_its_authors_were_typed() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut library = Library::open(dir.path().join("lib")).unwrap();
+    library.import(&fixture("minimal.epub")).unwrap();
+    let book = library.books().unwrap().remove(0);
+    for (typed, same) in [
+        ("A One & B Two", true),
+        ("Herbert, Frank", true),
+        ("Someone Else", false),
+    ] {
+        let mut edit = book.edit();
+        edit.authors = vec![typed.to_owned()];
+        library.update(book.id, &edit).unwrap();
+        // As sent, with the edited details.
+        let sent = dir.path().join("sent.epub");
+        library
+            .source(book.id)
+            .unwrap()
+            .export(&sent, None)
+            .unwrap();
+        let mut meta = parallax_epub::Epub::open(&sent).unwrap().metadata();
+        if !same {
+            meta.authors = vec!["Frank Herbert".to_owned()];
+        }
+        assert_eq!(library.is_same_work(book.id, &meta), same, "{typed}");
+    }
+}
+
 #[test]
 fn reading_progress_reaches_the_library() {
     let dir = tempfile::tempdir().unwrap();

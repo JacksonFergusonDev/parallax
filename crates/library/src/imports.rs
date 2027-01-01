@@ -366,8 +366,10 @@ impl Library {
     pub fn is_same_work(&self, id: i64, meta: &Metadata) -> bool {
         let title = meta.title.as_deref().unwrap_or_default();
         let key = crate::similarity_key(title, &normalize_authors(&meta.authors));
-        self.book(id)
-            .is_ok_and(|book| crate::similarity_key(&book.title, &book.authors) == key)
+        self.book(id).is_ok_and(|book| {
+            // You can type several authors as one, or a surname first.
+            crate::similarity_key(&book.title, &normalize_authors(&book.authors)) == key
+        })
     }
 
     /// A library book with the same ISBN, or the same title and first
