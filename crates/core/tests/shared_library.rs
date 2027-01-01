@@ -45,13 +45,18 @@ impl LibraryHandle for Shared {
 
 /// Runs a test that would hang if something kept the library to itself.
 fn finishes(test: impl FnOnce() + Send + 'static) {
+    case_finishes("the test", test);
+}
+
+/// [`finishes`] for one case of several, each with a minute of its own.
+fn case_finishes(case: &str, test: impl FnOnce() + Send + 'static) {
     let (done, is_done) = channel();
     let running = thread::spawn(move || {
         test();
         let _ = done.send(());
     });
     match is_done.recv_timeout(Duration::from_mins(1)) {
-        Err(RecvTimeoutError::Timeout) => panic!("still waiting after a minute"),
+        Err(RecvTimeoutError::Timeout) => panic!("{case} is still waiting after a minute"),
         // Finished, or panicked and says why.
         _ => running.join().unwrap_or_else(|panic| resume_unwind(panic)),
     }
@@ -552,97 +557,114 @@ impl Two {
 }
 
 /// An update changed another book's file: `[1, 2]` was being updated when book 2
-/// was removed and the next book added got its id.
-#[test]
-fn a_batch_never_takes_another_book_for_one_that_went() {
-    finishes(|| {
-        for job in [
-            Job::KoboSend,
-            Job::KoboUpdate,
-            Job::KindleSend,
-            Job::KindleUpdate,
-            Job::Export,
-        ] {
-            for meanwhile in [
-                Meanwhile::Replaced,
-                Meanwhile::ReplacedElsewhere,
-                Meanwhile::Restored,
-                Meanwhile::Edited,
-            ] {
-                let case = format!("{job:?}, {meanwhile:?}");
-                let two = Two::new(job);
-                let before = two.on_devices();
-                let (gate, hold) = gate();
-                let results = thread::scope(|s| {
-                    let working = s.spawn(|| two.run(job, Some(Stop::Converting(gate))));
-                    hold.reached.recv().unwrap();
-                    two.change(meanwhile);
-                    hold.go_on.send(()).unwrap();
-                    // For the second, if it gets that far.
-                    let _ = hold.go_on.send(());
-                    working.join().unwrap()
-                });
-                assert!(results[0].is_ok(), "{case}: {results:?}");
-                let gone = matches!(
-                    meanwhile,
-                    Meanwhile::Replaced | Meanwhile::ReplacedElsewhere
-                );
-                assert_eq!(results[1].is_err(), gone, "{case}");
-                if meanwhile == Meanwhile::Edited && job != Job::Export {
-                    // Only the second was read after it was edited.
-                    two.setup.library(|library| {
-                        let copies = [SERIAL, two.kindle.serial()]
-                            .into_iter()
-                            .flat_map(|serial| library.device_copies(serial).unwrap());
-                        for copy in copies {
-                            let edited = library.book(copy.book_id).unwrap().modified_at;
-                            let stale = edited > copy.sent_at;
-                            assert_eq!(stale, copy.book_id == two.setup.id, "{case}");
-                        }
-                    });
-                }
-                if !gone {
-                    continue;
-                }
-                // Nothing but the first book was written, and nothing says the
-                // new one is on a device.
-                let first = results[0].as_ref().unwrap();
-                for (path, bytes) in two.on_devices() {
-                    assert!(
-                        path == *first
-                            || path.extension().is_some_and(|e| e == "jpg")
-                            || before.get(&path) == Some(&bytes),
-                        "{case}: {} changed",
-                        path.display()
-                    );
-                }
+/// was removed and the next book added got its id. Each job is a test of its
+/// own, so the log shows how long it took.
+fn never_takes_another_book_for_one_that_went(job: Job) {
+    for meanwhile in [
+        Meanwhile::Replaced,
+        Meanwhile::ReplacedElsewhere,
+        Meanwhile::Restored,
+        Meanwhile::Edited,
+    ] {
+        let case = format!("{job:?}, {meanwhile:?}");
+        case_finishes(&case.clone(), move || {
+            let two = Two::new(job);
+            let before = two.on_devices();
+            let (gate, hold) = gate();
+            let results = thread::scope(|s| {
+                let working = s.spawn(|| two.run(job, Some(Stop::Converting(gate))));
+                hold.reached.recv().unwrap();
+                two.change(meanwhile);
+                hold.go_on.send(()).unwrap();
+                // For the second, if it gets that far.
+                let _ = hold.go_on.send(());
+                working.join().unwrap()
+            });
+            assert!(results[0].is_ok(), "{case}: {results:?}");
+            let gone = matches!(
+                meanwhile,
+                Meanwhile::Replaced | Meanwhile::ReplacedElsewhere
+            );
+            assert_eq!(results[1].is_err(), gone, "{case}");
+            if meanwhile == Meanwhile::Edited && job != Job::Export {
+                // Only the second was read after it was edited.
                 two.setup.library(|library| {
-                    for book in library.books().unwrap() {
-                        let copies = [SERIAL, two.kindle.serial()]
-                            .into_iter()
-                            .flat_map(|serial| library.device_copies(serial).unwrap())
-                            .filter(|copy| copy.book_id == book.id)
-                            .count();
-                        let sent = job != Job::Export && book.id == two.setup.id;
-                        assert_eq!(copies > 0, sent, "{case}");
+                    let copies = [SERIAL, two.kindle.serial()]
+                        .into_iter()
+                        .flat_map(|serial| library.device_copies(serial).unwrap());
+                    for copy in copies {
+                        let edited = library.book(copy.book_id).unwrap().modified_at;
+                        let stale = edited > copy.sent_at;
+                        assert_eq!(stale, copy.book_id == two.setup.id, "{case}");
                     }
                 });
             }
-        }
-    });
+            if !gone {
+                return;
+            }
+            // Nothing but the first book was written, and nothing says the
+            // new one is on a device.
+            let first = results[0].as_ref().unwrap();
+            for (path, bytes) in two.on_devices() {
+                assert!(
+                    path == *first
+                        || path.extension().is_some_and(|e| e == "jpg")
+                        || before.get(&path) == Some(&bytes),
+                    "{case}: {} changed",
+                    path.display()
+                );
+            }
+            two.setup.library(|library| {
+                for book in library.books().unwrap() {
+                    let copies = [SERIAL, two.kindle.serial()]
+                        .into_iter()
+                        .flat_map(|serial| library.device_copies(serial).unwrap())
+                        .filter(|copy| copy.book_id == book.id)
+                        .count();
+                    let sent = job != Job::Export && book.id == two.setup.id;
+                    assert_eq!(copies > 0, sent, "{case}");
+                }
+            });
+        });
+    }
+}
+
+#[test]
+fn a_kobo_send_never_takes_another_book_for_one_that_went() {
+    never_takes_another_book_for_one_that_went(Job::KoboSend);
+}
+
+#[test]
+fn a_kobo_update_never_takes_another_book_for_one_that_went() {
+    never_takes_another_book_for_one_that_went(Job::KoboUpdate);
+}
+
+#[test]
+fn a_kindle_send_never_takes_another_book_for_one_that_went() {
+    never_takes_another_book_for_one_that_went(Job::KindleSend);
+}
+
+#[test]
+fn a_kindle_update_never_takes_another_book_for_one_that_went() {
+    never_takes_another_book_for_one_that_went(Job::KindleUpdate);
+}
+
+#[test]
+fn an_export_never_takes_another_book_for_one_that_went() {
+    never_takes_another_book_for_one_that_went(Job::Export);
 }
 
 /// While a book is copied nothing reads its file, but the batch still has ids
 /// to get to.
 #[test]
 fn no_snapshot_is_restored_until_a_batch_is_done() {
-    finishes(|| {
-        for job in [
-            Job::KoboSend,
-            Job::KoboUpdate,
-            Job::KindleSend,
-            Job::KindleUpdate,
-        ] {
+    for job in [
+        Job::KoboSend,
+        Job::KoboUpdate,
+        Job::KindleSend,
+        Job::KindleUpdate,
+    ] {
+        case_finishes(&format!("{job:?}"), move || {
             let two = Two::new(job);
             let (gate, hold) = gate();
             let results = thread::scope(|s| {
@@ -656,16 +678,16 @@ fn no_snapshot_is_restored_until_a_batch_is_done() {
             let snapshot = &two.snapshot;
             let restored = two.setup.library(|l| l.restore_snapshot(snapshot));
             assert!(restored.is_ok(), "{job:?}");
-        }
-    });
+        });
+    }
 }
 
 /// Another Kobo got the rest of a batch when it was connected in place of the
 /// one being sent to, and they were recorded as on the first.
 #[test]
 fn a_batch_stops_if_its_kobo_is_swapped_for_another() {
-    finishes(|| {
-        for job in [Job::KoboSend, Job::KoboUpdate] {
+    for job in [Job::KoboSend, Job::KoboUpdate] {
+        case_finishes(&format!("{job:?}"), move || {
             let two = Two::new(job);
             let before = two.on_devices();
             let copies = || two.setup.library(|l| l.device_copies(SERIAL).unwrap());
@@ -689,8 +711,8 @@ fn a_batch_stops_if_its_kobo_is_swapped_for_another() {
             assert_eq!(two.on_devices(), before, "{job:?}");
             let after: Vec<_> = copies().into_iter().map(|c| c.sent_at).collect();
             assert_eq!(after, recorded, "{job:?}");
-        }
-    });
+        });
+    }
 }
 
 /// If a Kobo is back by the end of an update, a database that couldn't be
