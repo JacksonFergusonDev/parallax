@@ -177,7 +177,8 @@ describe("frontend boundaries", () => {
           !typeOnly &&
           from !== "api/ipc.ts" &&
           !from.startsWith("dev/") &&
-          (to === "@tauri-apps/api/event" ||
+          // The bare package holds both of the others.
+          (["@tauri-apps/api", "@tauri-apps/api/event"].includes(to) ||
             (to === "@tauri-apps/api/core" &&
               !names.every((name) => harmless.includes(name)))),
       ),
@@ -195,7 +196,7 @@ describe("frontend boundaries", () => {
     ).toEqual([]);
   });
 
-  it.each(["about/main.tsx", "reader/main.ts"])(
+  it.each(["about/main.tsx", "reader/main.ts", "settings/main.tsx"])(
     "keeps the library window's cache out of %s",
     (entry) => {
       expect(graph.has(entry), `${entry} has moved: update this test`).toBe(

@@ -4,7 +4,7 @@ Parallax is a Rust workspace with two front ends, the desktop app and `parallax-
 
 ## Layers
 
-Each layer uses only the ones below it.
+Each layer uses the ones below it. A few crates also use others in their own layer, as [the table](#crates) says.
 
 1. **Front ends:** the Tauri app (`app/src-tauri`), which the windows in `app/src` call, and the CLI (`crates/cli`). They turn commands into calls and results into something to show.
 2. **Workflows:** `parallax-core` combines the library, devices, conversion and online sources. What both front ends do belongs here, so they can't drift apart.
@@ -63,7 +63,7 @@ In the app, commands share the library through `SharedLibrary` and open devices 
 
 - **Shared modules**, such as `state`, `shared_library`, `connected`, `preferences` and `progress`, import only each other.
 - **Features**, such as `transfers`, `covers` and `search`, hold commands and import only shared modules.
-- **A few features build on others:** `menu` opens Settings, About and updates, `reader` uses `menu`, and `library` uses `reader` to close a removed book's window.
+- **A few features build on others:** `menu` opens Settings, About and updates, `reader` uses `menu`, and `library` uses `reader` to close a removed book's window. `e2e`, compiled only for the WebView tests, drives the menu, readers and Settings.
 
 Commands stay thin: take what's needed from the state, call core on a blocking thread and turn the error into a message.
 
@@ -75,7 +75,7 @@ Commands stay thin: take what's needed from the state, call core on a blocking t
 
 `app/src` has four entry points, one for each kind of window: `main.tsx` (the library), `reader/main.ts`, `settings/main.tsx` and `about/main.tsx`.
 
-- **`api/`** is the only way to the Rust. `ipc.ts` alone calls commands and listens for events, and each feature has a module with its calls. `cached.ts` keeps what the library window has read, so the reader and About never load it. See [app caching](app-caching.md).
+- **`api/`** is the only way to Parallax's own commands and events. File dialogs and dropped files come from Tauri directly. `ipc.ts` alone calls commands and listens for events, and each feature has a module with its calls. `cached.ts` keeps what the library window has read, so the other windows never load it. See [app caching](app-caching.md).
 - **`shell/`** is the library window itself: its regions, and the hooks that own its state. Only `App.tsx` imports it, and only `main.tsx` imports `App.tsx`.
 - **`components/`** has views and dialogs. They get what they need from props and `api/`.
 - **`design/`** has the theme and shared styles. The [design system](design-system.md) says where a style goes.

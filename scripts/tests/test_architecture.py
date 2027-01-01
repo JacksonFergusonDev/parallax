@@ -32,6 +32,9 @@ def allowed_crates() -> dict[str, set[str]]:
         (ROOT / GUIDE).read_text(encoding="utf-8"),
         re.MULTILINE,
     )
+    names = [crate for crate, _ in rows]
+    repeated = {crate for crate in names if names.count(crate) > 1}
+    assert not repeated, f"The crate table in {GUIDE} lists {repeated} more than once."
     return {crate: set(re.findall(r"`([\w-]+)`", allowed)) for crate, allowed in rows}
 
 
@@ -42,11 +45,21 @@ def manifests() -> dict[str, dict[str, Any]]:
 
 
 def normal_dependencies(manifest: dict[str, Any]) -> Iterator[tuple[str, Any]]:
-    """What a build of the crate uses on any platform, so not dev-dependencies."""
+    """What a build of the crate uses on any platform, so not dev-dependencies.
+    Each has its real name and what the workspace's entry for it adds."""
+    workspace = tomllib.loads((ROOT / "Cargo.toml").read_text(encoding="utf-8"))
+    shared = workspace["workspace"]["dependencies"]
     for table in (manifest, *manifest.get("target", {}).values()):
         for kind in ("dependencies", "build-dependencies"):
             for key, spec in table.get(kind, {}).items():
                 details = spec if isinstance(spec, dict) else {}
+                entry = shared[key] if details.get("workspace") else {}
+                inherited = entry if isinstance(entry, dict) else {}
+                features = [
+                    *inherited.get("features", []),
+                    *details.get("features", []),
+                ]
+                details = {**inherited, **details, "features": features}
                 yield details.get("package", key), details
 
 
@@ -56,6 +69,11 @@ def test_crates_depend_only_on_what_the_guide_allows() -> None:
     assert allowed.keys() == crates.keys(), (
         f"The crate table in {GUIDE} must list every workspace crate. "
         "Add a new crate there with its purpose and what it may depend on."
+    )
+    unknown = set().union(*allowed.values()) - crates.keys()
+    assert not unknown, (
+        f"The crate table in {GUIDE} allows {unknown}, which the workspace doesn't "
+        "have. Correct or remove the name."
     )
     wrong = [
         f"{crate} depends on {name}"
@@ -71,20 +89,14 @@ def test_crates_depend_only_on_what_the_guide_allows() -> None:
 
 
 def test_specta_is_only_used_to_write_the_bindings() -> None:
-    workspace = tomllib.loads((ROOT / "Cargo.toml").read_text(encoding="utf-8"))
-    shared = workspace["workspace"]["dependencies"]
     wrong = []
     for crate, manifest in manifests().items():
         for name, details in normal_dependencies(manifest):
             if "specta" in name and not details.get("optional"):
                 wrong.append(f"{crate} always depends on {name}")
-            inherited = shared.get(name) if details.get("workspace") else None
-            features = [
-                *details.get("features", []),
-                *(inherited.get("features", []) if isinstance(inherited, dict) else []),
-            ]
             if name.startswith(("parallax-", "tauri")) and any(
-                feature == "bindings" or "specta" in feature for feature in features
+                feature == "bindings" or "specta" in feature
+                for feature in details["features"]
             ):
                 wrong.append(f"{crate} turns on the bindings of {name}")
         for feature, enables in manifest.get("features", {}).items():
@@ -113,19 +125,34 @@ NOT_CODE = re.compile(
 
 # `#[cfg(test)]`, or `#[cfg(all(test, ...))]`.
 TEST_ONLY = re.compile(r"#\[cfg\((?:test\)|all\(test\b)[^\]]*\]")
+# What starts an item, after its other attributes. Anything else is a field, a
+# variant or an arm, which a comma ends.
+ITEM = re.compile(
+    r"(?:\s*#\[[^\]]*\])*\s*(?:pub\b\s*(?:\([^)]*\))?\s*)?"
+    r"(?:async|const|enum|extern|fn|impl|macro_rules|mod|static|struct|trait|type"
+    r"|union|unsafe|use)\b"
+)
 
 
 def production_code(source: str) -> str:
     """Rust without comments, the contents of strings, or test-only items."""
     code = NOT_CODE.sub(lambda match: '""' if match["text"] else " ", source)
     while test := TEST_ONLY.search(code):
-        depth, end = 0, len(code)
+        is_item = ITEM.match(code, test.end())
+        depth, generics, end = 0, 0, len(code)
         for at in range(test.end(), len(code)):
-            depth += {"{": 1, "(": 1, "[": 1, "}": -1, ")": -1, "]": -1}.get(
-                code[at], 0
-            )
+            char = code[at]
+            depth += {"{": 1, "(": 1, "[": 1, "}": -1, ")": -1, "]": -1}.get(char, 0)
+            if char == "<" or (char == ">" and code[at - 1] not in "-="):
+                generics += 1 if char == "<" else -1
+            # The last field or variant ends where what holds it does.
+            if depth < 0:
+                end = at
+                break
             # An item ends with its braces or a semicolon; an attribute doesn't.
-            if depth == 0 and code[at] in ";}":
+            if depth == 0 and (
+                char in ";}" or (char == "," and not is_item and generics == 0)
+            ):
                 end = at + 1
                 break
         code = code[: test.start()] + code[end:]
@@ -206,6 +233,42 @@ def assert_no_cycle(graph: dict[str, set[str]]) -> None:
         ) from None
 
 
+def assert_nothing_uses_lib(src: Path) -> None:
+    found = modules(src)
+    upward = [
+        f"{name} uses {'::'.join(path)}"
+        for name, paths in found.items()
+        for path in paths
+        if path[0] == "crate" and path[1:2] and path[1] not in found
+    ]
+    assert not upward, (
+        f"{upward} in {src.relative_to(ROOT)}. lib.rs is above every module, so "
+        "nothing imports from it: put the item in a module, and name what you use "
+        "instead of `*`."
+    )
+
+
+def test_only_what_is_for_tests_is_left_out() -> None:
+    source = """
+        struct S {
+            #[cfg(test)]
+            calls: HashMap<crate::t::A, fn() -> crate::t::B>,
+            kept: crate::kept::Field,
+            #[cfg(test)]
+            last: [crate::t::C; 2]
+        }
+        enum E { #[cfg(test)] #[allow(dead_code)] V(crate::t::D), K(crate::kept::Variant) }
+        #[cfg(test)]
+        pub(crate) fn two<A, B>(a: crate::t::E) -> crate::t::F { a }
+        fn after() { crate::kept::after() }
+    """
+    assert {path for path in rust_paths(source, ()) if path[0] == "crate"} == {
+        ("crate", "kept", "Field"),
+        ("crate", "kept", "Variant"),
+        ("crate", "kept", "after"),
+    }
+
+
 def test_paths_are_read_as_rust_reads_them() -> None:
     source = """
         //! [`crate::in_a_comment`] /* crate::in_a_comment::too */
@@ -261,6 +324,7 @@ def test_core_keeps_kobo_and_kindle_apart() -> None:
             "modules may."
         )
     assert_no_cycle(graph)
+    assert_nothing_uses_lib(CORE)
 
 
 # Modules of the app that any feature may use. Every other one is a feature.
@@ -300,19 +364,12 @@ def test_app_modules_depend_in_one_direction() -> None:
     assert not wrong, (
         f"{wrong} in app/src-tauri. A feature uses shared modules, not other "
         "features, and a shared module uses only shared ones. Move what both need "
-        "into a shared module or parallax-core. To add a shared module, list it in "
-        f"APP_SHARED. See {GUIDE}."
+        "into a shared module or parallax-core, and list a new shared module in "
+        "APP_SHARED. If the module is only a part of one feature, put it in that "
+        "feature's folder, or list it under the feature in APP_FEATURES. "
+        f"See {GUIDE}."
     )
-    upward = [
-        f"{name} uses {'::'.join(path)}"
-        for name, paths in modules(APP).items()
-        for path in paths
-        if path[0] == "crate" and path[1:2] and path[1] not in graph
-    ]
-    assert not upward, (
-        f"{upward}. lib.rs only sets the app up, so nothing imports from it: put the "
-        "item in a module."
-    )
+    assert_nothing_uses_lib(APP)
 
 
 # What finds or opens a device, as (owner, item).
@@ -323,6 +380,10 @@ DEVICE_OPENERS = {
     ("KoboDevice", "detect_mounted"),
     ("KindleDevice", "new"),
     ("MtpStorage", "open"),
+    ("MtpStorage", "open_at"),
+    ("detect", "Connections"),
+    ("detect", "drives"),
+    ("detect", "drives_in_volumes"),
     ("detect", "open_drive"),
     ("detect", "mounted_drives"),
     ("kindle", "open"),

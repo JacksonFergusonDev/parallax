@@ -6,7 +6,7 @@ Once the library and first device detection settle, `prefetchReading()` loads th
 
 `app/src/readCache.ts` provides a shared cache for API reads and cover dimensions. Identical pending requests share one promise, including React Strict Mode's repeated effects and collection reads requested by both screens. Successful reads expire after five minutes; online cover searches last ten minutes and image dimensions last one hour. Errors are discarded immediately. The cache holds at most 128 entries and evicts the least recently used entry. It is memory-only and is never persisted across app launches.
 
-The modules in `app/src/api/` own invalidation beside the commands that change data. Each covers a feature, and callers import the one they need. `ipc.ts` is the only place that calls `invoke` or `listen`; `cached.ts` reads through the cache and invalidates after writes; `saves.ts` keeps settings saves in order. Every window uses them, so a module for the About or reader window mustn't import `cached.ts`. Their types are [generated from the Rust](architecture.md#generated-types).
+The modules in `app/src/api/` own invalidation beside the commands that change data. Each covers a feature, and callers import the one they need. `ipc.ts` is the only place that calls `invoke` or `listen`; `cached.ts` reads through the cache and invalidates after writes; `saves.ts` keeps settings saves in order. Only the library window keeps a cache, so a module the reader, Settings or About uses mustn't import `cached.ts`. Their types are [generated from the Rust](architecture.md#generated-types).
 
 What changes invalidate:
 
