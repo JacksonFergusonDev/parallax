@@ -1,0 +1,4 @@
+/* Groups the window's own contents so first-run setup can make them inert. */
+.app-main {
+  display: contents;
+}

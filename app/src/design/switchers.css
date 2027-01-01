@@ -1,0 +1,67 @@
+/* View switcher */
+
+.tabs {
+  display: inline-flex;
+  padding: var(--space-1);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-small);
+  background: var(--sunken);
+}
+
+.segmented {
+  display: inline-flex;
+  padding: var(--space-1);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-small);
+  background: var(--sunken);
+}
+.segmented button {
+  border: none;
+  background: none;
+  padding: 3px var(--space-3);
+  border-radius: var(--radius-small);
+  color: var(--muted);
+  font-size: var(--text-small);
+}
+.tabs button {
+  border: none;
+  background: none;
+  padding: var(--space-1) var(--space-3);
+  border-radius: var(--radius-small);
+  color: var(--muted);
+}
+
+.tabs button.active,
+.segmented button.active {
+  background: var(--surface);
+  color: var(--fg);
+  box-shadow: 0 1px 2px rgb(0 0 0 / 10%);
+}
+
+.tabs button {
+  font-weight: 500;
+}
+
+.tabs button.active {
+  color: var(--accent);
+}
+
+.tabs button,
+.segmented button {
+  transition:
+    background-color var(--duration-normal),
+    color var(--duration-normal),
+    box-shadow var(--duration-normal),
+    transform var(--duration-fast) var(--ease-out);
+}
+
+.tabs button:not(.active, :disabled):hover,
+.segmented button:not(.active, :disabled):hover {
+  background: color-mix(in srgb, var(--fg) 8%, transparent);
+  color: var(--fg);
+}
+
+.tabs button.active:hover,
+.segmented button.active:hover {
+  box-shadow: 0 1px 4px rgb(0 0 0 / 18%);
+}

@@ -1,0 +1,129 @@
+.list-row {
+  all: unset;
+  box-sizing: border-box;
+  width: 100%;
+  display: grid;
+  grid-template-columns: var(--tracks);
+  align-items: center;
+  gap: var(--space-4);
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--radius-small);
+  cursor: default;
+}
+
+.book-list {
+  container-type: inline-size;
+}
+
+@container (max-width: 700px) {
+  .library-list .list-row {
+    grid-template-columns:
+      32px minmax(0, 2fr) repeat(2, minmax(0, 1fr))
+      80px 92px;
+    gap: var(--space-2);
+  }
+  .library-list
+    :is([data-column="tags"], [data-column="pages"], [data-column="added"]) {
+    display: none;
+  }
+  .library-list .col-head:not(.sorted) .sort-arrow {
+    display: none;
+  }
+}
+
+@container (max-width: 520px) {
+  .library-list .list-row {
+    grid-template-columns: 32px minmax(0, 2fr) minmax(0, 1.2fr) 80px 92px;
+  }
+  .library-list [data-column="series"] {
+    display: none;
+  }
+}
+
+@container (max-width: 620px) {
+  .device-list .list-row {
+    grid-template-columns: 32px minmax(0, 2fr) repeat(2, minmax(0, 1fr)) 76px;
+    gap: var(--space-2);
+  }
+  .device-list :is([data-column="last_read"], [data-column="added"]) {
+    display: none;
+  }
+}
+
+.list-row:hover {
+  background: var(--sunken);
+}
+
+.list-row.selected {
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
+}
+
+.list-row .cell:nth-child(2) {
+  font-size: var(--text-body);
+  font-weight: 500;
+}
+
+.thumb {
+  width: 32px;
+  height: 48px;
+  border-radius: 1px 3px 3px 1px;
+  overflow: hidden;
+  background: var(--sunken);
+  box-shadow:
+    0 1px 2px rgb(60 40 20 / 18%),
+    inset 2px 0 0 rgb(0 0 0 / 12%);
+}
+
+.thumb img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.row-main {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.row-title,
+.row-sub {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.row-sub {
+  color: var(--muted);
+  font-size: var(--text-small);
+}
+
+.row-status,
+.row-date {
+  font-size: var(--text-small);
+  text-align: right;
+}
+
+.status-reading {
+  color: var(--warn);
+}
+
+.status-finished {
+  color: var(--ok);
+}
+
+.status-unread {
+  color: var(--muted);
+}
+
+.on-device.stale,
+.on-device.pending_import,
+.on-device.updated {
+  background: var(--warn);
+  color: var(--status-fg);
+}
+
+.on-device.removed {
+  background: var(--surface);
+  color: var(--fg);
+}

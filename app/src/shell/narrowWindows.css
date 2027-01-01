@@ -1,0 +1,63 @@
+@media (max-width: 1100px) {
+  /* Hidden to the eye only: it names the window's heading. */
+  .brand span {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+  .topbar {
+    flex-wrap: wrap;
+    gap: var(--space-2);
+    padding: var(--space-3);
+  }
+  .topbar .search {
+    order: 4;
+    flex-basis: 100%;
+    max-width: none;
+  }
+  .topbar .badge {
+    margin-left: auto;
+  }
+  .sidebar {
+    width: 184px;
+  }
+  .panel,
+  .panel-slot {
+    width: 288px;
+  }
+}
+@media (max-width: 900px) {
+  .panel-slot:has(.panel-empty) {
+    display: none;
+  }
+}
+
+.actions > button,
+.actions > .menu-root {
+  flex-shrink: 0;
+}
+.actions .notice {
+  flex: 1;
+  min-width: 160px;
+}
+/* Takes its own line when there isn't much room beside the buttons. */
+.actions .notice-error {
+  flex-basis: 360px;
+}
+@media (max-width: 900px) {
+  .actions {
+    gap: var(--space-2);
+    padding: var(--space-2) var(--space-3);
+  }
+  .panel-cover-wrap {
+    flex-wrap: wrap;
+    align-items: flex-start;
+  }
+}
+
+.filter-bar .segmented {
+  flex-wrap: wrap;
+  max-width: 100%;
+}

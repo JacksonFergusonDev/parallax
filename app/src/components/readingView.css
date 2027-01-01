@@ -1,0 +1,288 @@
+/* Reading stats */
+
+.reading-scroll {
+  padding-top: clamp(var(--space-6), 4vw, calc(2 * var(--space-6)));
+}
+
+/* Fills the window up to a comfortable reading width, centred beyond it. */
+.reading-page {
+  width: 100%;
+  max-width: 1180px;
+  margin: 0 auto;
+  display: flex;
+  flex-direction: column;
+  gap: 22px;
+  padding-bottom: var(--space-6);
+}
+
+.reading-empty {
+  max-width: 420px;
+  margin: 64px auto;
+  text-align: center;
+}
+
+.reading-empty button {
+  margin-top: var(--space-3);
+}
+
+.reading-source,
+.reading-note {
+  font-size: var(--text-small);
+}
+
+.stat-tiles {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
+  gap: var(--space-3);
+}
+
+.stat-tile {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  padding: var(--space-3) var(--space-4);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface);
+}
+
+.stat-label {
+  font-size: var(--text-small);
+  color: var(--muted);
+}
+
+.stat-value {
+  font-size: var(--text-display);
+  font-weight: 500;
+  line-height: 1.1;
+  letter-spacing: -0.02em;
+  font-variant-numeric: lining-nums;
+}
+
+.stat-tile:first-child {
+  background:
+    radial-gradient(
+      120% 140% at 100% 0%,
+      color-mix(in srgb, var(--accent) 22%, transparent),
+      transparent 60%
+    ),
+    var(--surface);
+  border-color: color-mix(in srgb, var(--accent) 35%, var(--border));
+}
+
+.stat-tile:first-child .stat-value {
+  color: var(--accent);
+}
+
+.reading-headline {
+  font-size: var(--text-display);
+  font-weight: 500;
+  letter-spacing: -0.02em;
+  line-height: 1.15;
+  margin: var(--space-1) 0 -14px;
+  text-wrap: balance;
+  max-width: 24ch;
+}
+
+/* Books being read, as small covers with a progress bar. */
+.now-reading {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(250px, 1fr));
+  gap: var(--space-3);
+}
+
+.now-card {
+  display: flex;
+  gap: var(--space-4);
+  padding: var(--space-3);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface);
+}
+
+.now-cover {
+  position: relative;
+  width: 56px;
+  flex-shrink: 0;
+  aspect-ratio: 2 / 3;
+  border-radius: 1px 3px 3px 1px;
+  overflow: hidden;
+  filter: var(--drop-book);
+}
+
+.now-cover img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.now-cover .gen-cover.mini .gen-title {
+  font-size: var(--art-type-9);
+}
+
+.now-body {
+  min-width: 0;
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+}
+
+.now-body .stat-title {
+  font-size: var(--text-body);
+  font-weight: 600;
+}
+
+.now-author {
+  font-size: var(--text-small);
+  margin-bottom: auto;
+}
+
+.now-meta {
+  display: flex;
+  gap: var(--space-2);
+  font-size: var(--text-small);
+  font-variant-numeric: tabular-nums;
+}
+
+.now-percent {
+  font-weight: 600;
+  color: var(--accent);
+}
+
+.now-body .progress {
+  margin: var(--space-2) 0 var(--space-1);
+}
+
+/* Books finished, drawn as stacked spines. */
+.spine-stack {
+  width: min(44px, 80%);
+  display: flex;
+  flex-direction: column-reverse;
+  align-items: center;
+  transition: transform var(--duration-normal) var(--ease-out);
+}
+
+.spine-stack.hovered {
+  transform: translateY(-2px);
+}
+
+.spine {
+  flex: 1;
+  width: var(--w);
+  margin-top: 1px;
+  border-radius: 1.5px;
+  translate: var(--tilt) 0;
+  background:
+    linear-gradient(
+      90deg,
+      transparent 12%,
+      rgb(255 255 255 / 18%) 12% 15%,
+      transparent 15% 85%,
+      rgb(0 0 0 / 15%) 85% 88%,
+      transparent 88%
+    ),
+    var(--spine);
+  box-shadow: inset 0 -1px 0 rgb(0 0 0 / 18%);
+}
+
+.shelf-art {
+  color: var(--border);
+  margin-bottom: var(--space-2);
+}
+
+.stat-note {
+  font-size: var(--text-small);
+}
+
+.reading-section h3 {
+  font-size: var(--text-heading);
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  margin: 0 0 var(--space-3);
+}
+
+.reading-section h3 .muted {
+  font-family: var(--font-ui);
+  font-size: var(--text-small);
+  font-weight: 500;
+}
+
+.reading-section h4 {
+  font-size: var(--text-small);
+  margin: var(--space-3) 0 var(--space-1);
+  color: var(--muted);
+}
+
+.section-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: var(--space-2);
+}
+
+.section-head h3 {
+  margin: 0;
+}
+
+.stat-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.stat-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 120px 40px 56px 72px;
+  align-items: center;
+  gap: var(--space-3);
+  padding: var(--space-1) 0;
+  border-bottom: 1px solid var(--border);
+  font-size: var(--text-small);
+}
+
+.stat-row.compact {
+  grid-template-columns: minmax(0, 1fr) auto;
+}
+
+.stat-book {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.stat-num {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.progress {
+  height: 6px;
+  border-radius: 3px;
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--border) 70%, transparent);
+  background: var(--sunken);
+  overflow: hidden;
+}
+
+.progress-fill {
+  height: 100%;
+  border-radius: 3px;
+  background: linear-gradient(
+    90deg,
+    color-mix(in srgb, var(--accent) 70%, var(--warn)),
+    var(--accent)
+  );
+  transform-origin: left;
+  animation: grow-in 700ms var(--ease-out) both;
+}
+
+@keyframes grow-in {
+  from {
+    transform: scaleX(0);
+  }
+}

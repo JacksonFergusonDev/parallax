@@ -1,0 +1,74 @@
+.badge {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding: var(--space-1) var(--space-3);
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  color: var(--muted);
+  font-size: var(--text-small);
+  white-space: nowrap;
+}
+
+.badge .dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--border);
+}
+
+.badge.connected {
+  color: var(--fg);
+}
+
+.badge.connected .dot {
+  background: var(--ok);
+  box-shadow: 0 0 0 0 color-mix(in srgb, var(--ok) 60%, transparent);
+  animation: connect-pulse 1.6s var(--ease-out) 2;
+}
+
+.badge.connected {
+  border-color: color-mix(in srgb, var(--ok) 40%, var(--border));
+  background: color-mix(in srgb, var(--ok) 8%, transparent);
+}
+
+button.badge {
+  border-radius: 999px;
+}
+
+button.badge.connected:hover {
+  border-color: color-mix(in srgb, var(--ok) 70%, var(--border));
+  background: color-mix(in srgb, var(--ok) 16%, transparent);
+}
+
+.reader-icon {
+  flex-shrink: 0;
+}
+
+.reader-screen {
+  fill: var(--sunken);
+  transition: fill 300ms;
+}
+
+.reader-line {
+  fill: transparent;
+  transition: fill 300ms 150ms;
+}
+
+.badge.connected .reader-screen {
+  fill: color-mix(in srgb, var(--ok) 22%, var(--surface));
+}
+
+.badge.connected .reader-line {
+  fill: currentColor;
+  opacity: 0.6;
+}
+
+@keyframes connect-pulse {
+  70% {
+    box-shadow: 0 0 0 6px transparent;
+  }
+  100% {
+    box-shadow: 0 0 0 0 transparent;
+  }
+}

@@ -1,0 +1,43 @@
+/* Highlights and notes */
+
+.modal.annotations {
+  width: min(640px, calc(100vw - 48px));
+  gap: var(--space-3);
+}
+.modal.annotations .modal-head {
+  margin-bottom: 0;
+}
+.modal.annotations .modal-head p {
+  margin: var(--space-1) 0 0;
+}
+.annotation-list {
+  overflow: auto;
+  overscroll-behavior: contain;
+  user-select: text;
+  -webkit-user-select: text;
+}
+.annotation-list h3 {
+  font-size: var(--text-small);
+  margin: var(--space-4) 0 var(--space-1);
+}
+.annotation-list figure {
+  margin: 0 0 var(--space-3);
+}
+.annotation-list blockquote {
+  margin: 0;
+  padding-left: var(--space-3);
+  border-left: 3px solid var(--accent);
+  line-height: 1.45;
+}
+.annotation-list figcaption {
+  margin: var(--space-1) 0 0 15px;
+  font-size: var(--text-small);
+}
+.annotation-list figure.removed blockquote {
+  border-left-color: var(--border);
+  color: var(--muted);
+}
+.annotation-list figure p {
+  margin: var(--space-1) 0 0 15px;
+  font-size: var(--text-small);
+}

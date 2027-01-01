@@ -1,0 +1,36 @@
+/* Tune up library */
+
+.modal.tune-up {
+  width: min(560px, calc(100vw - 48px));
+  gap: var(--space-3);
+  overflow: auto;
+}
+.modal.tune-up .modal-head {
+  margin-bottom: 0;
+}
+.tune-up .tool-art {
+  flex-shrink: 0;
+  border-radius: var(--radius);
+}
+.tune-up p {
+  margin: 0;
+}
+.tune-up-plan {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: var(--space-4);
+}
+.tune-up-plan h3 {
+  margin: 0 0 var(--space-1);
+  font-size: var(--text-body);
+  font-weight: 600;
+}
+.tune-up-plan ul {
+  margin: 0;
+  padding-left: var(--space-4);
+}
+.tune-up-progress {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}

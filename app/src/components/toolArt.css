@@ -1,0 +1,65 @@
+/* Mixed with the text colour, so the drawings lighten in dark themes. */
+.tool-art {
+  --art-rust: color-mix(in srgb, #b4532a 82%, var(--fg));
+  --art-navy: color-mix(in srgb, #264653 68%, var(--fg));
+  --art-gold: #e9c46a;
+  --art-green: color-mix(in srgb, #3d5a3f 72%, var(--fg));
+  --art-wine: color-mix(in srgb, #6b2d3c 74%, var(--fg));
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: var(--space-2) var(--space-3);
+  background: var(--sunken);
+}
+.tool-art svg {
+  width: 103px;
+  height: 48px;
+}
+@media (max-height: 700px) {
+  .tool-art svg {
+    width: 86px;
+    height: 40px;
+  }
+}
+.art-rust {
+  fill: var(--art-rust);
+}
+.art-navy {
+  fill: var(--art-navy);
+}
+.art-gold {
+  fill: var(--art-gold);
+}
+.art-green {
+  fill: var(--art-green);
+}
+.art-wine {
+  fill: var(--art-wine);
+}
+.art-paper {
+  fill: var(--surface);
+  stroke: var(--muted);
+}
+.art-faded {
+  opacity: 0.45;
+}
+.art-line,
+.art-mark {
+  fill: none;
+  stroke: var(--muted);
+  stroke-width: 2.5;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.art-line.quiet {
+  stroke: var(--border);
+}
+.art-line.warn {
+  stroke: var(--warn);
+}
+.art-mark {
+  stroke: var(--surface);
+}
+.art-mark.dashed {
+  stroke-dasharray: 1 5;
+}

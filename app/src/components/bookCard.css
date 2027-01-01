@@ -1,0 +1,119 @@
+.overlay,
+.on-device {
+  position: absolute;
+  left: 6px;
+  bottom: 6px;
+  font-size: var(--text-small);
+  font-weight: 600;
+  padding: var(--space-1) var(--space-2);
+  border-radius: 999px;
+  background: rgb(0 0 0 / 65%);
+  color: #fff;
+  backdrop-filter: blur(4px);
+  box-shadow: 0 1px 3px rgb(0 0 0 / 25%);
+  z-index: 1;
+}
+
+.on-device,
+.overlay-sent {
+  background: var(--ok);
+  color: var(--status-fg);
+}
+
+.on-device {
+  max-width: calc(100% - var(--space-3));
+  box-sizing: border-box;
+  text-align: center;
+  text-wrap: balance;
+}
+
+.overlay-failed {
+  background: var(--danger);
+  color: var(--status-fg);
+  animation: shake 360ms ease-in-out;
+}
+
+/* Keep the gradient on its own clipped layer. Both ends of the
+   transform put the entire highlight outside the cover. */
+.cover-sheen {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  overflow: hidden;
+  border-radius: inherit;
+  pointer-events: none;
+}
+
+.cover-sheen::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(
+    105deg,
+    transparent 24%,
+    rgb(255 255 255 / 28%) 50%,
+    transparent 76%
+  );
+  animation: sheen 1.2s linear infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .cover-sheen {
+    display: none;
+  }
+}
+
+.overlay-sent {
+  animation: pop 420ms var(--ease-out);
+}
+
+.overlay-sent::before {
+  content: "✓ ";
+}
+
+@keyframes sheen {
+  from {
+    transform: translateX(-100%);
+  }
+  to {
+    transform: translateX(100%);
+  }
+}
+
+@keyframes pop {
+  0% {
+    transform: scale(0.6);
+    opacity: 0;
+  }
+  60% {
+    transform: scale(1.12);
+    opacity: 1;
+  }
+}
+
+@keyframes shake {
+  25% {
+    translate: -3px 0;
+  }
+  75% {
+    translate: 3px 0;
+  }
+}
+
+.card-title,
+.card-author {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.card-title {
+  font-size: var(--text-body);
+  font-weight: 600;
+  letter-spacing: -0.005em;
+}
+
+.card-author {
+  color: var(--muted);
+  font-size: var(--text-small);
+}

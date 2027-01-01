@@ -1,0 +1,64 @@
+/* Edit panel */
+
+.panel {
+  width: var(--panel-width);
+  flex-shrink: 0;
+  border-left: 1px solid var(--border);
+  overflow: auto;
+  padding: var(--space-4) var(--space-4) var(--space-6);
+  background: var(--surface);
+}
+
+/* Holds the keyboard between leaving a field and closing. */
+.panel-slot > :focus {
+  outline: none;
+}
+
+.panel-slot {
+  display: flex;
+  flex-shrink: 0;
+  min-height: 0;
+  width: var(--panel-width);
+}
+
+.panel-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  color: var(--muted);
+}
+
+.panel-empty h2 {
+  margin: var(--space-4) 0 0;
+  font-size: var(--text-label);
+  font-weight: 500;
+  color: var(--fg);
+}
+
+.panel-empty p {
+  max-width: 230px;
+  line-height: 1.5;
+}
+
+.panel-head {
+  position: relative;
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  margin-bottom: var(--space-4);
+}
+
+.panel-head > .icon {
+  position: absolute;
+  top: 0;
+  right: 0;
+}
+
+.panel-cover {
+  flex-shrink: 0;
+  width: 96px;
+  border-radius: 2px 4px 4px 2px;
+  filter: url(#book-warp) var(--drop-book);
+}

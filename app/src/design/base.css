@@ -1,0 +1,73 @@
+/* Parallax: warm paper, ink, and an observatory-gold accent. DM Sans
+   throughout; weight and size, not a second typeface, set titles apart. */
+:root {
+  --shadow-book:
+    0 1px 1px rgb(60 40 20 / 10%), 0 3px 6px rgb(60 40 20 / 10%),
+    0 10px 24px -6px rgb(60 40 20 / 22%);
+  --shadow-book-lift:
+    0 2px 2px rgb(60 40 20 / 8%), 0 12px 18px rgb(60 40 20 / 14%),
+    0 28px 44px -12px rgb(60 40 20 / 34%);
+  /* For filtered covers: #book-warp would clip a box-shadow. */
+  --drop-book: drop-shadow(0 1px 1px rgb(60 40 20 / 16%))
+    drop-shadow(0 6px 8px rgb(60 40 20 / 20%));
+  /* Gentler than --ease-out: covers drift up rather than snap. */
+  --ease-lift: cubic-bezier(0.33, 1, 0.68, 1);
+  color: var(--fg);
+  background: var(--bg);
+  -webkit-font-smoothing: antialiased;
+}
+
+/* The main window always has a data-theme before it is shown. */
+[data-theme="dark"],
+[data-theme="pine"],
+[data-theme="dusk"],
+[data-theme="contrast-dark"] {
+  --shadow-book:
+    0 1px 1px rgb(0 0 0 / 30%), 0 4px 8px rgb(0 0 0 / 30%),
+    0 12px 26px -6px rgb(0 0 0 / 45%);
+  --shadow-book-lift:
+    0 2px 2px rgb(0 0 0 / 28%), 0 14px 20px rgb(0 0 0 / 35%),
+    0 30px 48px -12px rgb(0 0 0 / 58%);
+  --drop-book: drop-shadow(0 1px 1px rgb(0 0 0 / 40%))
+    drop-shadow(0 6px 9px rgb(0 0 0 / 45%));
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+  }
+}
+
+* {
+  box-sizing: border-box;
+}
+
+/* The window itself never scrolls or rubber-bands; only the panels that hold
+   lists do, and their overscroll doesn't chain up to the page. */
+html,
+body,
+#root {
+  height: 100%;
+  overflow: hidden;
+  overscroll-behavior: none;
+}
+
+body {
+  margin: 0;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.scroll,
+.panel,
+.sidebar,
+.shelf-list,
+.picker-grid,
+.plan-list,
+.check-list,
+.menu {
+  overscroll-behavior: contain;
+}

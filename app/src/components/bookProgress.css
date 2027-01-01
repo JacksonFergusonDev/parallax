@@ -1,0 +1,92 @@
+.book-operation {
+  display: grid;
+  gap: var(--space-1);
+  min-width: 0;
+}
+
+.actions > .book-operation {
+  flex: 1 1 180px;
+}
+
+.batch-transfer {
+  flex-shrink: 0;
+}
+
+.actions > .batch-transfer {
+  flex-basis: 100%;
+}
+
+.batch-transfer-summary {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: var(--space-1) var(--space-4);
+  font-size: var(--text-body);
+}
+
+.batch-transfer-comic {
+  margin-top: var(--space-1);
+}
+
+.batch-transfer-title {
+  flex: 1 1 12rem;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.book-progress {
+  display: block;
+  width: 100%;
+  height: var(--space-2);
+  accent-color: var(--accent);
+}
+
+.removal-progress {
+  overflow: hidden;
+  border-radius: var(--radius-small);
+  background: var(--sunken);
+}
+
+.removal-progress > span {
+  display: block;
+  height: 100%;
+  background: var(--accent);
+  transform-origin: left;
+  transition: transform var(--duration-fast) linear;
+}
+
+.copy-progress {
+  height: var(--space-1);
+  min-width: 0;
+}
+
+.book-progress[value] {
+  appearance: none;
+  border: 0;
+  border-radius: var(--radius-small);
+  background: var(--sunken);
+}
+
+.book-progress[value]::-webkit-progress-bar {
+  border-radius: inherit;
+  background: var(--sunken);
+}
+
+.book-progress[value]::-webkit-progress-value {
+  border-radius: inherit;
+  background: var(--accent);
+}
+
+.cover > .copy-progress {
+  position: absolute;
+  inset-inline: var(--space-2);
+  bottom: var(--space-1);
+  z-index: 2;
+  width: calc(100% - 2 * var(--space-2));
+}
+
+.cover:has(> .copy-progress) .overlay-copying {
+  bottom: var(--space-3);
+}

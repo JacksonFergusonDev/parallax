@@ -1,0 +1,100 @@
+/* Generated covers for books without one (see coverArt.ts). */
+.gen-cover {
+  position: relative;
+  height: 100%;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  padding: 16% 12% 12% 16%;
+  background: var(--gc-bg);
+  color: var(--gc-ink);
+  overflow: hidden;
+  text-align: left;
+}
+
+.gen-title {
+  position: relative;
+  font-size: var(--art-type-19);
+  font-weight: 600;
+  line-height: 1.08;
+  letter-spacing: -0.01em;
+  text-wrap: balance;
+  display: -webkit-box;
+  -webkit-line-clamp: 5;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.gen-author {
+  position: relative;
+  margin-top: auto;
+  font-size: var(--art-type-10);
+  font-weight: 600;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--gc-accent);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.gen-motif {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
+.motif-band .gen-motif {
+  background:
+    linear-gradient(var(--gc-accent), var(--gc-accent)) 0 72% / 100% 3px
+      no-repeat,
+    linear-gradient(var(--gc-accent), var(--gc-accent)) 0 calc(72% + 7px) / 100%
+      1px no-repeat;
+}
+
+.motif-sun .gen-motif {
+  background: radial-gradient(
+    circle at 78% 74%,
+    var(--gc-accent) 0 22%,
+    transparent 22.5%
+  );
+  opacity: 0.85;
+}
+
+.motif-stripes .gen-motif {
+  background: repeating-linear-gradient(
+    -45deg,
+    transparent 0 9px,
+    color-mix(in srgb, var(--gc-accent) 35%, transparent) 9px 11px
+  );
+  mask: linear-gradient(transparent 58%, #000 60%);
+}
+
+.motif-frame .gen-motif {
+  inset: 7%;
+  border: 1.5px solid var(--gc-accent);
+  border-radius: 1px;
+  opacity: 0.8;
+}
+
+.motif-arch .gen-motif {
+  inset: auto 18% -12% 18%;
+  aspect-ratio: 1 / 1.1;
+  border-radius: 999px 999px 0 0;
+  background: color-mix(in srgb, var(--gc-accent) 45%, transparent);
+}
+
+.gen-cover.mini {
+  padding: var(--space-1) 3px;
+  justify-content: center;
+}
+
+.gen-cover.mini .gen-title {
+  font-size: var(--art-type-6-5);
+  font-weight: 700;
+  -webkit-line-clamp: 4;
+}
+
+.gen-cover.mini.motif-frame .gen-motif {
+  border-width: 1px;
+}

@@ -1,0 +1,87 @@
+/* One-series column chart: thin columns with 4px rounded tops on a hairline
+   baseline, recessive gridlines, a tooltip per column. */
+.column-chart {
+  padding-left: var(--space-8);
+  padding-top: var(--space-4);
+}
+
+.chart-plot {
+  position: relative;
+  height: 160px;
+}
+
+.gridline {
+  position: absolute;
+  left: 0;
+  right: 0;
+  border-top: 1px solid var(--border);
+}
+
+.tick {
+  position: absolute;
+  left: -28px;
+  width: 22px;
+  transform: translateY(-50%);
+  text-align: right;
+  font-size: var(--text-small);
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.columns,
+.column-labels {
+  display: flex;
+  gap: var(--space-1);
+}
+
+.columns {
+  position: absolute;
+  inset: 0;
+}
+
+.column-slot {
+  position: relative;
+  flex: 1;
+  display: flex;
+  justify-content: center;
+  align-items: flex-end;
+}
+
+.column {
+  width: min(24px, 70%);
+  border-radius: 4px 4px 0 0;
+  background: var(--accent);
+}
+
+.column.hovered {
+  filter: brightness(1.15);
+}
+
+.column-value {
+  position: absolute;
+  transform: translateY(-4px);
+  font-size: var(--text-small);
+  color: var(--fg);
+  font-variant-numeric: tabular-nums;
+}
+
+.chart-tooltip {
+  position: absolute;
+  z-index: 1;
+  white-space: nowrap;
+  padding: var(--space-1) var(--space-2);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-small);
+  background: var(--surface);
+  box-shadow: 0 4px 12px rgb(0 0 0 / 15%);
+  font-size: var(--text-small);
+  pointer-events: none;
+}
+
+.column-labels span {
+  flex: 1;
+  text-align: center;
+  font-size: var(--text-small);
+  color: var(--muted);
+  padding-top: var(--space-1);
+}

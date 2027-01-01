@@ -9,7 +9,8 @@ use crate::app_windows::MAIN;
 pub const WINDOW_STATE_FILE: &str = ".window-state-v3.json";
 
 /// Fit complete Library cover columns beside the permanent details panel.
-/// Keep these dimensions aligned with .grid, .scroll and .panel-slot in styles.css.
+/// Keep these dimensions aligned with .grid in components/bookGrid.css, .scroll in
+/// shell/mainArea.css and .panel-slot in shell/detailsPanel.css, under app/src.
 pub fn first_window_size(screen_width: f64, screen_height: f64) -> (f64, f64) {
     let max_width = (screen_width * 0.9).min(1680.0);
     let panel = 320.0;

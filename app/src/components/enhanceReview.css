@@ -1,0 +1,107 @@
+/* Series and genre lookup */
+
+.modal.enhance {
+  width: min(760px, calc(100vw - 48px));
+  gap: var(--space-3);
+}
+.modal.enhance .modal-head {
+  margin-bottom: 0;
+}
+.modal.enhance .modal-head p {
+  margin: var(--space-1) 0 0;
+}
+.enhance-progress {
+  width: 100%;
+  accent-color: var(--accent);
+}
+.enhance-bulk {
+  display: flex;
+  gap: var(--space-3);
+  font-size: var(--text-small);
+}
+.enhance-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  border-top: 1px solid var(--border);
+}
+.enhance-list > li {
+  display: grid;
+  grid-template-columns: 32px minmax(0, 1fr);
+  gap: var(--space-3);
+  padding: var(--space-3) 0;
+  border-bottom: 1px solid var(--border);
+}
+.enhance-book {
+  min-width: 0;
+}
+.enhance-change {
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-2);
+  margin-top: var(--space-1);
+  font-size: var(--text-small);
+}
+.enhance-change input {
+  align-self: center;
+}
+.enhance-field {
+  color: var(--muted);
+  font-size: var(--text-small);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  min-width: 46px;
+}
+.enhance-change .muted {
+  font-size: var(--text-small);
+}
+.enhance-details {
+  overflow-wrap: anywhere;
+}
+.enhance-details > div,
+.enhance-details > p {
+  margin: var(--space-1) 0;
+}
+.metadata-source {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+.enhance-issue {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+.enhance-issue select {
+  max-width: 100%;
+  padding-inline: var(--space-2);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-small);
+  background: var(--surface);
+  color: var(--fg);
+}
+.unsure {
+  font-size: var(--text-small);
+  padding: 0 var(--space-2);
+  border-radius: 999px;
+  border: 1px solid var(--warn);
+  color: var(--warn);
+}
+.enhance-problems,
+.enhance-key {
+  font-size: var(--text-small);
+  margin: 0;
+}
+form.enhance-key {
+  display: flex;
+  gap: var(--space-2);
+}
+form.enhance-key input {
+  flex: 1;
+}
+.find-online {
+  align-self: flex-start;
+  font-size: var(--text-small);
+}

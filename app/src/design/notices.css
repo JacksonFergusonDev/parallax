@@ -1,0 +1,18 @@
+.notice {
+  font-size: var(--text-small);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+}
+
+/* What went wrong often comes last, so it's never cut off. */
+.notice-error {
+  color: var(--danger);
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.notice-info {
+  color: var(--muted);
+}
