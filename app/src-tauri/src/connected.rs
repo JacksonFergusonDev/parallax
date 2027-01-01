@@ -16,6 +16,8 @@ use parallax_device_kobo::KoboDevice;
 use crate::error::{CmdResult, err};
 use crate::kindle::{self, Kindles};
 
+const KOBO_ONLY: &str = "This only works with a Kobo, and the connected device is a Kindle.";
+
 /// A connected device. The two work too differently to share more than this:
 /// commands that take either match on it.
 pub enum Connected {
@@ -107,19 +109,22 @@ impl Devices {
     ) -> CmdResult<T> {
         self.with(mount, |device| match device {
             Connected::Kobo(kobo) => work(&kobo),
-            // Says why it isn't one.
-            Connected::Kindle(_) => work(&open_kobo(mount)?),
+            Connected::Kindle(_) => Err(KOBO_ONLY.into()),
         })
     }
 
-    /// [`Devices::with_kobo`] for work that can do without one.
+    /// [`Devices::with_kobo`] for work that can do without one, as it does when
+    /// the device is a Kindle.
     pub fn with_any_kobo<T>(
         &self,
         mount: Option<&DeviceAddress>,
         work: impl FnOnce(Option<&KoboDevice>) -> CmdResult<T>,
     ) -> CmdResult<T> {
         match mount {
-            Some(mount) => self.with_kobo(mount, |kobo| work(Some(kobo))),
+            Some(mount) => self.with(mount, |device| match device {
+                Connected::Kobo(kobo) => work(Some(&kobo)),
+                Connected::Kindle(_) => work(None),
+            }),
             None => work(None),
         }
     }
@@ -195,6 +200,13 @@ mod tests {
         let devices = Devices::default();
         let open = |mount: &Path| devices.with(&mount.into(), Ok);
         assert!(matches!(open(&mount), Ok(Connected::Kindle(_))));
+        let address = DeviceAddress::from(mount.as_path());
+        assert_eq!(
+            devices.with_kobo(&address, |_| Ok(())),
+            Err(KOBO_ONLY.to_owned())
+        );
+        let without = devices.with_any_kobo(Some(&address), |kobo| Ok(kobo.is_none()));
+        assert_eq!(without, Ok(true));
 
         // A Kobo can hold folders with those names too.
         kobo(&mount);
@@ -205,10 +217,13 @@ mod tests {
             other.ends_with("is not a Kobo (no .kobo/version)"),
             "{other}"
         );
+        let unplugged = devices
+            .with(&DeviceAddress::from("mtp:unplugged".to_owned()), Ok)
+            .err()
+            .unwrap();
         assert!(
-            devices
-                .with(&DeviceAddress::from("mtp:unplugged".to_owned()), Ok)
-                .is_err()
+            unplugged.contains("isn't connected any more"),
+            "{unplugged}"
         );
     }
 

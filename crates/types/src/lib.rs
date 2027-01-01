@@ -9,7 +9,7 @@ mod text_enum;
 use serde::{Deserialize, Serialize};
 
 pub use ids::{ContentId, DevicePath, DeviceSerial};
-pub use isbn::Isbn;
+pub use isbn::{BookCode, Isbn};
 pub use recorded::Recorded;
 
 /// Used by [`text_enum!`], so crates that call it needn't depend on these.

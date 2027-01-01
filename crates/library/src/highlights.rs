@@ -17,6 +17,7 @@ use parallax_types::{AnnotationKind, DeviceKind};
 use rusqlite::params;
 use serde::{Deserialize, Serialize};
 
+use crate::stores::{color_at, kind_at};
 use crate::{Book, HighlightColor, Library, Result, cfi};
 
 /// Where a highlight was made.
@@ -425,7 +426,7 @@ impl Library {
                         text,
                         note,
                         chapter,
-                        color: Some(r.get(7)?),
+                        color: Some(color_at(r, 7)?),
                         sources: vec![Source::Parallax],
                         created: r.get(8)?,
                         modified: r.get(9)?,
@@ -469,8 +470,7 @@ impl Library {
             };
             let note = filled(r.get(4)?);
             // A marked page is only worth listing for what you wrote on it.
-            let bare =
-                r.get::<_, AnnotationKind>(13)? == AnnotationKind::Bookmark && note.is_none();
+            let bare = kind_at(r, 13)? == AnnotationKind::Bookmark && note.is_none();
             let stored = Stored {
                 origin: serial.clone(),
                 at: r.get(6)?,

@@ -17,8 +17,8 @@ use std::path::Path;
 use parallax_device::{DeviceBook, ReadStatus};
 use parallax_device_kobo::KoboDevice;
 use parallax_library::{Book, Library, LibraryHandle, normalize_authors};
+use parallax_types::BookCode;
 use parallax_types::ContentId;
-use parallax_types::Isbn;
 use serde::Serialize;
 use sha2::{Digest, Sha256};
 
@@ -36,7 +36,7 @@ pub enum Reason {
 pub struct Candidate {
     pub title: String,
     pub authors: Vec<String>,
-    pub isbn: Option<Isbn>,
+    pub code: Option<BookCode>,
     /// SHA-256 of the file, when worth computing.
     pub file_hash: Option<String>,
 }
@@ -66,7 +66,7 @@ pub fn group(candidates: &[Candidate]) -> Vec<Group> {
     for (i, c) in candidates.iter().enumerate() {
         let keys = [
             (Reason::SameFile, c.file_hash.clone()),
-            (Reason::SameIsbn, c.isbn.as_ref().map(Isbn::to_string)),
+            (Reason::SameIsbn, c.code.as_ref().map(BookCode::to_string)),
             (
                 Reason::SameTitleAndAuthor,
                 title_author_key(&c.title, &c.authors),
@@ -181,7 +181,7 @@ pub fn library_duplicates(library: &Library) -> parallax_library::Result<Vec<Lib
         .map(|b| Candidate {
             title: b.title.clone(),
             authors: b.authors.clone(),
-            isbn: b.isbn(),
+            code: b.code(),
             // Identical files are refused at import.
             file_hash: None,
         })
@@ -275,7 +275,7 @@ pub fn device_duplicates(
         .map(|(b, size)| Candidate {
             title: b.title.clone(),
             authors: b.author.iter().cloned().collect(),
-            isbn: None,
+            code: None,
             file_hash: size
                 .filter(|s| seen.get(s).copied().unwrap_or(0) > 1)
                 .and_then(|_| hash(&device.mount().join(b.path.as_deref()?))),
@@ -418,9 +418,9 @@ mod tests {
     #[test]
     fn keys_chain_into_one_group() {
         let mut a = c("Mistborn", "Brandon Sanderson");
-        a.isbn = Isbn::parse("978-0-7653-1178-8");
+        a.code = BookCode::parse("978-0-7653-1178-8");
         let mut b = c("The Final Empire", "Brandon Sanderson");
-        b.isbn = Isbn::parse("9780765311788");
+        b.code = BookCode::parse("9780765311788");
         let mut d = c("Final Empire", "B. Sanderson");
         d.file_hash = Some("abc".into());
         let mut e = c("Something else", "Someone");

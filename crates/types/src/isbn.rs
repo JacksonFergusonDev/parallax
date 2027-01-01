@@ -7,16 +7,28 @@ use std::fmt;
 pub struct Isbn(String);
 
 impl Isbn {
-    /// Reads an ISBN, with or without `isbn:` or `urn:isbn:` before it. `None`
+    /// Reads an ISBN as books write them: perhaps labelled (`urn:isbn:`,
+    /// `ISBN-13:`, `eISBN`) or followed by a remark such as `(pbk)`. `None`
     /// for anything that isn't one.
     pub fn parse(text: &str) -> Option<Self> {
         let mut text = text.trim();
-        for prefix in ["urn:", "isbn:"] {
-            if let Some((start, rest)) = text.split_at_checked(prefix.len())
-                && start.eq_ignore_ascii_case(prefix)
+        for label in ["urn:", "e", "isbn", "-13:", "-10:"] {
+            if let Some((start, rest)) = text.split_at_checked(label.len())
+                && start.eq_ignore_ascii_case(label)
             {
                 text = rest;
             }
+        }
+        let remark = text
+            .find(|c: char| c == '(' || c.is_ascii_alphabetic() && !c.eq_ignore_ascii_case(&'x'));
+        if let Some(at) = remark {
+            // Letters run on from the digits make it some other code.
+            if text[..at].ends_with(|c: char| c.is_ascii_alphanumeric())
+                && !text[at..].starts_with('(')
+            {
+                return None;
+            }
+            text = &text[..at];
         }
         let key: String = text
             .chars()
@@ -62,6 +74,39 @@ impl fmt::Display for Isbn {
     }
 }
 
+/// The number printed on a book, which two copies of it share. Comics often
+/// have only a barcode where a book has its ISBN.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum BookCode {
+    Isbn(Isbn),
+    /// A UPC or EAN, with any supplement after it, as digits alone.
+    Barcode(String),
+}
+
+impl BookCode {
+    /// `None` for anything that is neither.
+    pub fn parse(text: &str) -> Option<Self> {
+        if let Some(isbn) = Isbn::parse(text) {
+            return Some(Self::Isbn(isbn));
+        }
+        let digits: String = text
+            .chars()
+            .filter(|c| !c.is_whitespace() && *c != '-')
+            .collect();
+        ((12..=18).contains(&digits.len()) && digits.bytes().all(|b| b.is_ascii_digit()))
+            .then_some(Self::Barcode(digits))
+    }
+}
+
+impl fmt::Display for BookCode {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Isbn(isbn) => isbn.fmt(f),
+            Self::Barcode(digits) => f.pad(digits),
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -79,6 +124,13 @@ mod tests {
             "isbn:9780765311788",
             "urn:isbn:978-0-7653-1178-8",
             "URN:ISBN:9780765311788",
+            "ISBN 9780765311788",
+            "ISBN-13: 978-0-7653-1178-8",
+            "eISBN: 9780765311788",
+            "9780765311788 (pbk)",
+            "978-0-7653-1178-8 (ebook)",
+            "9780765311788 pbk.",
+            "=\"9780765311788\"",
         ] {
             assert_eq!(text(written).as_deref(), Some("9780765311788"), "{written}");
         }
@@ -94,10 +146,28 @@ mod tests {
             "0123456789012",
             "978076531178X",
             "X123456789",
+            "9780765311788PBK",
+            "ISBN",
             // A comic's barcode.
             "76194134182700111",
         ] {
             assert_eq!(text(written), None, "{written}");
+        }
+    }
+
+    #[test]
+    fn a_comics_barcode_identifies_it_where_it_has_no_isbn() {
+        let code = |text| BookCode::parse(text).map(|code| code.to_string());
+        assert_eq!(
+            code("7 61941 34182 7 00111").as_deref(),
+            Some("76194134182700111")
+        );
+        assert_eq!(
+            BookCode::parse("978-0-7653-1178-8 (pbk)"),
+            Isbn::parse("9780765311788").map(BookCode::Isbn)
+        );
+        for other in ["", "unknown", "12345", "76194134182X"] {
+            assert_eq!(code(other), None, "{other}");
         }
     }
 

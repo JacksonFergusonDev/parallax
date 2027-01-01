@@ -139,6 +139,19 @@ pub struct HighlightDraft {
     pub color: HighlightColor,
 }
 
+/// A highlight's colour. One this version doesn't know is shown as yellow,
+/// rather than stopping the others from listing.
+pub(crate) fn color_at(r: &rusqlite::Row, column: usize) -> rusqlite::Result<HighlightColor> {
+    let text: String = r.get(column)?;
+    Ok(HighlightColor::parse(&text).unwrap_or(HighlightColor::Yellow))
+}
+
+/// An annotation's kind, in the same way: an unknown one is a highlight.
+pub(crate) fn kind_at(r: &rusqlite::Row, column: usize) -> rusqlite::Result<AnnotationKind> {
+    let text: String = r.get(column)?;
+    Ok(AnnotationKind::parse(&text).unwrap_or(AnnotationKind::Highlight))
+}
+
 fn highlight_row(r: &rusqlite::Row) -> rusqlite::Result<ReaderHighlight> {
     Ok(ReaderHighlight {
         id: r.get(0)?,
@@ -147,7 +160,7 @@ fn highlight_row(r: &rusqlite::Row) -> rusqlite::Result<ReaderHighlight> {
         fraction: r.get(3)?,
         text: r.get(4)?,
         note: r.get(5)?,
-        color: r.get(6)?,
+        color: color_at(r, 6)?,
         created_at: r.get(7)?,
         updated_at: r.get(8)?,
     })
@@ -490,7 +503,7 @@ impl Library {
                     id: r.get(0)?,
                     device_serial: r.get(1)?,
                     source: r.get(13)?,
-                    kind: r.get(2)?,
+                    kind: kind_at(r, 2)?,
                     text: r.get(3)?,
                     note: r.get(4)?,
                     chapter: r.get(5)?,
@@ -575,5 +588,30 @@ impl Library {
                 |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
             )
             .optional()?)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::query_count::tests::with_books;
+
+    #[test]
+    fn an_unknown_colour_or_kind_doesnt_stop_the_rest_from_listing() {
+        let (_dir, lib) = with_books(1);
+        lib.conn
+            .execute_batch(
+                "INSERT INTO reader_highlights
+                     (book_id, cfi, href, fraction, text, color, created_at, updated_at)
+                 VALUES (1, 'c', 'c1.xhtml', 0.1, 'Mine.', 'orange', '', '');
+                 INSERT INTO annotations (book_id, device_serial, bookmark_id, kind, text, position)
+                 VALUES (1, 's', 'a', 'underline', 'Theirs.', 1);",
+            )
+            .unwrap();
+        let made = lib.reader_highlights(1).unwrap();
+        assert_eq!(made[0].color, HighlightColor::Yellow);
+        let copied = lib.annotations(1).unwrap();
+        assert_eq!(copied[0].kind, AnnotationKind::Highlight);
+        assert_eq!(lib.highlights().unwrap().len(), 2);
     }
 }

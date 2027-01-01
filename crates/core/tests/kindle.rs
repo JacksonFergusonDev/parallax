@@ -194,7 +194,7 @@ fn send_update_sync_and_remove() {
     assert!(file.is_file());
     let copies = library.device_copies(device.serial()).unwrap();
     assert_eq!(copies.len(), 1);
-    assert_eq!(copies[0].content_id, sent.content_id);
+    assert_eq!(copies[0].content_id, sent.device_path.as_str());
 
     // Sending again is refused while the copy is there.
     let again = kindle::send_library_books(&mut library, &device, &options, &[id], |_| {});

@@ -1,7 +1,7 @@
 //! A book's details, and reading them from the database.
 
 use parallax_epub::{Contributor, Identifier, MetadataEdit};
-use parallax_types::Isbn;
+use parallax_types::{BookCode, Isbn};
 use rusqlite::{OptionalExtension, Row};
 use serde::Serialize;
 
@@ -73,6 +73,11 @@ impl Book {
         isbn_in(&self.identifiers)
     }
 
+    /// Its ISBN, or a comic's barcode: two books with the same one are copies.
+    pub fn code(&self) -> Option<BookCode> {
+        code_in(&self.identifiers)
+    }
+
     /// Amazon's id for the book: calibre stores one read from a Kindle file
     /// as `mobi-asin:` and one found on Amazon as `amazon:`.
     pub fn asin(&self) -> Option<&str> {
@@ -87,27 +92,36 @@ impl Book {
 }
 
 /// The first identifier that's an ISBN.
-pub(crate) fn isbn_in(identifiers: &[Identifier]) -> Option<Isbn> {
-    identifier_in(identifiers, &["isbn"]).and_then(Isbn::parse)
+fn isbn_in(identifiers: &[Identifier]) -> Option<Isbn> {
+    identifiers_in(identifiers, &["isbn"]).find_map(Isbn::parse)
 }
 
-pub(crate) fn identifier_in<'a>(
+/// The first identifier that's an ISBN or a comic's barcode, which
+/// `ComicInfo.xml` keeps in the same place.
+pub(crate) fn code_in(identifiers: &[Identifier]) -> Option<BookCode> {
+    identifiers_in(identifiers, &["isbn"]).find_map(BookCode::parse)
+}
+
+fn identifier_in<'a>(identifiers: &'a [Identifier], schemes: &[&str]) -> Option<&'a str> {
+    identifiers_in(identifiers, schemes).next()
+}
+
+fn identifiers_in<'a>(
     identifiers: &'a [Identifier],
     schemes: &[&str],
-) -> Option<&'a str> {
-    identifiers.iter().find_map(|i| {
-        if let Some(s) = i.scheme.as_deref() {
-            schemes
-                .iter()
-                .any(|w| s.eq_ignore_ascii_case(w))
-                .then_some(i.value.as_str())
-        } else {
-            let (s, value) = i.value.split_once(':')?;
-            schemes
-                .iter()
-                .any(|w| s.eq_ignore_ascii_case(w))
-                .then_some(value.trim())
-        }
+) -> impl Iterator<Item = &'a str> {
+    identifiers.iter().filter_map(|i| {
+        let (scheme, value) = match i.scheme.as_deref() {
+            Some(scheme) => (scheme, i.value.as_str()),
+            None => i
+                .value
+                .split_once(':')
+                .map(|(scheme, value)| (scheme, value.trim()))?,
+        };
+        schemes
+            .iter()
+            .any(|wanted| scheme.eq_ignore_ascii_case(wanted))
+            .then_some(value)
     })
 }
 
@@ -227,5 +241,7 @@ mod tests {
         let schemed = with_ids(&[(Some("uuid"), "x"), (Some("AMAZON"), "B01MZI77C0")]);
         assert_eq!(schemed.asin(), Some("B01MZI77C0"));
         assert_eq!(schemed.isbn(), None);
+        let second = with_ids(&[(Some("isbn"), "unknown"), (Some("ISBN"), "9780441013593")]);
+        assert_eq!(second.isbn(), Isbn::parse("9780441013593"));
     }
 }

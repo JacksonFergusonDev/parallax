@@ -101,6 +101,7 @@ fn an_isbn_matches_however_it_is_written() {
         "978-0-441-01359-3",
         "978 0 441 01359 3",
         "urn:isbn:9780441013593",
+        "9780441013593 (pbk)",
     ] {
         assert_eq!(
             similar(&lib, "Another title", Some(written)),
@@ -108,6 +109,11 @@ fn an_isbn_matches_however_it_is_written() {
             "{written}"
         );
     }
+    let (comic, _) = add(&mut lib, dir.path(), "Saga", "76194134182700111");
+    assert_eq!(
+        similar(&lib, "Another title", Some("76194134182700111")),
+        Some(comic)
+    );
     // Text that isn't an ISBN says nothing about which book it is.
     add(&mut lib, dir.path(), "Emma", "unknown");
     assert_eq!(similar(&lib, "Another title", Some("unknown")), None);

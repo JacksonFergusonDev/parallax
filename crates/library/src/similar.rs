@@ -9,10 +9,10 @@
 use std::collections::{HashMap, HashSet};
 
 use parallax_epub::{Identifier, Metadata};
-use parallax_types::Isbn;
+use parallax_types::BookCode;
 use rusqlite::{OptionalExtension, Row, params};
 
-use crate::book::isbn_in;
+use crate::book::code_in;
 use crate::{Book, Library, Result, normalize_authors};
 
 const WATCH: &str = "
@@ -29,7 +29,7 @@ const WATCH: &str = "
 struct Entry {
     /// The title as the library orders it (`COLLATE NOCASE`).
     order: String,
-    isbn: Option<Isbn>,
+    code: Option<BookCode>,
     key: String,
 }
 
@@ -37,7 +37,7 @@ struct Entry {
 pub(crate) struct SimilarIndex {
     data_version: i64,
     books: HashMap<i64, Entry>,
-    by_isbn: HashMap<Isbn, HashSet<i64>>,
+    by_code: HashMap<BookCode, HashSet<i64>>,
     by_key: HashMap<String, HashSet<i64>>,
 }
 
@@ -46,7 +46,7 @@ impl SimilarIndex {
         let Some(old) = self.books.remove(&id) else {
             return;
         };
-        if let Some(ids) = old.isbn.and_then(|isbn| self.by_isbn.get_mut(&isbn)) {
+        if let Some(ids) = old.code.and_then(|code| self.by_code.get_mut(&code)) {
             ids.remove(&id);
         }
         if let Some(ids) = self.by_key.get_mut(&old.key) {
@@ -63,12 +63,12 @@ impl SimilarIndex {
             serde_json::from_str(&row.get::<_, String>(3)?).unwrap_or_default();
         let entry = Entry {
             order: title.to_ascii_lowercase(),
-            isbn: isbn_in(&identifiers),
+            code: code_in(&identifiers),
             key: similarity_key(&title, &authors),
         };
         self.remove(id);
-        if let Some(isbn) = &entry.isbn {
-            self.by_isbn.entry(isbn.clone()).or_default().insert(id);
+        if let Some(code) = &entry.code {
+            self.by_code.entry(code.clone()).or_default().insert(id);
         }
         self.by_key.entry(entry.key.clone()).or_default().insert(id);
         self.books.insert(id, entry);
@@ -76,8 +76,8 @@ impl SimilarIndex {
     }
 
     /// The first match in the library's order, as a scan of it would find.
-    fn first(&self, isbn: Option<&Isbn>, key: &str, exclude: Option<i64>) -> Option<i64> {
-        isbn.and_then(|isbn| self.by_isbn.get(isbn))
+    fn first(&self, code: Option<&BookCode>, key: &str, exclude: Option<i64>) -> Option<i64> {
+        code.and_then(|code| self.by_code.get(code))
             .into_iter()
             .chain(self.by_key.get(key))
             .flatten()
@@ -104,13 +104,13 @@ fn similarity_key(title: &str, authors: &[String]) -> String {
 const COLUMNS: &str = "SELECT id, title, authors, identifiers FROM books";
 
 impl Library {
-    /// A different book that is probably the same work: same ISBN, or same
+    /// A different book that is probably the same work: same ISBN or barcode, or same
     /// title and first author ignoring case and punctuation.
     pub(crate) fn find_similar(&self, book: &Book) -> Result<Option<i64>> {
         self.find_matching(
             &book.title,
             &book.authors,
-            book.isbn().as_ref(),
+            book.code().as_ref(),
             Some(book.id),
         )
     }
@@ -126,25 +126,25 @@ impl Library {
         })
     }
 
-    /// A library book with the same ISBN, or the same title and first
+    /// A library book with the same ISBN or barcode, or the same title and first
     /// author, as an EPUB's metadata.
     pub fn find_similar_to(&self, meta: &Metadata) -> Result<Option<i64>> {
-        let isbn = isbn_in(&meta.identifiers);
+        let code = code_in(&meta.identifiers);
         let title = meta.title.as_deref().unwrap_or_default();
         self.find_matching(
             title,
             &normalize_authors(&meta.authors),
-            isbn.as_ref(),
+            code.as_ref(),
             None,
         )
     }
 
-    /// Another book with this ISBN, or this title and first author.
+    /// Another book with this code, or this title and first author.
     fn find_matching(
         &self,
         title: &str,
         authors: &[String],
-        isbn: Option<&Isbn>,
+        code: Option<&BookCode>,
         exclude: Option<i64>,
     ) -> Result<Option<i64>> {
         let version: i64 = self
@@ -155,7 +155,7 @@ impl Library {
         if !self.conn.is_autocommit() {
             self.similar.take();
             let index = self.build_similar(version)?;
-            return Ok(index.first(isbn, &similarity_key(title, authors), exclude));
+            return Ok(index.first(code, &similarity_key(title, authors), exclude));
         }
         let mut cached = self.similar.borrow_mut();
         // Taken out while it's brought up to date, so a failure rebuilds it.
@@ -166,7 +166,7 @@ impl Library {
             }
             _ => self.build_similar(version)?,
         };
-        let found = index.first(isbn, &similarity_key(title, authors), exclude);
+        let found = index.first(code, &similarity_key(title, authors), exclude);
         *cached = Some(index);
         Ok(found)
     }
