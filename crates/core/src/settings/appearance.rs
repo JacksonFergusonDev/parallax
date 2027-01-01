@@ -2,6 +2,7 @@
 //! types allow, whichever program saved it.
 
 use parallax_library::Library;
+use parallax_types::text_enum;
 use serde::{Deserialize, Serialize};
 
 use super::{READER, SettingError, THEME};
@@ -24,23 +25,28 @@ pub enum AppTheme {
     Contrast,
 }
 
+// `system` is what no value means, so the setting doesn't take it.
+text_enum!(AppTheme {
+    System = "system",
+    Light = "light",
+    Dark = "dark",
+    Sepia = "sepia",
+    Mist = "mist",
+    Pine = "pine",
+    Dusk = "dusk",
+    Contrast = "contrast",
+});
+
 impl AppTheme {
-    pub fn parse(value: Option<&str>) -> Self {
-        match value {
-            Some("light") => Self::Light,
-            Some("dark") => Self::Dark,
-            Some("sepia") => Self::Sepia,
-            Some("mist") => Self::Mist,
-            Some("pine") => Self::Pine,
-            Some("dusk") => Self::Dusk,
-            Some("contrast") => Self::Contrast,
-            _ => Self::System,
-        }
+    /// The theme a saved value means: the system's if there's none, or one
+    /// this version doesn't know.
+    pub fn from_saved(value: Option<&str>) -> Self {
+        value.and_then(Self::parse).unwrap_or_default()
     }
 
     /// The saved theme.
     pub fn saved(library: &Library) -> Self {
-        Self::parse(super::read(library, THEME).as_deref())
+        THEME.get(library).unwrap_or_default()
     }
 }
 
@@ -155,31 +161,31 @@ impl ReaderSettings {
 
     /// The saved reader appearance, or the default.
     pub fn saved(library: &Library) -> Self {
-        super::read(library, READER)
-            .and_then(|json| serde_json::from_str(&json).ok())
-            .unwrap_or_default()
+        READER.get(library)
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::settings::{Allowed, find};
+    use parallax_types::TextEnum;
+
+    use crate::settings::Allowed;
 
     #[test]
     fn every_theme_setting_is_a_theme() {
-        let Allowed::OneOf(themes) = find(THEME).unwrap().allowed else {
+        let Allowed::OneOf(themes) = THEME.setting().allowed else {
             panic!("the theme is a choice");
         };
-        for theme in themes {
-            let parsed = AppTheme::parse(Some(theme));
-            assert_eq!(serde_json::to_value(parsed).unwrap(), *theme);
+        assert_eq!(themes, &AppTheme::TEXTS[1..]);
+        for theme in AppTheme::ALL {
+            assert_eq!(serde_json::to_value(theme).unwrap(), theme.as_str());
         }
     }
 
     #[test]
     fn no_saved_theme_follows_the_system() {
-        assert_eq!(AppTheme::parse(None), AppTheme::System);
+        assert_eq!(AppTheme::from_saved(None), AppTheme::System);
     }
 
     #[test]

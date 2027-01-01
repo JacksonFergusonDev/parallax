@@ -21,8 +21,10 @@ use crate::comics::ComicTarget;
 use crate::kobo::collections::{self, CollectionChange};
 use crate::kobo::comics::{self, check_space, is_original_comic};
 use crate::kobo::rules::{self, Trigger};
+use parallax_types::OnOff;
+
 use crate::settings::{
-    self, KEPUB_CSS, KEPUB_FULLSCREEN_FIXES, KEPUB_HYPHENATION, KEPUB_SMART_PUNCTUATION, KOBO_RULES,
+    KEPUB_CSS, KEPUB_FULLSCREEN_FIXES, KEPUB_HYPHENATION, KEPUB_SMART_PUNCTUATION, KOBO_RULES,
 };
 use crate::transfer::{
     Choose, ChosenBooks, Progress, SendError, SendOutcome, SentInfo, Stage, copy_progress,
@@ -33,14 +35,10 @@ use crate::transfer::{
 /// setting is its default.
 pub fn kepub_options(library: &Library) -> KepubOptions {
     KepubOptions {
-        hyphenate: match settings::read(library, KEPUB_HYPHENATION).as_deref() {
-            Some("on") => Some(true),
-            Some("off") => Some(false),
-            _ => None,
-        },
-        smarten_punctuation: settings::is_on(library, KEPUB_SMART_PUNCTUATION),
-        fullscreen_fixes: settings::is_on(library, KEPUB_FULLSCREEN_FIXES),
-        css: settings::read(library, KEPUB_CSS),
+        hyphenate: KEPUB_HYPHENATION.get(library).map(|v| v == OnOff::On),
+        smarten_punctuation: KEPUB_SMART_PUNCTUATION.is_on(library),
+        fullscreen_fixes: KEPUB_FULLSCREEN_FIXES.is_on(library),
+        css: KEPUB_CSS.get(library),
     }
 }
 
@@ -240,7 +238,7 @@ pub fn file_sent_books(
     // Rules file the new books into existing collections only.
     // If they can't be read, running them says why.
     let has_rules = library.with(|library| {
-        settings::is_on(library, KOBO_RULES)
+        KOBO_RULES.is_on(library)
             && library
                 .rules()
                 .map_or(true, |rules| rules.iter().any(|rule| rule.enabled))
@@ -563,12 +561,14 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let library = Library::open(dir.path()).unwrap();
         assert_eq!(kepub_options(&library), KepubOptions::default());
-        library.set_setting(KEPUB_HYPHENATION, Some("off")).unwrap();
         library
-            .set_setting(KEPUB_SMART_PUNCTUATION, Some("on"))
+            .set_setting(KEPUB_HYPHENATION.key, Some("off"))
             .unwrap();
         library
-            .set_setting(KEPUB_CSS, Some("p { margin: 0 }"))
+            .set_setting(KEPUB_SMART_PUNCTUATION.key, Some("on"))
+            .unwrap();
+        library
+            .set_setting(KEPUB_CSS.key, Some("p { margin: 0 }"))
             .unwrap();
         assert_eq!(
             kepub_options(&library),

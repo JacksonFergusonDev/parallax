@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
 use parallax_core::kindle as core_kindle;
-use parallax_core::settings::{KINDLE_PAGE_NUMBERS, is_on};
+use parallax_core::settings::KINDLE_PAGE_NUMBERS;
 use parallax_core::transfer::{ChosenBooks, Progress, SendOutcome};
 use parallax_device::{
     Capabilities, ContentId, DeviceAddress, DeviceInfo, DeviceKind, DeviceSerial, Transport,
@@ -162,7 +162,7 @@ pub fn send(
     let converter = converter()?;
     let options = core_kindle::SendOptions {
         converter: &converter,
-        page_numbers: library.with(|lib| is_on(lib, KINDLE_PAGE_NUMBERS)),
+        page_numbers: library.with(|lib| KINDLE_PAGE_NUMBERS.is_on(lib)),
     };
     let report = |event| {
         progress::send(progress, event);

@@ -4,29 +4,24 @@
 
 use std::path::Path;
 
-use parallax_device_kobo::{Alignment, KoboDevice, Layout, apply_layout};
+use parallax_device_kobo::{KoboDevice, Layout, apply_layout};
 use parallax_library::{Library, LibraryHandle};
 use parallax_types::ContentId;
 
 use crate::settings::{
-    self, KOBO_LAYOUT_ALIGNMENT, KOBO_LAYOUT_FONT, KOBO_LAYOUT_LINE_HEIGHT, KOBO_LAYOUT_MARGINS,
+    KOBO_LAYOUT_ALIGNMENT, KOBO_LAYOUT_FONT, KOBO_LAYOUT_LINE_HEIGHT, KOBO_LAYOUT_MARGINS,
     KOBO_LAYOUT_SIZE,
 };
 
 /// The layout the settings describe. Unreadable or unset parts are left to
 /// Nickel.
 pub fn saved_layout(library: &Library) -> Layout {
-    let get = |key| settings::read(library, key);
     Layout {
-        font_family: get(KOBO_LAYOUT_FONT),
-        font_size: get(KOBO_LAYOUT_SIZE).and_then(|v| v.parse().ok()),
-        line_height: get(KOBO_LAYOUT_LINE_HEIGHT).and_then(|v| v.parse().ok()),
-        margins: get(KOBO_LAYOUT_MARGINS).and_then(|v| v.parse().ok()),
-        alignment: match get(KOBO_LAYOUT_ALIGNMENT).as_deref() {
-            Some("left") => Some(Alignment::Left),
-            Some("justify") => Some(Alignment::Justify),
-            _ => None,
-        },
+        font_family: KOBO_LAYOUT_FONT.get(library),
+        font_size: KOBO_LAYOUT_SIZE.get(library),
+        line_height: KOBO_LAYOUT_LINE_HEIGHT.get(library),
+        margins: KOBO_LAYOUT_MARGINS.get(library),
+        alignment: KOBO_LAYOUT_ALIGNMENT.get(library),
     }
 }
 
@@ -84,6 +79,8 @@ pub fn apply_to_new(
 
 #[cfg(test)]
 mod tests {
+    use parallax_device_kobo::Alignment;
+
     use super::*;
 
     #[test]
@@ -92,11 +89,11 @@ mod tests {
         let library = Library::open(dir.path()).unwrap();
         assert!(saved_layout(&library).is_empty());
         for (key, value) in [
-            (KOBO_LAYOUT_FONT, "Georgia"),
-            (KOBO_LAYOUT_SIZE, "22"),
-            (KOBO_LAYOUT_LINE_HEIGHT, "1.35"),
-            (KOBO_LAYOUT_MARGINS, "3"),
-            (KOBO_LAYOUT_ALIGNMENT, "justify"),
+            (KOBO_LAYOUT_FONT.key, "Georgia"),
+            (KOBO_LAYOUT_SIZE.key, "22"),
+            (KOBO_LAYOUT_LINE_HEIGHT.key, "1.35"),
+            (KOBO_LAYOUT_MARGINS.key, "3"),
+            (KOBO_LAYOUT_ALIGNMENT.key, "justify"),
         ] {
             library.set_setting(key, Some(value)).unwrap();
         }
@@ -118,7 +115,7 @@ mod tests {
         let library = Library::open(dir.path()).unwrap();
         for value in ["NaN", "inf", "99", "wide"] {
             library
-                .set_setting(KOBO_LAYOUT_LINE_HEIGHT, Some(value))
+                .set_setting(KOBO_LAYOUT_LINE_HEIGHT.key, Some(value))
                 .unwrap();
             assert!(saved_layout(&library).is_empty(), "{value}");
         }

@@ -29,7 +29,7 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use parallax_epub::TextSection;
-use parallax_library::{BookId, FileHash, setting_at};
+use parallax_library::{BookId, FileHash, OnOff, setting_at};
 use rusqlite::{Connection, ErrorCode, OptionalExtension, TransactionBehavior, params};
 
 use crate::{Error, ON_BY_DEFAULT, Result, SETTING, words};
@@ -136,7 +136,8 @@ impl Store {
         if self.dir != self.root {
             return Ok(true);
         }
-        Ok(setting_at(&self.root, SETTING)?.map_or(ON_BY_DEFAULT, |v| v == "on"))
+        let saved = setting_at(&self.root, SETTING)?;
+        Ok(saved.map_or(ON_BY_DEFAULT, |v| OnOff::parse(&v) == Some(OnOff::On)))
     }
 
     fn lock_file(&self, name: &str) -> Result<File> {

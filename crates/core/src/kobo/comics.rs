@@ -228,14 +228,14 @@ mod tests {
 
         // Every setting away from its default, right to left, in colour.
         for (key, value) in [
-            (COMIC_SPREADS, "whole_then_halves"),
-            (COMIC_CROP, "on"),
-            (COMIC_AUTOCONTRAST, "on"),
-            (COMIC_UPSCALE, "on"),
-            (COMIC_DITHER, "off"),
-            (COMIC_COLOUR_SEPARATION, "150"),
-            (COMIC_COLOUR_CONTRAST, "off"),
-            (COMIC_MIDTONE_DARKENING, "50"),
+            (COMIC_SPREADS.key, "whole_then_halves"),
+            (COMIC_CROP.key, "on"),
+            (COMIC_AUTOCONTRAST.key, "on"),
+            (COMIC_UPSCALE.key, "on"),
+            (COMIC_DITHER.key, "off"),
+            (COMIC_COLOUR_SEPARATION.key, "150"),
+            (COMIC_COLOUR_CONTRAST.key, "off"),
+            (COMIC_MIDTONE_DARKENING.key, "50"),
         ] {
             library.set_setting(key, Some(value)).unwrap();
         }

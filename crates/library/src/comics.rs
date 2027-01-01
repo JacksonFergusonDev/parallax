@@ -8,16 +8,25 @@ use parallax_comic::{
     Cbz, ComicInfo, Manga, NameInfo, Role, copy_with_comic_info, parse_file_name,
 };
 use parallax_epub::{Contributor, Identifier};
-use parallax_types::BookId;
+use parallax_types::{BookId, text_enum};
 use rusqlite::params;
 
 use crate::format::{Direction, Format, Kind};
 use crate::time::now_millis;
 use crate::{Book, Error, Library, Result, normalize_authors};
 
-/// `comic` to treat comics without ComicInfo's `Manga` field as Western
-/// comics; otherwise they're manga, read right to left.
+/// The setting that says what comics without ComicInfo's `Manga` field are,
+/// a [`ComicsKind`]. Anything else means manga, read right to left.
 pub const COMICS_KIND: &str = "comics_kind";
+
+/// What [`COMICS_KIND`] can hold.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ComicsKind {
+    /// Western comics, read left to right.
+    Comic,
+}
+
+text_enum!(ComicsKind { Comic = "comic" });
 
 /// What a comic's files say about it.
 #[derive(Debug, Default)]

@@ -14,7 +14,7 @@ use serde::Serialize;
 use tempfile::TempDir;
 
 use crate::book::json;
-use crate::comics::{self, COMICS_KIND};
+use crate::comics::{self, COMICS_KIND, ComicsKind};
 use crate::covers::thumbnail;
 use crate::error::io_err;
 use crate::files::book_dir;
@@ -300,7 +300,9 @@ impl Library {
         let (kind, direction) = match d.format {
             Format::Epub => (Kind::Book, Direction::Ltr),
             Format::Cbz => {
-                let default_is_manga = self.setting(COMICS_KIND)?.as_deref() != Some("comic");
+                let saved = self.setting(COMICS_KIND)?;
+                let default_is_manga =
+                    saved.as_deref().and_then(ComicsKind::parse) != Some(ComicsKind::Comic);
                 comics::kind_and_direction(d.manga, default_is_manga)
             }
         };

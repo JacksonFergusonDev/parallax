@@ -1,5 +1,15 @@
+/// An enum made with [`text_enum!`], for code that takes any of them.
+pub trait TextEnum: Copy + 'static {
+    /// The text of each variant, in the order they're listed.
+    const TEXTS: &'static [&'static str];
+
+    /// The value stored as `text`, if there is one.
+    fn from_text(text: &str) -> Option<Self>;
+}
+
 /// Gives an enum the text it's stored as: `ALL`, `as_str`, `parse` and, with
-/// the `sqlite` feature, reading and writing it as a column.
+/// the `sqlite` feature, reading and writing it as a column. Implements
+/// [`TextEnum`].
 #[macro_export]
 macro_rules! text_enum {
     ($ty:ident { $($variant:ident = $text:literal),+ $(,)? }) => {
@@ -22,6 +32,14 @@ macro_rules! text_enum {
         impl ::std::fmt::Display for $ty {
             fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
                 f.pad(self.as_str())
+            }
+        }
+
+        impl $crate::TextEnum for $ty {
+            const TEXTS: &'static [&'static str] = &[$($text),+];
+
+            fn from_text(text: &str) -> Option<Self> {
+                Self::parse(text)
             }
         }
 

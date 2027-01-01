@@ -58,7 +58,7 @@ pub use authors::normalize_authors;
 pub use book::Book;
 pub use catalogue::{CatalogueEntry, catalogue, setting_at};
 pub use color::{dominant_color, dominant_colors};
-pub use comics::COMICS_KIND;
+pub use comics::{COMICS_KIND, ComicsKind};
 pub use covers::{BookFiles, CUSTOM_COVER_MAX_HEIGHT, CoverImage, CoverQuality};
 pub use device_copies::DeviceCopy;
 pub use error::{Error, Result};
@@ -74,7 +74,7 @@ pub use imports::{ImportOutcome, StagedBook, stage, stage_converted};
 pub use listing::{BookDetail, BookSummary, ListedBook, ListedBookSummary};
 pub use metadata_origins::{MetadataField, MetadataOrigin, MetadataOrigins, MetadataSources};
 /// The ids and hashes books go by, for the crates above this one.
-pub use parallax_types::{BookId, FileHash};
+pub use parallax_types::{BookId, FileHash, OnOff};
 #[cfg(any(test, feature = "test-support"))]
 pub use query_count::QueryCount;
 pub use rules::{Rule, RuleDraft, RuleId, RuleKind};

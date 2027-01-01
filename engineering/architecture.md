@@ -43,7 +43,7 @@ What a crate may depend on among the workspace's own, leaving out dev-dependenci
 - **`kobo`** has what only a Kobo does: connecting, sending, collections, rules, reading places, stats and upkeep.
 - **`kindle`** has sending, importing, progress and highlights for Kindles, and Send to Kindle email.
 - **Neutral modules for devices** hold what the two share: `transfer` (a batch of books, its progress and errors), `device_books` (what's on a device) and `comics` (preparing pages for a screen).
-- **Library features** are the rest, such as `calibre`, `goodreads`, `enhance`, `export`, `highlights` and `tune_up`. `settings` is the one list of settings, with what each may hold.
+- **Library features** are the rest, such as `calibre`, `goodreads`, `enhance`, `export`, `highlights` and `tune_up`. `settings` is the one list of settings, with what each may hold and what it reads as.
 
 `kobo` and `kindle` never import each other, and no other module imports either, so adding to one can't affect the other. Modules don't import each other in a circle.
 
@@ -99,7 +99,7 @@ The types come from the Rust. `app/src/api/bindings.ts` lists each command with 
 | Something every device needs when sending | `core::transfer` or `core::comics` |
 | A column or query on the library | `parallax-library`, in the module for that feature |
 | An identifier, status or kind that both the library and a device crate use | `parallax-types`. Give an identifier its own type, with `int_id!` if it's a row's number, and make a fixed set of names an enum with `text_enum!`, whose stored text never changes |
-| A setting | One entry in `SETTINGS` in `core::settings`, `just bindings`, then its control in `app/src/settings/` |
+| A setting | One key in the `settings!` list in `core::settings`, with a `text_enum!` for its values if there are only a few, `just bindings`, then its control in `app/src/settings/` |
 | A command for a window | The feature's module in `app/src-tauri/src/`, the lists in `lib.rs` and `build.rs`, the window's file in `capabilities/`, `just bindings`, then a function in `app/src/api/` |
 | A dialog or view | `app/src/components/`, with its stylesheet beside it |
 | State that several parts of the library window share | A hook in `app/src/shell/`, used from `App.tsx` |

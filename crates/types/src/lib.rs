@@ -47,6 +47,7 @@ use serde::{Deserialize, Serialize};
 pub use ids::{BookId, ContentId, DevicePath, DeviceSerial, FileHash, ImageId};
 pub use isbn::{BookCode, Isbn};
 pub use recorded::Recorded;
+pub use text_enum::TextEnum;
 
 /// Used by [`text_enum!`] and [`int_id!`], so crates that call it needn't depend on these.
 #[doc(hidden)]
@@ -98,6 +99,18 @@ text_enum!(AnnotationKind {
     Note = "note",
     Bookmark = "bookmark",
     Markup = "markup",
+});
+
+/// A choice saved as `on` or `off`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum OnOff {
+    On,
+    Off,
+}
+
+text_enum!(OnOff {
+    On = "on",
+    Off = "off",
 });
 
 #[cfg(test)]

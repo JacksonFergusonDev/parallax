@@ -31,7 +31,7 @@ use crate::genres::folder_genre;
 use parallax_metadata::{CachedFetcher, Confidence, Fetch, FetchError, HttpFetcher, Lookup, Query};
 use serde::{Deserialize, Serialize};
 
-use crate::settings::{self, GOOGLE_BOOKS_KEY, METRON_TOKEN};
+use crate::settings::{GOOGLE_BOOKS_KEY, METRON_TOKEN};
 
 /// Lookups run for this many books at once; each service is paced anyway.
 const WORKERS: usize = 4;
@@ -491,9 +491,9 @@ impl Options {
 pub fn options(library: &Library, books: &[Book]) -> Options {
     Options {
         general: parallax_metadata::Options {
-            google_books_key: settings::read(library, GOOGLE_BOOKS_KEY),
+            google_books_key: GOOGLE_BOOKS_KEY.get(library),
         },
-        metron_token: settings::read(library, METRON_TOKEN).filter(|s| !s.trim().is_empty()),
+        metron_token: METRON_TOKEN.get(library).filter(|s| !s.trim().is_empty()),
         comic_files: books
             .iter()
             .filter(|book| book.kind != Kind::Book)

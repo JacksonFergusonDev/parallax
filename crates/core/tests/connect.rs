@@ -144,8 +144,10 @@ impl Setup {
                 "2026-11-02T09:00:00Z",
             )
             .unwrap();
-        library.set_setting(KOBO_LAYOUT, Some("on")).unwrap();
-        library.set_setting(KOBO_LAYOUT_SIZE, Some("22")).unwrap();
+        library.set_setting(KOBO_LAYOUT.key, Some("on")).unwrap();
+        library
+            .set_setting(KOBO_LAYOUT_SIZE.key, Some("22"))
+            .unwrap();
         setup
     }
 
@@ -183,11 +185,11 @@ fn everything() -> Reconciled {
 fn each_step_follows_its_setting() {
     assert_eq!(Setup::connected().reconcile(), everything());
     let switches: [(&str, Clear); 5] = [
-        (KOBO_SERIES, |r| r.series = 0),
-        (KOBO_RULES, |r| r.grouped = 0),
-        (KOBO_POSITIONS, |r| r.positions = 0),
-        (KOBO_LAYOUT, |r| r.layout = 0),
-        (KOBO_READER_SYNC, |r| r.places = PlacesSynced::default()),
+        (KOBO_SERIES.key, |r| r.series = 0),
+        (KOBO_RULES.key, |r| r.grouped = 0),
+        (KOBO_POSITIONS.key, |r| r.positions = 0),
+        (KOBO_LAYOUT.key, |r| r.layout = 0),
+        (KOBO_READER_SYNC.key, |r| r.places = PlacesSynced::default()),
     ];
     for (key, clear) in switches {
         let mut setup = Setup::connected();
@@ -198,11 +200,15 @@ fn each_step_follows_its_setting() {
 
         // And the Kobo itself was left alone.
         let shown = &setup.kobo.open_db().unwrap().books().unwrap()[0];
-        assert_eq!(shown.series.is_none(), key == KOBO_SERIES, "{key}");
-        assert_eq!(setup.collected(), usize::from(key != KOBO_RULES), "{key}");
+        assert_eq!(shown.series.is_none(), key == KOBO_SERIES.key, "{key}");
+        assert_eq!(
+            setup.collected(),
+            usize::from(key != KOBO_RULES.key),
+            "{key}"
+        );
         let laid_out = setup.kobo.open_db().unwrap().books_with_layout().unwrap();
-        assert_eq!(laid_out.is_empty(), key == KOBO_LAYOUT, "{key}");
-        let percent = if key == KOBO_READER_SYNC { 42 } else { 30 };
+        assert_eq!(laid_out.is_empty(), key == KOBO_LAYOUT.key, "{key}");
+        let percent = if key == KOBO_READER_SYNC.key { 42 } else { 30 };
         assert_eq!(shown.percent_read, percent, "{key}");
     }
 }
@@ -252,11 +258,14 @@ fn sent_books_are_filed_by_rules_unless_turned_off() {
         let (library, kobo) = (&mut setup.library, &setup.kobo);
         file_sent_books(library, kobo, &setup.backups, &sent, collection).unwrap()
     };
-    setup.library.set_setting(KOBO_RULES, Some("off")).unwrap();
+    setup
+        .library
+        .set_setting(KOBO_RULES.key, Some("off"))
+        .unwrap();
     assert_eq!(file(&mut setup, None), Filed::default());
     assert_eq!(setup.collected(), 0);
 
-    setup.library.set_setting(KOBO_RULES, None).unwrap();
+    setup.library.set_setting(KOBO_RULES.key, None).unwrap();
     let filed = file(&mut setup, Some("  "));
     assert_eq!((filed.collected, filed.grouped), (0, 1));
     assert_eq!(setup.collected(), 1);
@@ -274,12 +283,15 @@ fn unplugging_after_a_send_only_matters_if_there_is_something_to_file() {
     let gone = |filed| matches!(filed, Err(parallax_device_kobo::Error::Disconnected));
     assert!(gone(file(&mut setup, None)), "there's a rule");
 
-    setup.library.set_setting(KOBO_RULES, Some("off")).unwrap();
+    setup
+        .library
+        .set_setting(KOBO_RULES.key, Some("off"))
+        .unwrap();
     assert_eq!(file(&mut setup, None).unwrap(), Filed::default());
     assert!(gone(file(&mut setup, Some("Saga"))));
 
     // Nor if rules are on but there are none.
-    setup.library.set_setting(KOBO_RULES, None).unwrap();
+    setup.library.set_setting(KOBO_RULES.key, None).unwrap();
     for rule in setup.library.rules().unwrap() {
         setup.library.delete_rule(rule.id).unwrap();
     }
@@ -290,7 +302,10 @@ fn unplugging_after_a_send_only_matters_if_there_is_something_to_file() {
 fn a_chosen_collection_is_used_whatever_the_rules_setting() {
     let mut setup = Setup::new();
     let sent = setup.send();
-    setup.library.set_setting(KOBO_RULES, Some("off")).unwrap();
+    setup
+        .library
+        .set_setting(KOBO_RULES.key, Some("off"))
+        .unwrap();
     let (library, kobo) = (&mut setup.library, &setup.kobo);
     let filed = file_sent_books(library, kobo, &setup.backups, &sent, Some("Saga")).unwrap();
     assert_eq!((filed.collected, filed.grouped), (1, 0));
