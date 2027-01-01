@@ -173,7 +173,10 @@ impl Library {
                 .collect::<rusqlite::Result<_>>()?
         };
 
-        // Older versions reused ids, so a folder only belongs to a row of its size.
+        // Older versions reused ids, so a folder belongs to a row only if it
+        // held the same book before going back: the same hash. Files can't be
+        // hashed to tell, as a converted book's hash is of the file it was
+        // made from. A folder no row described has only its size to go by.
         let books = self.root.join("books");
         for entry in fs::read_dir(&books)
             .map_err(|e| io_err(&books, e))?
@@ -182,18 +185,18 @@ impl Library {
             let Some(id) = entry.file_name().to_str().and_then(|n| n.parse().ok()) else {
                 continue;
             };
+            let row = rows.get(&id);
+            let note = before.get(&id);
+            let same_book = row
+                .zip(note)
+                .is_none_or(|((hash, ..), note)| *hash == note.hash);
             let size = fs::metadata(crate::format::stored_file(&entry.path())).map(|m| m.len());
-            if rows
-                .get(&id)
-                .is_some_and(|r| size.as_ref().ok() == Some(&r.2))
-            {
+            if same_book && row.is_some_and(|r| size.as_ref().ok() == Some(&r.2)) {
                 continue;
             }
-            let (hash, title) = before.get(&id).map_or((String::new(), String::new()), |n| {
-                (n.hash.clone(), n.title.clone())
-            });
-            self.hold_book_dir(id, &hash, &title)?;
-            if !rows.contains_key(&id) {
+            let (hash, title) = note.map_or(("", ""), |n| (&n.hash, &n.title));
+            self.hold_book_dir(id, hash, title)?;
+            if row.is_none() || !same_book {
                 outcome.set_aside += 1;
             }
         }
