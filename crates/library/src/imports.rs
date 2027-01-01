@@ -9,6 +9,7 @@ use std::time::Duration;
 use parallax_comic::{Cbz, Manga};
 use parallax_epub::{Contributor, Epub, Identifier, Metadata};
 use rusqlite::params;
+use serde::Serialize;
 use tempfile::TempDir;
 
 use crate::book::json;
@@ -16,15 +17,28 @@ use crate::comics::{self, COMICS_KIND};
 use crate::covers::thumbnail;
 use crate::error::io_err;
 use crate::files::book_dir;
+use crate::removal::HIGHEST_ID;
 use crate::time::{now, now_millis};
 use crate::{
-    Book, Direction, Error, Format, ImportOutcome, Kind, Library, LibraryHandle, Result, file_hash,
+    Book, Direction, Error, Format, Kind, Library, LibraryHandle, Result, file_hash,
     normalize_authors,
 };
 
 const STAGING_DIR: &str = "importing";
 /// A folder this old was left by an import that was cut off.
 const ABANDONED: Duration = Duration::from_hours(24);
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum ImportOutcome {
+    Added {
+        book: Book,
+        /// Another book with the same ISBN or title and first author.
+        possible_duplicate_of: Option<i64>,
+    },
+    /// The exact same file is already in the library.
+    AlreadyInLibrary { book: Book },
+}
 
 /// A file read for the library, to be added in one step.
 pub struct StagedBook(Staged);
@@ -320,7 +334,7 @@ impl Library {
                 d.format,
                 kind,
                 direction,
-                crate::HIGHEST_ID,
+                HIGHEST_ID,
             ],
         )?;
         let id = tx.last_insert_rowid();

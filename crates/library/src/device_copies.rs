@@ -1,0 +1,73 @@
+//! Which books are on which devices, as far as the library knows. Copies made
+//! from the library are recorded in `source`.
+
+use rusqlite::params;
+use serde::Serialize;
+
+use crate::time::now_millis;
+use crate::{Library, Result};
+
+/// Where a book has been sent.
+#[derive(Debug, Clone, Serialize)]
+pub struct DeviceCopy {
+    pub book_id: i64,
+    pub device_serial: String,
+    pub device_path: String,
+    pub content_id: String,
+    pub sent_at: String,
+    pub comic_profile: Option<String>,
+}
+
+impl Library {
+    /// Links a book to a copy already on a device, as of now. For a copy made
+    /// from the library, see [`Library::record_sent`].
+    pub fn record_device_copy(
+        &self,
+        book_id: i64,
+        device_serial: &str,
+        device_path: &str,
+        content_id: &str,
+    ) -> Result<()> {
+        self.conn.execute(
+            "INSERT OR REPLACE INTO device_copies
+                 (book_id, device_serial, device_path, content_id, sent_at)
+             VALUES (?1, ?2, ?3, ?4, ?5)",
+            params![
+                book_id,
+                device_serial,
+                device_path,
+                content_id,
+                now_millis()
+            ],
+        )?;
+        Ok(())
+    }
+
+    pub fn device_copies(&self, device_serial: &str) -> Result<Vec<DeviceCopy>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT book_id, device_serial, device_path, content_id, sent_at, comic_profile FROM device_copies WHERE device_serial = ?1",
+        )?;
+        let copies = stmt
+            .query_map([device_serial], |r| {
+                Ok(DeviceCopy {
+                    book_id: r.get(0)?,
+                    device_serial: r.get(1)?,
+                    device_path: r.get(2)?,
+                    content_id: r.get(3)?,
+                    sent_at: r.get(4)?,
+                    comic_profile: r.get(5)?,
+                })
+            })?
+            .collect::<rusqlite::Result<_>>()?;
+        Ok(copies)
+    }
+
+    /// Forgets that a book is on a device (after removing it there).
+    pub fn remove_device_copy(&self, book_id: i64, device_serial: &str) -> Result<()> {
+        self.conn.execute(
+            "DELETE FROM device_copies WHERE book_id = ?1 AND device_serial = ?2",
+            params![book_id, device_serial],
+        )?;
+        Ok(())
+    }
+}
