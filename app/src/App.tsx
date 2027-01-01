@@ -12,23 +12,12 @@ import {
   Tablet,
   Trash2,
 } from "lucide-react";
-import { getCurrentWebview } from "@tauri-apps/api/webview";
-import { ask, open } from "@tauri-apps/plugin-dialog";
 import type { MetadataEdit } from "./api/bindings";
 import { coverSrc, upscaleAvailable } from "./api/covers";
-import { applyArchiveSettings, archiveSettings } from "./api/exports";
-import {
-  importBooks,
-  onWatchFolderFound,
-  reviewBooks,
-  watchFolderAdded,
-} from "./api/imports";
 import { type Book, updateBook } from "./api/library";
 import { prefetchReading } from "./api/reading";
-import { getSetting } from "./api/settings";
 import { dismissDuplicates, libraryDuplicates } from "./api/upkeep";
 import { brand, isKindle } from "./device";
-import { BOOK_EXTENSIONS, isBookFile, summarizeImport } from "./library";
 import { isFiltered, NO_FILTER, type LibraryFilter } from "./libraryFilter";
 import { isPrimaryMod, shortcut } from "./platform";
 import { useBookSelection } from "./bookSelection";
@@ -48,11 +37,7 @@ import { NameDialog } from "./components/NameDialog";
 import { DeviceBadge } from "./components/DeviceBadge";
 import { DeviceView } from "./components/DeviceView";
 import { EnhanceReview } from "./components/EnhanceReview";
-import {
-  ImportReview,
-  REVIEW_SETTING,
-  type Purpose,
-} from "./components/ImportReview";
+import { ImportReview, type Purpose } from "./components/ImportReview";
 import { LibraryCheck } from "./components/LibraryCheck";
 import { LibraryTools, type ToolGroup } from "./components/LibraryTools";
 import { TuneUp } from "./components/TuneUp";
@@ -73,17 +58,7 @@ import {
   listTracks,
 } from "./components/ViewControls";
 import { libraryReviewGroups } from "./duplicates";
-import {
-  addedIds,
-  anyBetterCover,
-  failedFiles,
-  flaggedCount,
-  needsReview,
-  plural,
-  sendableIds,
-  type FailedFile,
-  type ReviewBatch,
-} from "./importReview";
+import { flaggedCount, plural, type ReviewBatch } from "./importReview";
 import { usePresentation } from "./presentation";
 import {
   duringSetup,
@@ -116,11 +91,11 @@ import { useEmailToKindle } from "./shell/useEmailToKindle";
 import { libraryRemoval } from "./shell/removal";
 import { runExport } from "./shell/exportBooks";
 import type { Work } from "./shell/work";
+import { useReviewQueue } from "./shell/useReviewQueue";
+import { useImports } from "./shell/useImports";
 import "./styles.css";
 
 const bookId = (b: Book) => b.id;
-
-const none = new Set<number>();
 
 export default function App() {
   const [notice, setNotice] = useState<Notice | null>(null);
@@ -153,12 +128,7 @@ export default function App() {
   const [inside, setInside] = useState<string | null>(null);
   const [aboutOpen, setAboutOpen] = useState(false);
   const searchRef = useRef<HTMLInputElement>(null);
-  /** Adding books. Apart from the rest, since dropped files and the watched
-   *  folder can add some while books are being sent. */
-  const [importing, setImporting] = useState(false);
   const [working, setWorking] = useState<Work | null>(null);
-  const busy = working ?? (importing ? "importing" : null);
-  const [dragging, setDragging] = useState(false);
   const [duplicates, setDuplicates] = useState<Promise<ReviewGroup[]> | null>(
     null,
   );
@@ -185,162 +155,18 @@ export default function App() {
   const [tidying, setTidying] = useState(false);
   /** Bumped when an enhance saves, so an open edit form reloads. */
   const [enhanced, setEnhanced] = useState(0);
-  /** Added books waiting for review; the first one is open. */
-  const [reviews, setReviews] = useState<ReviewBatch[]>([]);
-  /** Too many books to open a review for: it's offered instead. */
-  const [reviewOffer, setReviewOffer] = useState<ReviewBatch | null>(null);
   const [bookOperation, runBookOperation] = useBookProgress();
   /** The connected Kobo, if books can be sent to it. */
   const writable =
     device?.read_only === null && !device.unavailable ? device : null;
-  const sendTo = useRef(writable);
-  useEffect(() => {
-    sendTo.current = writable;
+  const reviews = useReviewQueue(writable, setNotice);
+  const { importing, dragging, chooseFiles, chooseComicFolder } = useImports({
+    runBookOperation,
+    refresh,
+    review: reviews.add,
+    notify: setNotice,
   });
-
-  /** Looks over new books and raises what's worth fixing, if anything. */
-  const reviewAdded = useCallback(
-    async (
-      ids: number[],
-      failed: FailedFile[],
-      from: "files" | "calibre" | "kobo" = "files",
-    ) => {
-      if (ids.length === 0 && failed.length === 0) return;
-      try {
-        if ((await getSetting(REVIEW_SETTING)) === "off") return;
-        const found = await reviewBooks(ids);
-        const review = { ...found, bulk: found.bulk || from === "calibre" };
-        const added = { ids, failed, review, fromKobo: from === "kobo" };
-        const offerSending =
-          sendTo.current !== null &&
-          sendableIds(added, none, () => false).length > 0;
-        if (review.bulk) {
-          if (flaggedCount(added) > 0) setReviewOffer(added);
-        } else if (
-          needsReview(added) ||
-          offerSending ||
-          (await anyBetterCover(review))
-        ) {
-          setReviews((queue) => [...queue, added]);
-        }
-      } catch (e) {
-        setNotice({
-          kind: "error",
-          text: `Couldn't check the new books: ${String(e)}`,
-        });
-      }
-    },
-    [],
-  );
-
-  /** Asks whether to use the settings in the first archive exported from
-   * Parallax that carries them. Nothing changes unless you say so. */
-  const offerArchiveSettings = useCallback(async (paths: string[]) => {
-    for (const path of paths.filter((p) => /\.zip$/i.test(p))) {
-      const count = await archiveSettings(path).catch(() => 0);
-      if (count === 0) continue;
-      const use = await ask(
-        "Using them replaces your theme, Kobo, comic and reader settings with the ones in the file. Your passwords and keys stay as they are.",
-        {
-          title: "Use the settings in this file?",
-          kind: "info",
-          okLabel: "Use Settings",
-          cancelLabel: "Keep Mine",
-        },
-      );
-      if (!use) return;
-      try {
-        const used = await applyArchiveSettings(path);
-        setNotice({
-          kind: "info",
-          text: `Using ${used === 1 ? "1 setting" : `${used} settings`} from the file.`,
-        });
-      } catch (e) {
-        setNotice({ kind: "error", text: String(e) });
-      }
-      return;
-    }
-  }, []);
-
-  const doImport = useCallback(
-    async (paths: string[], comicFolder = false, offerSettings = true) => {
-      const files = comicFolder ? paths : paths.filter(isBookFile);
-      if (files.length === 0) {
-        setNotice({
-          kind: "error",
-          text: "Choose an EPUB, Kindle book, comic, or ZIP or 7z archive.",
-        });
-        return;
-      }
-      setNotice(null);
-      try {
-        const results = await runBookOperation("Adding", async (report) => {
-          setImporting(true);
-          try {
-            return await importBooks(files, comicFolder, report);
-          } finally {
-            setImporting(false);
-          }
-        });
-        setNotice({ kind: "info", text: summarizeImport(results) });
-        await refresh();
-        void reviewAdded(addedIds(results), failedFiles(results));
-        if (offerSettings && !comicFolder) void offerArchiveSettings(files);
-        return results;
-      } catch (e) {
-        setNotice({ kind: "error", text: String(e) });
-      }
-    },
-    [offerArchiveSettings, refresh, reviewAdded, runBookOperation],
-  );
-
-  // Books from the watched folder are added like dropped ones, one batch at
-  // a time; ones that arrive mid-import wait for it to finish.
-  const watched = useRef<{ waiting: string[]; adding: boolean }>({
-    waiting: [],
-    adding: false,
-  });
-  const addWatched = useCallback(async () => {
-    const queue = watched.current;
-    if (queue.adding || queue.waiting.length === 0) return;
-    queue.adding = true;
-    const paths = queue.waiting.splice(0);
-    try {
-      const results = await doImport(paths, false, false);
-      const done = (results ?? [])
-        .filter((r) => "Ok" in r.outcome)
-        .map((r) => r.path);
-      if (done.length) await watchFolderAdded(done).catch(console.error);
-    } finally {
-      queue.adding = false;
-      if (queue.waiting.length) void addWatched();
-    }
-  }, [doImport]);
-  useEffect(() => {
-    const unlisten = onWatchFolderFound((paths) => {
-      watched.current.waiting.push(...paths);
-      void addWatched();
-    });
-    return () => {
-      void unlisten.then((f) => f());
-    };
-  }, [addWatched]);
-
-  useEffect(() => {
-    const unlisten = getCurrentWebview().onDragDropEvent((event) => {
-      const { type } = event.payload;
-      if (type === "over" || type === "enter") setDragging(true);
-      else if (type === "leave") setDragging(false);
-      else if (type === "drop") {
-        setDragging(false);
-        doImport(event.payload.paths);
-      }
-    });
-    return () => {
-      unlisten.then((f) => f());
-    };
-  }, [doImport]);
-
+  const busy = working ?? (importing ? "importing" : null);
   const listing = useLibraryView(
     books,
     contents.facts,
@@ -367,15 +193,16 @@ export default function App() {
   const panel = usePanelBook(
     selectedBooks.length === 1 ? selectedBooks[0] : null,
   );
-  const toSend = visible.filter(
-    (b) => selected.has(b.id) && !onDevice.has(b.id),
-  );
-  const toUpdate = visible.filter(
-    (b) => selected.has(b.id) && onDevice.get(b.id)?.stale,
-  );
-  const alreadyOnKobo = visible.filter(
-    (b) => selected.has(b.id) && onDevice.has(b.id),
-  );
+  // Memoised: a transfer's progress renders this often, and goes through every
+  // book shown.
+  const { toSend, toUpdate, alreadyOnKobo } = useMemo(() => {
+    const chosen = visible.filter((b) => selected.has(b.id));
+    return {
+      toSend: chosen.filter((b) => !onDevice.has(b.id)),
+      toUpdate: chosen.filter((b) => onDevice.get(b.id)?.stale),
+      alreadyOnKobo: chosen.filter((b) => onDevice.has(b.id)),
+    };
+  }, [visible, selected, onDevice]);
   const changes = deviceChanges({
     device,
     disconnect,
@@ -421,25 +248,9 @@ export default function App() {
     if (loaded && detected) prefetchReading();
   }, [loaded, detected]);
 
-  const chooseFiles = useCallback(async () => {
-    const picked = await open({
-      multiple: true,
-      filters: [{ name: "Books and archives", extensions: BOOK_EXTENSIONS }],
-    });
-    if (picked) doImport(Array.isArray(picked) ? picked : [picked]);
-  }, [doImport]);
-
   const exportLibrary = () => {
     const ids = selected.size ? [...selected] : visible.map((b) => b.id);
     if (ids.length > 0) setExporting({ ids, selection: selected.size > 0 });
-  };
-
-  const chooseComicFolder = async () => {
-    const folder = await open({
-      directory: true,
-      title: "Choose one comic volume",
-    });
-    if (typeof folder === "string") void doImport([folder], true);
   };
 
   /** Clears the selection. From the details panel, which goes with it, or with
@@ -906,7 +717,7 @@ export default function App() {
                 onUpdate={(ids) => changes.update(device, ids)}
                 onLibraryChanged={refresh}
                 onBooksAdded={(ids) => {
-                  void refresh().then(() => reviewAdded(ids, [], "kobo"));
+                  void refresh().then(() => reviews.add(ids, [], "kobo"));
                 }}
                 about={aboutOpen}
                 onAboutChange={setAboutOpen}
@@ -1205,7 +1016,7 @@ export default function App() {
           </div>
 
           <footer className="actions">
-            {transfers.batch && !reviews[0] && (
+            {transfers.batch && !reviews.current && (
               <BatchTransferBar progress={transfers.batch} />
             )}
             <button
@@ -1218,20 +1029,14 @@ export default function App() {
             </button>
             {bookOperation ? (
               <BookProgressBar operation={bookOperation} />
-            ) : reviewOffer ? (
+            ) : reviews.offer ? (
               <span className="notice notice-info review-offer">
-                {plural(reviewOffer.ids.length, "book")} added ·{" "}
-                {flaggedCount(reviewOffer)} could use attention
-                <button
-                  className="link"
-                  onClick={() => {
-                    setReviews((queue) => [...queue, reviewOffer]);
-                    setReviewOffer(null);
-                  }}
-                >
+                {plural(reviews.offer.ids.length, "book")} added ·{" "}
+                {flaggedCount(reviews.offer)} could use attention
+                <button className="link" onClick={reviews.acceptOffer}>
                   Review
                 </button>
-                <button className="link" onClick={() => setReviewOffer(null)}>
+                <button className="link" onClick={reviews.declineOffer}>
                   Not now
                 </button>
               </span>
@@ -1418,7 +1223,7 @@ export default function App() {
       {fromCalibre && (
         <CalibreImport
           onImported={(ids) => {
-            void refresh().then(() => reviewAdded(ids, [], "calibre"));
+            void refresh().then(() => reviews.add(ids, [], "calibre"));
           }}
           onClose={() => setFromCalibre(false)}
         />
@@ -1576,10 +1381,10 @@ export default function App() {
           onClose={() => setEnhancing(null)}
         />
       )}
-      {reviews[0] && (
+      {reviews.current && (
         <ImportReview
-          key={reviews[0].ids.join()}
-          batch={reviews[0]}
+          key={reviews.current.ids.join()}
+          batch={reviews.current}
           books={new Map(books.map((b) => [b.id, b]))}
           mount={device?.mount ?? null}
           canUpscale={canUpscale}
@@ -1593,7 +1398,7 @@ export default function App() {
           batchTransfer={transfers.batch}
           prepareRemove={prepareLibraryRemoval}
           onChanged={libraryChanged}
-          onClose={() => setReviews((queue) => queue.slice(1))}
+          onClose={reviews.next}
         />
       )}
       {duplicates && (
