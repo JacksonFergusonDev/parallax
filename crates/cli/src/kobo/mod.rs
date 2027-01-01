@@ -188,7 +188,7 @@ pub fn content_ids(books: &[String]) -> Vec<String> {
 }
 
 /// The app's library, or `None` if it can't be opened: these commands can do
-/// without it.
+/// without it. Not finding the data folder is still an error.
 fn app_library() -> Result<Option<Library>> {
     Ok(Library::open(library_root(None)?).ok())
 }
