@@ -81,6 +81,8 @@ pub async fn library_remove(
     let library = state.library.clone();
     blocking(move || {
         let mut lib = library.lock_unread(Some(&ids));
+        // Again, for any opened during the wait.
+        reader::close_windows(&app, Some(&ids));
         app.state::<reader::OpenBooks>().release(Some(&ids));
         let detail = match ids.as_slice() {
             [id] => lib.book(*id).map_err(err)?.title,
@@ -119,6 +121,8 @@ pub async fn library_restore(
     let library = state.library.clone();
     blocking(move || {
         let mut lib = library.lock_unread(None);
+        // Again, for any opened during the wait.
+        reader::close_windows(&app, None);
         app.state::<reader::OpenBooks>().release(None);
         lib.restore_snapshot(&file).map_err(err)
     })

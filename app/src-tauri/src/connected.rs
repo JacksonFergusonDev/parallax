@@ -160,6 +160,7 @@ mod tests {
     use std::fs;
     use std::sync::mpsc;
     use std::thread;
+    use std::time::Duration;
 
     use super::*;
 
@@ -251,6 +252,18 @@ mod tests {
 
     #[test]
     fn a_busy_device_is_described_as_it_last_was() {
+        // Listing that waited would wait for this very thread.
+        let (done, is_done) = mpsc::channel();
+        let listing = thread::spawn(move || {
+            describe_while_busy();
+            let _ = done.send(());
+        });
+        let waited = is_done.recv_timeout(Duration::from_mins(1));
+        assert_ne!(waited, Err(mpsc::RecvTimeoutError::Timeout), "it waited");
+        listing.join().unwrap();
+    }
+
+    fn describe_while_busy() {
         let dir = tempfile::tempdir().unwrap();
         kobo(dir.path());
         let devices = Devices::default();

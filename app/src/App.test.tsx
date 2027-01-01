@@ -638,6 +638,18 @@ describe("book operation progress", () => {
       expect(calls("send_books")).toHaveLength(2);
     });
 
+    it("doesn't offer to revert the library until the send ends", async () => {
+      await click(button("Send 1 to Kobo"));
+      await click(button("Library tools"));
+      const revert = () =>
+        [...container.querySelectorAll<HTMLButtonElement>("button")].find((b) =>
+          b.textContent?.includes("Revert changes"),
+        )!;
+      expect(revert().disabled).toBe(true);
+      await act(async () => finishSend({ outcomes: [], filing_error: null }));
+      expect(revert().disabled).toBe(false);
+    });
+
     it("keeps adding when the send ends first", async () => {
       await click(button("Send 1 to Kobo"));
       await found(["/w/added.epub"]);

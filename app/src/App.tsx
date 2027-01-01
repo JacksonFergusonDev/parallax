@@ -1573,6 +1573,7 @@ The pages and cover on your Kobo stay as they are, so comic page settings and co
           name: "Revert changes",
           about: "Go back to how your library was before a change.",
           art: "revert",
+          disabled: busy !== null,
           onPick: () => setReverting("library"),
         },
       ],
@@ -1678,7 +1679,10 @@ The pages and cover on your Kobo stay as they are, so comic page settings and co
       run: () => void remove(),
       enabled: inLibrary && selected.size > 0 && busy === null,
     },
-    "library.revert": { run: () => setReverting("library") },
+    "library.revert": {
+      run: () => setReverting("library"),
+      enabled: busy === null,
+    },
     "kobo.send": {
       run: () =>
         void transfer(
