@@ -44,6 +44,14 @@ pub fn run(lib: &mut Library, args: EnhanceArgs, json: bool) -> Result<()> {
     );
     drop(progress);
     if json {
+        if apply {
+            let accepted: Vec<_> = proposals
+                .iter()
+                .filter(|p| !p.is_empty() || !p.problems.is_empty())
+                .map(enhance::Proposal::confident)
+                .collect();
+            enhance::apply(lib, &accepted)?;
+        }
         return print_json(&proposals);
     }
     let mut accepted = Vec::new();

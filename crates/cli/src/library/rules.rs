@@ -49,12 +49,12 @@ pub enum RulesCommand {
 pub fn run(lib: &mut Library, command: RulesCommand, json: bool) -> Result<()> {
     match command {
         RulesCommand::Ls => ls(lib, json),
-        RulesCommand::Add { kind, min, prefix } => add(lib, &kind, min, prefix),
-        RulesCommand::Enable { id } => set_enabled(lib, id, true),
-        RulesCommand::Disable { id } => set_enabled(lib, id, false),
-        RulesCommand::Rm { id } => Ok(lib.delete_rule(id)?),
+        RulesCommand::Add { kind, min, prefix } => add(lib, &kind, min, prefix, json),
+        RulesCommand::Enable { id } => set_enabled(lib, id, true, json),
+        RulesCommand::Disable { id } => set_enabled(lib, id, false, json),
+        RulesCommand::Rm { id } => rm(lib, id, json),
         RulesCommand::Preview { mount } => preview(lib, mount.as_deref(), json),
-        RulesCommand::Apply { mount } => apply(lib, mount.as_deref()),
+        RulesCommand::Apply { mount } => apply(lib, mount.as_deref(), json),
     }
 }
 
@@ -86,7 +86,7 @@ fn ls(lib: &Library, json: bool) -> Result<()> {
     Ok(())
 }
 
-fn add(lib: &Library, kind: &str, min: usize, prefix: String) -> Result<()> {
+fn add(lib: &Library, kind: &str, min: usize, prefix: String, json: bool) -> Result<()> {
     let Some(kind) = RuleKind::parse(kind) else {
         bail!("unknown rule kind {kind:?}; use series, tag, author or genre");
     };
@@ -97,17 +97,31 @@ fn add(lib: &Library, kind: &str, min: usize, prefix: String) -> Result<()> {
         min_books: min,
         prefix,
     })?;
+    if json {
+        return print_json(&rule);
+    }
     println!("added rule #{}", rule.id);
     Ok(())
 }
 
-fn set_enabled(lib: &Library, id: i64, enabled: bool) -> Result<()> {
+fn set_enabled(lib: &Library, id: i64, enabled: bool, json: bool) -> Result<()> {
     let rule = lib
         .rules()?
         .into_iter()
         .find(|r| r.id == id)
         .context("no such rule")?;
-    lib.save_rule(&Rule { enabled, ..rule })?;
+    let rule = lib.save_rule(&Rule { enabled, ..rule })?;
+    if json {
+        return print_json(&rule);
+    }
+    Ok(())
+}
+
+fn rm(lib: &Library, id: i64, json: bool) -> Result<()> {
+    lib.delete_rule(id)?;
+    if json {
+        return print_json(&serde_json::json!({ "id": id }));
+    }
     Ok(())
 }
 
@@ -136,11 +150,12 @@ fn preview(lib: &mut Library, mount: Option<&Path>, json: bool) -> Result<()> {
     Ok(())
 }
 
-fn apply(lib: &mut Library, mount: Option<&Path>) -> Result<()> {
+fn apply(lib: &mut Library, mount: Option<&Path>, json: bool) -> Result<()> {
     let kobo = find_kobo(mount)?;
-    println!(
-        "added {} books to collections",
-        rules::run(lib, &kobo, &backup_root()?, rules::Trigger::User)?
-    );
+    let added = rules::run(lib, &kobo, &backup_root()?, rules::Trigger::User)?;
+    if json {
+        return print_json(&serde_json::json!({ "added": added }));
+    }
+    println!("added {added} books to collections");
     Ok(())
 }

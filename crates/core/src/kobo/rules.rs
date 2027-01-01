@@ -192,7 +192,13 @@ fn items(
         );
     }
     let mut items: Vec<Item> = by_id.into_values().collect();
-    items.sort_by(|a, b| a.title.cmp(&b.title));
+    // The map above has no order of its own, so books that share a title
+    // are ordered by where they are.
+    items.sort_by(|a, b| {
+        a.title
+            .cmp(&b.title)
+            .then_with(|| a.content_id.cmp(&b.content_id))
+    });
     items
 }
 

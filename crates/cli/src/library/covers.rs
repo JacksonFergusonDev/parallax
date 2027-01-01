@@ -47,7 +47,7 @@ pub fn search(lib: &Library, id: i64, json: bool) -> Result<()> {
     Ok(())
 }
 
-pub fn upscale(lib: &Library, args: &UpscaleArgs) -> Result<()> {
+pub fn upscale(lib: &Library, args: &UpscaleArgs, json: bool) -> Result<()> {
     let UpscaleArgs {
         id,
         out,
@@ -68,11 +68,25 @@ pub fn upscale(lib: &Library, args: &UpscaleArgs) -> Result<()> {
         &engine,
         &source,
         parallax_library::CUSTOM_COVER_MAX_HEIGHT,
-        |done, total| eprint!("\rtile {done} of {total}"),
+        |done, total| {
+            if !json {
+                eprint!("\rtile {done} of {total}");
+            }
+        },
         &std::sync::atomic::AtomicBool::new(false),
     )?;
-    eprintln!();
+    if !json {
+        eprintln!();
+    }
     std::fs::write(out, &up.after_png)?;
+    if json {
+        return print_json(&serde_json::json!({
+            "path": out,
+            "before": { "width": up.before_size.0, "height": up.before_size.1 },
+            "after": { "width": up.after_size.0, "height": up.after_size.1 },
+            "seconds": started.elapsed().as_secs_f32(),
+        }));
+    }
     println!(
         "{}×{} to {}×{} in {:.1}s: {}",
         up.before_size.0,
@@ -85,7 +99,7 @@ pub fn upscale(lib: &Library, args: &UpscaleArgs) -> Result<()> {
     Ok(())
 }
 
-pub fn set(lib: &mut Library, args: CoverArgs) -> Result<()> {
+pub fn set(lib: &mut Library, args: CoverArgs, json: bool) -> Result<()> {
     let CoverArgs {
         id,
         url,
@@ -101,6 +115,9 @@ pub fn set(lib: &mut Library, args: CoverArgs) -> Result<()> {
     } else {
         bail!("pass --url, --file or --reset");
     };
+    if json {
+        return print_json(&book);
+    }
     println!("cover updated for #{} {}", book.id, book.title);
     Ok(())
 }

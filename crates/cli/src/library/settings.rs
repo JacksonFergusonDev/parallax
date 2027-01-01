@@ -5,6 +5,8 @@ use clap::Args;
 use parallax_core::settings;
 use parallax_library::Library;
 
+use crate::output::print_json;
+
 #[derive(Args)]
 pub struct SettingArgs {
     key: String,
@@ -13,14 +15,20 @@ pub struct SettingArgs {
     clear: bool,
 }
 
-pub fn run(lib: &Library, args: SettingArgs) -> Result<()> {
+pub fn run(lib: &Library, args: SettingArgs, json: bool) -> Result<()> {
     let SettingArgs { key, value, clear } = args;
     let setting = settings::find(&key)?;
+    let read = !clear && value.is_none();
     if clear {
         lib.set_setting(setting.key, None)?;
     } else if value.is_some() {
         lib.set_setting(setting.key, setting.check(value)?.as_deref())?;
-    } else {
+    }
+    if json {
+        let value = setting.visible(lib.setting(setting.key)?);
+        return print_json(&serde_json::json!({ "key": setting.key, "value": value }));
+    }
+    if read {
         let value = setting.visible(lib.setting(setting.key)?);
         println!("{}", value.unwrap_or_default());
     }

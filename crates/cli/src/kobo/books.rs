@@ -60,18 +60,19 @@ pub fn ls(source: &Source, json: bool) -> Result<()> {
     Ok(())
 }
 
-pub fn rm(books: &[String], mount: Option<&Path>) -> Result<()> {
+pub fn rm(books: &[String], mount: Option<&Path>, json: bool) -> Result<()> {
     let kobo = find_kobo(mount)?;
     let ids = content_ids(books);
     let mut library = app_library()?;
     let outcomes = remove_from_device(library.as_mut(), &kobo, &backup_root()?, &ids)?;
-    let mut failed = 0;
-    for o in &outcomes {
-        match &o.result {
-            Ok(()) => println!("removed {}", o.content_id),
-            Err(e) => {
-                failed += 1;
-                eprintln!("{} {}: {e}", failure("FAILED"), o.content_id);
+    let failed = outcomes.iter().filter(|o| o.result.is_err()).count();
+    if json {
+        print_json(&outcomes)?;
+    } else {
+        for o in &outcomes {
+            match &o.result {
+                Ok(()) => println!("removed {}", o.content_id),
+                Err(e) => eprintln!("{} {}: {e}", failure("FAILED"), o.content_id),
             }
         }
     }
@@ -81,7 +82,7 @@ pub fn rm(books: &[String], mount: Option<&Path>) -> Result<()> {
     Ok(())
 }
 
-pub fn status(args: &StatusArgs) -> Result<()> {
+pub fn status(args: &StatusArgs, json: bool) -> Result<()> {
     let kobo = find_kobo(args.mount.as_deref())?;
     let ids = content_ids(&args.books);
     let mut library = app_library()?;
@@ -99,6 +100,9 @@ pub fn status(args: &StatusArgs) -> Result<()> {
         args.reset_position,
         args.reset_time,
     )?;
+    if json {
+        return print_json(&serde_json::json!({ "updated": n }));
+    }
     println!("updated {n} books; eject to see the change");
     Ok(())
 }
