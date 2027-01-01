@@ -10,13 +10,16 @@ use crate::error::{CmdResult, err};
 use crate::kindle;
 use crate::state::AppState;
 
+/// What's saved, and so what [`SavedStats::stats`] holds.
+type Stats = parallax_core::kobo::stats::ReadingStats;
+
 #[derive(Serialize)]
 #[cfg_attr(test, derive(specta::Type))]
 pub struct SavedStats {
     device_serial: String,
     taken_at: String,
     /// As saved, so stats from an older version lack what was added since.
-    #[cfg_attr(test, specta(type = parallax_core::kobo::stats::ReadingStats))]
+    #[cfg_attr(test, specta(type = Stats))]
     stats: serde_json::Value,
 }
 
@@ -32,8 +35,9 @@ pub async fn reading_stats(
     blocking(move || {
         if let Some(mount) = mount.filter(|m| !kindle::is_kindle(m)) {
             devices.with_kobo(&mount, |kobo| {
-                let stats = parallax_core::kobo::stats::reading_stats(kobo, Some(&mut library))
-                    .map_err(err)?;
+                let stats: Stats =
+                    parallax_core::kobo::stats::reading_stats(kobo, Some(&mut library))
+                        .map_err(err)?;
                 let json = serde_json::to_string(&stats).map_err(err)?;
                 library
                     .lock()

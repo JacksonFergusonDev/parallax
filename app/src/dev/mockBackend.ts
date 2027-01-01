@@ -826,19 +826,19 @@ export function installMockBackend(label = "main") {
     async change_collections(a) {
       for (const c of a.changes) {
         if (c.kind === "create")
-          shelves.set(c.name!, shelves.get(c.name!) ?? new Set());
-        if (c.kind === "delete") shelves.delete(c.name!);
+          shelves.set(c.name, shelves.get(c.name) ?? new Set());
+        if (c.kind === "delete") shelves.delete(c.name);
         if (c.kind === "rename") {
-          shelves.set(c.to!, shelves.get(c.from!) ?? new Set());
-          shelves.delete(c.from!);
+          shelves.set(c.to, shelves.get(c.from) ?? new Set());
+          shelves.delete(c.from);
         }
         if (c.kind === "add") {
-          const set = shelves.get(c.name!) ?? new Set();
-          c.content_ids!.forEach((id) => set.add(id));
-          shelves.set(c.name!, set);
+          const set = shelves.get(c.name) ?? new Set();
+          c.content_ids.forEach((id) => set.add(id));
+          shelves.set(c.name, set);
         }
         if (c.kind === "remove")
-          c.content_ids!.forEach((id) => shelves.get(c.name!)?.delete(id));
+          c.content_ids.forEach((id) => shelves.get(c.name)?.delete(id));
       }
       return null;
     },

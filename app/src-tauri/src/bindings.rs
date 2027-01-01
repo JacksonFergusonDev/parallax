@@ -2,6 +2,11 @@
 //! with the types they carry, taken from the Rust ones. The test fails when
 //! the file no longer matches; `just bindings` rewrites it, and then `tsc`
 //! points at whatever in the windows needs to follow.
+//!
+//! It can't check what isn't typed in the Rust: reading stats saved by an older
+//! version are sent as they were saved, `setting_get` and `setting_set` take any
+//! text as a key, and [`reader_events`](crate::reader_events) reach readers as page
+//! events.
 
 use std::borrow::Cow;
 use std::collections::HashSet;

@@ -39,15 +39,18 @@ pub enum RemoveError {
     Kindle(#[from] parallax_device_kindle::Error),
 }
 
+type RemoveResult<E> = Result<(), E>;
+
 #[derive(Debug, Serialize)]
 #[cfg_attr(feature = "bindings", derive(specta::Type))]
 pub struct RemoveOutcome {
     pub content_id: String,
     pub book_id: Option<i64>,
     #[serde(serialize_with = "crate::wire::result")]
-    #[cfg_attr(feature = "bindings", specta(type = Result<(), String>))]
-    pub result: Result<(), RemoveError>,
+    #[cfg_attr(feature = "bindings", specta(type = RemoveResult<String>))]
+    pub result: RemoveResult<RemoveError>,
 }
+const _: fn(RemoveOutcome) -> RemoveResult<RemoveError> = |outcome| outcome.result;
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[cfg_attr(feature = "bindings", derive(specta::Type))]
@@ -89,15 +92,19 @@ impl From<std::io::Error> for DeviceImportError {
     }
 }
 
+type DeviceImportResult<E> = Result<DeviceImport, E>;
+
 #[derive(Debug, Serialize)]
 #[cfg_attr(feature = "bindings", derive(specta::Type))]
 pub struct DeviceImportOutcome {
     pub content_id: String,
     pub title: String,
     #[serde(serialize_with = "crate::wire::result")]
-    #[cfg_attr(feature = "bindings", specta(type = Result<DeviceImport, String>))]
-    pub result: Result<DeviceImport, DeviceImportError>,
+    #[cfg_attr(feature = "bindings", specta(type = DeviceImportResult<String>))]
+    pub result: DeviceImportResult<DeviceImportError>,
 }
+const _: fn(DeviceImportOutcome) -> DeviceImportResult<DeviceImportError> =
+    |outcome| outcome.result;
 
 #[cfg(test)]
 mod tests {

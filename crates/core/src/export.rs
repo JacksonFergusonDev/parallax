@@ -158,6 +158,8 @@ pub enum TemplateError {
     NoField,
 }
 
+type ExportResult<E> = Result<String, E>;
+
 #[derive(Debug, Serialize)]
 #[cfg_attr(feature = "bindings", derive(specta::Type))]
 pub struct Exported {
@@ -165,9 +167,10 @@ pub struct Exported {
     pub title: String,
     /// Where it went: a file path, or its name inside the archive.
     #[serde(serialize_with = "crate::wire::result")]
-    #[cfg_attr(feature = "bindings", specta(type = Result<String, String>))]
-    pub result: Result<String, BookError>,
+    #[cfg_attr(feature = "bindings", specta(type = ExportResult<String>))]
+    pub result: ExportResult<BookError>,
 }
+const _: fn(Exported) -> ExportResult<BookError> = |outcome| outcome.result;
 
 /// What an exported archive says about itself and its books.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]

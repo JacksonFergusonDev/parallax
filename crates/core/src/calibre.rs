@@ -527,15 +527,18 @@ pub enum CalibreImport {
     },
 }
 
+type CalibreImportResult<E> = Result<CalibreImport, E>;
+
 #[derive(Debug, Serialize)]
 #[cfg_attr(feature = "bindings", derive(specta::Type))]
 pub struct CalibreImportOutcome {
     pub calibre_id: i64,
     pub title: String,
     #[serde(serialize_with = "crate::wire::result")]
-    #[cfg_attr(feature = "bindings", specta(type = Result<CalibreImport, String>))]
-    pub result: Result<CalibreImport, ingest::Error>,
+    #[cfg_attr(feature = "bindings", specta(type = CalibreImportResult<String>))]
+    pub result: CalibreImportResult<ingest::Error>,
 }
+const _: fn(CalibreImportOutcome) -> CalibreImportResult<ingest::Error> = |outcome| outcome.result;
 
 /// Imports `books` into `library`, using `amazon` to turn books that only have
 /// Amazon formats into EPUBs. `on_progress(index, total, title)` is called
