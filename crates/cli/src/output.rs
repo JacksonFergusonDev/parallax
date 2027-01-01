@@ -2,10 +2,13 @@
 use std::io::{self, IsTerminal};
 use std::time::Duration;
 
+use anyhow::Result;
 use comfy_table::{Cell, ContentArrangement, Table, presets};
 use console::style;
 use indicatif::{ProgressBar, ProgressDrawTarget, ProgressStyle};
+use parallax_core::duplicates::Reason;
 use parallax_core::transfer::Progress;
+use serde::Serialize;
 
 pub fn table(headers: &[&str]) -> Table {
     let interactive = io::stdout().is_terminal();
@@ -39,6 +42,25 @@ pub fn warning(label: &str) -> String {
 
 pub fn failure(label: &str) -> String {
     style(label).for_stderr().red().bold().to_string()
+}
+
+/// Prints what `--json` asks for.
+pub fn print_json<T: Serialize>(value: &T) -> Result<()> {
+    println!("{}", serde_json::to_string_pretty(value)?);
+    Ok(())
+}
+
+/// Why books look like duplicates.
+pub fn reasons_label(reasons: &[Reason]) -> String {
+    reasons
+        .iter()
+        .map(|r| match r {
+            Reason::SameFile => "identical file",
+            Reason::SameIsbn => "same ISBN",
+            Reason::SameTitleAndAuthor => "same title and author",
+        })
+        .collect::<Vec<_>>()
+        .join(", ")
 }
 
 /// One operation owns one bar, clearing it even when a caller returns an error.

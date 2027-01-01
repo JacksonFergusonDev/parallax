@@ -11,7 +11,7 @@ use parallax_library::{
 };
 use serde::Serialize;
 
-use crate::output::{success, warning};
+use crate::output::{print_json, success, warning};
 
 #[derive(clap::Args)]
 pub struct Args {
@@ -131,7 +131,7 @@ pub fn run(library: &Library, args: Args, json: bool) -> Result<()> {
             .and_then(|job| job.write(&out))
             .with_context(|| format!("couldn't export to {}", out.display()))?;
         if json {
-            return crate::print_json(&done);
+            return print_json(&done);
         }
         print_exported(&done, &out);
         return Ok(());
@@ -150,7 +150,7 @@ pub fn run(library: &Library, args: Args, json: bool) -> Result<()> {
         })
         .collect();
     if json {
-        return crate::print_json(&listed);
+        return print_json(&listed);
     }
     for item in &listed {
         let h = item.highlight;
