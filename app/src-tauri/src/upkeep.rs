@@ -147,12 +147,12 @@ pub async fn dismiss_duplicates(
 pub async fn genres_plan(
     state: State<'_, AppState>,
     mount: Option<PathBuf>,
-) -> CmdResult<parallax_core::genres::TidyPlan> {
+) -> CmdResult<parallax_core::kobo::genres::TidyPlan> {
     let mut library = state.library.clone();
     let devices = state.devices.clone();
     blocking(move || {
         devices.with_any_kobo(mount.as_deref(), |kobo| {
-            parallax_core::genres::plan(&mut library, kobo).map_err(err)
+            parallax_core::kobo::genres::plan(&mut library, kobo).map_err(err)
         })
     })
     .await
@@ -163,14 +163,15 @@ pub async fn genres_plan(
 pub async fn genres_apply(
     state: State<'_, AppState>,
     mount: Option<PathBuf>,
-    choice: parallax_core::genres::TidyChoice,
-) -> CmdResult<parallax_core::genres::TidyResult> {
+    choice: parallax_core::kobo::genres::TidyChoice,
+) -> CmdResult<parallax_core::kobo::genres::TidyResult> {
     let mut library = state.library.clone();
     let backups = state.backup_root.clone();
     let devices = state.devices.clone();
     blocking(move || {
         devices.with_any_kobo(mount.as_deref(), |kobo| {
-            parallax_core::genres::apply_tidy(&mut library, kobo, &backups, &choice).map_err(err)
+            parallax_core::kobo::genres::apply_tidy(&mut library, kobo, &backups, &choice)
+                .map_err(err)
         })
     })
     .await

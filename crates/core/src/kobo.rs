@@ -10,6 +10,7 @@ pub mod collections;
 pub mod comics;
 pub mod connect;
 pub mod firmware;
+pub mod genres;
 pub mod import;
 pub mod layout;
 pub mod reading;

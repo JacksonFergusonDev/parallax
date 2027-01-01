@@ -4,7 +4,7 @@ use std::path::PathBuf;
 
 use anyhow::Result;
 use clap::Args;
-use parallax_core::genres;
+use parallax_core::kobo::genres;
 use parallax_library::Library;
 
 use crate::kobo::find_kobo;

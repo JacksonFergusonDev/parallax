@@ -4,6 +4,7 @@
 
 ## Maintained references
 
+- [Architecture](architecture.md) covers the layers, what each crate and module may depend on, and where new code goes.
 - [Design system](design-system.md) covers shared UI tokens, identity, layout, and visual verification.
 - [Keyboard and screen reader support](accessibility.md) records the expected keyboard patterns, how to test a new view, and the VoiceOver checklist.
 - [App caching](app-caching.md) covers retained views, cache invalidation, and asynchronous refresh.

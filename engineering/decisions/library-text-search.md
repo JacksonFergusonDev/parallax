@@ -30,7 +30,7 @@ Search would be worth turning on by default at about 100 KB a book or less with 
 
 ## Background work and sharing
 
-The app reads one book at a time on its own thread, a few seconds after launch and then whenever a look every 20 seconds finds the library changed. It rests between books, can be paused for the session, and resumes where it stopped because each book is its own transaction. On Windows it holds the library lock while reading a file, so a book can be removed or replaced safely.
+The app reads one book at a time on its own thread, a few seconds after launch and then whenever a look every 20 seconds finds the library changed. It rests between books, can be paused for the session, and resumes where it stopped because each book is its own transaction. On Windows, which can't move a file that's open, it holds the library's files in place while reading one, so removing a book or going back to a snapshot waits for it.
 
 The app and the CLI may run together. SQLite serialises their writes, `search.lock` is held shared while the index is in use and exclusively to replace it, and `search.indexing.lock` lets only one process read books at a time. While off, the CLI's `--once` reads into a temporary index.
 

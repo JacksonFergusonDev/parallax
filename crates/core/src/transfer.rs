@@ -203,7 +203,7 @@ pub(crate) fn copy_progress(stage: &mut dyn FnMut(Stage<'_>)) -> impl FnMut(u64,
     }
 }
 
-/// Library books chosen for a batch, each with its title for [`run_batch`].
+/// Library books chosen for a batch, each with its title for `run_batch`.
 /// Choose them before waiting for a device, so that what's sent is what was
 /// asked for. The books themselves are read when their turns come, so an edit
 /// made meanwhile goes along, and one that has gone is reported. Until this is
