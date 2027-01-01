@@ -15,7 +15,7 @@ use parallax_library::Library;
 use parallax_metadata::genres;
 use serde::{Deserialize, Serialize};
 
-use crate::collections::{CollectionChange, apply};
+use crate::kobo::collections::{CollectionChange, apply};
 
 /// The genre a book's folder names, by its standard name:
 /// `KEpub/Sci-Fi/x.kepub.epub` → "Science Fiction". `None` for other

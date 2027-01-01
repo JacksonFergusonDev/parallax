@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use parallax_convert::amazon::{EpubToAzw3, InProcess};
-use parallax_core::import::DeviceImport;
+use parallax_core::device_books::DeviceImport;
 use parallax_core::kindle::{self, SendOptions};
 use parallax_device::Transport;
 use parallax_device_kindle::storage::DriveStorage;

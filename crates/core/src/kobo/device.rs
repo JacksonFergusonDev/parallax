@@ -11,14 +11,8 @@ use parallax_device_kobo::{
 use parallax_library::{Format, Library, Reading};
 use serde::Serialize;
 
-use crate::comic_send::{ComicTarget, is_original_comic};
-
-#[derive(Debug, Serialize)]
-pub struct CatalogBook {
-    #[serde(flatten)]
-    pub book: DeviceBook,
-    pub pending_import: bool,
-}
+use crate::device_books::{CatalogBook, OnDevice, RemoveOutcome};
+use crate::kobo::comics::{self, is_original_comic};
 
 /// Books actually on the Kobo, including known files Nickel has yet to import.
 /// Database rows without a file are left to the maintenance view.
@@ -116,20 +110,6 @@ pub fn device_catalog(
     Ok(books)
 }
 
-/// A library book whose copy is on the connected device.
-#[derive(Debug, Clone, Serialize)]
-pub struct OnDevice {
-    pub book_id: i64,
-    pub device_path: String,
-    pub content_id: String,
-    pub sent_at: String,
-    /// The book was edited (metadata or cover) after it was sent.
-    pub stale: bool,
-    /// A comic on the Kobo as its original CBZ (added from the Kobo), not
-    /// a copy Parallax prepared. Updating it changes only its details.
-    pub original_comic: bool,
-}
-
 pub fn books_on_device(
     library: &Library,
     device: &KoboDevice,
@@ -149,10 +129,11 @@ pub fn books_on_device(
                     || (book.format == Format::Cbz
                         && !original_comic
                         && target
-                            .get_or_init(|| ComicTarget::new(library, device))
+                            .get_or_init(|| comics::target(library, device))
                             .as_ref()
                             .is_ok_and(|target| {
-                                c.comic_profile.as_deref() != Some(&target.fingerprint(&book))
+                                c.comic_profile.as_deref()
+                                    != Some(&comics::fingerprint(target, &book))
                             })),
                 original_comic,
                 book_id: c.book_id,
@@ -162,13 +143,6 @@ pub fn books_on_device(
             })
         })
         .collect())
-}
-
-#[derive(Debug, Clone, Serialize)]
-pub struct RemoveOutcome {
-    pub content_id: String,
-    pub book_id: Option<i64>,
-    pub result: Result<(), String>,
 }
 
 /// Removes books from the device in one backed-up write session. The library

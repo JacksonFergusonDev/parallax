@@ -13,30 +13,8 @@ use parallax_device::DeviceBook;
 use parallax_device_kobo::KoboDevice;
 use parallax_epub::{Epub, has_drm, strip_kobo_markup};
 use parallax_library::{ImportOutcome, Library};
-use serde::Serialize;
 
-#[derive(Debug, Clone, PartialEq, Serialize)]
-#[serde(tag = "kind", rename_all = "snake_case")]
-pub enum DeviceImport {
-    /// Added as a new library book.
-    Added {
-        book_id: i64,
-    },
-    /// The library already had this book; the device copy is now linked.
-    Linked {
-        book_id: i64,
-    },
-    Skipped {
-        reason: String,
-    },
-}
-
-#[derive(Debug, Clone, Serialize)]
-pub struct DeviceImportOutcome {
-    pub content_id: String,
-    pub title: String,
-    pub result: Result<DeviceImport, String>,
-}
+use crate::device_books::{DeviceImport, DeviceImportOutcome};
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {

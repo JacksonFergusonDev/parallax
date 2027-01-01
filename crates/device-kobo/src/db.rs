@@ -167,7 +167,7 @@ impl KoboDb {
 
 /// Opens a database read-only with no locks or side files, for any schema.
 pub(crate) fn open_immutable(path: &Path) -> rusqlite::Result<Connection> {
-    let uri = parallax_device::sqlite_file_uri(path, "immutable=1");
+    let uri = parallax_paths::sqlite_file_uri(path, "immutable=1");
     Connection::open_with_flags(
         uri,
         OpenFlags::SQLITE_OPEN_READ_ONLY

@@ -9,15 +9,15 @@ use std::sync::{Arc, Mutex, MutexGuard};
 
 use parallax_convert::Kepubify;
 use parallax_convert::amazon::ChildProcess;
-use parallax_core::collections::{CollectionChange, FolderGroup};
-use parallax_core::device::{CatalogBook, OnDevice, RemoveOutcome, device_catalog};
+use parallax_core::device_books::{CatalogBook, DeviceImportOutcome, OnDevice, RemoveOutcome};
 use parallax_core::duplicates::{DeviceGroup, LibraryGroup};
 use parallax_core::enhance::{Accepted, DeviceClues, Proposal};
-use parallax_core::import::DeviceImportOutcome;
 use parallax_core::ingest::{import_archive, import_comic_folder, import_file, is_book_archive};
-use parallax_core::rules::PlannedCollection;
-use parallax_core::rules::Trigger;
-use parallax_core::send::{SendOutcome, send_library_books, update_on_device};
+use parallax_core::kobo::collections::{CollectionChange, FolderGroup};
+use parallax_core::kobo::device::device_catalog;
+use parallax_core::kobo::rules::{PlannedCollection, Trigger};
+use parallax_core::kobo::send::{send_library_books, update_on_device};
+use parallax_core::transfer::SendOutcome;
 use parallax_covers::{Candidate, CoverQuery};
 use parallax_device::{Collection, DeviceInfo};
 use parallax_device_kobo::{
@@ -543,7 +543,7 @@ async fn books_on_device(state: State<'_, AppState>, mount: PathBuf) -> CmdResul
         let lib = library
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        parallax_core::device::books_on_device(&lib, &kobo).map_err(err)
+        parallax_core::kobo::device::books_on_device(&lib, &kobo).map_err(err)
     })
     .await
     .map_err(err)?
@@ -635,7 +635,7 @@ async fn remove_from_device(
         if expected_serial.is_some_and(|serial| serial != kobo.version().serial) {
             return Err("A different Kobo is connected. Confirm the removal again.".into());
         }
-        parallax_core::device::remove_from_device_with_progress(
+        parallax_core::kobo::device::remove_from_device_with_progress(
             Some(&lib),
             &kobo,
             &backups,
@@ -665,7 +665,7 @@ async fn update_books(
     mount: PathBuf,
     ids: Vec<i64>,
 ) -> CmdResult<Vec<SendOutcome>> {
-    let progress: Option<Channel<parallax_core::send::Progress>> =
+    let progress: Option<Channel<parallax_core::transfer::Progress>> =
         progress.map(|id| id.channel_on(webview));
     let library = state.library.clone();
     let backups = state.backup_root.clone();
@@ -680,7 +680,7 @@ async fn update_books(
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         let converter = Kepubify::locate()
             .map_err(err)?
-            .with_options(parallax_core::send::kepub_options(&lib));
+            .with_options(parallax_core::kobo::send::kepub_options(&lib));
         update_on_device(&lib, &kobo, &converter, &backups, &ids, |event| {
             if let Some(channel) = &progress {
                 let _ = channel.send(event);
@@ -764,7 +764,7 @@ async fn comic_transfer_estimate(
     state: State<'_, AppState>,
     mount: PathBuf,
     ids: Vec<i64>,
-) -> CmdResult<Option<parallax_core::comic_send::TransferEstimate>> {
+) -> CmdResult<Option<parallax_core::kobo::comics::TransferEstimate>> {
     let library = state.library.clone();
     tauri::async_runtime::spawn_blocking(move || {
         // The estimate and its confirmation describe Kobo preparation;
@@ -776,7 +776,7 @@ async fn comic_transfer_estimate(
         let lib = library
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        parallax_core::comic_send::estimate(&lib, &kobo, &ids)
+        parallax_core::kobo::comics::estimate(&lib, &kobo, &ids)
     })
     .await
     .map_err(err)?
@@ -791,7 +791,7 @@ async fn send_books(
     ids: Vec<i64>,
     collection: Option<String>,
 ) -> CmdResult<Vec<SendOutcome>> {
-    let progress: Option<Channel<parallax_core::send::Progress>> =
+    let progress: Option<Channel<parallax_core::transfer::Progress>> =
         progress.map(|id| id.channel_on(webview));
     let library = state.library.clone();
     let backups = state.backup_root.clone();
@@ -809,7 +809,7 @@ async fn send_books(
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         let converter = Kepubify::locate()
             .map_err(err)?
-            .with_options(parallax_core::send::kepub_options(&lib));
+            .with_options(parallax_core::kobo::send::kepub_options(&lib));
         let outcomes = send_library_books(&lib, &kobo, &converter, &ids, |event| {
             if let Some(channel) = &progress {
                 let _ = channel.send(event);
@@ -822,7 +822,7 @@ async fn send_books(
                 .filter_map(|o| o.result.as_ref().ok().map(|s| s.content_id.clone()))
                 .collect();
             if !content_ids.is_empty() {
-                parallax_core::collections::apply(
+                parallax_core::kobo::collections::apply(
                     &kobo,
                     &backups,
                     &[CollectionChange::Add { name, content_ids }],
@@ -833,7 +833,8 @@ async fn send_books(
         // Enabled grouping rules file the new books into existing collections
         // too (no-op otherwise), unless turned off in Settings.
         if rules {
-            parallax_core::rules::run(&lib, &kobo, &backups, Trigger::Automatic).map_err(err)?;
+            parallax_core::kobo::rules::run(&lib, &kobo, &backups, Trigger::Automatic)
+                .map_err(err)?;
         }
         Ok(outcomes)
     })
@@ -900,9 +901,9 @@ async fn library_check(
 
 /// "Check this Kobo": mismatches, duplicate collections, leftover covers.
 #[tauri::command]
-async fn kobo_health(mount: PathBuf) -> CmdResult<parallax_core::device::Health> {
+async fn kobo_health(mount: PathBuf) -> CmdResult<parallax_core::kobo::device::Health> {
     tauri::async_runtime::spawn_blocking(move || {
-        parallax_core::device::health(&KoboDevice::open(&mount).map_err(err)?).map_err(err)
+        parallax_core::kobo::device::health(&KoboDevice::open(&mount).map_err(err)?).map_err(err)
     })
     .await
     .map_err(err)?
@@ -925,7 +926,7 @@ async fn merge_collections(state: State<'_, AppState>, mount: PathBuf) -> CmdRes
     let backups = state.backup_root.clone();
     tauri::async_runtime::spawn_blocking(move || {
         let kobo = KoboDevice::open(&mount).map_err(err)?;
-        parallax_core::device::merge_collections(&kobo, &backups).map_err(err)
+        parallax_core::kobo::device::merge_collections(&kobo, &backups).map_err(err)
     })
     .await
     .map_err(err)?
@@ -970,7 +971,7 @@ async fn library_export(
             BookFormat::Kepub => Some(
                 Kepubify::locate()
                     .map_err(err)?
-                    .with_options(parallax_core::send::kepub_options(&lib)),
+                    .with_options(parallax_core::kobo::send::kepub_options(&lib)),
             ),
             BookFormat::Epub => None,
         };
@@ -1036,13 +1037,17 @@ async fn archive_use_settings(
 async fn kobo_firmware_check(
     state: State<'_, AppState>,
     mount: PathBuf,
-) -> CmdResult<Option<parallax_core::firmware::FirmwareUpdate>> {
-    if !settings::is(&state, parallax_core::firmware::KOBO_FIRMWARE_CHECK, "on") {
+) -> CmdResult<Option<parallax_core::kobo::firmware::FirmwareUpdate>> {
+    if !settings::is(
+        &state,
+        parallax_core::kobo::firmware::KOBO_FIRMWARE_CHECK,
+        "on",
+    ) {
         return Ok(None);
     }
     tauri::async_runtime::spawn_blocking(move || {
         let kobo = KoboDevice::open(&mount).map_err(err)?;
-        parallax_core::firmware::check_online(kobo.version())
+        parallax_core::kobo::firmware::check_online(kobo.version())
     })
     .await
     .map_err(err)?
@@ -1062,7 +1067,7 @@ async fn set_reading_layout(
             let lib = library
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
-            parallax_core::layout::saved_layout(&lib)
+            parallax_core::kobo::layout::saved_layout(&lib)
         };
         if layout.is_empty() {
             return Err(
@@ -1070,7 +1075,7 @@ async fn set_reading_layout(
             );
         }
         let kobo = KoboDevice::open(&mount).map_err(err)?;
-        parallax_core::layout::apply(&kobo, &backups, &content_ids, &layout).map_err(err)
+        parallax_core::kobo::layout::apply(&kobo, &backups, &content_ids, &layout).map_err(err)
     })
     .await
     .map_err(err)?
@@ -1092,7 +1097,7 @@ async fn set_reading_status(
         let lib = library
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        parallax_core::device::change_reading_status(
+        parallax_core::kobo::device::change_reading_status(
             Some(&lib),
             &kobo,
             &backups,
@@ -1360,7 +1365,7 @@ async fn import_from_device(
         let mut lib = library
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        let outcomes = parallax_core::import::import_from_device(
+        let outcomes = parallax_core::kobo::import::import_from_device(
             &mut lib,
             &kobo,
             content_ids.as_deref(),
@@ -1397,7 +1402,8 @@ async fn reading_stats(
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         if let Some(mount) = mount.filter(|m| !kindle::is_kindle(m)) {
             let kobo = KoboDevice::open(&mount).map_err(err)?;
-            let stats = parallax_core::stats::reading_stats(&kobo, Some(&lib)).map_err(err)?;
+            let stats =
+                parallax_core::kobo::stats::reading_stats(&kobo, Some(&lib)).map_err(err)?;
             let json = serde_json::to_string(&stats).map_err(err)?;
             lib.save_reading_stats(&kobo.version().serial, &json)
                 .map_err(err)?;
@@ -1532,7 +1538,7 @@ async fn change_collections(
     let backups = state.backup_root.clone();
     tauri::async_runtime::spawn_blocking(move || {
         let kobo = KoboDevice::open(&mount).map_err(err)?;
-        parallax_core::collections::apply(&kobo, &backups, &changes).map_err(err)
+        parallax_core::kobo::collections::apply(&kobo, &backups, &changes).map_err(err)
     })
     .await
     .map_err(err)?
@@ -1545,7 +1551,7 @@ async fn folder_groups(mount: PathBuf) -> CmdResult<Vec<FolderGroup>> {
             .and_then(|k| k.open_db())
             .and_then(|db| db.books())
             .map_err(err)?;
-        Ok(parallax_core::collections::folder_groups(&books))
+        Ok(parallax_core::kobo::collections::folder_groups(&books))
     })
     .await
     .map_err(err)?
@@ -1562,7 +1568,7 @@ struct Reconciled {
     /// Books given the reading layout from Settings.
     layout: usize,
     /// Books whose place moved between the Kobo and the desktop reader.
-    places: parallax_core::device::PlacesSynced,
+    places: parallax_core::kobo::device::PlacesSynced,
     /// Library books whose reading progress changed.
     reading: usize,
     /// Highlights, notes and bookmarks new, changed or removed on the device.
@@ -1581,7 +1587,7 @@ async fn reconcile_device(state: State<'_, AppState>, mount: PathBuf) -> CmdResu
     let rules = !settings::is(&state, settings::KOBO_RULES, "off");
     let positions = !settings::is(&state, settings::KOBO_POSITIONS, "off");
     let places = !settings::is(&state, settings::KOBO_READER_SYNC, "off");
-    let layout = settings::is(&state, parallax_core::layout::KOBO_LAYOUT, "on");
+    let layout = settings::is(&state, parallax_core::kobo::layout::KOBO_LAYOUT, "on");
     let kindles = state.kindles.clone();
     tauri::async_runtime::spawn_blocking(move || {
         if let Some(device) = kindle::open(&kindles, &mount) {
@@ -1591,7 +1597,7 @@ async fn reconcile_device(state: State<'_, AppState>, mount: PathBuf) -> CmdResu
                 grouped: 0,
                 positions: 0,
                 layout: 0,
-                places: parallax_core::device::PlacesSynced::default(),
+                places: parallax_core::kobo::device::PlacesSynced::default(),
                 reading: done.reading,
                 annotations: done.annotations,
             });
@@ -1601,33 +1607,35 @@ async fn reconcile_device(state: State<'_, AppState>, mount: PathBuf) -> CmdResu
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         let series = if series {
-            parallax_core::collections::reconcile_series(&lib, &kobo, &backups).map_err(err)?
+            parallax_core::kobo::collections::reconcile_series(&lib, &kobo, &backups)
+                .map_err(err)?
         } else {
             0
         };
         let grouped = if rules {
-            parallax_core::rules::run(&lib, &kobo, &backups, Trigger::Automatic).map_err(err)?
+            parallax_core::kobo::rules::run(&lib, &kobo, &backups, Trigger::Automatic)
+                .map_err(err)?
         } else {
             0
         };
         // Before reading progress is synced, which would record a book
         // sent again as unread.
         let positions = if positions {
-            parallax_core::device::restore_positions(&lib, &kobo, &backups).map_err(err)?
+            parallax_core::kobo::device::restore_positions(&lib, &kobo, &backups).map_err(err)?
         } else {
             0
         };
         let layout = if layout {
-            parallax_core::layout::apply_to_new(&lib, &kobo, &backups).map_err(err)?
+            parallax_core::kobo::layout::apply_to_new(&lib, &kobo, &backups).map_err(err)?
         } else {
             0
         };
-        let reading = parallax_core::device::sync_reading(&lib, &kobo).map_err(err)?;
+        let reading = parallax_core::kobo::device::sync_reading(&lib, &kobo).map_err(err)?;
         // After reading progress, so the place the Kobo reports is current.
         let places = if places {
-            parallax_core::device::sync_reader_places(&lib, &kobo, &backups).map_err(err)?
+            parallax_core::kobo::device::sync_reader_places(&lib, &kobo, &backups).map_err(err)?
         } else {
-            parallax_core::device::PlacesSynced::default()
+            parallax_core::kobo::device::PlacesSynced::default()
         };
         Ok(Reconciled {
             series,
@@ -1636,7 +1644,8 @@ async fn reconcile_device(state: State<'_, AppState>, mount: PathBuf) -> CmdResu
             layout,
             places,
             reading,
-            annotations: parallax_core::device::sync_annotations(&mut lib, &kobo).map_err(err)?,
+            annotations: parallax_core::kobo::device::sync_annotations(&mut lib, &kobo)
+                .map_err(err)?,
         })
     })
     .await
@@ -1670,7 +1679,7 @@ async fn rules_preview(
         let lib = library
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        parallax_core::rules::plan(&lib.rules().map_err(err)?, &lib, &kobo).map_err(err)
+        parallax_core::kobo::rules::plan(&lib.rules().map_err(err)?, &lib, &kobo).map_err(err)
     })
     .await
     .map_err(err)?
@@ -1685,7 +1694,7 @@ async fn rules_apply(state: State<'_, AppState>, mount: PathBuf) -> CmdResult<us
         let lib = library
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        parallax_core::rules::run(&lib, &kobo, &backups, Trigger::User).map_err(err)
+        parallax_core::kobo::rules::run(&lib, &kobo, &backups, Trigger::User).map_err(err)
     })
     .await
     .map_err(err)?

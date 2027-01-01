@@ -180,7 +180,7 @@ fn read_library_with_limits(
         return Err(Error::NotALibrary(root.to_owned()));
     }
     // Immutable: no locks, no journal files, nothing written next to it.
-    let uri = parallax_device::sqlite_file_uri(&db_path, "mode=ro&immutable=1");
+    let uri = parallax_paths::sqlite_file_uri(&db_path, "mode=ro&immutable=1");
     let mut conn = Connection::open_with_flags(
         uri,
         OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_URI,

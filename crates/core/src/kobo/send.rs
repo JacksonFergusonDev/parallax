@@ -6,106 +6,18 @@ use std::fs::File;
 use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 
-use parallax_comic::prepare::{Prepared, safe_kobo_component};
+use parallax_comic::prepare::Prepared;
 use parallax_convert::{Converter, KepubOptions};
 use parallax_device_kobo::{
     Annotation, BOOKS_DIR, DisplayMetadata, KoboDevice, device_file_name,
-    replace_book_with_progress, update_details,
+    replace_book_with_progress, safe_kobo_component, update_details,
 };
 use parallax_epub::positions::{KoboSpanPoint, kobo_locations_match};
 use parallax_library::{Book, Format, Library};
-use serde::Serialize;
 
-use crate::comic_send::{ComicTarget, check_space, is_original_comic};
-
-#[derive(Debug, Clone, Serialize)]
-#[serde(rename_all = "snake_case", tag = "stage")]
-pub enum Progress {
-    Preparing {
-        index: usize,
-        total: usize,
-        file: String,
-    },
-    Converting {
-        index: usize,
-        total: usize,
-        file: String,
-    },
-    ProcessingComic {
-        index: usize,
-        total: usize,
-        file: String,
-        page: usize,
-        pages: usize,
-    },
-    Copying {
-        index: usize,
-        total: usize,
-        file: String,
-        bytes: u64,
-        total_bytes: u64,
-    },
-    Done {
-        index: usize,
-        total: usize,
-        file: String,
-        device_path: String,
-    },
-    Failed {
-        index: usize,
-        total: usize,
-        file: String,
-        error: String,
-    },
-}
-
-#[derive(Debug, Clone, Serialize)]
-pub struct SendOutcome {
-    /// What was sent: a file path, or a library book's title.
-    pub source: String,
-    pub book_id: Option<i64>,
-    pub result: Result<SentInfo, String>,
-}
-
-#[derive(Debug, Clone, Serialize)]
-pub struct SentInfo {
-    pub device_path: String,
-    pub content_id: String,
-    pub bytes: u64,
-    /// Comic pages left out because they aren't readable images.
-    pub skipped_pages: Vec<String>,
-    /// Only the title, author and series were updated; the file on the
-    /// device was left as it was (a comic that is there as its original CBZ).
-    pub details_only: bool,
-}
-
-pub const COMIC_SPREADS: &str = "comic_spreads";
-pub const COMIC_CROP: &str = "comic_crop";
-pub const COMIC_AUTOCONTRAST: &str = "comic_autocontrast";
-pub const COMIC_UPSCALE: &str = "comic_upscale";
-/// Dithering of greyscale pages; on unless set to "off".
-pub const COMIC_DITHER: &str = "comic_dither";
-/// Colour pages on greyscale screens: colour separation strength, a
-/// percentage of the recommended strength, which is the default.
-pub const COMIC_COLOUR_SEPARATION: &str = "comic_colour_separation";
-/// Colour pages on greyscale screens: contrast stretch; on unless "off".
-pub const COMIC_COLOUR_CONTRAST: &str = "comic_colour_contrast";
-/// Colour pages on greyscale screens: mid-tone darkening on mostly light
-/// pages, a percentage of the recommended amount, which is the default.
-pub const COMIC_MIDTONE_DARKENING: &str = "comic_midtone_darkening";
-/// The percentages strength settings may hold; no value is 100.
-pub const COMIC_STRENGTHS: [&str; 6] = ["0", "50", "75", "125", "150", "200"];
-/// Every comic page setting, for resetting them to recommended together.
-pub const COMIC_PAGE_SETTINGS: [&str; 8] = [
-    COMIC_SPREADS,
-    COMIC_CROP,
-    COMIC_AUTOCONTRAST,
-    COMIC_UPSCALE,
-    COMIC_DITHER,
-    COMIC_COLOUR_SEPARATION,
-    COMIC_COLOUR_CONTRAST,
-    COMIC_MIDTONE_DARKENING,
-];
+use crate::comics::ComicTarget;
+use crate::kobo::comics::{self, check_space, is_original_comic};
+use crate::transfer::{Progress, SendOutcome, SentInfo, Stage, copy_progress, run_batch};
 
 /// Hyphenation in sent books: `on` or `off` forces it; unset leaves it to
 /// the book and the Kobo.
@@ -505,10 +417,10 @@ fn prepare_upload(
 ) -> Result<Upload, String> {
     if book.format == Format::Cbz {
         let target = target
-            .get_or_init(|| ComicTarget::new(library, device))
+            .get_or_init(|| comics::target(library, device))
             .as_ref()
             .map_err(ToString::to_string)?;
-        let prepared = target.prepare(library, book, converter, |page, pages| {
+        let prepared = comics::prepare_kepub(target, library, book, converter, |page, pages| {
             stage(&|index, total, file| Progress::ProcessingComic {
                 index,
                 total,
@@ -517,14 +429,14 @@ fn prepare_upload(
                 pages,
             });
         })?;
-        return Ok(Upload::Comic(prepared, target.fingerprint(book)));
+        return Ok(Upload::Comic(prepared, comics::fingerprint(target, book)));
     }
     let work = tempfile::tempdir().map_err(|e| e.to_string())?;
     let exported = work.path().join("book.epub");
     let path = work.path().join(format!("book{KEPUB_EXT}"));
     // The cover is sized for the screen. Without the screen it goes as it is.
     let target = target
-        .get_or_init(|| ComicTarget::new(library, device))
+        .get_or_init(|| comics::target(library, device))
         .as_ref()
         .ok();
     let fit = |cover: &parallax_epub::Cover| target?.fit_cover(cover);
@@ -536,52 +448,6 @@ fn prepare_upload(
         .convert(&exported, &path)
         .map_err(|e| e.to_string())?;
     Ok(Upload::Epub { _work: work, path })
-}
-
-pub(crate) type Stage<'a> = &'a dyn Fn(usize, usize, String) -> Progress;
-
-pub(crate) fn copy_progress(stage: &mut dyn FnMut(Stage<'_>)) -> impl FnMut(u64, u64) + '_ {
-    move |bytes, total_bytes| {
-        stage(&|index, total, file| Progress::Copying {
-            index,
-            total,
-            file,
-            bytes,
-            total_bytes,
-        });
-    }
-}
-
-/// Runs `send` for each label, wrapping it with stage and result events.
-pub(crate) fn run_batch(
-    labels: &[String],
-    mut on_progress: impl FnMut(Progress),
-    mut send: impl FnMut(usize, &mut dyn FnMut(Stage<'_>)) -> SendOutcome,
-) -> Vec<SendOutcome> {
-    let total = labels.len();
-    (0..total)
-        .map(|i| {
-            let (index, file) = (i + 1, labels[i].clone());
-            let outcome = send(i, &mut |stage: Stage<'_>| {
-                on_progress(stage(index, total, file.clone()));
-            });
-            on_progress(match &outcome.result {
-                Ok(info) => Progress::Done {
-                    index,
-                    total,
-                    file,
-                    device_path: info.device_path.clone(),
-                },
-                Err(error) => Progress::Failed {
-                    index,
-                    total,
-                    file,
-                    error: error.clone(),
-                },
-            });
-            outcome
-        })
-        .collect()
 }
 
 fn deliver(

@@ -251,7 +251,29 @@ pub fn device_file_name(name: &str) -> String {
     if out.is_empty() {
         return "book".to_owned();
     }
-    parallax_device::avoid_windows_reserved_name(&mut out);
+    parallax_paths::avoid_windows_reserved_name(&mut out);
+    out
+}
+
+/// KCC's KOBO_TOUCH_DRIVER_REGEX (comic2ebook.py, v13.0.0, ISC). Kobo
+/// applies the restriction to each component below the device's mount point.
+/// Comics go through this before [`device_file_name`]; books only through
+/// that. Changing either would give copies already on a Kobo a new path.
+pub fn safe_kobo_component(name: &str) -> String {
+    let cleaned: String = name
+        .chars()
+        .map(|c| {
+            if r#"/\?%*:;|"'><$!"#.contains(c) || c.is_control() {
+                '_'
+            } else {
+                c
+            }
+        })
+        .collect();
+    let mut out = cleaned
+        .trim_end_matches(|c: char| c == '.' || c.is_whitespace())
+        .to_owned();
+    parallax_paths::avoid_windows_reserved_name(&mut out);
     out
 }
 
@@ -292,9 +314,22 @@ mod tests {
         assert_eq!(device_file_name("COM1.part"), "COM1_.part");
         assert_eq!(device_file_name("LPT9 .vol"), "LPT9 _.vol");
         for sample in ["CON", "PRN", "AUX", "NUL", "COM3", "LPT1.foo"] {
-            assert!(!parallax_device::is_windows_reserved_name(
+            assert!(!parallax_paths::is_windows_reserved_name(
                 &device_file_name(sample)
             ));
         }
+    }
+
+    #[test]
+    fn safe_kobo_component_guards_reserved_names_and_trailing_dots() {
+        assert_eq!(safe_kobo_component("S! <V>/ $3"), "S_ _V__ _3");
+        assert_eq!(safe_kobo_component("Volume 1. "), "Volume 1");
+        assert_eq!(safe_kobo_component("CON"), "CON_");
+        assert_eq!(safe_kobo_component("nul.cbz"), "nul_.cbz");
+        assert_eq!(safe_kobo_component("COM4   "), "COM4_");
+        assert_eq!(safe_kobo_component("LPT2.v1"), "LPT2_.v1");
+        assert!(!parallax_paths::is_windows_reserved_name(
+            &safe_kobo_component("PRN")
+        ));
     }
 }

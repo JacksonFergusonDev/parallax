@@ -5,12 +5,15 @@
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 
-use parallax_core::send::{
+use parallax_core::comics::{
     COMIC_AUTOCONTRAST, COMIC_COLOUR_CONTRAST, COMIC_COLOUR_SEPARATION, COMIC_CROP, COMIC_DITHER,
-    COMIC_MIDTONE_DARKENING, COMIC_SPREADS, COMIC_STRENGTHS, COMIC_UPSCALE, KEPUB_CSS,
-    KEPUB_FULLSCREEN_FIXES, KEPUB_HYPHENATION, KEPUB_SMART_PUNCTUATION,
+    COMIC_MIDTONE_DARKENING, COMIC_SPREADS, COMIC_STRENGTHS, COMIC_UPSCALE,
 };
-use parallax_core::{kindle, kindle_email, layout};
+use parallax_core::kindle::{self, email};
+use parallax_core::kobo::layout;
+use parallax_core::kobo::send::{
+    KEPUB_CSS, KEPUB_FULLSCREEN_FIXES, KEPUB_HYPHENATION, KEPUB_SMART_PUNCTUATION,
+};
 use parallax_device_kobo::{
     BackupPolicy, FONT_SIZES, LINE_HEIGHTS, MARGINS, backups_size, delete_all_backups,
 };
@@ -83,17 +86,17 @@ const SETTINGS: [(&str, Allowed); 51] = [
     (KOBO_SERIES, Allowed::OneOf(&["off"])),
     (kindle::KINDLE_PAGE_NUMBERS, Allowed::OneOf(&["off"])),
     (kindle::KINDLE_FREE_FROM_PHOTOS, Allowed::OneOf(&["off"])),
-    (kindle_email::KINDLE_EMAIL_TO, Allowed::Text(254)),
-    (kindle_email::SMTP_HOST, Allowed::Text(253)),
-    (kindle_email::SMTP_PORT, Allowed::Integer(1, 65535)),
-    (kindle_email::SMTP_USER, Allowed::Text(254)),
-    (kindle_email::SMTP_FROM, Allowed::Text(254)),
-    (kindle_email::SMTP_SECURITY, Allowed::OneOf(&["tls"])),
+    (email::KINDLE_EMAIL_TO, Allowed::Text(254)),
+    (email::SMTP_HOST, Allowed::Text(253)),
+    (email::SMTP_PORT, Allowed::Integer(1, 65535)),
+    (email::SMTP_USER, Allowed::Text(254)),
+    (email::SMTP_FROM, Allowed::Text(254)),
+    (email::SMTP_SECURITY, Allowed::OneOf(&["tls"])),
     (KOBO_RULES, Allowed::OneOf(&["off"])),
     (KOBO_POSITIONS, Allowed::OneOf(&["off"])),
     (KOBO_READER_SYNC, Allowed::OneOf(&["off"])),
     (
-        parallax_core::firmware::KOBO_FIRMWARE_CHECK,
+        parallax_core::kobo::firmware::KOBO_FIRMWARE_CHECK,
         Allowed::OneOf(&["on"]),
     ),
     (EJECT_AFTER_SEND, Allowed::OneOf(&["on"])),
@@ -159,7 +162,7 @@ const PREFERENCES: [&str; 38] = [
     KOBO_RULES,
     KOBO_POSITIONS,
     KOBO_READER_SYNC,
-    parallax_core::firmware::KOBO_FIRMWARE_CHECK,
+    parallax_core::kobo::firmware::KOBO_FIRMWARE_CHECK,
     EJECT_AFTER_SEND,
     kindle::KINDLE_PAGE_NUMBERS,
     kindle::KINDLE_FREE_FROM_PHOTOS,
@@ -548,8 +551,8 @@ mod tests {
         for key in [
             parallax_core::enhance::GOOGLE_BOOKS_KEY,
             parallax_core::enhance::METRON_TOKEN,
-            kindle_email::SMTP_USER,
-            kindle_email::KINDLE_EMAIL_TO,
+            email::SMTP_USER,
+            email::KINDLE_EMAIL_TO,
             parallax_core::watch::WATCH_FOLDER,
             LAST_VIEW,
             SETUP,
@@ -614,7 +617,7 @@ mod tests {
 
     #[test]
     fn every_comic_page_setting_is_a_preference() {
-        for key in parallax_core::send::COMIC_PAGE_SETTINGS {
+        for key in parallax_core::comics::COMIC_PAGE_SETTINGS {
             assert!(PREFERENCES.contains(&key), "{key}");
         }
     }

@@ -56,7 +56,7 @@ pub use state::{
 };
 pub use stats::FinishedEvent;
 pub use support::{MAX_WRITE_FIRMWARE_MAJOR, Support};
-pub use transfer::{BOOKS_DIR, SentBook, device_file_name};
+pub use transfer::{BOOKS_DIR, SentBook, device_file_name, safe_kobo_component};
 pub use version::{FirmwareVersion, VersionInfo};
 pub use writer::{DeviceWriter, restore};
 

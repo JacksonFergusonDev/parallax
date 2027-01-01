@@ -5,7 +5,7 @@ use std::time::Duration;
 use comfy_table::{Cell, ContentArrangement, Table, presets};
 use console::style;
 use indicatif::{ProgressBar, ProgressDrawTarget, ProgressStyle};
-use parallax_core::send::Progress;
+use parallax_core::transfer::Progress;
 
 pub fn table(headers: &[&str]) -> Table {
     let interactive = io::stdout().is_terminal();
