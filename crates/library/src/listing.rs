@@ -5,6 +5,7 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 
 use parallax_epub::{Contributor, Identifier};
+use parallax_types::BookId;
 use rusqlite::{OptionalExtension, Row};
 use serde::Serialize;
 
@@ -29,7 +30,7 @@ pub struct ListedBook {
 #[derive(Debug, Clone, Serialize, PartialEq)]
 #[cfg_attr(feature = "bindings", derive(specta::Type))]
 pub struct BookSummary {
-    pub id: i64,
+    pub id: BookId,
     pub title: String,
     pub authors: Vec<String>,
     pub series: Option<String>,
@@ -161,7 +162,7 @@ fn detail_from_row(row: &Row) -> rusqlite::Result<BookDetail> {
 impl Library {
     /// The most recently read state of every book that has one, as
     /// [`Library::reading`] gives it for one.
-    pub fn latest_readings(&self) -> Result<HashMap<i64, Reading>> {
+    pub fn latest_readings(&self) -> Result<HashMap<BookId, Reading>> {
         let mut stmt = self.conn.prepare(
             "SELECT device_serial, status, percent, last_read, time_spent, seen_at, chapter, book_id
              FROM reading ORDER BY book_id, coalesce(last_read, '') DESC, seen_at DESC",
@@ -227,7 +228,7 @@ impl Library {
 
     /// Reads the detail-only fields omitted from [`Library::list_summaries`]
     /// for one book.
-    pub fn book_detail(&self, id: i64) -> Result<BookDetail> {
+    pub fn book_detail(&self, id: BookId) -> Result<BookDetail> {
         self.conn
             .query_row(
                 "SELECT contributors, language, publisher, published, description,
@@ -245,6 +246,8 @@ impl Library {
 /// large libraries slow.
 #[cfg(test)]
 mod tests {
+    use parallax_types::BookId;
+
     use parallax_epub::Metadata;
 
     use crate::query_count::tests::with_books;
@@ -305,7 +308,7 @@ mod tests {
                 [],
             )
             .unwrap();
-        let detail = lib.book_detail(1).unwrap();
+        let detail = lib.book_detail(BookId::new(1)).unwrap();
         assert_eq!(detail.description.as_deref(), Some("<p>Long synopsis</p>"));
         assert_eq!(detail.publisher.as_deref(), Some("Press"));
         assert_eq!(detail.language.as_deref(), Some("en"));
@@ -314,8 +317,8 @@ mod tests {
         assert_eq!(detail.identifiers.len(), 1);
         assert_eq!(detail.contributors.as_ref().map(Vec::len), Some(1));
         assert!(matches!(
-            lib.book_detail(999),
-            Err(crate::Error::NotFound(999))
+            lib.book_detail(BookId::new(999)),
+            Err(crate::Error::NotFound(id)) if id == BookId::new(999)
         ));
     }
 

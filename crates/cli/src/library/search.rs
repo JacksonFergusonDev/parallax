@@ -4,7 +4,7 @@
 use anyhow::{Result, bail};
 use clap::Args;
 use console::style;
-use parallax_library::Library;
+use parallax_library::{BookId, Library};
 use parallax_search::{Info, Options, Results, SETTING, Search, Synced, setting_value};
 
 use crate::output::{Reporter, print_json, warning};
@@ -26,7 +26,7 @@ pub struct SearchArgs {
     once: bool,
     /// Only this book, listing its passages.
     #[arg(long)]
-    book: Option<i64>,
+    book: Option<BookId>,
     /// Books to list.
     #[arg(long, default_value_t = 10)]
     limit: usize,

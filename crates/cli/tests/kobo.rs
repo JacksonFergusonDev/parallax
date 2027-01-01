@@ -5,7 +5,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
-use parallax_library::Library;
+use parallax_library::{BookId, Library};
 use rusqlite::Connection;
 
 struct Setup {
@@ -53,7 +53,7 @@ impl Setup {
         Connection::open(self.mount.join(".kobo/KoboReader.sqlite")).unwrap()
     }
 
-    fn books(&self) -> Vec<i64> {
+    fn books(&self) -> Vec<BookId> {
         let library = Library::open(self.library_root()).unwrap();
         library.books().unwrap().iter().map(|b| b.id).collect()
     }
@@ -101,7 +101,7 @@ impl Setup {
     }
 
     /// Sends a book and returns what was said about it on stderr.
-    fn send(&self, book: i64) -> String {
+    fn send(&self, book: BookId) -> String {
         let mount = self.mount.to_str().unwrap();
         let id = book.to_string();
         let out = self.library(&["send", &id, "--no-eject", "--mount", mount, "--json"]);

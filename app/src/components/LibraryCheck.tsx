@@ -1,5 +1,10 @@
 import { useEffect, useMemo, useState } from "react";
-import type { Finding, ImportProgress } from "../api/bindings";
+import type {
+  BookId,
+  DeviceAddress,
+  Finding,
+  ImportProgress,
+} from "../api/bindings";
 import type { Book } from "../api/library";
 import { libraryCheck, onCheckProgress, repairBooks } from "../api/upkeep";
 import {
@@ -31,8 +36,8 @@ function CheckBookList({
   onShow,
 }: {
   listed: Finding[];
-  title: (id: number) => string;
-  onShow: (id: number) => void;
+  title: (id: BookId) => string;
+  onShow: (id: BookId) => void;
 }) {
   const sections = useMemo(() => [listed], [listed]);
   const { windowed, parts, start, onFocus } = useWindowing(
@@ -99,8 +104,8 @@ function CheckGroupList({
   onShow,
 }: {
   shown: FindingGroup[];
-  title: (id: number) => string;
-  onShow: (id: number) => void;
+  title: (id: BookId) => string;
+  onShow: (id: BookId) => void;
 }) {
   const sections = useMemo(() => shown.map((g) => g.findings), [shown]);
   const headings = useMemo(() => shown.map((g) => g.kind), [shown]);
@@ -201,11 +206,11 @@ function CheckGroupList({
 }
 
 interface Props {
-  books: Map<number, Book>;
+  books: Map<BookId, Book>;
   /** A connected Kobo whose folders are used as clues. */
-  mount: string | null;
+  mount: DeviceAddress | null;
   /** Selects a book so its edit panel opens. */
-  onShow: (id: number) => void;
+  onShow: (id: BookId) => void;
   /** Starts choosing better covers for these books. */
   onCovers: (findings: Finding[]) => void;
   /** Books were repaired or given an author. */
@@ -254,7 +259,7 @@ export function LibraryCheck({
     setRound((n) => n + 1);
   };
 
-  const repair = async (ids: number[]) => {
+  const repair = async (ids: BookId[]) => {
     setRepairing(true);
     setError(null);
     try {
@@ -269,7 +274,7 @@ export function LibraryCheck({
     }
   };
 
-  const title = (id: number) => books.get(id)?.title ?? `Book ${id}`;
+  const title = (id: BookId) => books.get(id)?.title ?? `Book ${id}`;
   const others = groupFindings(findings ? otherFindings(findings) : []);
   const problems = others.filter((g) => !g.info.note);
   const notes = others.filter((g) => g.info.note);

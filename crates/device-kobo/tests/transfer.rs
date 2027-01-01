@@ -42,7 +42,7 @@ fn sends_book_atomically() {
     let path = "KEpub/Some Book.kepub.epub";
     let mut progress = Vec::new();
     let sent = kobo
-        .send_file_with_progress(&src, path, None, |bytes, total| {
+        .send_file_with_progress(&src, &path.into(), None, |bytes, total| {
             assert!(
                 !kobo.mount().join(path).exists(),
                 "partial book must stay hidden"
@@ -77,8 +77,10 @@ fn refuses_to_overwrite() {
     let dir = tempfile::tempdir().unwrap();
     let kobo = fake_kobo(dir.path());
     let src = book(dir.path());
-    kobo.send_file(&src, "KEpub/a.kepub.epub").unwrap();
-    let err = kobo.send_file(&src, "KEpub/a.kepub.epub").unwrap_err();
+    kobo.send_file(&src, &"KEpub/a.kepub.epub".into()).unwrap();
+    let err = kobo
+        .send_file(&src, &"KEpub/a.kepub.epub".into())
+        .unwrap_err();
     assert!(matches!(err, Error::AlreadyOnDevice(_)));
 }
 
@@ -87,7 +89,7 @@ fn missing_source_leaves_nothing_behind() {
     let dir = tempfile::tempdir().unwrap();
     let kobo = fake_kobo(dir.path());
     assert!(
-        kobo.send_file(&dir.path().join("nope.epub"), "KEpub/x.kepub.epub")
+        kobo.send_file(&dir.path().join("nope.epub"), &"KEpub/x.kepub.epub".into())
             .is_err()
     );
     let entries: Vec<_> = fs::read_dir(kobo.mount().join("KEpub"))
@@ -111,7 +113,7 @@ fn does_not_copy_extended_attributes() {
         .status()
         .unwrap();
     assert!(ok.success());
-    kobo.send_file(&src, "KEpub/x.kepub.epub").unwrap();
+    kobo.send_file(&src, &"KEpub/x.kepub.epub".into()).unwrap();
     let out = Command::new("xattr")
         .arg(kobo.mount().join("KEpub/x.kepub.epub"))
         .output()
@@ -178,7 +180,7 @@ fn leaves_no_apple_double_files_on_fat32() {
         }
         let kobo = KoboDevice::open(&mount).unwrap();
         let src = book(dir.path());
-        kobo.send_file(&src, "KEpub/Genre/New Book.kepub.epub")
+        kobo.send_file(&src, &"KEpub/Genre/New Book.kepub.epub".into())
             .unwrap();
         let mut apple_double = Vec::new();
         for sub in ["", "KEpub", "KEpub/Genre", ".parallax"] {

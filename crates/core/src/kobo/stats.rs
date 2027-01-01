@@ -8,7 +8,7 @@ mod koreader;
 
 use std::collections::HashMap;
 
-pub use koreader::{KoReaderBook, KoReaderStats};
+pub use koreader::{KoReaderBook, KoReaderBookId, KoReaderStats};
 
 use chrono::{DateTime, Utc};
 use parallax_device::{DeviceBook, ReadStatus};
@@ -97,13 +97,13 @@ fn compute(
     books: &[DeviceBook],
     events: &[FinishedEvent],
     left: &HashMap<ContentId, u64>,
-    title_of: impl Fn(&str) -> Option<(String, Option<String>)>,
+    title_of: impl Fn(&ContentId) -> Option<(String, Option<String>)>,
 ) -> ReadingStats {
-    let finishes: HashMap<&str, &FinishedEvent> =
-        events.iter().map(|e| (e.content_id.as_str(), e)).collect();
-    let on_device: HashMap<&str, &DeviceBook> = books.iter().map(|b| (b.id.as_str(), b)).collect();
+    let finishes: HashMap<&ContentId, &FinishedEvent> =
+        events.iter().map(|e| (&e.content_id, e)).collect();
+    let on_device: HashMap<&ContentId, &DeviceBook> = books.iter().map(|b| (&b.id, b)).collect();
     let stat = |b: &DeviceBook| {
-        let event = finishes.get(b.id.as_str());
+        let event = finishes.get(&b.id);
         let finished_at = event.and_then(|e| e.at).or(
             // Marked finished without a recorded event (e.g. by an app).
             (b.read_status == ReadStatus::Finished)
@@ -142,7 +142,7 @@ fn compute(
         .filter(|s| s.times_finished > 0)
         .collect();
     for event in events {
-        if on_device.contains_key(event.content_id.as_str()) {
+        if on_device.contains_key(&event.content_id) {
             continue;
         }
         let (title, author) =
@@ -191,8 +191,8 @@ fn compute(
 /// - Library Genesis: `Author - Title (2009, Publisher) - libgen.li`;
 /// - Anna's Archive: `Title -- Author -- Publisher, 2014 -- … -- <hash>`;
 /// - sort forms: `Hobbit, The`, `Rothfuss, Patrick - Title`.
-fn title_from_path(content_id: &str) -> (String, Option<String>) {
-    let Some(path) = content_id.strip_prefix("file:///") else {
+fn title_from_path(content_id: &ContentId) -> (String, Option<String>) {
+    let Some(path) = content_id.as_str().strip_prefix("file:///") else {
         return ("Unknown book".to_owned(), None);
     };
     let name = path.rsplit('/').next().unwrap_or(path);
@@ -346,7 +346,7 @@ mod tests {
 
     #[test]
     fn titles_from_file_names() {
-        let t = |name: &str| title_from_path(&format!("file:///mnt/onboard/x/{name}"));
+        let t = |name: &str| title_from_path(&format!("file:///mnt/onboard/x/{name}").into());
         let pair = |title: &str, author: &str| (title.to_owned(), Some(author.to_owned()));
         assert_eq!(
             t("Dune - Frank Herbert.kepub.epub"),
@@ -398,7 +398,7 @@ mod tests {
             pair("Legends of Ahn", "Kel Kade")
         );
         assert_eq!(
-            title_from_path("0f1e2d3c"),
+            title_from_path(&"0f1e2d3c".into()),
             ("Unknown book".to_owned(), None)
         );
     }

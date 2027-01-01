@@ -90,7 +90,7 @@ pub fn send(storage: &dyn Storage, book: &Outgoing, progress: Progress) -> Resul
     storage.write(&path, book.data, progress)?;
     let header = mobi::parse(book.data);
     let mut sent = Sent {
-        path: path.as_str().into(),
+        path: path.clone(),
         thumbnail: None,
         page_numbers: false,
     };
@@ -104,7 +104,7 @@ pub fn send(storage: &dyn Storage, book: &Outgoing, progress: Progress) -> Resul
             let (_, stem) = split(&sdr);
             let stem = stem.trim_end_matches(".sdr");
             storage.write(
-                &join(&[&sdr, &format!("{stem}.apnx")]),
+                &join(&[sdr.as_str(), &format!("{stem}.apnx")]),
                 &data,
                 &mut |_, _| {},
             )?;
@@ -113,7 +113,7 @@ pub fn send(storage: &dyn Storage, book: &Outgoing, progress: Progress) -> Resul
     }
     // calibre writes thumbnails only where the Kindle keeps them.
     if let (Some(cover), Some(name)) = (book.cover, header.thumbnail_name())
-        && storage.is_dir("system")?
+        && storage.is_dir(&"system".into())?
         && let Ok(jpeg) = thumbnails::make(cover)
     {
         thumbnails::write(storage, &path, &name, &jpeg)?;
@@ -124,7 +124,7 @@ pub fn send(storage: &dyn Storage, book: &Outgoing, progress: Progress) -> Resul
 
 /// Removes a book with its sidecar folder, the sidecar files calibre's
 /// Kindle driver deletes beside it, and its thumbnail.
-pub fn remove(storage: &dyn Storage, path: &str) -> Result<()> {
+pub fn remove(storage: &dyn Storage, path: &DevicePath) -> Result<()> {
     let header_name = storage
         .read_prefix(path, mobi::PREFIX_LEN)
         .ok()
@@ -135,7 +135,7 @@ pub fn remove(storage: &dyn Storage, path: &str) -> Result<()> {
     storage.remove(&sidecar_dir(path))?;
     let (dir, name) = split(path);
     let stem = name.rsplit_once('.').map_or(name, |(stem, _)| stem);
-    for entry in storage.list(dir)? {
+    for entry in storage.list(&dir.into())? {
         let Some((entry_stem, ext)) = entry.name.rsplit_once('.') else {
             continue;
         };
@@ -204,7 +204,7 @@ mod tests {
     fn send_writes_book_apnx_and_thumbnail_then_remove_cleans_up() {
         let dir = tempfile::tempdir().unwrap();
         let s = DriveStorage::new(dir.path());
-        s.create_dir_all("system/thumbnails").unwrap();
+        s.create_dir_all(&"system/thumbnails".into()).unwrap();
         let data = fixture();
         let cover = cover();
         let header = mobi::parse(&data).unwrap();
@@ -225,27 +225,34 @@ mod tests {
         assert_eq!(s.read(&sent.path).unwrap(), data);
         assert!(sent.page_numbers);
         assert!(
-            s.exists("documents/Book - Author.sdr/Book - Author.apnx")
+            s.exists(&"documents/Book - Author.sdr/Book - Author.apnx".into())
                 .unwrap()
         );
         assert_eq!(sent.thumbnail, header.thumbnail_name());
         if let Some(name) = &sent.thumbnail {
-            assert!(s.exists(&format!("system/thumbnails/{name}")).unwrap());
+            assert!(
+                s.exists(&format!("system/thumbnails/{name}").into())
+                    .unwrap()
+            );
         }
 
-        s.write("documents/Book - Author.mbp", b"x", &mut |_, _| {})
+        s.write(&"documents/Book - Author.mbp".into(), b"x", &mut |_, _| {})
             .unwrap();
-        s.write("documents/Book - Author 2.mbp", b"x", &mut |_, _| {})
-            .unwrap();
+        s.write(
+            &"documents/Book - Author 2.mbp".into(),
+            b"x",
+            &mut |_, _| {},
+        )
+        .unwrap();
         remove(&s, &sent.path).unwrap();
         let left: Vec<_> = s
-            .list("documents")
+            .list(&"documents".into())
             .unwrap()
             .into_iter()
             .map(|e| e.name)
             .collect();
         assert_eq!(left, ["Book - Author 2.mbp"]);
-        assert!(s.list("system/thumbnails").unwrap().is_empty());
+        assert!(s.list(&"system/thumbnails".into()).unwrap().is_empty());
     }
 
     #[test]

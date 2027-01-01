@@ -20,7 +20,7 @@ use crate::{AMAZON_VENDOR_ID, Error, KindleDevice, Result, models};
 /// An Amazon device on USB.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct UsbKindle {
-    pub serial: Option<String>,
+    pub serial: Option<DeviceSerial>,
     pub product_id: u16,
     pub product: Option<String>,
 }
@@ -33,7 +33,7 @@ pub fn usb_kindles() -> Vec<UsbKindle> {
     devices
         .filter(|d| d.vendor_id() == AMAZON_VENDOR_ID)
         .map(|d| UsbKindle {
-            serial: d.serial_number().map(str::to_owned),
+            serial: d.serial_number().map(Into::into),
             product_id: d.product_id(),
             product: d.product_string().map(str::to_owned),
         })
@@ -63,7 +63,7 @@ pub fn is_kindle_drive(root: &Path, amazon_on_usb: bool) -> bool {
 /// The firmware a drive-mode Kindle reports, when it says.
 fn drive_firmware(storage: &DriveStorage) -> String {
     storage
-        .read("system/version.txt")
+        .read(&"system/version.txt".into())
         .ok()
         .and_then(|v| {
             String::from_utf8_lossy(&v)
@@ -81,15 +81,15 @@ fn drive_usb_kindles() -> Vec<UsbKindle> {
     // A drive-mode Kindle is the Amazon device that isn't offering MTP.
     usb_kindles()
         .into_iter()
-        .filter(|u| u.serial.as_deref().is_none_or(|s| !mtp_serials.contains(s)))
+        .filter(|u| u.serial.as_ref().is_none_or(|s| !mtp_serials.contains(s)))
         .collect()
 }
 
 /// Identify a drive even when the USB serial cannot be associated with it.
-fn fallback_serial(root: &Path) -> String {
+fn fallback_serial(root: &Path) -> DeviceSerial {
     #[cfg(windows)]
     if let Some(id) = parallax_device::windows_volume_id(root) {
-        return format!("kindle-{id}");
+        return format!("kindle-{id}").into();
     }
 
     // Preserve the existing identity for macOS volumes. Mount names within
@@ -100,7 +100,7 @@ fn fallback_serial(root: &Path) -> String {
     } else {
         root.to_string_lossy()
     };
-    format!("kindle-{name}")
+    format!("kindle-{name}").into()
 }
 
 fn drive_device(root: &Path, usb: Option<&UsbKindle>) -> KindleDevice {
@@ -112,7 +112,7 @@ fn drive_device(root: &Path, usb: Option<&UsbKindle>) -> KindleDevice {
     KindleDevice::new(
         Arc::new(storage),
         root.into(),
-        serial.into(),
+        serial,
         firmware,
         usb.and_then(|u| u.product.as_deref()),
     )
@@ -164,13 +164,13 @@ pub fn open_drive(root: &Path) -> Result<KindleDevice> {
 }
 
 /// Whether the drive at `root` can still be the Kindle with this serial.
-pub(crate) fn is_still(root: &Path, serial: &str) -> bool {
+pub(crate) fn is_still(root: &Path, serial: &DeviceSerial) -> bool {
     open_drive(root).is_ok_and(|now| same_kindle(serial, now.serial(), &fallback_serial(root)))
 }
 
 /// `fallback` stands in for a USB serial that isn't known, so it can't tell two
 /// Kindles apart.
-fn same_kindle(before: &str, now: &str, fallback: &str) -> bool {
+fn same_kindle(before: &DeviceSerial, now: &DeviceSerial, fallback: &DeviceSerial) -> bool {
     before == now || before == fallback || now == fallback
 }
 
@@ -218,9 +218,9 @@ impl Connections {
     /// Kindle, stops it so Parallax can open the Kindle.
     pub fn refresh(&self, stop_camera_daemon: bool) -> (Vec<KindleDevice>, Vec<Unavailable>) {
         let candidates = mtp::candidates();
-        let present: HashSet<&str> = candidates.iter().map(|c| c.serial.as_str()).collect();
-        Self::lock(&self.open).retain(|serial, _| present.contains(serial.as_str()));
-        Self::lock(&self.ejected).retain(|serial| present.contains(serial.as_str()));
+        let present: HashSet<&DeviceSerial> = candidates.iter().map(|c| &c.serial).collect();
+        Self::lock(&self.open).retain(|serial, _| present.contains(serial));
+        Self::lock(&self.ejected).retain(|serial| present.contains(serial));
         let mut devices = Vec::new();
         let mut unavailable = Vec::new();
         for candidate in &candidates {
@@ -292,8 +292,8 @@ fn mtp_device(serial: &DeviceSerial, storage: Arc<MtpStorage>) -> KindleDevice {
     // `Connections::open` and `Connections::ejected`, even if a platform
     // backend (such as Windows WPD) formats `device_info().serial_number`
     // differently.
-    let device_serial = if serial.is_empty() {
-        identity.serial.into()
+    let device_serial = if serial.as_str().is_empty() {
+        identity.serial
     } else {
         serial.clone()
     };
@@ -339,7 +339,7 @@ fn stop_ptpcamerad() {
 fn stop_ptpcamerad() {}
 
 /// The model to show for a Kindle, from its serial or what USB calls it.
-pub fn model_for(serial: &str, product: Option<&str>) -> (models::Model, String) {
+pub fn model_for(serial: &DeviceSerial, product: Option<&str>) -> (models::Model, String) {
     if let Some(model) = models::from_serial(serial) {
         return (model, model.name.to_owned());
     }
@@ -360,19 +360,19 @@ mod tests {
 
     #[test]
     fn a_kindle_is_another_if_both_serials_are_known_and_differ() {
-        let fallback = "kindle-Kindle";
-        assert!(same_kindle("G1", "G1", fallback));
-        assert!(!same_kindle("G1", "G2", fallback));
-        assert!(same_kindle("G1", fallback, fallback));
-        assert!(same_kindle(fallback, "G2", fallback));
+        let [one, two, fallback] = ["G1", "G2", "kindle-Kindle"].map(DeviceSerial::from);
+        assert!(same_kindle(&one, &one, &fallback));
+        assert!(!same_kindle(&one, &two, &fallback));
+        assert!(same_kindle(&one, &fallback, &fallback));
+        assert!(same_kindle(&fallback, &two, &fallback));
 
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path().join("Kindle");
         std::fs::create_dir_all(root.join("documents")).unwrap();
         std::fs::create_dir_all(root.join("system")).unwrap();
-        assert!(is_still(&root, "G1"));
+        assert!(is_still(&root, &"G1".into()));
         std::fs::remove_dir_all(&root).unwrap();
-        assert!(!is_still(&root, "G1"));
+        assert!(!is_still(&root, &"G1".into()));
     }
 
     #[test]
@@ -412,11 +412,8 @@ mod tests {
         assert_eq!(found.len(), 1);
         assert_eq!(found[0].address(), &DeviceAddress::Drive(mount));
         assert_eq!(found[0].info().firmware, "Kindle 5.16.2");
-        if found[0].serial().starts_with("kindle-") {
-            assert_eq!(
-                found[0].serial().as_str(),
-                fallback_serial(&volumes[0].mount)
-            );
+        if found[0].serial().as_str().starts_with("kindle-") {
+            assert_eq!(found[0].serial(), &fallback_serial(&volumes[0].mount));
         }
     }
 
@@ -432,8 +429,8 @@ mod tests {
         assert_eq!(device.address(), &DeviceAddress::from(custom.as_path()));
         assert_eq!(device.transport(), Transport::Drive);
         assert_eq!(device.info().firmware, "Kindle 5.15.1");
-        if device.serial().starts_with("kindle-") {
-            assert_eq!(device.serial().as_str(), fallback_serial(&custom));
+        if device.serial().as_str().starts_with("kindle-") {
+            assert_eq!(device.serial(), &fallback_serial(&custom));
         }
 
         let missing = dir.path().join("NotAKindle");
@@ -454,7 +451,7 @@ mod tests {
             }
         });
         let usb = [UsbKindle {
-            serial: Some("real-usb-serial".to_owned()),
+            serial: Some("real-usb-serial".into()),
             product_id: 0,
             product: None,
         }];
@@ -464,17 +461,20 @@ mod tests {
         assert!(
             found
                 .iter()
-                .all(|device| device.serial().starts_with("kindle-"))
+                .all(|device| device.serial().as_str().starts_with("kindle-"))
         );
     }
 
     #[test]
     fn models_fall_back_to_usb_name() {
-        assert_eq!(model_for("G003H20000000000", None).1, "Kindle Colorsoft");
         assert_eq!(
-            model_for("XYZ", Some("Kindle Paperwhite Signature Edition")).1,
+            model_for(&"G003H20000000000".into(), None).1,
+            "Kindle Colorsoft"
+        );
+        assert_eq!(
+            model_for(&"XYZ".into(), Some("Kindle Paperwhite Signature Edition")).1,
             "Kindle Paperwhite Signature Edition"
         );
-        assert_eq!(model_for("XYZ", Some("MTP Device")).1, "Kindle");
+        assert_eq!(model_for(&"XYZ".into(), Some("MTP Device")).1, "Kindle");
     }
 }

@@ -1,6 +1,8 @@
 import { useMemo, useState } from "react";
 import type {
   Accepted,
+  BookId,
+  DeviceAddress,
   ImportProgress,
   ProposedAuthors,
 } from "../api/bindings";
@@ -20,11 +22,11 @@ const groupKey = (g: ReturnType<typeof authorGroups>[number]) => g.key;
 interface Props {
   books: Book[];
   /** A connected Kobo whose folders are used as clues. */
-  mount: string | null;
+  mount: DeviceAddress | null;
   /** Opens a book's details. */
-  onShow: (id: number) => void;
+  onShow: (id: BookId) => void;
   /** Saved: these books have authors now. */
-  onSaved: (ids: number[]) => void;
+  onSaved: (ids: BookId[]) => void;
 }
 
 /**
@@ -40,18 +42,18 @@ export function AuthorFixes({ books, mount, onShow, onSaved }: Props) {
     itemSelector: "[data-window-item]",
   });
   const sectionPart = parts.find((p) => p.kind === "section");
-  const [found, setFound] = useState<Map<number, ProposedAuthors> | null>(null);
+  const [found, setFound] = useState<Map<BookId, ProposedAuthors> | null>(null);
   const [typed, setTyped] = useState<Map<string, string>>(new Map());
   const [progress, setProgress] = useState<ImportProgress | null>(null);
   const [busy, setBusy] = useState<"looking" | "saving" | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   /** What was found for a group, the surest first. */
-  const suggestion = (ids: number[]) =>
+  const suggestion = (ids: BookId[]) =>
     ids
       .flatMap((id) => found?.get(id) ?? [])
       .sort((a, b) => Number(b.confident) - Number(a.confident))[0];
-  const value = (key: string, ids: number[]) =>
+  const value = (key: string, ids: BookId[]) =>
     typed.get(key) ??
     (suggestion(ids)?.confident ? suggestion(ids)!.names.join(", ") : "");
 
@@ -91,7 +93,7 @@ export function AuthorFixes({ books, mount, onShow, onSaved }: Props) {
   const save = async () => {
     setBusy("saving");
     setError(null);
-    const saved: number[] = [];
+    const saved: BookId[] = [];
     const accepted: Accepted[] = [];
     const manual: { book: Book; names: string }[] = [];
     for (const group of ready) {

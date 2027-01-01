@@ -6,7 +6,7 @@ import {
   useState,
   type ReactNode,
 } from "react";
-import type { Proposal, Sent } from "../api/bindings";
+import type { BookId, DeviceAddress, Proposal, Sent } from "../api/bindings";
 import { coverSrc, setCoverFromUrl } from "../api/covers";
 import { type Book, updateBook } from "../api/library";
 import {
@@ -77,20 +77,20 @@ const ADDED: Purpose = { kind: "added" };
 interface Props {
   batch: ReviewBatch;
   purpose?: Purpose;
-  books: Map<number, Book>;
+  books: Map<BookId, Book>;
   /** A connected Kobo whose series and folders are used as clues. */
-  mount: string | null;
+  mount: DeviceAddress | null;
   canUpscale: boolean;
-  onKobo: (id: number) => boolean;
+  onKobo: (id: BookId) => boolean;
   /** A connected Kobo that books can be sent to. */
   kobo: {
     name: string;
-    send: (ids: number[]) => Promise<Sent | null>;
+    send: (ids: BookId[]) => Promise<Sent | null>;
   } | null;
   /** Progress of books being sent, by book. */
-  statuses: Record<number, SendStatus>;
+  statuses: Record<BookId, SendStatus>;
   batchTransfer: BatchTransferProgress | null;
-  prepareRemove: PrepareRemoval<number>;
+  prepareRemove: PrepareRemoval<BookId>;
   /** Something was saved; the library should be reloaded. */
   onChanged: () => void;
   onClose: () => void;
@@ -186,10 +186,10 @@ export function ImportReview({
   const [selection, setSelection] = useState<Selection>(new Map());
   /** The ticks as looked up, to tell them from the user's. */
   const [suggested, setSuggested] = useState(selection);
-  const [edits, setEdits] = useState<Map<number, ManualEdit>>(new Map());
-  const [covers, setCovers] = useState<Map<number, CoverRow>>(new Map());
-  const [picking, setPicking] = useState<number | null>(null);
-  const [removed, setRemoved] = useState<Set<number>>(new Set());
+  const [edits, setEdits] = useState<Map<BookId, ManualEdit>>(new Map());
+  const [covers, setCovers] = useState<Map<BookId, CoverRow>>(new Map());
+  const [picking, setPicking] = useState<BookId | null>(null);
+  const [removed, setRemoved] = useState<Set<BookId>>(new Set());
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [done, setDone] = useState({
@@ -207,10 +207,10 @@ export function ImportReview({
   const [sending, setSending] = useState(false);
   /** Set when the duplicates step opens, so refreshes don't reshuffle it. */
   const [duplicateGroups, setDuplicateGroups] = useState<Promise<
-    ReviewGroup[]
+    ReviewGroup<BookId>[]
   > | null>(null);
 
-  const searchCover = useCallback(async (id: number) => {
+  const searchCover = useCallback(async (id: BookId) => {
     const search = await findBetterCover(id);
     // A cover is only ever replaced by choosing another one for that book.
     setCovers((c) =>
@@ -295,7 +295,7 @@ export function ImportReview({
   const fixes = steps.filter((s) => s !== "send");
 
   const title = useCallback(
-    (id: number) => books.get(id)?.title ?? `Book ${id}`,
+    (id: BookId) => books.get(id)?.title ?? `Book ${id}`,
     [books],
   );
 
@@ -329,7 +329,7 @@ export function ImportReview({
   };
 
   const [removeOperation, runBookOperation] = useBookProgress();
-  const prepareReviewRemoval: PrepareRemoval<number> = async (target) => {
+  const prepareReviewRemoval: PrepareRemoval<BookId> = async (target) => {
     const removal = await prepareRemove(target);
     if (!removal) return null;
     return {
@@ -343,7 +343,7 @@ export function ImportReview({
   };
 
   const asking = useRef(false);
-  const removeWarned = async (target: number[]) => {
+  const removeWarned = async (target: BookId[]) => {
     // The question can take a moment to appear.
     if (asking.current) return;
     asking.current = true;
@@ -414,7 +414,7 @@ export function ImportReview({
       const updated = accepted.length ? await enhanceApply(accepted) : [];
       for (const b of updated) saved.set(b.id, b);
       const changed = new Set(updated.map((b) => b.id));
-      const renamed: number[] = [];
+      const renamed: BookId[] = [];
       for (const [id, edit] of edits) {
         const book = saved.get(id);
         if (!book) continue;
@@ -500,7 +500,7 @@ export function ImportReview({
         place="library"
         step={tracker}
         groups={duplicateGroups}
-        prepareRemove={(target) => prepareReviewRemoval(target.map(Number))}
+        prepareRemove={prepareReviewRemoval}
         dismiss={(key) => dismissDuplicates(key, null)}
         onChanged={onChanged}
         onClose={() => advance("duplicates")}

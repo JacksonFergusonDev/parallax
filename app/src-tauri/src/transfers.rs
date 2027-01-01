@@ -7,6 +7,7 @@ use parallax_core::kobo::send::{
 };
 use parallax_core::transfer::{Choose, Progress, SendOutcome};
 use parallax_device::{ContentId, DeviceAddress};
+use parallax_library::BookId;
 use serde::Serialize;
 use tauri::{State, Webview};
 
@@ -28,7 +29,7 @@ fn kepubify(library: &SharedLibrary) -> CmdResult<Kepubify> {
 pub async fn comic_transfer_estimate(
     state: State<'_, AppState>,
     mount: DeviceAddress,
-    ids: Vec<i64>,
+    ids: Vec<BookId>,
 ) -> CmdResult<Option<parallax_core::kobo::comics::TransferEstimate>> {
     let mut library = state.library.clone();
     let devices = state.devices.clone();
@@ -61,7 +62,7 @@ pub async fn send_books(
     progress: ReportTo<Progress>,
     state: State<'_, AppState>,
     mount: DeviceAddress,
-    ids: Vec<i64>,
+    ids: Vec<BookId>,
     collection: Option<String>,
 ) -> CmdResult<Sent> {
     let progress = progress.open(webview);
@@ -106,7 +107,7 @@ pub async fn update_books(
     progress: ReportTo<Progress>,
     state: State<'_, AppState>,
     mount: DeviceAddress,
-    ids: Vec<i64>,
+    ids: Vec<BookId>,
 ) -> CmdResult<Vec<SendOutcome>> {
     let progress = progress.open(webview);
     let mut library = state.library.clone();

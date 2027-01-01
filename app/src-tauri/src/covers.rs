@@ -4,7 +4,7 @@ use std::path::PathBuf;
 use std::sync::atomic::Ordering;
 
 use parallax_covers::Candidate;
-use parallax_library::{CUSTOM_COVER_MAX_HEIGHT, CoverImage, CoverQuality};
+use parallax_library::{BookId, CUSTOM_COVER_MAX_HEIGHT, CoverImage, CoverQuality};
 use parallax_upscale::{CoreMl, Model};
 use serde::Serialize;
 use tauri::{AppHandle, Manager, State};
@@ -20,21 +20,26 @@ use crate::state::AppState;
 pub const UPSCALE_PROGRESS: Event<UpscaleProgress> = Event::new("upscale-progress");
 
 /// Makes `image` the book's cover, reading it before taking the library.
-fn store(library: &SharedLibrary, id: i64, image: &[u8], upscaled: bool) -> CmdResult<LibraryBook> {
+fn store(
+    library: &SharedLibrary,
+    id: BookId,
+    image: &[u8],
+    upscaled: bool,
+) -> CmdResult<LibraryBook> {
     let cover = CoverImage::read(image).map_err(err)?;
     let mut lib = library.lock();
     let book = lib.store_cover(id, &cover, upscaled).map_err(err)?;
     Ok(with_cover(&lib, book))
 }
 
-fn cover_size(library: &SharedLibrary, id: i64) -> Option<(u32, u32)> {
+fn cover_size(library: &SharedLibrary, id: BookId) -> Option<(u32, u32)> {
     let files = library.lock().book_files(id);
     files.cover_size()
 }
 
 /// Cover candidates from online providers for a library book.
 #[tauri::command]
-pub async fn cover_search(state: State<'_, AppState>, id: i64) -> CmdResult<Vec<Candidate>> {
+pub async fn cover_search(state: State<'_, AppState>, id: BookId) -> CmdResult<Vec<Candidate>> {
     let library = state.library.clone();
     blocking(move || {
         let book = library.lock().book(id).map_err(err)?;
@@ -47,7 +52,7 @@ pub async fn cover_search(state: State<'_, AppState>, id: i64) -> CmdResult<Vec<
 #[tauri::command]
 pub async fn cover_set_url(
     state: State<'_, AppState>,
-    id: i64,
+    id: BookId,
     url: String,
 ) -> CmdResult<LibraryBook> {
     let library = state.library.clone();
@@ -62,7 +67,7 @@ pub async fn cover_set_url(
 #[tauri::command]
 pub async fn cover_set_file(
     state: State<'_, AppState>,
-    id: i64,
+    id: BookId,
     path: PathBuf,
 ) -> CmdResult<LibraryBook> {
     let library = state.library.clone();
@@ -74,7 +79,7 @@ pub async fn cover_set_file(
 }
 
 #[tauri::command]
-pub async fn cover_reset(state: State<'_, AppState>, id: i64) -> CmdResult<LibraryBook> {
+pub async fn cover_reset(state: State<'_, AppState>, id: BookId) -> CmdResult<LibraryBook> {
     state
         .library
         .run_blocking(move |lib| {
@@ -95,7 +100,7 @@ pub struct CoverInfo {
 /// The size and rating of the cover sent to devices. Read on demand rather
 /// than stored: it takes about a millisecond, and can't go stale.
 #[tauri::command]
-pub async fn cover_info(state: State<'_, AppState>, id: i64) -> CmdResult<Option<CoverInfo>> {
+pub async fn cover_info(state: State<'_, AppState>, id: BookId) -> CmdResult<Option<CoverInfo>> {
     let library = state.library.clone();
     blocking(move || {
         Ok(cover_size(&library, id).map(|(width, height)| CoverInfo {
@@ -146,7 +151,7 @@ pub fn cover_upscale_available(state: State<AppState>) -> bool {
 /// How many tiles upscaling these books' covers will run, for estimating the
 /// time left. Covers that are already full size cost nothing.
 #[tauri::command]
-pub async fn cover_upscale_tiles(state: State<'_, AppState>, ids: Vec<i64>) -> CmdResult<usize> {
+pub async fn cover_upscale_tiles(state: State<'_, AppState>, ids: Vec<BookId>) -> CmdResult<usize> {
     let library = state.library.clone();
     blocking(move || {
         Ok(ids
@@ -162,7 +167,7 @@ pub async fn cover_upscale_tiles(state: State<'_, AppState>, ids: Vec<i64>) -> C
 #[derive(Clone, Serialize)]
 #[cfg_attr(test, derive(specta::Type))]
 pub struct UpscaleProgress {
-    id: i64,
+    id: BookId,
     /// Whether the slower, detailed model is the one running.
     detailed: bool,
     done: usize,
@@ -173,7 +178,7 @@ pub struct UpscaleProgress {
 #[derive(Serialize)]
 #[cfg_attr(test, derive(specta::Type))]
 pub struct UpscalePreview {
-    id: i64,
+    id: BookId,
     run: u64,
     before: PathBuf,
     after: PathBuf,
@@ -188,7 +193,7 @@ pub struct UpscalePreview {
 pub async fn cover_upscale_preview(
     app: AppHandle,
     state: State<'_, AppState>,
-    id: i64,
+    id: BookId,
     detailed: bool,
 ) -> CmdResult<Option<UpscalePreview>> {
     let library = state.library.clone();
@@ -265,7 +270,7 @@ pub async fn cover_upscale_preview(
 #[tauri::command]
 pub async fn cover_upscale_apply(
     state: State<'_, AppState>,
-    id: i64,
+    id: BookId,
     run: u64,
 ) -> CmdResult<LibraryBook> {
     let library = state.library.clone();

@@ -5,7 +5,9 @@
 use std::collections::HashSet;
 
 use parallax_epub::positions::HighlightLocation;
-use parallax_types::{AnnotationKind, DeviceKind, DeviceSerial, ReadStatus, text_enum};
+use parallax_types::{
+    AnnotationKind, BookId, DeviceKind, DeviceSerial, ReadStatus, int_id, text_enum,
+};
 use rusqlite::{OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 
@@ -110,11 +112,17 @@ text_enum!(HighlightColor {
     Pink = "pink",
 });
 
+int_id! {
+    /// A highlight made in the in-app reader. A book has many, so its own id
+    /// goes beside this one.
+    HighlightId
+}
+
 /// A highlight, with an optional note, made in the in-app reader.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "bindings", derive(specta::Type))]
 pub struct ReaderHighlight {
-    pub id: i64,
+    pub id: HighlightId,
     pub cfi: String,
     /// The section, as a path inside the EPUB.
     pub href: String,
@@ -196,7 +204,7 @@ impl Library {
             .optional()?)
     }
 
-    pub fn reader_position(&self, book_id: i64) -> Result<Option<ReaderPosition>> {
+    pub fn reader_position(&self, book_id: BookId) -> Result<Option<ReaderPosition>> {
         Ok(self
             .conn
             .query_row(
@@ -215,7 +223,7 @@ impl Library {
     }
 
     /// When the reader's place in a book was last saved, as RFC 3339.
-    pub fn reader_position_saved_at(&self, book_id: i64) -> Result<Option<String>> {
+    pub fn reader_position_saved_at(&self, book_id: BookId) -> Result<Option<String>> {
         Ok(self
             .conn
             .query_row(
@@ -228,7 +236,7 @@ impl Library {
 
     /// Remembers `position`. Very short books can report more than 1, so the
     /// fraction is clamped here for everything that reads it later.
-    pub fn set_reader_position(&self, book_id: i64, position: &ReaderPosition) -> Result<()> {
+    pub fn set_reader_position(&self, book_id: BookId, position: &ReaderPosition) -> Result<()> {
         self.set_reader_position_at(book_id, position, &now())
     }
 
@@ -236,7 +244,7 @@ impl Library {
     /// brought over from a device, dated when it was read there.
     pub fn set_reader_position_at(
         &self,
-        book_id: i64,
+        book_id: BookId,
         position: &ReaderPosition,
         at: &str,
     ) -> Result<()> {
@@ -257,7 +265,7 @@ impl Library {
     }
 
     /// A book's reader highlights, in reading order.
-    pub fn reader_highlights(&self, book_id: i64) -> Result<Vec<ReaderHighlight>> {
+    pub fn reader_highlights(&self, book_id: BookId) -> Result<Vec<ReaderHighlight>> {
         let mut stmt = self.conn.prepare(
             "SELECT id, cfi, href, fraction, text, note, color, created_at, updated_at
              FROM reader_highlights WHERE book_id = ?1 ORDER BY fraction, id",
@@ -270,8 +278,8 @@ impl Library {
     /// An empty note is stored as none.
     pub fn save_reader_highlight(
         &self,
-        book_id: i64,
-        id: Option<i64>,
+        book_id: BookId,
+        id: Option<HighlightId>,
         draft: &HighlightDraft,
     ) -> Result<ReaderHighlight> {
         let note = draft.note.as_deref().filter(|n| !n.trim().is_empty());
@@ -315,7 +323,7 @@ impl Library {
                     now
                 ],
             )?;
-            self.conn.last_insert_rowid()
+            HighlightId::new(self.conn.last_insert_rowid())
         };
         Ok(self.conn.query_row(
             "SELECT id, cfi, href, fraction, text, note, color, created_at, updated_at
@@ -326,7 +334,7 @@ impl Library {
     }
 
     /// Removes one of `book_id`'s highlights. Removing one already gone is fine.
-    pub fn delete_reader_highlight(&self, book_id: i64, id: i64) -> Result<()> {
+    pub fn delete_reader_highlight(&self, book_id: BookId, id: HighlightId) -> Result<()> {
         self.conn.execute(
             "DELETE FROM reader_highlights WHERE id = ?1 AND book_id = ?2",
             params![id, book_id],
@@ -350,7 +358,7 @@ impl Library {
 
     /// Stores what a device says about a book's reading. `reading.seen_at`
     /// is ignored: it's recorded as now.
-    pub fn record_reading(&self, book_id: i64, reading: &Reading) -> Result<()> {
+    pub fn record_reading(&self, book_id: BookId, reading: &Reading) -> Result<()> {
         self.conn.execute(
             "INSERT OR REPLACE INTO reading
                  (book_id, device_serial, status, percent, last_read, time_spent, seen_at, chapter)
@@ -370,7 +378,7 @@ impl Library {
     }
 
     /// The most recently read state of a book across devices.
-    pub fn reading(&self, book_id: i64) -> Result<Option<Reading>> {
+    pub fn reading(&self, book_id: BookId) -> Result<Option<Reading>> {
         Ok(self
             .conn
             .query_row(
@@ -385,7 +393,7 @@ impl Library {
 
     /// The latest place a book was open on any device, if it was ever
     /// opened: what can be put back when the book is sent again.
-    pub fn saved_position(&self, book_id: i64) -> Result<Option<Reading>> {
+    pub fn saved_position(&self, book_id: BookId) -> Result<Option<Reading>> {
         Ok(self
             .conn
             .query_row(
@@ -401,7 +409,7 @@ impl Library {
     /// What `device_serial` last reported about `book_id`.
     pub fn reading_on(
         &self,
-        book_id: i64,
+        book_id: BookId,
         device_serial: &DeviceSerial,
     ) -> Result<Option<Reading>> {
         Ok(self
@@ -420,7 +428,7 @@ impl Library {
     /// the device (they're kept). Returns how many were new or changed.
     pub fn sync_annotations(
         &mut self,
-        book_id: i64,
+        book_id: BookId,
         device_serial: &DeviceSerial,
         items: &[Annotation],
     ) -> Result<usize> {
@@ -490,7 +498,7 @@ impl Library {
     }
 
     /// A book's annotations from every device, in reading order.
-    pub fn annotations(&self, book_id: i64) -> Result<Vec<Annotation>> {
+    pub fn annotations(&self, book_id: BookId) -> Result<Vec<Annotation>> {
         let mut stmt = self.conn.prepare(
             "SELECT bookmark_id, device_serial, kind, text, note, chapter, position, created,
                     modified, on_device, reader_cfi, reader_href, reader_fraction, source
@@ -527,7 +535,7 @@ impl Library {
 
     /// Active device highlights whose range was verified against the reader's
     /// EPUB. Removed annotations stay in `annotations` as a library backup.
-    pub fn device_reader_highlights(&self, book_id: i64) -> Result<Vec<DeviceReaderHighlight>> {
+    pub fn device_reader_highlights(&self, book_id: BookId) -> Result<Vec<DeviceReaderHighlight>> {
         let mut stmt = self.conn.prepare(
             "SELECT reader_cfi, reader_href, reader_fraction, text, note
              FROM annotations WHERE book_id = ?1 AND on_device = 1
@@ -548,7 +556,7 @@ impl Library {
     }
 
     /// The library book imported from the calibre book with this uuid.
-    pub fn calibre_link(&self, calibre_uuid: &str) -> Result<Option<i64>> {
+    pub fn calibre_link(&self, calibre_uuid: &str) -> Result<Option<BookId>> {
         Ok(self
             .conn
             .query_row(
@@ -559,7 +567,7 @@ impl Library {
             .optional()?)
     }
 
-    pub fn record_calibre_link(&self, calibre_uuid: &str, book_id: i64) -> Result<()> {
+    pub fn record_calibre_link(&self, calibre_uuid: &str, book_id: BookId) -> Result<()> {
         self.conn.execute(
             "INSERT OR REPLACE INTO calibre_links (calibre_uuid, book_id) VALUES (?1, ?2)",
             params![calibre_uuid, book_id],
@@ -608,9 +616,9 @@ mod tests {
                  VALUES (1, 's', 'a', 'underline', 'Theirs.', 1);",
             )
             .unwrap();
-        let made = lib.reader_highlights(1).unwrap();
+        let made = lib.reader_highlights(BookId::new(1)).unwrap();
         assert_eq!(made[0].color, HighlightColor::Yellow);
-        let copied = lib.annotations(1).unwrap();
+        let copied = lib.annotations(BookId::new(1)).unwrap();
         assert_eq!(copied[0].kind, AnnotationKind::Highlight);
         assert_eq!(lib.highlights().unwrap().len(), 2);
     }

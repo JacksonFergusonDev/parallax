@@ -164,7 +164,7 @@ fn items(
                 // Nickel joins several authors with ", " in Attribution.
                 authors: b.author.map_or_default(|a| vec![a]),
                 tags: Vec::new(),
-                folder_genre: b.path.as_deref().and_then(crate::genres::folder_genre),
+                folder_genre: b.path.as_ref().and_then(crate::genres::folder_genre),
                 collections: b.collections,
             };
             (b.id, item)
@@ -251,6 +251,8 @@ pub fn run(
 
 #[cfg(test)]
 mod tests {
+    use parallax_library::RuleId;
+
     use super::*;
 
     fn item(
@@ -273,7 +275,7 @@ mod tests {
 
     fn rule(kind: RuleKind, min_books: usize, prefix: &str) -> Rule {
         Rule {
-            id: 1,
+            id: RuleId::new(1),
             kind,
             enabled: true,
             min_books,

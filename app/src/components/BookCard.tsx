@@ -1,3 +1,4 @@
+import type { BookId } from "../api/bindings";
 import { memo } from "react";
 import { TransferProgress } from "./TransferProgress";
 import { GeneratedCover } from "./GeneratedCover";
@@ -20,7 +21,7 @@ interface Props {
   /** "Kobo" or "Kindle", for the status label. */
   deviceName?: string;
   status: SendStatus | undefined;
-  onSelect: (id: number, event: React.MouseEvent) => void;
+  onSelect: (id: BookId, event: React.MouseEvent) => void;
 }
 
 export const BookCard = memo(function BookCard({

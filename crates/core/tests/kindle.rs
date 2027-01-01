@@ -12,7 +12,7 @@ use parallax_core::transfer::SendError;
 use parallax_device::DeviceKind;
 use parallax_device_kindle::storage::DriveStorage;
 use parallax_device_kindle::{KindleDevice, MetaCache};
-use parallax_library::{ImportOutcome, Library};
+use parallax_library::{BookId, ImportOutcome, Library};
 use parallax_types::AnnotationKind;
 use parallax_types::ReadStatus;
 
@@ -34,7 +34,7 @@ fn kindle(root: &Path) -> KindleDevice {
     )
 }
 
-fn import(library: &mut Library, path: &Path) -> i64 {
+fn import(library: &mut Library, path: &Path) -> BookId {
     match library.import(path).unwrap() {
         ImportOutcome::Added { book, .. } | ImportOutcome::AlreadyInLibrary { book } => book.id,
     }
@@ -132,7 +132,7 @@ fn highlights_missing_from_clippings_take_their_text_from_the_book() {
     let expected = parallax_device_kindle::text::passage(&text, start as u64, end as u64).unwrap();
     assert!(!expected.is_empty());
 
-    let stem = sent.device_path.trim_end_matches(".azw3");
+    let stem = sent.device_path.as_str().trim_end_matches(".azw3");
     let sdr = dir.path().join("Kindle").join(format!("{stem}.sdr"));
     fs::create_dir_all(&sdr).unwrap();
     fs::write(sdr.join("x.azw3r"), highlights(&[(start, end)])).unwrap();
@@ -185,7 +185,7 @@ fn send_update_sync_and_remove() {
     let outcomes = kindle::send_library_books(&mut library, &device, &options, &[id], |_| {});
     let sent = outcomes[0].result.as_ref().unwrap().clone();
     assert!(
-        sent.device_path.starts_with("documents/")
+        sent.device_path.as_str().starts_with("documents/")
             && Path::new(sent.device_path.as_str())
                 .extension()
                 .is_some_and(|e| e == "azw3")
@@ -221,7 +221,7 @@ fn send_update_sync_and_remove() {
     assert!(catalog[0].book.sideloaded);
 
     // The Kindle reads halfway and highlights a line.
-    let stem = sent.device_path.trim_end_matches(".azw3");
+    let stem = sent.device_path.as_str().trim_end_matches(".azw3");
     let text_length = books[0].meta.text_length;
     fs::write(
         dir.path()
@@ -268,7 +268,7 @@ fn send_update_sync_and_remove() {
     let removed = kindle::remove_from_device(
         Some(&mut library),
         &device,
-        std::slice::from_ref(&sent.device_path.clone().into()),
+        std::slice::from_ref(&parallax_device_kindle::content_id(&sent.device_path)),
         |_, _| {},
     );
     assert!(removed[0].result.is_ok());
@@ -358,7 +358,7 @@ fn comics_are_sent_as_fixed_layout_azw3() {
         .count();
     assert!(jpegs >= 3, "{jpegs} JPEG records");
     // Fixed-layout pages need no page numbers.
-    let stem = sent.device_path.trim_end_matches(".azw3");
+    let stem = sent.device_path.as_str().trim_end_matches(".azw3");
     assert!(
         !dir.path()
             .join("Kindle")
@@ -401,7 +401,7 @@ fn adds_sideloaded_books_and_skips_store_books() {
     let by_path = |p: &str| {
         outcomes
             .iter()
-            .find(|o| o.content_id.ends_with(p))
+            .find(|o| o.content_id.as_str().ends_with(p))
             .unwrap()
             .result
             .as_ref()

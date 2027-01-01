@@ -16,7 +16,7 @@ import {
   TriangleAlert,
   Wrench,
 } from "lucide-react";
-import type { DeviceInfo } from "../api/bindings";
+import type { DeviceAddress, DeviceInfo } from "../api/bindings";
 import { deviceBooks, koboHealth } from "../api/devices";
 import { importFromDevice } from "../api/transfers";
 import { appTheme } from "../design/theme";
@@ -260,9 +260,10 @@ export function SetupFlow(props: Props) {
   );
 }
 
-const bookCount = (mount: string) =>
+const bookCount = (mount: DeviceAddress) =>
   deviceBooks(mount).then((books) => books.length);
-const issueCount = (mount: string) => koboHealth(mount).then(healthIssues);
+const issueCount = (mount: DeviceAddress) =>
+  koboHealth(mount).then(healthIssues);
 
 /**
  * Reads something from `device`, kept with the Kobo it came from so another
@@ -270,10 +271,10 @@ const issueCount = (mount: string) => koboHealth(mount).then(healthIssues);
  */
 function useKoboRead<T>(
   device: DeviceInfo | null,
-  read: (mount: string) => Promise<T>,
+  read: (mount: DeviceAddress) => Promise<T>,
 ) {
   const [result, setResult] = useState<{
-    mount: string;
+    mount: DeviceAddress;
     value?: T;
     error?: string;
   } | null>(null);

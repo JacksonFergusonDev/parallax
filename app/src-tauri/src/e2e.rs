@@ -22,13 +22,14 @@
 use std::thread::sleep;
 use std::time::{Duration, Instant};
 
+use parallax_library::BookId;
 use tauri::{App, Context, Manager, Runtime};
 
 use crate::app_windows::READER_PREFIX;
 use crate::state::AppState;
 use crate::{app_windows, menu, reader, settings};
 
-fn book() -> Option<i64> {
+fn book() -> Option<BookId> {
     std::env::var("PARALLAX_E2E_OPEN").ok()?.parse().ok()
 }
 

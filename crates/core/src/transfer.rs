@@ -5,7 +5,7 @@ use std::fmt::Display;
 
 use parallax_device::DeviceKind;
 use parallax_library::{BookKey, FileHold, LibraryHandle};
-use parallax_types::{ContentId, DevicePath};
+use parallax_types::{BookId, ContentId, DevicePath};
 use serde::Serialize;
 
 #[derive(Debug, Clone, Serialize)]
@@ -55,11 +55,17 @@ pub enum Progress {
 pub enum SendError {
     /// The device still has the copy sent earlier, perhaps under another name.
     #[error("already on the {} as {path}", noun(*.device))]
-    AlreadySent { device: DeviceKind, path: String },
+    AlreadySent {
+        device: DeviceKind,
+        path: DevicePath,
+    },
     /// A file the library has no record of sending has the name this book
     /// would get.
     #[error("{path} is already on the {}", noun(*.device))]
-    PathTaken { device: DeviceKind, path: String },
+    PathTaken {
+        device: DeviceKind,
+        path: DevicePath,
+    },
     /// There is no copy to update.
     #[error("{}", not_on_device(*.0))]
     NotOnDevice(DeviceKind),
@@ -80,7 +86,7 @@ pub enum SendError {
     WouldMovePlace,
     /// The copy on the Kindle is in a format Parallax doesn't write.
     #[error("{0} isn't an AZW3 Parallax sent; remove it and send the book again")]
-    NotReplaceable(String),
+    NotReplaceable(DevicePath),
     /// A loose file with this extension, which a Kindle can't open.
     #[error("a Kindle can't open .{0} files; add it to your library and send it from there")]
     UnsupportedFile(String),
@@ -170,7 +176,7 @@ type SendResult<E> = Result<SentInfo, E>;
 pub struct SendOutcome<E = SendError> {
     /// What was sent: a file path, or a library book's title.
     pub source: String,
-    pub book_id: Option<i64>,
+    pub book_id: Option<BookId>,
     #[serde(serialize_with = "crate::wire::result")]
     #[cfg_attr(feature = "bindings", specta(type = SendResult<String>))]
     pub result: SendResult<E>,
@@ -225,7 +231,7 @@ impl Choose for ChosenBooks {
     }
 }
 
-impl<T: AsRef<[i64]> + ?Sized> Choose for &T {
+impl<T: AsRef<[BookId]> + ?Sized> Choose for &T {
     fn choose(self, library: &mut impl LibraryHandle) -> ChosenBooks {
         library.with(|library| ChosenBooks {
             books: self
@@ -297,28 +303,28 @@ mod tests {
             (
                 SendError::AlreadySent {
                     device: Kobo,
-                    path: path(),
+                    path: path().into(),
                 },
                 "already on the device as KEpub/Dune.kepub.epub",
             ),
             (
                 SendError::AlreadySent {
                     device: Kindle,
-                    path: path(),
+                    path: path().into(),
                 },
                 "already on the Kindle as KEpub/Dune.kepub.epub",
             ),
             (
                 SendError::PathTaken {
                     device: Kobo,
-                    path: path(),
+                    path: path().into(),
                 },
                 "KEpub/Dune.kepub.epub is already on the device",
             ),
             (
                 SendError::PathTaken {
                     device: Kindle,
-                    path: path(),
+                    path: path().into(),
                 },
                 "KEpub/Dune.kepub.epub is already on the Kindle",
             ),
@@ -352,7 +358,7 @@ mod tests {
                 "a Kindle can't open .cbz files; add it to your library and send it from there",
             ),
             (
-                parallax_library::Error::NotFound(7).into(),
+                parallax_library::Error::NotFound(BookId::new(7)).into(),
                 "no book with id 7",
             ),
         ] {
@@ -396,7 +402,7 @@ mod tests {
     fn outcomes_serialize_failures_as_their_message() {
         let outcome = |result| SendOutcome {
             source: "Dune".into(),
-            book_id: Some(1),
+            book_id: Some(BookId::new(1)),
             result,
         };
         let failed = outcome(Err(SendError::Io(io::Error::other("disk gone"))));

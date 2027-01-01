@@ -19,7 +19,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use parallax_library::{CatalogueEntry, catalogue, file_hash};
+use parallax_library::{BookId, CatalogueEntry, FileHash, catalogue, file_hash};
 use rusqlite::{Connection, ErrorCode, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 
@@ -150,7 +150,7 @@ impl Cancel {
 #[serde(default)]
 pub struct Options {
     /// Only this book, paging through its passages rather than through books.
-    pub book: Option<i64>,
+    pub book: Option<BookId>,
     pub offset: usize,
     /// Books on a page.
     pub limit: usize,
@@ -185,7 +185,7 @@ pub struct Passage {
 #[derive(Debug, Clone, Serialize)]
 #[cfg_attr(feature = "bindings", derive(specta::Type))]
 pub struct BookHit {
-    pub book_id: i64,
+    pub book_id: BookId,
     pub title: String,
     pub authors: Vec<String>,
     /// Passages that match, of which `passages` shows some.
@@ -217,7 +217,7 @@ pub struct Search {
 }
 
 struct Stored {
-    hash: String,
+    hash: FileHash,
     state: i64,
     tries: i64,
     tried: i64,
@@ -231,7 +231,7 @@ impl Stored {
     }
 }
 
-fn stored(conn: &Connection) -> Result<HashMap<i64, Stored>> {
+fn stored(conn: &Connection) -> Result<HashMap<BookId, Stored>> {
     let mut stmt =
         conn.prepare("SELECT book_id, hash, state, tries, tried, first_row, last_row FROM books")?;
     let books = stmt
@@ -252,7 +252,7 @@ fn stored(conn: &Connection) -> Result<HashMap<i64, Stored>> {
     Ok(books)
 }
 
-fn status(books: &[CatalogueEntry], stored: &HashMap<i64, Stored>) -> Status {
+fn status(books: &[CatalogueEntry], stored: &HashMap<BookId, Stored>) -> Status {
     let mut status = Status::default();
     for book in books.iter().filter(|b| b.is_epub) {
         status.books += 1;
@@ -314,7 +314,7 @@ fn read(book: &CatalogueEntry) -> Read {
 
 struct Listing {
     books: Vec<CatalogueEntry>,
-    held: HashMap<i64, Stored>,
+    held: HashMap<BookId, Stored>,
     /// Places in `books` still to read, the newest last.
     queue: Vec<usize>,
 }
@@ -439,17 +439,17 @@ impl Search {
 
     /// The library's books, what's held of them, and the ones to read. Drops
     /// books that have gone.
-    fn list(&self, attempted: &HashSet<i64>, done: &mut Synced) -> Result<Listing> {
+    fn list(&self, attempted: &HashSet<BookId>, done: &mut Synced) -> Result<Listing> {
         let books = catalogue(self.store.root())?;
         let mut held = self.store.with(|conn| stored(conn))?;
-        let stale: Vec<i64> = {
-            let epubs: HashMap<i64, &str> = books
+        let stale: Vec<BookId> = {
+            let epubs: HashMap<BookId, &FileHash> = books
                 .iter()
                 .filter(|b| b.is_epub)
-                .map(|b| (b.id, b.hash.as_str()))
+                .map(|b| (b.id, &b.hash))
                 .collect();
             held.iter()
-                .filter(|(id, s)| epubs.get(id).is_none_or(|&hash| hash != s.hash))
+                .filter(|(id, s)| epubs.get(id).is_none_or(|&hash| *hash != s.hash))
                 .map(|(&id, _)| id)
                 .collect()
         };
@@ -617,10 +617,10 @@ fn matched(
     conn: &Connection,
     matching: &str,
     rows: (i64, i64),
-    owners: &[(i64, i64, i64)],
+    owners: &[(i64, i64, BookId)],
     keep: usize,
     by_rank: bool,
-) -> Result<HashMap<i64, Matched>> {
+) -> Result<HashMap<BookId, Matched>> {
     let mut stmt = conn.prepare_cached(if by_rank {
         "SELECT rowid, rank FROM passages
          WHERE passages MATCH ?1 AND rowid BETWEEN ?2 AND ?3"
@@ -628,7 +628,7 @@ fn matched(
         "SELECT rowid, 0.0 FROM passages
          WHERE passages MATCH ?1 AND rowid BETWEEN ?2 AND ?3"
     })?;
-    let mut out: HashMap<i64, Matched> = HashMap::new();
+    let mut out: HashMap<BookId, Matched> = HashMap::new();
     let mut found = stmt.query(params![matching, rows.0, rows.1])?;
     while let Some(row) = found.next()? {
         let id: i64 = row.get(0)?;
@@ -753,7 +753,7 @@ impl Finding<'_> {
             return Ok(results);
         }
         // Only books still in the library, as they are now.
-        let visible: HashMap<i64, (&CatalogueEntry, &Stored)> = books
+        let visible: HashMap<BookId, (&CatalogueEntry, &Stored)> = books
             .iter()
             .filter(|b| options.book.is_none_or(|id| id == b.id))
             .filter_map(|b| {
@@ -761,7 +761,7 @@ impl Finding<'_> {
                 Some((b.id, (b, s)))
             })
             .collect();
-        let mut owners: Vec<(i64, i64, i64)> = held
+        let mut owners: Vec<(i64, i64, BookId)> = held
             .iter()
             .filter_map(|(&id, s)| Some((s.first?, s.last?, id)))
             .collect();
@@ -781,14 +781,14 @@ impl Finding<'_> {
             (options.offset, options.limit.clamp(1, MAX_BOOKS), 0)
         };
         let wanted = skip.saturating_add(per_book);
-        let listed = |matching: &str, by_rank: bool| -> Result<HashMap<i64, Matched>> {
+        let listed = |matching: &str, by_rank: bool| -> Result<HashMap<BookId, Matched>> {
             let mut found = matched(&conn, matching, everywhere, &owners, wanted, by_rank)?;
             found.retain(|id, _| visible.contains_key(id));
             cancel.check()?;
             Ok(found)
         };
         // Ranking costs far more than finding, so very common words go without.
-        let search = |matching: &str| -> Result<HashMap<i64, Matched>> {
+        let search = |matching: &str| -> Result<HashMap<BookId, Matched>> {
             let found = listed(matching, false)?;
             if found.values().map(|f| f.count).sum::<usize>() > rank_limit {
                 return Ok(found);
@@ -809,7 +809,7 @@ impl Finding<'_> {
 
         results.total_books = found.len();
         results.total_matches = found.values().map(|f| f.count).sum();
-        let mut order: Vec<(i64, Matched)> = found.into_iter().collect();
+        let mut order: Vec<(BookId, Matched)> = found.into_iter().collect();
         order.sort_by(|a, b| {
             (!phrased.contains_key(&a.0))
                 .cmp(&!phrased.contains_key(&b.0))

@@ -73,16 +73,18 @@ pub use holds::{FileHold, FileHolds};
 pub use imports::{ImportOutcome, StagedBook, stage, stage_converted};
 pub use listing::{BookDetail, BookSummary, ListedBook, ListedBookSummary};
 pub use metadata_origins::{MetadataField, MetadataOrigin, MetadataOrigins, MetadataSources};
+/// The ids and hashes books go by, for the crates above this one.
+pub use parallax_types::{BookId, FileHash};
 #[cfg(any(test, feature = "test-support"))]
 pub use query_count::QueryCount;
-pub use rules::{Rule, RuleDraft, RuleKind};
+pub use rules::{Rule, RuleDraft, RuleId, RuleKind};
 pub use snapshots::{
     REMOVED_KEPT_DAYS, SNAPSHOTS_KEPT, Snapshot, SnapshotOp, SnapshotRestore, snapshots,
 };
 pub use source::{AdjustCover, BookKey, BookSource, BookVersion};
 pub use stores::{
-    Annotation, DeviceReaderHighlight, HighlightColor, HighlightDraft, ReaderHighlight,
-    ReaderPosition, Reading,
+    Annotation, DeviceReaderHighlight, HighlightColor, HighlightDraft, HighlightId,
+    ReaderHighlight, ReaderPosition, Reading,
 };
 
 pub struct Library {

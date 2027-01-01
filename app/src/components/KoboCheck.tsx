@@ -1,15 +1,20 @@
 import { useCallback, useEffect, useState } from "react";
 import { ask } from "@tauri-apps/plugin-dialog";
-import type { KoboHealth, RemoveOutcome } from "../api/bindings";
+import type {
+  ContentId,
+  DeviceAddress,
+  KoboHealth,
+  RemoveOutcome,
+} from "../api/bindings";
 import { mergeCollections } from "../api/collections";
 import { cleanImages, koboHealth } from "../api/devices";
 import type { ReportBookProgress } from "../api/ipc";
 import { formatSize } from "../duplicates";
 
 interface Props {
-  mount: string;
+  mount: DeviceAddress;
   onRemove: (
-    ids: string[],
+    ids: ContentId[],
     report?: ReportBookProgress,
   ) => Promise<RemoveOutcome[]>;
   onChanged: () => void;

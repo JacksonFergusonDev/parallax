@@ -1,6 +1,7 @@
 //! Changing a book's details: by hand, from an import and from a lookup.
 
 use parallax_epub::{Contributor, Identifier, MetadataEdit};
+use parallax_types::BookId;
 use rusqlite::params;
 
 use crate::book::json;
@@ -8,7 +9,7 @@ use crate::time::now_millis;
 use crate::{Book, Error, Library, MetadataField, MetadataOrigin, MetadataSources, Result};
 
 impl Library {
-    pub fn update(&mut self, id: i64, edit: &MetadataEdit) -> Result<Book> {
+    pub fn update(&mut self, id: BookId, edit: &MetadataEdit) -> Result<Book> {
         let tx = self.conn.unchecked_transaction()?;
         let current = self.book(id)?;
         let mut book = self.write_metadata(id, edit)?;
@@ -23,7 +24,7 @@ impl Library {
     }
 
     /// Applies metadata from an import without marking it as edited by hand.
-    pub fn update_from_import(&mut self, id: i64, edit: &MetadataEdit) -> Result<Book> {
+    pub fn update_from_import(&mut self, id: BookId, edit: &MetadataEdit) -> Result<Book> {
         self.write_metadata(id, edit)
     }
 
@@ -73,7 +74,7 @@ impl Library {
         Ok(())
     }
 
-    fn write_metadata(&self, id: i64, edit: &MetadataEdit) -> Result<Book> {
+    fn write_metadata(&self, id: BookId, edit: &MetadataEdit) -> Result<Book> {
         let title = edit.title.trim();
         if title.is_empty() {
             return Err(Error::EmptyTitle);
@@ -128,7 +129,7 @@ impl Library {
 
     /// Replaces a book's tags without marking it edited, for tidying names
     /// (the Kobo doesn't show tags, so copies sent there stay current).
-    pub fn retag(&mut self, id: i64, tags: &[String]) -> Result<Book> {
+    pub fn retag(&mut self, id: BookId, tags: &[String]) -> Result<Book> {
         let changed = self.conn.execute(
             "UPDATE books SET tags = ?1 WHERE id = ?2",
             params![json(&tags), id],
@@ -144,7 +145,7 @@ impl Library {
     /// already has is replaced.
     pub fn fill_details(
         &mut self,
-        id: i64,
+        id: BookId,
         identifiers: &[Identifier],
         publisher: Option<&str>,
         description: Option<&str>,
@@ -155,7 +156,7 @@ impl Library {
 
     fn write_details(
         &self,
-        id: i64,
+        id: BookId,
         identifiers: &[Identifier],
         publisher: Option<&str>,
         description: Option<&str>,
@@ -194,7 +195,7 @@ impl Library {
     /// Puts the book's broken links and cover page right from now on, or goes
     /// back to the book as it was imported. Copies on devices count as out of
     /// date either way.
-    pub fn set_repaired(&mut self, id: i64, repaired: bool) -> Result<Book> {
+    pub fn set_repaired(&mut self, id: BookId, repaired: bool) -> Result<Book> {
         self.conn.execute(
             "UPDATE books SET repaired = ?1, modified_at = ?2 WHERE id = ?3 AND repaired != ?1",
             params![repaired, now_millis(), id],

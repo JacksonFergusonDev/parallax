@@ -8,6 +8,7 @@ use parallax_comic::{
     Cbz, ComicInfo, Manga, NameInfo, Role, copy_with_comic_info, parse_file_name,
 };
 use parallax_epub::{Contributor, Identifier};
+use parallax_types::BookId;
 use rusqlite::params;
 
 use crate::format::{Direction, Format, Kind};
@@ -219,7 +220,7 @@ pub(crate) fn export(book: &Book, cbz: &Path, out: &Path) -> Result<()> {
 impl Library {
     /// Changes whether a comic is manga or a Western comic, and which way its
     /// pages turn.
-    pub fn set_comic_kind(&mut self, id: i64, kind: Kind, direction: Direction) -> Result<Book> {
+    pub fn set_comic_kind(&mut self, id: BookId, kind: Kind, direction: Direction) -> Result<Book> {
         let book = self.book(id)?;
         if book.format != Format::Cbz || kind == Kind::Book {
             return Err(Error::NotAComic(id));

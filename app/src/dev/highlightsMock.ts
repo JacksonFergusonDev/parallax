@@ -1,6 +1,7 @@
 // Highlights for the browser mock, from all three places. `?highlights=none`
 // shows the empty view and `?highlights=many` a few thousand of them.
 import type { Highlight } from "../api/bindings";
+import { bookId } from "./ids";
 
 function highlight(
   n: number,
@@ -11,7 +12,7 @@ function highlight(
   const day = String((n % 27) + 1).padStart(2, "0");
   return {
     key: `mock:${n}`,
-    book_id,
+    book_id: bookId(book_id),
     text,
     note: null,
     chapter: null,

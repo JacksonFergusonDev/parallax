@@ -51,7 +51,13 @@ impl From<&Path> for DeviceAddress {
 #[cfg(feature = "bindings")]
 impl specta::Type for DeviceAddress {
     fn definition(types: &mut specta::Types) -> specta::datatype::DataType {
-        String::definition(types)
+        /// Where to reach a connected device: its mount point, or `mtp:` and
+        /// its serial number.
+        #[derive(Serialize, specta::Type)]
+        #[serde(transparent, rename = "DeviceAddress")]
+        struct Text(String);
+
+        Text::definition(types)
     }
 }
 

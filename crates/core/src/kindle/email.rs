@@ -14,7 +14,7 @@ use lettre::transport::smtp;
 use lettre::transport::smtp::authentication::Credentials;
 use lettre::{Message, SmtpTransport, Transport};
 use parallax_library::{Book, Format, Library, LibraryHandle};
-use parallax_types::ContentId;
+use parallax_types::{BookId, ContentId};
 use serde::{Deserialize, Serialize};
 
 use crate::settings::{
@@ -278,7 +278,7 @@ pub fn attachment_name(book: &Book) -> String {
 pub fn send_books(
     library: &mut impl LibraryHandle,
     settings: &EmailSettings,
-    ids: &[i64],
+    ids: &[BookId],
     on_progress: impl FnMut(Progress),
 ) -> Result<Vec<SendOutcome<BookError>>, Error> {
     if let Some(problem) = settings.problem() {
@@ -298,7 +298,7 @@ pub fn send_books(
 fn send_each(
     library: &mut impl LibraryHandle,
     settings: &EmailSettings,
-    ids: &[i64],
+    ids: &[BookId],
     mut send: impl FnMut(&Message) -> Result<(), BookError>,
     on_progress: impl FnMut(Progress),
 ) -> Vec<SendOutcome<BookError>> {
@@ -473,7 +473,7 @@ mod tests {
     fn outcomes_serialize_failures_as_their_message() {
         let outcome = SendOutcome {
             source: "Dune".into(),
-            book_id: Some(1),
+            book_id: Some(BookId::new(1)),
             result: Err(BookError::Comic),
         };
         assert_eq!(

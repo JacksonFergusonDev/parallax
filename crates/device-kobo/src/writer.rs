@@ -14,6 +14,7 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
+use parallax_types::DevicePath;
 use rusqlite::{Connection, OpenFlags, Transaction, TransactionBehavior};
 
 use crate::KoboDevice;
@@ -60,7 +61,7 @@ impl KoboDevice {
         if check != "ok" {
             return Err(Error::CorruptBefore(check));
         }
-        let dir = backup_root.join(sanitize(&self.version().serial));
+        let dir = backup_root.join(sanitize(self.version().serial.as_str()));
         let backup = take_backup(&conn, &dir)?;
         let db_version = conn
             .query_row("SELECT version FROM DbVersion", [], |r| r.get(0))
@@ -92,7 +93,7 @@ impl<'a> DeviceWriter<'a> {
     pub(crate) fn hold_removed(
         &self,
         path: &Path,
-        device_path: &str,
+        device_path: &DevicePath,
         progress: impl FnMut(u64, u64),
     ) -> Result<()> {
         hold_removed(&self.backup, path, device_path, progress)

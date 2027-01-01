@@ -1,4 +1,5 @@
 // Emailing the selected books with Amazon's Send to Kindle.
+import type { BookId } from "../api/bindings";
 import { useEffect, useState } from "react";
 import { kindleEmailSettings } from "../api/settings";
 import { emailToKindle } from "../api/transfers";
@@ -13,7 +14,7 @@ export function useEmailToKindle({
   setWorking,
   notify,
 }: {
-  selected: ReadonlySet<number>;
+  selected: ReadonlySet<BookId>;
   busy: boolean;
   transfers: Transfers;
   setWorking: SetWork;

@@ -13,7 +13,7 @@
 
 use std::collections::{BTreeSet, HashMap};
 
-use parallax_types::{AnnotationKind, DeviceKind};
+use parallax_types::{AnnotationKind, BookId, DeviceKind, DeviceSerial};
 use rusqlite::params;
 use serde::{Deserialize, Serialize};
 
@@ -66,7 +66,7 @@ pub struct Highlight {
     /// left out of everything written out; the app sends it alongside.
     #[serde(skip_serializing)]
     pub key: String,
-    pub book_id: i64,
+    pub book_id: BookId,
     pub text: Option<String>,
     pub note: Option<String>,
     pub chapter: Option<String>,
@@ -93,7 +93,7 @@ pub struct Highlight {
 pub struct HighlightFilter {
     /// Words that must all appear in the text, note, title or authors.
     pub search: Option<String>,
-    pub book_id: Option<i64>,
+    pub book_id: Option<BookId>,
     pub source: Option<Source>,
     pub has_note: bool,
     pub color: Option<HighlightColor>,
@@ -231,7 +231,7 @@ fn combine(mut copies: Vec<Stored>) -> Option<Stored> {
 /// Numbers each book's highlights in the order to show them; see
 /// [`Highlight::position`].
 fn number(mut items: Vec<Stored>) -> Vec<Highlight> {
-    let mut by_book: HashMap<i64, Vec<Stored>> = HashMap::new();
+    let mut by_book: HashMap<BookId, Vec<Stored>> = HashMap::new();
     for item in items.drain(..) {
         by_book
             .entry(item.highlight.book_id)
@@ -324,7 +324,7 @@ impl Library {
 
         let mut out = Vec::new();
         // Copies that share a book and text.
-        let mut same: HashMap<(i64, String), Vec<Stored>> = HashMap::new();
+        let mut same: HashMap<(BookId, String), Vec<Stored>> = HashMap::new();
         for item in stored {
             match item.highlight.text.as_deref().map(words) {
                 Some(text) => same
@@ -342,14 +342,14 @@ impl Library {
 
     /// A book's highlights made in Parallax, in reading order, without the
     /// bare page bookmarks of a comic.
-    pub fn parallax_highlights(&self, book_id: i64) -> Result<Vec<crate::ReaderHighlight>> {
+    pub fn parallax_highlights(&self, book_id: BookId) -> Result<Vec<crate::ReaderHighlight>> {
         let mut items = self.reader_highlights(book_id)?;
         items.retain(|h| !is_bare_bookmark(&h.href, h.note.as_deref()));
         Ok(items)
     }
 
     /// How many highlights and notes a book has; see [`Self::highlight_counts`].
-    pub fn highlight_count(&self, book_id: i64) -> Result<usize> {
+    pub fn highlight_count(&self, book_id: BookId) -> Result<usize> {
         Ok(self
             .count_highlights(Some(book_id))?
             .remove(&book_id)
@@ -363,11 +363,11 @@ impl Library {
     /// same ones a book's "Highlights and notes" window shows. A passage
     /// highlighted in two places counts twice here, though the list puts the
     /// two together.
-    pub fn highlight_counts(&self) -> Result<HashMap<i64, usize>> {
+    pub fn highlight_counts(&self) -> Result<HashMap<BookId, usize>> {
         self.count_highlights(None)
     }
 
-    fn count_highlights(&self, book_id: Option<i64>) -> Result<HashMap<i64, usize>> {
+    fn count_highlights(&self, book_id: Option<BookId>) -> Result<HashMap<BookId, usize>> {
         // The white space `str::trim` removes, so that blank means the same
         // here as when highlights are read. `substr` rather than `LIKE`,
         // which treats `_` as a wildcard.
@@ -392,14 +392,14 @@ impl Library {
         Ok(counts)
     }
 
-    fn stored_reader_highlights(&self, book_id: Option<i64>) -> Result<Vec<Stored>> {
+    fn stored_reader_highlights(&self, book_id: Option<BookId>) -> Result<Vec<Stored>> {
         let mut stmt = self.conn.prepare(
             "SELECT id, book_id, cfi, href, fraction, text, note, color, created_at, updated_at
              FROM reader_highlights WHERE ?1 IS NULL OR book_id = ?1
              ORDER BY book_id, fraction, id",
         )?;
         let rows = stmt.query_map(params![book_id], |r| {
-            let id: i64 = r.get(0)?;
+            let id: crate::HighlightId = r.get(0)?;
             let cfi: String = r.get(2)?;
             let href: String = r.get(3)?;
             let fraction: f64 = r.get(4)?;
@@ -455,7 +455,7 @@ impl Library {
         )?;
         let rows = stmt.query_map([], |r| {
             let id: String = r.get(0)?;
-            let serial: String = r.get(1)?;
+            let serial: DeviceSerial = r.get(1)?;
             let source = Source::from(r.get::<_, DeviceKind>(14)?);
             let text = filled(r.get(3)?);
             let cfi: Option<String> = r.get(10)?;
@@ -472,7 +472,7 @@ impl Library {
             // A marked page is only worth listing for what you wrote on it.
             let bare = kind_at(r, 13)? == AnnotationKind::Bookmark && note.is_none();
             let stored = Stored {
-                origin: serial.clone(),
+                origin: serial.to_string(),
                 at: r.get(6)?,
                 highlight: Highlight {
                     key: format!("device:{serial}:{id}"),
@@ -514,7 +514,7 @@ pub fn select_highlights(
     filter: &HighlightFilter,
     sort: HighlightSort,
 ) -> Vec<Highlight> {
-    let books: HashMap<i64, (String, String)> = books
+    let books: HashMap<BookId, (String, String)> = books
         .iter()
         .map(|b| {
             let about = format!("{}\n{}", b.title, b.authors.join("\n")).to_lowercase();

@@ -1,8 +1,10 @@
 import { useCallback, useEffect, useState } from "react";
 import type {
+  DeviceAddress,
   PlannedCollection,
   Rule,
   RuleDraft,
+  RuleId,
   RuleKind,
 } from "../api/bindings";
 import {
@@ -29,7 +31,7 @@ const DEFAULT_MIN: Record<RuleKind, number> = {
 };
 
 interface Props {
-  mount: string;
+  mount: DeviceAddress;
   onApplied: (added: number) => void;
   onClose: () => void;
 }
@@ -56,7 +58,7 @@ export function RulesDialog({ mount, onApplied, onClose }: Props) {
     refresh();
   }, [refresh]);
 
-  const save = async ({ id, ...rule }: RuleDraft & { id: number | null }) => {
+  const save = async ({ id, ...rule }: RuleDraft & { id: RuleId | null }) => {
     setError(null);
     try {
       await rulesSave(id, rule);
@@ -66,7 +68,7 @@ export function RulesDialog({ mount, onApplied, onClose }: Props) {
     }
   };
 
-  const remove = async (id: number) => {
+  const remove = async (id: RuleId) => {
     await rulesDelete(id);
     await refresh();
   };

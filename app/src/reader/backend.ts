@@ -2,7 +2,7 @@
 // Rust, so nothing here can ask for another one.
 import type { BookLoader } from "foliate-js/epub.js";
 import type * as app from "../api/bindings";
-import type { ReaderSettings } from "../api/bindings";
+import type { HighlightId, ReaderSettings } from "../api/bindings";
 import { call } from "../api/ipc";
 import { appTheme, type AppTheme } from "../design/theme";
 
@@ -22,7 +22,7 @@ export const DEFAULT_SETTINGS: ReaderSettings = {
 export type HighlightDraft = Required<app.HighlightDraft>;
 
 export interface Highlight extends HighlightDraft {
-  id: number;
+  id: HighlightId;
   createdAt: string;
   updatedAt: string;
 }
@@ -126,10 +126,10 @@ export const readerHighlights = async (): Promise<ReadHighlight[]> =>
 /** Adds `highlight`, or with `id` changes that one. */
 export const saveHighlight = async (
   highlight: HighlightDraft,
-  id: number | null = null,
+  id: HighlightId | null = null,
 ) => fromStored(await call("reader_save_highlight", { id, highlight }));
 
-export const deleteHighlight = (id: number) =>
+export const deleteHighlight = (id: HighlightId) =>
   call("reader_delete_highlight", { id });
 
 /** Looks up a word or short phrase in the bundled offline English dictionary. */

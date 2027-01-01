@@ -19,6 +19,7 @@ use std::collections::HashMap;
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 
 use crate::Library;
+use parallax_types::BookId;
 
 #[derive(Debug, Default)]
 struct Held {
@@ -26,12 +27,12 @@ struct Held {
     holds: usize,
     /// Those on every book's files.
     all: usize,
-    books: HashMap<i64, usize>,
+    books: HashMap<BookId, usize>,
 }
 
 impl Held {
     /// Whether files of any of `ids` are held, or with `None` anything is.
-    fn any(&self, ids: Option<&[i64]>) -> bool {
+    fn any(&self, ids: Option<&[BookId]>) -> bool {
         match ids {
             Some(ids) => self.all > 0 || ids.iter().any(|id| self.books.contains_key(id)),
             None => self.holds > 0,
@@ -52,7 +53,7 @@ impl FileHolds {
     }
 
     /// Holds these books' files, or with `None` every book's.
-    pub(crate) fn hold(self: &Arc<Self>, books: Option<Vec<i64>>) -> FileHold {
+    pub(crate) fn hold(self: &Arc<Self>, books: Option<Vec<BookId>>) -> FileHold {
         let mut held = self.lock();
         held.holds += 1;
         match &books {
@@ -72,14 +73,14 @@ impl FileHolds {
 
     /// Whether files of any of these books are held, or with `None` whether
     /// anything is, so that no snapshot can be restored.
-    pub fn any(&self, ids: Option<&[i64]>) -> bool {
+    pub fn any(&self, ids: Option<&[BookId]>) -> bool {
         self.lock().any(ids)
     }
 
     /// Waits until none of them are. Another hold may follow as soon as this
     /// returns, so take the library and ask [`FileHolds::any`] again. Never
     /// wait with the library in hand.
-    pub fn wait(&self, ids: Option<&[i64]>) {
+    pub fn wait(&self, ids: Option<&[BookId]>) {
         let held = self.lock();
         drop(
             self.freed
@@ -94,7 +95,7 @@ impl FileHolds {
 #[derive(Debug)]
 pub struct FileHold {
     holds: Arc<FileHolds>,
-    books: Option<Vec<i64>>,
+    books: Option<Vec<BookId>>,
 }
 
 impl Drop for FileHold {
@@ -131,7 +132,7 @@ impl Library {
     }
 
     /// Keeps these books' files where they are, for reading them by path.
-    pub fn hold_files(&self, ids: Vec<i64>) -> FileHold {
+    pub fn hold_files(&self, ids: Vec<BookId>) -> FileHold {
         self.holds.hold(Some(ids))
     }
 

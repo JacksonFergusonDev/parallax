@@ -5,10 +5,11 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
+use parallax_types::{ContentId, DevicePath};
 use rusqlite::{OptionalExtension, params};
 
 use crate::KoboDevice;
-use crate::db::{ONBOARD_PREFIX, columns};
+use crate::db::{columns, onboard_content_id, onboard_path};
 use crate::error::{Error, Result};
 use crate::state::{BookChange, DeviceOp, LogEntry, Record};
 use crate::writer::DeviceWriter;
@@ -36,8 +37,8 @@ pub fn qhash(s: &str) -> u32 {
 }
 
 /// calibre's `imageid_from_contentid` for Kobo (non-Tolino) devices.
-pub fn image_id_for(content_id: &str) -> String {
-    content_id.replace(['/', ' ', ':', '.'], "_")
+pub fn image_id_for(content_id: &ContentId) -> String {
+    content_id.as_str().replace(['/', ' ', ':', '.'], "_")
 }
 
 impl KoboDevice {
@@ -66,40 +67,33 @@ impl KoboDevice {
         }
         removed
     }
-
-    fn path_for(&self, content_id: &str) -> Option<PathBuf> {
-        content_id
-            .strip_prefix(ONBOARD_PREFIX)
-            .map(|rel| self.mount().join(rel))
-    }
 }
 
 /// Removes a sideloaded book: its database rows (calibre KoboTouch
 /// `delete_via_sql`), then its file, cached covers and now-empty folder.
 /// Works for books Nickel hasn't imported yet too.
-pub fn remove_book(writer: &mut DeviceWriter, content_id: &str) -> Result<()> {
+pub fn remove_book(writer: &mut DeviceWriter, content_id: &ContentId) -> Result<()> {
     remove_book_with_progress(writer, content_id, |_, _| {})
 }
 
 /// As for `remove_book`, reporting bytes copied into the undo backup.
 pub fn remove_book_with_progress(
     writer: &mut DeviceWriter,
-    content_id: &str,
+    content_id: &ContentId,
     progress: impl FnMut(u64, u64),
 ) -> Result<()> {
     let device = writer.device();
     device.check_connected()?;
-    let path = device.path_for(content_id).ok_or_else(|| Error::Io {
-        path: PathBuf::from(content_id),
+    let device_path = onboard_path(content_id).ok_or_else(|| Error::Io {
+        path: PathBuf::from(content_id.as_str()),
         source: std::io::Error::new(
             std::io::ErrorKind::InvalidInput,
             "only sideloaded books can be removed",
         ),
     })?;
-    if path.is_file()
-        && let Some(rel) = content_id.strip_prefix(ONBOARD_PREFIX)
-    {
-        writer.hold_removed(&path, rel, progress)?;
+    let path = device.mount().join(&device_path);
+    if path.is_file() {
+        writer.hold_removed(&path, &device_path, progress)?;
     }
     // Holding a large book for undoing this takes a while.
     writer.device().check_connected()?;
@@ -156,9 +150,9 @@ pub fn remove_book_with_progress(
     device.clear_cover_cache(&image_id.unwrap_or_else(|| image_id_for(content_id)));
     remove_empty_parents(device.mount(), &path);
     writer.track(BookChange::Removed {
-        content_id: content_id.into(),
+        content_id: content_id.clone(),
     });
-    writer.log(LogEntry::new(DeviceOp::Remove).ids([content_id]));
+    writer.log(LogEntry::new(DeviceOp::Remove).ids([content_id.clone()]));
     Ok(())
 }
 
@@ -168,7 +162,7 @@ pub fn remove_book_with_progress(
 pub fn replace_book(
     writer: &mut DeviceWriter,
     src: &Path,
-    device_path: &str,
+    device_path: &DevicePath,
     meta: &DisplayMetadata,
 ) -> Result<()> {
     replace_book_with_progress(writer, src, device_path, meta, |_, _| {})
@@ -178,11 +172,11 @@ pub fn replace_book(
 pub fn replace_book_with_progress(
     writer: &mut DeviceWriter,
     src: &Path,
-    device_path: &str,
+    device_path: &DevicePath,
     meta: &DisplayMetadata,
     progress: impl FnMut(u64, u64),
 ) -> Result<()> {
-    let content_id = format!("{ONBOARD_PREFIX}{device_path}");
+    let content_id = onboard_content_id(device_path);
     writer.device().replace_file(src, device_path, progress)?;
     let image_id = writer.transaction(|tx| {
         write_display_metadata(tx, &content_id, meta)?;
@@ -216,10 +210,10 @@ pub fn replace_book_with_progress(
 /// nothing to update.
 pub fn update_details(
     writer: &mut DeviceWriter,
-    device_path: &str,
+    device_path: &DevicePath,
     meta: &DisplayMetadata,
 ) -> Result<bool> {
-    let content_id = format!("{ONBOARD_PREFIX}{device_path}");
+    let content_id = onboard_content_id(device_path);
     let updated = writer.transaction(|tx| write_display_metadata(tx, &content_id, meta))?;
     if updated {
         writer.log(
@@ -233,7 +227,7 @@ pub fn update_details(
 
 fn write_display_metadata(
     tx: &rusqlite::Transaction,
-    content_id: &str,
+    content_id: &ContentId,
     meta: &DisplayMetadata,
 ) -> Result<bool> {
     let changed = tx.execute(
@@ -257,7 +251,7 @@ fn write_display_metadata(
 /// `min_dbversion_series`, `min_dbversion_seriesid`).
 pub fn set_series(
     tx: &rusqlite::Transaction,
-    content_id: &str,
+    content_id: &ContentId,
     series: Option<&str>,
     number: Option<&str>,
 ) -> Result<bool> {
@@ -371,7 +365,7 @@ mod tests {
     #[test]
     fn image_ids_follow_calibre() {
         assert_eq!(
-            image_id_for("file:///mnt/onboard/KEpub/Dune - Frank Herbert.kepub.epub"),
+            image_id_for(&"file:///mnt/onboard/KEpub/Dune - Frank Herbert.kepub.epub".into()),
             "file____mnt_onboard_KEpub_Dune_-_Frank_Herbert_kepub_epub"
         );
     }

@@ -27,6 +27,7 @@ use std::io::{self, Read};
 use std::path::{Component, Path, PathBuf};
 
 use chrono::{Duration, NaiveDateTime, SecondsFormat, TimeZone, Utc};
+use parallax_types::DevicePath;
 use rusqlite::backup::Backup;
 use rusqlite::{Connection, OpenFlags};
 use serde::{Deserialize, Serialize};
@@ -238,14 +239,14 @@ impl Drop for Plain {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 struct RemovedFile {
     /// Relative to the mount point.
-    path: String,
+    path: DevicePath,
     /// Name in this change's `removed/<stamp>/` folder.
     file: String,
 }
 
 impl KoboDevice {
     fn backup_dir(&self, root: &Path) -> PathBuf {
-        root.join(sanitize(&self.version().serial))
+        root.join(sanitize(self.version().serial.as_str()))
     }
 
     /// Backups of this Kobo, newest first. Reads only.
@@ -389,7 +390,7 @@ impl KoboDevice {
         for stamp in stamps {
             let held = root.join(stamp);
             for file in read_manifest(&held) {
-                let safe = Path::new(&file.path)
+                let safe = Path::new(file.path.as_str())
                     .components()
                     .all(|c| matches!(c, Component::Normal(_)));
                 let src = held.join(&file.file);
@@ -425,7 +426,7 @@ impl KoboDevice {
 pub(crate) fn hold_removed(
     backup: &Path,
     path: &Path,
-    rel: &str,
+    rel: &DevicePath,
     progress: impl FnMut(u64, u64),
 ) -> Result<()> {
     let dir = removed_dir(backup);
@@ -437,7 +438,7 @@ pub(crate) fn hold_removed(
     let _ = fs::remove_file(&dest);
     crate::transfer::copy_plain_with_progress(path, &dest, progress)?;
     held.push(RemovedFile {
-        path: rel.to_owned(),
+        path: rel.clone(),
         file,
     });
     let json = serde_json::to_vec_pretty(&held).map_err(|e| io_err(&dir, e.into()))?;

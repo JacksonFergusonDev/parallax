@@ -54,30 +54,40 @@ fn storage_operations() {
         let dir = tempfile::tempdir().unwrap();
         let s = open(dir.path(), rename);
         assert_eq!(s.identity().serial, "G0033W0000000000");
-        assert!(s.list("missing/folder").unwrap().is_empty());
+        assert!(s.list(&"missing/folder".into()).unwrap().is_empty());
         let mut last = 0;
-        s.write("documents/a/b.txt", &vec![7; 1_200_000], &mut |w, _| {
-            last = w;
-        })
+        s.write(
+            &"documents/a/b.txt".into(),
+            &vec![7; 1_200_000],
+            &mut |w, _| {
+                last = w;
+            },
+        )
         .unwrap();
         assert_eq!(last, 1_200_000);
-        assert_eq!(s.size("documents/a/b.txt").unwrap(), Some(1_200_000));
-        assert!(s.is_dir("documents/a").unwrap());
-        assert_eq!(s.read_prefix("documents/a/b.txt", 3).unwrap(), [7, 7, 7]);
+        assert_eq!(
+            s.size(&"documents/a/b.txt".into()).unwrap(),
+            Some(1_200_000)
+        );
+        assert!(s.is_dir(&"documents/a".into()).unwrap());
+        assert_eq!(
+            s.read_prefix(&"documents/a/b.txt".into(), 3).unwrap(),
+            [7, 7, 7]
+        );
         // Replacing keeps one file under the final name.
-        s.write("documents/a/b.txt", b"new", &mut |_, _| {})
+        s.write(&"documents/a/b.txt".into(), b"new", &mut |_, _| {})
             .unwrap();
-        assert_eq!(s.read("documents/a/b.txt").unwrap(), b"new");
+        assert_eq!(s.read(&"documents/a/b.txt".into()).unwrap(), b"new");
         let names: Vec<_> = s
-            .list("documents/a")
+            .list(&"documents/a".into())
             .unwrap()
             .into_iter()
             .map(|e| e.name)
             .collect();
         assert_eq!(names, ["b.txt"]);
         // Folders with files in them are emptied before they're deleted.
-        s.remove("documents/a").unwrap();
-        assert!(!s.exists("documents/a").unwrap());
+        s.remove(&"documents/a".into()).unwrap();
+        assert!(!s.exists(&"documents/a".into()).unwrap());
         assert!(s.free_space().is_some());
     }
 }

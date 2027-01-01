@@ -8,12 +8,12 @@ use std::path::{Path, PathBuf};
 
 use chrono::Utc;
 use parallax_device::ReadStatus;
-use parallax_types::ContentId;
+use parallax_types::{ContentId, DevicePath};
 use rusqlite::{Transaction, params};
 use serde::Serialize;
 
 use crate::KoboDevice;
-use crate::db::{ONBOARD_PREFIX, columns, status_code};
+use crate::db::{columns, onboard_content_id, onboard_path, status_code};
 use crate::error::Result;
 use crate::state::{DeviceOp, LogEntry, Record};
 use crate::writer::DeviceWriter;
@@ -153,7 +153,7 @@ const IMAGE_MARKERS: [&str; 2] = [" - N3_", " - AndroidBookLoadTablet_Aspect"];
 /// would only happen if reading it went wrong.
 pub fn orphaned_images(device: &KoboDevice) -> Result<Vec<PathBuf>> {
     let db = device.open_db()?;
-    let known: HashSet<String> = {
+    let known: HashSet<ContentId> = {
         let mut stmt = db.connection().prepare(
             "SELECT DISTINCT ImageId FROM content WHERE ContentType IN (6, 901) AND ImageId IS NOT NULL",
         )?;
@@ -219,7 +219,7 @@ pub fn remove_orphaned_images(device: &KoboDevice) -> Result<(usize, u64)> {
 #[cfg_attr(feature = "bindings", derive(specta::Type))]
 pub struct Mismatch {
     /// Relative to the mount point.
-    pub path: String,
+    pub path: DevicePath,
     pub content_id: ContentId,
     /// From the database, for entries; the file name for files.
     pub title: String,
@@ -244,7 +244,7 @@ pub fn missing_files(device: &KoboDevice) -> Result<Vec<Mismatch>> {
     Ok(rows
         .into_iter()
         .filter_map(|(content_id, title)| {
-            let path = content_id.strip_prefix(ONBOARD_PREFIX)?.to_owned();
+            let path = onboard_path(&content_id)?;
             (!device.mount().join(&path).exists()).then_some(Mismatch {
                 path,
                 content_id,
@@ -259,7 +259,7 @@ pub fn missing_files(device: &KoboDevice) -> Result<Vec<Mismatch>> {
 /// Nickel couldn't import.
 pub fn files_not_in_database(device: &KoboDevice) -> Result<Vec<Mismatch>> {
     let db = device.open_db()?;
-    let known: HashSet<String> = {
+    let known: HashSet<ContentId> = {
         let mut stmt = db
             .connection()
             .prepare("SELECT ContentID FROM content WHERE BookID IS NULL")?;
@@ -274,7 +274,8 @@ pub fn files_not_in_database(device: &KoboDevice) -> Result<Vec<Mismatch>> {
             .unwrap_or(path)
             .to_string_lossy()
             .replace('\\', "/");
-        let content_id = format!("{ONBOARD_PREFIX}{rel}");
+        let rel = DevicePath::from(rel);
+        let content_id = onboard_content_id(&rel);
         if !known.contains(&content_id) {
             out.push(Mismatch {
                 title: path
@@ -283,7 +284,7 @@ pub fn files_not_in_database(device: &KoboDevice) -> Result<Vec<Mismatch>> {
                     .to_string_lossy()
                     .into_owned(),
                 path: rel,
-                content_id: content_id.into(),
+                content_id,
             });
         }
     });

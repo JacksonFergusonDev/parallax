@@ -5,7 +5,7 @@ use std::path::Path;
 
 use anyhow::{Context, Result};
 use parallax_core::kobo::upkeep::{self, History};
-use parallax_device_kobo::{ONBOARD_PREFIX, remove_orphaned_images, tidy_apple_double};
+use parallax_device_kobo::{onboard_path, remove_orphaned_images, tidy_apple_double};
 
 use super::find_kobo;
 use crate::output::{print_json, success, warning};
@@ -113,7 +113,7 @@ pub fn history(mount: Option<&Path>, limit: usize, json: bool) -> Result<()> {
         let what = e.detail.clone().unwrap_or_else(|| {
             e.content_ids
                 .iter()
-                .map(|id| id.trim_start_matches(ONBOARD_PREFIX))
+                .map(|id| onboard_path(id).map_or_else(|| id.to_string(), |path| path.to_string()))
                 .collect::<Vec<_>>()
                 .join(", ")
         });

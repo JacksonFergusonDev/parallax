@@ -7,14 +7,14 @@ use clap::Args;
 use parallax_convert::amazon::ChildProcess;
 use parallax_core::ingest::import_file;
 use parallax_epub::{Contributor, MetadataEdit};
-use parallax_library::{ImportOutcome, Library, SnapshotOp};
+use parallax_library::{BookId, ImportOutcome, Library, SnapshotOp};
 use serde::Serialize;
 
 use crate::output::{failure, print_json, success, table};
 
 #[derive(Args)]
 pub struct EditArgs {
-    id: i64,
+    id: BookId,
     #[arg(long)]
     title: Option<String>,
     /// Repeat for several authors.
@@ -145,7 +145,7 @@ pub fn edit(lib: &mut Library, args: EditArgs, json: bool) -> Result<()> {
     Ok(())
 }
 
-pub fn rm(lib: &mut Library, id: i64, json: bool) -> Result<()> {
+pub fn rm(lib: &mut Library, id: BookId, json: bool) -> Result<()> {
     let book = lib.book(id)?;
     lib.snapshot(SnapshotOp::Remove, Some(&book.title))?;
     lib.remove(id)?;

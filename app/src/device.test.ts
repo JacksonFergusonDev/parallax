@@ -11,12 +11,13 @@ import {
   summarizeDeviceImport,
 } from "./device";
 import { applySort } from "./sort";
+import { bookId, contentId, devicePath } from "./dev/ids";
 
 const book = (title: string, extra: Partial<DeviceBook> = {}): DeviceBook => ({
-  id: `file:///mnt/onboard/KEpub/${title}.kepub.epub`,
+  id: contentId(`file:///mnt/onboard/KEpub/${title}.kepub.epub`),
   title,
   author: null,
-  path: `KEpub/${title}.kepub.epub`,
+  path: devicePath(`KEpub/${title}.kepub.epub`),
   sideloaded: true,
   series: null,
   series_number: null,
@@ -102,16 +103,16 @@ describe("device sorting", () => {
 
 describe("summarizeDeviceImport", () => {
   const o = (result: DeviceImportOutcome["result"]): DeviceImportOutcome => ({
-    content_id: "x",
+    content_id: contentId("x"),
     title: "x",
     result,
   });
   it("counts each outcome and groups skip reasons", () => {
     expect(
       summarizeDeviceImport([
-        o({ Ok: { kind: "added", book_id: 1 } }),
-        o({ Ok: { kind: "added", book_id: 2 } }),
-        o({ Ok: { kind: "linked", book_id: 3 } }),
+        o({ Ok: { kind: "added", book_id: bookId(1) } }),
+        o({ Ok: { kind: "added", book_id: bookId(2) } }),
+        o({ Ok: { kind: "linked", book_id: bookId(3) } }),
         o({ Ok: { kind: "skipped", reason: "DRM-protected" } }),
         o({ Ok: { kind: "skipped", reason: "DRM-protected" } }),
         o({ Err: "bad zip" }),

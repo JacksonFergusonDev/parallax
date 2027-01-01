@@ -6,7 +6,7 @@ use std::path::Path;
 use std::sync::Mutex;
 
 use parallax_core::health::{Check, Finding, check_library};
-use parallax_library::{ImportOutcome, Library};
+use parallax_library::{BookId, ImportOutcome, Library};
 use zip::ZipWriter;
 use zip::write::SimpleFileOptions;
 
@@ -48,9 +48,9 @@ fn epub(path: &Path, title: &str, author: &str) {
 }
 
 /// A library of `BOOKS` books; the book with index 7 has a damaged file.
-fn library(dir: &Path) -> (Library, Vec<i64>) {
+fn library(dir: &Path) -> (Library, Vec<BookId>) {
     let mut library = Library::open(dir.join("library")).unwrap();
-    let ids: Vec<i64> = (0..BOOKS)
+    let ids: Vec<BookId> = (0..BOOKS)
         .map(|i| {
             let path = dir.join(format!("{i}.epub"));
             epub(&path, &format!("Book {i}"), "An Author");
@@ -64,7 +64,7 @@ fn library(dir: &Path) -> (Library, Vec<i64>) {
     (library, ids)
 }
 
-fn of(findings: &[Finding], check: Check) -> Vec<i64> {
+fn of(findings: &[Finding], check: Check) -> Vec<BookId> {
     findings
         .iter()
         .filter(|f| f.check == check)
@@ -80,7 +80,7 @@ fn findings_belong_to_the_right_books_in_library_order() {
 
     assert_eq!(of(&findings, Check::Unreadable), [ids[7]]);
     // `books()` order, however the reads were scheduled.
-    let listed: Vec<i64> = library.books().unwrap().iter().map(|b| b.id).collect();
+    let listed: Vec<BookId> = library.books().unwrap().iter().map(|b| b.id).collect();
     assert_eq!(of(&findings, Check::NoCover), listed);
     assert_eq!(findings, check_library(&mut library, |_, _| {}).unwrap());
 }

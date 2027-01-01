@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 
 use chrono::{DateTime, Duration, Utc};
 use parallax_epub::{Cover, Epub};
-use parallax_types::{ContentId, DevicePath, DeviceSerial};
+use parallax_types::{BookId, ContentId, DevicePath, DeviceSerial, FileHash};
 use rusqlite::{OptionalExtension, params};
 
 use crate::error::io_err;
@@ -33,9 +33,9 @@ pub struct BookSource {
 /// Which state of a book a copy was made from, for [`Library::record_sent`].
 #[derive(Debug, Clone)]
 pub struct BookVersion {
-    id: i64,
+    id: BookId,
     /// An older version can reuse an id, so the file says whether it's still the same book.
-    hash: String,
+    hash: FileHash,
     modified_at: String,
     read_at: String,
 }
@@ -46,9 +46,9 @@ pub struct BookVersion {
 /// them apart: it never changes, unlike a book's details.
 #[derive(Debug, Clone)]
 pub struct BookKey {
-    pub id: i64,
+    pub id: BookId,
     /// `None` if there was no such book.
-    hash: Option<String>,
+    hash: Option<FileHash>,
 }
 
 impl BookSource {
@@ -140,7 +140,7 @@ impl BookSource {
 impl Library {
     /// The book as it is now, with its file held so it can be read after the
     /// library is let go.
-    pub fn source(&self, id: i64) -> Result<BookSource> {
+    pub fn source(&self, id: BookId) -> Result<BookSource> {
         let book = self.book(id)?;
         let hash = self
             .conn
@@ -170,20 +170,20 @@ impl Library {
     }
 
     /// The best image of the book's current cover; see [`BookSource::cover`].
-    pub fn cover_source(&self, id: i64) -> Result<Option<Vec<u8>>> {
+    pub fn cover_source(&self, id: BookId) -> Result<Option<Vec<u8>>> {
         self.source(id)?.cover()
     }
 
     /// Writes the book with its current library metadata (and custom cover)
     /// applied to `out`; see [`BookSource::export`].
-    pub fn export(&self, id: i64, out: &Path) -> Result<Book> {
+    pub fn export(&self, id: BookId, out: &Path) -> Result<Book> {
         let source = self.source(id)?;
         source.export(out, None)?;
         Ok(source.book)
     }
 
     /// Notes which book has this id now, for [`Library::source_of`].
-    pub fn key(&self, id: i64) -> BookKey {
+    pub fn key(&self, id: BookId) -> BookKey {
         let hash = self
             .conn
             .query_row("SELECT file_hash FROM books WHERE id = ?1", [id], |r| {
@@ -216,7 +216,7 @@ impl Library {
         content_id: &ContentId,
         comic_profile: Option<&str>,
     ) -> Result<bool> {
-        let current: Option<(String, String)> = self
+        let current: Option<(FileHash, String)> = self
             .conn
             .query_row(
                 "SELECT file_hash, modified_at FROM books WHERE id = ?1",

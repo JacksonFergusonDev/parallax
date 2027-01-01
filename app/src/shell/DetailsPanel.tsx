@@ -1,5 +1,5 @@
 import { BookOpen } from "lucide-react";
-import type { MetadataEdit } from "../api/bindings";
+import type { BookId, MetadataEdit } from "../api/bindings";
 import type { Book } from "../api/library";
 import { EditPanel } from "../components/EditPanel";
 import { usePanelBook } from "../panelBook";
@@ -10,9 +10,9 @@ interface Props {
   /** Changes when the book's details must be loaded again. */
   version: number;
   canUpscale: boolean;
-  onSave: (id: number, edit: MetadataEdit) => Promise<void>;
+  onSave: (id: BookId, edit: MetadataEdit) => Promise<void>;
   onChanged: (book: Book) => void;
-  onEnhance: (id: number) => void;
+  onEnhance: (id: BookId) => void;
   onGoodreadsChanged: () => void;
   onClose: () => void;
 }

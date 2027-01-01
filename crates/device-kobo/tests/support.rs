@@ -84,7 +84,7 @@ fn exercise_writes(kobo: &KoboDevice, backups: &Path) {
         .transaction(|tx| {
             create_collection(tx, "Fantasy")?;
             add_to_collection(tx, "Fantasy", &[BOOK.to_owned().into()])?;
-            set_series(tx, BOOK, Some("Saga"), Some("2"))
+            set_series(tx, &BOOK.into(), Some("Saga"), Some("2"))
         })
         .unwrap();
     set_read_status(
@@ -111,7 +111,7 @@ fn assert_read_only(kobo: &KoboDevice, dir: &Path, reason: &str) {
     let src = dir.join("book.kepub.epub");
     fs::write(&src, b"book").unwrap();
     assert!(matches!(
-        kobo.send_file(&src, "KEpub/New.kepub.epub"),
+        kobo.send_file(&src, &"KEpub/New.kepub.epub".into()),
         Err(Error::UnsupportedDevice(_))
     ));
     assert!(!kobo.mount().join("KEpub/New.kepub.epub").exists());
@@ -185,7 +185,7 @@ fn untested_database_versions_are_read_only() {
     let why = kobo.support().read_only.unwrap();
     assert!(why.contains("newer than any tested"), "{why}");
     assert!(matches!(
-        kobo.send_file(&dir.path().join("x"), "KEpub/x.kepub.epub"),
+        kobo.send_file(&dir.path().join("x"), &"KEpub/x.kepub.epub".into()),
         Err(Error::UntestedDbVersion(999))
     ));
 }

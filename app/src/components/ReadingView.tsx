@@ -1,5 +1,10 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import type { KoReaderStats, SavedStats, StatBook } from "../api/bindings";
+import type {
+  DeviceAddress,
+  KoReaderStats,
+  SavedStats,
+  StatBook,
+} from "../api/bindings";
 import { coverSrc } from "../api/covers";
 import type { Book } from "../api/library";
 import {
@@ -21,7 +26,7 @@ import { ShelfArt } from "./ShelfArt";
 
 interface Props {
   /** The connected Kobo; null shows the last saved stats. */
-  mount: string | null;
+  mount: DeviceAddress | null;
   /** The library, for real covers of books being read. */
   library: Book[];
   /** On screen. A connected Kobo is only read while it is. */
@@ -47,9 +52,9 @@ export function ReadingView({ mount, library, active }: Props) {
   const [error, setError] = useState<string | null>(null);
   const [range, setRange] = useState<"years" | "months">("years");
   /** The Kobo whose stats are on screen, read this session. */
-  const [fresh, setFresh] = useState<string | null>(null);
+  const [fresh, setFresh] = useState<DeviceAddress | null>(null);
   const [refreshing, setRefreshing] = useState(false);
-  const refreshed = useRef<string | null>(null);
+  const refreshed = useRef<DeviceAddress | null>(null);
 
   useEffect(() => {
     if (saved !== undefined) return;

@@ -10,6 +10,7 @@ use std::path::Path;
 use parallax_comic::{Cbz, SkipReason};
 use parallax_epub::{Inspection, RepairCounts, inspect, repairs};
 use parallax_library::{Book, BookFiles, CoverQuality, LibraryHandle};
+use parallax_types::BookId;
 use rayon::prelude::*;
 use serde::Serialize;
 
@@ -39,7 +40,7 @@ pub enum Check {
 #[cfg_attr(feature = "bindings", derive(specta::Type))]
 pub struct Finding {
     pub check: Check,
-    pub book_ids: Vec<i64>,
+    pub book_ids: Vec<BookId>,
     pub detail: String,
     /// For broken links: what repairing the book would do.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -54,7 +55,7 @@ const READ_AT_ONCE: usize = 32;
 /// long to remove one. Books that have gone are left out.
 pub(crate) fn read_files<T: Send>(
     library: &mut impl LibraryHandle,
-    ids: &[i64],
+    ids: &[BookId],
     read: impl Fn(&Book, &BookFiles) -> T + Sync,
 ) -> parallax_library::Result<Vec<(Book, T)>> {
     let mut out = Vec::with_capacity(ids.len());
@@ -83,7 +84,7 @@ pub fn check_library(
     library: &mut impl LibraryHandle,
     on_progress: impl FnMut(usize, usize) + Send,
 ) -> parallax_library::Result<Vec<Finding>> {
-    let ids: Vec<i64> = library
+    let ids: Vec<BookId> = library
         .with(|library| library.books())?
         .iter()
         .map(|book| book.id)
@@ -98,7 +99,7 @@ pub fn check_library(
 /// Also returns the books, without any that have gone.
 pub fn check_books(
     library: &mut impl LibraryHandle,
-    ids: &[i64],
+    ids: &[BookId],
     on_progress: impl FnMut(usize, usize) + Send,
 ) -> parallax_library::Result<(Vec<Book>, Vec<Finding>)> {
     let progress = Mutex::new((0, on_progress));
@@ -287,7 +288,7 @@ fn book_findings(book: &Book, read: FileRead, out: &mut Vec<Finding>) {
 /// Whole-numbered series with numbers missing between the first and last
 /// one the library has ("Discworld: #3 missing").
 pub fn series_gaps(books: &[Book]) -> Vec<Finding> {
-    let mut series: BTreeMap<String, (String, Vec<(u32, i64)>)> = BTreeMap::new();
+    let mut series: BTreeMap<String, (String, Vec<(u32, BookId)>)> = BTreeMap::new();
     for b in books {
         let (Some(name), Some(index)) = (&b.series, &b.series_index) else {
             continue;
@@ -333,7 +334,7 @@ pub fn series_gaps(books: &[Book]) -> Vec<Finding> {
 mod tests {
     use super::*;
 
-    fn book(id: i64, series: &str, index: &str) -> Book {
+    fn book(id: BookId, series: &str, index: &str) -> Book {
         Book {
             id,
             title: format!("B{id}"),
@@ -368,17 +369,17 @@ mod tests {
     #[test]
     fn finds_gaps_in_whole_numbered_series() {
         let books = [
-            book(1, "Discworld", "1"),
-            book(2, "discworld", "4.0"),
-            book(3, "Discworld", "2"),
-            book(4, "Novellas", "1.5"),
-            book(5, "Novellas", "3"),
-            book(6, "Complete", "1"),
-            book(7, "Complete", "2"),
+            book(BookId::new(1), "Discworld", "1"),
+            book(BookId::new(2), "discworld", "4.0"),
+            book(BookId::new(3), "Discworld", "2"),
+            book(BookId::new(4), "Novellas", "1.5"),
+            book(BookId::new(5), "Novellas", "3"),
+            book(BookId::new(6), "Complete", "1"),
+            book(BookId::new(7), "Complete", "2"),
         ];
         let gaps = series_gaps(&books);
         assert_eq!(gaps.len(), 1);
         assert_eq!(gaps[0].detail, "Discworld: #3 missing");
-        assert_eq!(gaps[0].book_ids, [1, 3, 2]);
+        assert_eq!(gaps[0].book_ids, [1, 3, 2].map(BookId::new));
     }
 }

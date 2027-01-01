@@ -5,6 +5,7 @@
 use std::collections::HashMap;
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
+use parallax_library::BookId;
 use serde::{Deserialize, Serialize};
 use tauri::WebviewWindow;
 
@@ -59,15 +60,15 @@ struct Inbox {
 
 /// The places waiting for reader windows, by book id.
 #[derive(Default)]
-pub struct Places(Mutex<HashMap<i64, Inbox>>);
+pub struct Places(Mutex<HashMap<BookId, Inbox>>);
 
 impl Places {
-    fn lock(&self) -> MutexGuard<'_, HashMap<i64, Inbox>> {
+    fn lock(&self) -> MutexGuard<'_, HashMap<BookId, Inbox>> {
         self.0.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     /// A window for `id` is being made, to open at `place`.
-    pub fn opening(&self, id: i64, place: Option<ReaderPlace>) {
+    pub fn opening(&self, id: BookId, place: Option<ReaderPlace>) {
         self.lock().insert(
             id,
             Inbox {
@@ -80,7 +81,7 @@ impl Places {
     /// Asks the window that has `id` to go to `place`. Returns it if the
     /// window is already running and so must be told now; otherwise it is kept
     /// for when the window asks for its book.
-    pub fn deliver(&self, id: i64, place: ReaderPlace) -> Option<ReaderPlace> {
+    pub fn deliver(&self, id: BookId, place: ReaderPlace) -> Option<ReaderPlace> {
         let mut inboxes = self.lock();
         let inbox = inboxes.get_mut(&id)?;
         if inbox.started {
@@ -92,14 +93,14 @@ impl Places {
     }
 
     /// The window for `id` is starting: the place it should open at, once.
-    pub fn start(&self, id: i64) -> Option<ReaderPlace> {
+    pub fn start(&self, id: BookId) -> Option<ReaderPlace> {
         let mut inboxes = self.lock();
         let inbox = inboxes.get_mut(&id)?;
         inbox.started = true;
         inbox.waiting.take()
     }
 
-    pub fn forget(&self, id: i64) {
+    pub fn forget(&self, id: BookId) {
         self.lock().remove(&id);
     }
 }
@@ -150,14 +151,30 @@ mod tests {
     #[test]
     fn a_place_waits_until_the_window_starts_and_is_used_once() {
         let places = Places::default();
-        assert_eq!(places.deliver(1, place("a")), None, "no window");
-        places.opening(1, Some(place("a")));
-        assert_eq!(places.deliver(1, place("b")), None, "still starting");
-        assert_eq!(places.start(1), Some(place("b")), "the latest wins");
-        assert_eq!(places.start(1), None, "a reload resumes as usual");
-        assert_eq!(places.deliver(1, place("c")), Some(place("c")));
-        places.forget(1);
-        assert_eq!(places.deliver(1, place("d")), None);
-        assert_eq!(places.start(1), None);
+        assert_eq!(
+            places.deliver(BookId::new(1), place("a")),
+            None,
+            "no window"
+        );
+        places.opening(BookId::new(1), Some(place("a")));
+        assert_eq!(
+            places.deliver(BookId::new(1), place("b")),
+            None,
+            "still starting"
+        );
+        assert_eq!(
+            places.start(BookId::new(1)),
+            Some(place("b")),
+            "the latest wins"
+        );
+        assert_eq!(
+            places.start(BookId::new(1)),
+            None,
+            "a reload resumes as usual"
+        );
+        assert_eq!(places.deliver(BookId::new(1), place("c")), Some(place("c")));
+        places.forget(BookId::new(1));
+        assert_eq!(places.deliver(BookId::new(1), place("d")), None);
+        assert_eq!(places.start(BookId::new(1)), None);
     }
 }

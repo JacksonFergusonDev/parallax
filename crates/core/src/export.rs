@@ -16,6 +16,7 @@ use parallax_convert::Converter;
 use parallax_epub::{Contributor, Identifier};
 use parallax_library::{Book, Direction, Format, Kind, Library, LibraryHandle};
 use parallax_metadata::genres;
+use parallax_types::BookId;
 use serde::{Deserialize, Serialize};
 use zip::CompressionMethod;
 use zip::write::SimpleFileOptions;
@@ -155,7 +156,7 @@ type ExportResult<E> = Result<String, E>;
 #[derive(Debug, Serialize)]
 #[cfg_attr(feature = "bindings", derive(specta::Type))]
 pub struct Exported {
-    pub book_id: i64,
+    pub book_id: BookId,
     pub title: String,
     /// Where it went: a file path, or its name inside the archive.
     #[serde(serialize_with = "crate::wire::result")]
@@ -434,7 +435,7 @@ fn batch_size() -> usize {
 /// needed to read each book as its turn comes.
 pub fn export_books(
     library: &mut impl LibraryHandle,
-    ids: &[i64],
+    ids: &[BookId],
     options: &ExportOptions,
     destination: &Destination,
     converter: Option<&(dyn Converter + Sync)>,
@@ -662,7 +663,7 @@ pub fn read_manifest(path: &Path) -> Option<Manifest> {
 /// couldn't carry. Only fills what the library doesn't know yet.
 pub fn restore_details(
     library: &mut Library,
-    id: i64,
+    id: BookId,
     entry: &ManifestBook,
 ) -> parallax_library::Result<()> {
     let book = library.fill_details(
@@ -683,7 +684,7 @@ pub fn restore_details(
     Ok(())
 }
 
-fn failed(id: i64, e: parallax_library::Error) -> Exported {
+fn failed(id: BookId, e: parallax_library::Error) -> Exported {
     Exported {
         book_id: id,
         title: format!("Book {id}"),
@@ -698,13 +699,16 @@ mod tests {
     #[test]
     fn outcomes_serialize_failures_as_their_message() {
         let exported = |result| Exported {
-            book_id: 7,
+            book_id: BookId::new(7),
             title: "Dune".into(),
             result,
         };
         assert_eq!(
-            serde_json::to_string(&exported(Err(parallax_library::Error::NotFound(7).into())))
-                .unwrap(),
+            serde_json::to_string(&exported(Err(parallax_library::Error::NotFound(
+                BookId::new(7)
+            )
+            .into())))
+            .unwrap(),
             r#"{"book_id":7,"title":"Dune","result":{"Err":"no book with id 7"}}"#
         );
         assert_eq!(

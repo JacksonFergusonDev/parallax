@@ -20,8 +20,10 @@ import { GeneratedCover } from "./GeneratedCover";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ask } from "@tauri-apps/plugin-dialog";
 import type {
+  BookId,
   Collection,
   CollectionChange,
+  ContentId,
   DeviceBook,
   DeviceInfo,
   RemoveOutcome,
@@ -87,18 +89,18 @@ interface Props {
   revision: number;
   query: string;
   /** Library books by device ContentID, for covers. */
-  libraryByContentId: Map<string, Book>;
-  koboChanges: ReadonlyMap<number, "updated" | "removed">;
+  libraryByContentId: Map<ContentId, Book>;
+  koboChanges: ReadonlyMap<BookId, "updated" | "removed">;
   onRemove: (
-    ids: string[],
+    ids: ContentId[],
     report?: ReportBookProgress,
   ) => Promise<RemoveOutcome[]>;
-  onUpdate: (ids: number[]) => Promise<SendOutcome[]>;
+  onUpdate: (ids: BookId[]) => Promise<SendOutcome[]>;
   onChanged: () => void;
   /** Books were added to the library. */
   onLibraryChanged: () => void;
   /** These books are new to the library, and aren't being organised. */
-  onBooksAdded: (ids: number[]) => void;
+  onBooksAdded: (ids: BookId[]) => void;
   onEjected: () => void;
   /** About this Kobo is open; the top bar's device badge opens it too. */
   about: boolean;
@@ -117,9 +119,9 @@ type Dialog =
   | { kind: "folders" }
   | { kind: "rules" }
   | { kind: "check" }
-  | { kind: "duplicates"; groups: Promise<ReviewGroup[]> }
+  | { kind: "duplicates"; groups: Promise<ReviewGroup<ContentId>[]> }
   /** Library ids of this Kobo's books, being enhanced. */
-  | { kind: "enhance"; ids: number[] }
+  | { kind: "enhance"; ids: BookId[] }
   | null;
 
 /** Collections named on the books themselves, with counts. */
@@ -368,7 +370,7 @@ export function DeviceView({
     change([{ kind: "delete", name }], `Deleted “${name}”.`);
   };
 
-  const prepareRemove: PrepareRemoval<string> = async (contentIds) => {
+  const prepareRemove: PrepareRemoval<ContentId> = async (contentIds) => {
     const ok = await ask(
       kindle
         ? `Remove ${plural(contentIds.length, "book")} from your Kindle? Its page numbers, cover and the Kindle's reading data for it are deleted too. Highlights already copied to your library stay there.`
@@ -411,12 +413,12 @@ export function DeviceView({
   };
 
   /** Adds books to the library: the given ones, or every book when null. */
-  const importBooks = (contentIds: string[] | null) =>
+  const importBooks = (contentIds: ContentId[] | null) =>
     runBookOperation("Adding", (report) =>
       importFromDevice(device.mount, contentIds, report),
     );
 
-  const addToLibrary = (contentIds: string[] | null) =>
+  const addToLibrary = (contentIds: ContentId[] | null) =>
     run(async () => {
       const outcomes = await importBooks(contentIds);
       setSelected(new Set());

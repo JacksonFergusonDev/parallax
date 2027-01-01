@@ -4,7 +4,7 @@ use std::fs::{self, File};
 use std::io::Write;
 use std::path::Path;
 
-use parallax_library::{ImportOutcome, Library, SnapshotOp};
+use parallax_library::{BookId, ImportOutcome, Library, SnapshotOp};
 use parallax_search::{Options, Results, Search};
 use zip::ZipWriter;
 use zip::write::SimpleFileOptions;
@@ -76,7 +76,7 @@ impl Fixture {
             .unwrap();
     }
 
-    fn add(&mut self, title: &str, chapters: &[&[&str]]) -> i64 {
+    fn add(&mut self, title: &str, chapters: &[&[&str]]) -> BookId {
         let path = self.dir.path().join(format!("{title}.epub"));
         epub(&path, title, chapters);
         match self.library.import(&path).unwrap() {
@@ -101,7 +101,7 @@ fn titles(results: &Results) -> Vec<&str> {
     results.books.iter().map(|b| b.title.as_str()).collect()
 }
 
-fn library() -> (Fixture, i64, i64) {
+fn library() -> (Fixture, BookId, BookId) {
     let mut f = Fixture::new();
     let harbor = f.add(
         "The Harbor",
@@ -750,7 +750,7 @@ fn units(text: &str) -> Vec<String> {
 
 /// Each match as (title, document, paragraph), as one row a paragraph finds
 /// them: words are only together within a paragraph.
-fn expected(books: &[(i64, String, Chapters)], query: &str) -> Vec<(String, String, String)> {
+fn expected(books: &[(BookId, String, Chapters)], query: &str) -> Vec<(String, String, String)> {
     let wanted = units(query.trim_matches('"'));
     let mut found = Vec::new();
     for (_, title, chapters) in books {
@@ -777,7 +777,7 @@ fn any_history_of_changes_finds_what_each_paragraph_holds() {
     for seed in [3, 11, 29] {
         let mut random = Random(seed);
         let mut f = Fixture::new();
-        let mut books: Vec<(i64, String, Chapters)> = Vec::new();
+        let mut books: Vec<(BookId, String, Chapters)> = Vec::new();
         for step in 0..40 {
             match random.below(if books.len() < 2 { 1 } else { 4 }) {
                 // Added.
@@ -905,7 +905,7 @@ fn a_books_rows_are_one_run_and_blocks_without_words_keep_their_place() {
         panic!("{runs:?}");
     };
     // Newest first, so B was stored before A.
-    assert_eq!((first, second), (a, b));
+    assert_eq!((first, second), (a.get(), b.get()));
     assert_eq!(
         (next, last, start, end),
         (1, 2, 3, 5),
@@ -929,7 +929,7 @@ fn row_ids_are_never_used_again() {
     // The book holding the last run goes: a number taken from what's stored
     // would be handed out again.
     let owner = runs(&f).iter().find(|r| r.2 == highest).unwrap().0;
-    f.library.remove(owner).unwrap();
+    f.library.remove(BookId::new(owner)).unwrap();
     f.sync();
     f.add("New", &[&["gamma"]]);
     f.sync();

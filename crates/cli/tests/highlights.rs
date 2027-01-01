@@ -4,7 +4,7 @@
 use std::path::Path;
 use std::process::{Command, Output};
 
-use parallax_library::HighlightColor;
+use parallax_library::{BookId, HighlightColor};
 
 fn run(library: &Path, args: &[&str]) -> Output {
     let out = Command::new(env!("CARGO_BIN_EXE_parallax-cli"))
@@ -153,7 +153,7 @@ fn two_books(dir: &Path, big: bool) -> std::path::PathBuf {
     library
 }
 
-fn highlight(lib: &parallax_library::Library, book: i64, text: String) {
+fn highlight(lib: &parallax_library::Library, book: BookId, text: String) {
     lib.save_reader_highlight(
         book,
         None,

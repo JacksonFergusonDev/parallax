@@ -3,7 +3,7 @@
 //! wiki's Kindle serial number list and NiLuJe's KindleTool. Screen sizes are
 //! the published panel resolutions.
 
-use parallax_device::{Screen, ScreenSource};
+use parallax_device::{DeviceSerial, Screen, ScreenSource};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Model {
@@ -175,8 +175,8 @@ pub const UNKNOWN: Model = Model {
 };
 
 /// The model for a serial number, if it's a known one.
-pub fn from_serial(serial: &str) -> Option<Model> {
-    let serial = serial.trim().to_ascii_uppercase();
+pub fn from_serial(serial: &DeviceSerial) -> Option<Model> {
+    let serial = serial.as_str().trim().to_ascii_uppercase();
     let lookup = |table: &[(&[&str], Model)], code: &str| {
         table
             .iter()
@@ -197,23 +197,26 @@ mod tests {
     #[test]
     fn known_serials() {
         assert_eq!(
-            from_serial("B0240000000000").unwrap().name,
+            from_serial(&"B0240000000000".into()).unwrap().name,
             "Kindle Paperwhite"
         );
         assert_eq!(
-            from_serial("G003H20000000000").unwrap().name,
+            from_serial(&"G003H20000000000".into()).unwrap().name,
             "Kindle Colorsoft"
         );
-        assert!(from_serial("G003H20000000000").unwrap().colour);
+        assert!(from_serial(&"G003H20000000000".into()).unwrap().colour);
         assert_eq!(
-            from_serial("g0033w0000000000").unwrap().name,
+            from_serial(&"g0033w0000000000".into()).unwrap().name,
             "Kindle Paperwhite 6"
         );
         assert_eq!(
-            from_serial("G004PG0000000000").unwrap().screen().source,
+            from_serial(&"G004PG0000000000".into())
+                .unwrap()
+                .screen()
+                .source,
             ScreenSource::Assumed
         );
-        assert!(from_serial("ZZZ999").is_none());
-        assert!(from_serial("").is_none());
+        assert!(from_serial(&"ZZZ999".into()).is_none());
+        assert!(from_serial(&"".into()).is_none());
     }
 }

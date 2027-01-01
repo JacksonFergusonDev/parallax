@@ -13,7 +13,7 @@ use parallax_device::DeviceBook;
 use parallax_device_kobo::KoboDevice;
 use parallax_epub::{Epub, has_drm, strip_kobo_markup};
 use parallax_library::{ImportOutcome, Library, LibraryHandle, SnapshotOp, StagedBook, stage};
-use parallax_types::{ContentId, DeviceSerial};
+use parallax_types::{BookId, ContentId, DevicePath, DeviceSerial};
 
 use crate::device_books::{DeviceImport, DeviceImportOutcome};
 use crate::ingest;
@@ -35,10 +35,10 @@ pub fn import_from_device(
         .collect();
     let serial = device.version().serial.clone();
     let state = device.parallax_state();
-    let managed_ids: HashMap<&str, i64> = state
+    let managed_ids: HashMap<&ContentId, BookId> = state
         .books
         .iter()
-        .filter_map(|b| Some((b.content_id.as_str(), b.library_book?)))
+        .filter_map(|b| Some((&b.content_id, b.library_book?)))
         .collect();
     let existing_content_ids: HashSet<ContentId> = library
         .with(|library| library.device_copies(&serial))?
@@ -56,7 +56,7 @@ pub fn import_from_device(
         .enumerate()
         .map(|(i, book)| {
             on_progress(i + 1, total, &book.title);
-            let managed_id = managed_ids.get(book.id.as_str()).copied();
+            let managed_id = managed_ids.get(&book.id).copied();
             let result = if existing_content_ids.contains(&book.id) {
                 Ok(skip("already in your library"))
             } else {
@@ -82,7 +82,7 @@ fn import_one(
     device: &KoboDevice,
     serial: &DeviceSerial,
     book: &DeviceBook,
-    managed_id: Option<i64>,
+    managed_id: Option<BookId>,
 ) -> Result<DeviceImport, ingest::Error> {
     let Some(path) = book.path.as_ref().filter(|_| book.sideloaded) else {
         return Ok(skip(
@@ -96,12 +96,12 @@ fn import_one(
     };
     let is_comic = ["cbz", "cbr", "cb7"].into_iter().any(has_ext);
     if !has_ext("epub") && !is_comic {
-        let ext = path.rsplit('.').next().unwrap_or_default();
+        let ext = path.as_str().rsplit('.').next().unwrap_or_default();
         return Ok(skip(&format!("not an EPUB or comic (.{ext})")));
     }
     // Each of these is one step with the library, so that the book can't go
     // between being found or added and being linked to the copy on the Kobo.
-    let link = |library: &Library, book_id: i64| {
+    let link = |library: &Library, book_id: BookId| {
         library.record_device_copy(book_id, serial, path, &book.id)?;
         Ok::<_, parallax_library::Error>(DeviceImport::Linked { book_id })
     };
@@ -172,10 +172,10 @@ fn import_one(
 /// `Dune.epub`) in `dir`, with Kobo markup removed.
 fn clean_copy(
     source: &Path,
-    device_path: &str,
+    device_path: &DevicePath,
     dir: &Path,
 ) -> parallax_epub::Result<std::path::PathBuf> {
-    let name = device_path.rsplit('/').next().unwrap_or(device_path);
+    let name = device_path.as_str().rsplit('/').next().unwrap_or_default();
     let lower = name.to_lowercase();
     let stem = [".kepub.epub", ".epub"]
         .iter()

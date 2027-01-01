@@ -10,10 +10,11 @@ import {
   toggleSeries,
   withChanges,
 } from "./enhance";
+import { bookId } from "./dev/ids";
 
 const proposals: Proposal[] = [
   {
-    book_id: 1,
+    book_id: bookId(1),
     series: {
       name: "Discworld",
       index: "1",
@@ -27,7 +28,7 @@ const proposals: Proposal[] = [
     problems: [],
   },
   {
-    book_id: 2,
+    book_id: bookId(2),
     series: {
       name: "Dover Thrift Editions",
       index: null,
@@ -37,7 +38,7 @@ const proposals: Proposal[] = [
     genres: [],
     problems: ["Google Books: rate limited"],
   },
-  { book_id: 3, series: null, genres: [], problems: [] },
+  { book_id: bookId(3), series: null, genres: [], problems: [] },
 ];
 
 describe("enhance selection", () => {
@@ -57,9 +58,9 @@ describe("enhance selection", () => {
 
   it("toggles single changes", () => {
     let sel = initialSelection(proposals);
-    sel = toggleGenre(sel, 1, "Humor");
-    sel = toggleSeries(sel, 1);
-    sel = toggleSeries(sel, 2);
+    sel = toggleGenre(sel, bookId(1), "Humor");
+    sel = toggleSeries(sel, bookId(1));
+    sel = toggleSeries(sel, bookId(2));
     expect(toAccepted(proposals, sel)).toEqual([
       {
         book_id: 1,
@@ -99,7 +100,7 @@ describe("enhance selection", () => {
       confident: false,
     };
     const proposal: Proposal = {
-      book_id: 4,
+      book_id: bookId(4),
       series: null,
       genres: [],
       problems: [],
@@ -108,15 +109,17 @@ describe("enhance selection", () => {
     };
     const selection = initialSelection([proposal]);
     expect(toAccepted([proposal], selection)).toEqual([]);
-    expect(toAccepted([proposal], toggleDetails(selection, 4))).toEqual([
-      {
-        book_id: 4,
-        series: null,
-        genres: [],
-        record,
-        details,
-        details_source: "Mangainfo",
-      },
-    ]);
+    expect(toAccepted([proposal], toggleDetails(selection, bookId(4)))).toEqual(
+      [
+        {
+          book_id: 4,
+          series: null,
+          genres: [],
+          record,
+          details,
+          details_source: "Mangainfo",
+        },
+      ],
+    );
   });
 });

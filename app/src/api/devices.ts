@@ -1,10 +1,15 @@
 // Connected devices: what's on them, and looking after them.
 import { readCache } from "../readCache";
-import type { DeviceInfo } from "./bindings";
+import type {
+  ContentId,
+  DeviceAddress,
+  DeviceInfo,
+  DeviceSerial,
+} from "./bindings";
 import { deviceTag, peek, read, write } from "./cached";
 import { call, progressArgs, type ReportBookProgress } from "./ipc";
 
-let connectedDevices = new Map<string, string>();
+let connectedDevices = new Map<DeviceAddress, DeviceSerial>();
 
 /** Detection is always live; cached device data never crosses a USB session. */
 export async function listDevices(): Promise<DeviceInfo[]> {
@@ -33,34 +38,34 @@ export async function listDevices(): Promise<DeviceInfo[]> {
   connectedDevices = next;
   return devices;
 }
-export const booksOnDevice = (mount: string, refresh = false) => {
+export const booksOnDevice = (mount: DeviceAddress, refresh = false) => {
   if (refresh) readCache.invalidate(deviceTag(mount));
   return read("books_on_device", { mount }, [deviceTag(mount), "library"]);
 };
 /** The copies read last, if nothing has changed them since. Doesn't wait for
  * the device. */
-export const knownBooksOnDevice = (mount: string) =>
+export const knownBooksOnDevice = (mount: DeviceAddress) =>
   peek("books_on_device", { mount });
-export const deviceBooks = (mount: string) =>
+export const deviceBooks = (mount: DeviceAddress) =>
   read("device_books", { mount }, [deviceTag(mount), "library"]);
 export const removeFromDevice = (
-  mount: string,
-  contentIds: string[],
+  mount: DeviceAddress,
+  contentIds: ContentId[],
   report?: ReportBookProgress,
-  expectedSerial?: string,
+  expectedSerial?: DeviceSerial,
 ) =>
   write(
     "remove_from_device",
     { mount, contentIds, expectedSerial, ...progressArgs(report) },
     [deviceTag(mount)],
   );
-export const deviceBackups = (mount: string) =>
+export const deviceBackups = (mount: DeviceAddress) =>
   call("device_backups", { mount });
-export const deviceRestore = (mount: string, file: string) =>
+export const deviceRestore = (mount: DeviceAddress, file: string) =>
   write("device_restore", { mount, file }, [deviceTag(mount)]);
-export const deviceHistory = (mount: string) =>
+export const deviceHistory = (mount: DeviceAddress) =>
   read("device_history", { mount }, [deviceTag(mount)]);
-export async function reconcileDevice(mount: string) {
+export async function reconcileDevice(mount: DeviceAddress) {
   try {
     const result = await call("reconcile_device", { mount });
     if (
@@ -78,18 +83,18 @@ export async function reconcileDevice(mount: string) {
     throw e;
   }
 }
-export const koboHealth = (mount: string) =>
+export const koboHealth = (mount: DeviceAddress) =>
   read("kobo_health", { mount }, [deviceTag(mount)]);
 /** Deletes leftover cover images; returns [files, bytes]. */
-export const cleanImages = (mount: string) =>
+export const cleanImages = (mount: DeviceAddress) =>
   write("clean_images", { mount }, [deviceTag(mount)]);
-export const tidyDevice = (mount: string) =>
+export const tidyDevice = (mount: DeviceAddress) =>
   write("tidy_device", { mount }, [deviceTag(mount)]);
 /** Saves a device report for adding support for new Kobos. Only reads. */
-export const saveDeviceReport = (mount: string, path: string) =>
+export const saveDeviceReport = (mount: DeviceAddress, path: string) =>
   call("device_report", { mount, path });
 /** Asks Kobo about newer software, if Settings allows it. */
-export const checkKoboFirmware = (mount: string) =>
+export const checkKoboFirmware = (mount: DeviceAddress) =>
   call("kobo_firmware_check", { mount });
-export const ejectDevice = (mount: string) =>
+export const ejectDevice = (mount: DeviceAddress) =>
   write("eject_device", { mount }, [deviceTag(mount)]);

@@ -1,6 +1,7 @@
 // What the review after adding books says and offers. Pure, apart from
 // looking for covers, so it's testable.
 import type {
+  BookId,
   CoverCandidate,
   ImportResult,
   Issue,
@@ -21,7 +22,7 @@ export interface FailedFile {
 
 /** Books added together, and what was found about them. */
 export interface ReviewBatch {
-  ids: number[];
+  ids: BookId[];
   failed: FailedFile[];
   review: Review;
   /** They came from the Kobo, so there's no sending them back. */
@@ -67,7 +68,7 @@ export const failedFiles = (results: ImportResult[]): FailedFile[] =>
 
 const withIssue = (
   review: Review,
-  removed: Set<number>,
+  removed: Set<BookId>,
   ...issues: Issue[]
 ) => [
   ...new Set(
@@ -78,10 +79,10 @@ const withIssue = (
 ];
 
 /** Books with a low-resolution cover or none, to look for better ones. */
-export const coverIds = (review: Review, removed = new Set<number>()) =>
+export const coverIds = (review: Review, removed = new Set<BookId>()) =>
   withIssue(review, removed, "no_cover", "small_cover");
 
-export const lacksGenre = (review: Review, removed = new Set<number>()) =>
+export const lacksGenre = (review: Review, removed = new Set<BookId>()) =>
   withIssue(review, removed, "no_genre");
 
 /** Worth opening straight away. A low-resolution cover alone isn't: that
@@ -105,15 +106,15 @@ export const onlySending = (batch: ReviewBatch) =>
 /** Books to offer sending. A bulk import is too much to assume about. */
 export const sendableIds = (
   { ids, review, fromKobo }: ReviewBatch,
-  removed: Set<number>,
-  onKobo: (id: number) => boolean,
+  removed: Set<BookId>,
+  onKobo: (id: BookId) => boolean,
 ) =>
   fromKobo || review.bulk
     ? []
     : ids.filter((id) => !removed.has(id) && !onKobo(id));
 
 /** Sending starts ticked, except for books that may not open. */
-export const initialSend = (ids: number[], review: Review) => {
+export const initialSend = (ids: BookId[], review: Review) => {
   const doubtful = new Set(withIssue(review, new Set(), "damaged", "drm"));
   return new Set(ids.filter((id) => !doubtful.has(id)));
 };
@@ -122,7 +123,7 @@ export const initialSend = (ids: number[], review: Review) => {
 export const reviewProposals = (
   proposals: Proposal[],
   review: Review,
-  removed = new Set<number>(),
+  removed = new Set<BookId>(),
 ) => {
   const missing = new Set(lacksGenre(review));
   return withChanges(
@@ -158,7 +159,7 @@ export interface CoverSearch {
 }
 
 /** Looks online for a better cover than the book's. */
-export async function findBetterCover(id: number): Promise<CoverSearch> {
+export async function findBetterCover(id: BookId): Promise<CoverSearch> {
   const [info, candidates] = await Promise.all([
     coverInfo(id).catch(() => null),
     searchCovers(id).catch((): CoverCandidate[] => []),
@@ -194,7 +195,7 @@ export async function anyBetterCover(review: Review) {
 export function manualIds(
   review: Review,
   lookup: Lookup,
-  removed = new Set<number>(),
+  removed = new Set<BookId>(),
   asks: "all" | "names" = "all",
 ) {
   const named = withIssue(review, removed, "no_author", "title_from_file");
@@ -205,7 +206,7 @@ export function manualIds(
             .filter((p) => p.genres.length > 0)
             .map((p) => p.book_id),
         )
-      : new Set<number>();
+      : new Set<BookId>();
   const genreless =
     lookup.kind === "running" || asks === "names"
       ? []
@@ -217,7 +218,7 @@ export function manualIds(
 export function reviewSteps(
   batch: ReviewBatch,
   lookup: Lookup,
-  removed: Set<number>,
+  removed: Set<BookId>,
   /** Whether there's a cover to offer or upscale; null while searching. */
   coversToOffer: boolean | null,
   /** Whether there are books to offer sending to a connected Kobo. */
@@ -250,7 +251,7 @@ export interface SummaryLine {
   /** Can't be fixed here, so it's worth reading. */
   warning?: boolean;
   /** Books the user may want to remove instead. */
-  removable?: number[];
+  removable?: BookId[];
 }
 
 const count = (n: number, one: string, many: string) =>
@@ -260,10 +261,10 @@ const count = (n: number, one: string, many: string) =>
 export function summaryLines(
   batch: ReviewBatch,
   lookup: Lookup,
-  removed: Set<number>,
+  removed: Set<BookId>,
   /** Books with a better cover so far; null while searching. */
   betterCovers: number | null,
-  titles: (id: number) => string,
+  titles: (id: BookId) => string,
 ): SummaryLine[] {
   const { failed, review } = batch;
   const lines: SummaryLine[] = [];

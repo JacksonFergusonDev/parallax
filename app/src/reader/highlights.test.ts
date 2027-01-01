@@ -9,13 +9,14 @@ import {
   placeNear,
   shortened,
 } from "./highlights";
+import { highlightId } from "../dev/ids";
 
 const highlight = (
   id: number,
   fraction: number,
   more: Partial<Highlight> = {},
 ): Highlight => ({
-  id,
+  id: highlightId(id),
   fraction,
   cfi: `epubcfi(/6/${id})`,
   href: "c1.xhtml",

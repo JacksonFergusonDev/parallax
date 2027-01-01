@@ -13,7 +13,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use chrono::{Duration, SecondsFormat, Utc};
-use parallax_types::{Recorded, text_enum};
+use parallax_types::{BookId, FileHash, Recorded, text_enum};
 use rusqlite::backup::{Backup, Progress};
 use rusqlite::{Connection, MAIN_DB, OpenFlags, params};
 use serde::{Deserialize, Serialize};
@@ -102,9 +102,9 @@ pub struct SnapshotRestore {
     pub lost: Vec<String>,
 }
 
-#[derive(Debug, Serialize, Deserialize)]
+#[derive(Debug, Default, Serialize, Deserialize)]
 struct RemovedNote {
-    hash: String,
+    hash: FileHash,
     title: String,
 }
 
@@ -200,9 +200,12 @@ impl Library {
     }
 
     /// Makes `books/` agree with the database after going back.
-    fn match_files_to_rows(&self, before: &HashMap<i64, RemovedNote>) -> Result<SnapshotRestore> {
+    fn match_files_to_rows(
+        &self,
+        before: &HashMap<BookId, RemovedNote>,
+    ) -> Result<SnapshotRestore> {
         let mut outcome = SnapshotRestore::default();
-        let rows: HashMap<i64, (String, String, u64)> = {
+        let rows: HashMap<BookId, (FileHash, String, u64)> = {
             let mut stmt = self
                 .conn
                 .prepare("SELECT id, file_hash, title, file_size FROM books")?;
@@ -231,8 +234,7 @@ impl Library {
             if same_book && row.is_some_and(|r| size.as_ref().ok() == Some(&r.2)) {
                 continue;
             }
-            let (hash, title) = note.map_or(("", ""), |n| (&n.hash, &n.title));
-            self.hold_book_dir(id, hash, title)?;
+            self.hold_book_dir(id, note.map(|n| (&n.hash, n.title.as_str())))?;
             if row.is_none() || !same_book {
                 outcome.set_aside += 1;
             }
@@ -255,7 +257,7 @@ impl Library {
         }
 
         // Custom covers aren't versioned: a row can't claim one that's gone.
-        let custom: Vec<i64> = {
+        let custom: Vec<BookId> = {
             let mut stmt = self
                 .conn
                 .prepare("SELECT id FROM books WHERE custom_cover = 1")?;
@@ -273,12 +275,11 @@ impl Library {
     }
 
     /// Moves a book's folder to `removed/`. A book with no folder has nothing
-    /// to hold.
+    /// to hold. `book` is the hash and title of the book it held, if known.
     pub(crate) fn hold_book_dir(
         &self,
-        id: i64,
-        hash: &str,
-        title: &str,
+        id: BookId,
+        book: Option<(&FileHash, &str)>,
     ) -> Result<Option<PathBuf>> {
         let dir = book_dir(&self.root, id);
         if !dir.exists() {
@@ -293,10 +294,11 @@ impl Library {
             }
             std::thread::sleep(std::time::Duration::from_millis(1));
         };
-        let note = RemovedNote {
-            hash: hash.to_owned(),
+        // Empty for a book that isn't known, which no book's row matches.
+        let note = book.map_or_default(|(hash, title)| RemovedNote {
+            hash: hash.clone(),
             title: title.to_owned(),
-        };
+        });
         let path = dir.join(REMOVED_NOTE);
         let json = serde_json::to_vec_pretty(&note).map_err(|e| io_err(&path, e.into()))?;
         fs::write(&path, json).map_err(|e| io_err(&path, e))?;
@@ -308,7 +310,7 @@ impl Library {
     }
 
     /// Held folders by file hash, the newest where a book was removed twice.
-    fn held_books(&self) -> HashMap<String, PathBuf> {
+    fn held_books(&self) -> HashMap<FileHash, PathBuf> {
         let mut dirs: Vec<PathBuf> = fs::read_dir(self.root.join(REMOVED_DIR))
             .map_or_default(|d| d.flatten().map(|e| e.path()).collect());
         dirs.sort();
@@ -321,7 +323,7 @@ impl Library {
             .collect()
     }
 
-    fn book_notes(&self) -> Result<HashMap<i64, RemovedNote>> {
+    fn book_notes(&self) -> Result<HashMap<BookId, RemovedNote>> {
         let mut stmt = self
             .conn
             .prepare("SELECT id, file_hash, title FROM books")?;

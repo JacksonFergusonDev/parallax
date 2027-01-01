@@ -3,7 +3,7 @@
 // the window that show it. Work that takes turns is noted in `working` here.
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useAnnounce } from "./a11y/announce";
-import type { MetadataEdit } from "./api/bindings";
+import type { BookId, MetadataEdit } from "./api/bindings";
 import { coverSrc, upscaleAvailable } from "./api/covers";
 import { type Book, updateBook } from "./api/library";
 import { prefetchReading } from "./api/reading";
@@ -196,7 +196,7 @@ export default function App() {
     onEnhanced();
     void refreshCopies(device);
   };
-  const save = async (id: number, edit: MetadataEdit) => {
+  const save = async (id: BookId, edit: MetadataEdit) => {
     replace([await updateBook(id, edit)]);
     // Not waited for: the device may be busy with a long send.
     void refreshCopies(device);

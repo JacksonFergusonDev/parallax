@@ -18,7 +18,7 @@ use std::time::{Duration, Instant};
 
 use futures_lite::future::{self, block_on};
 use mtp_rs::{MtpDevice, NewObjectInfo, ObjectHandle, ObjectInfo, Storage as MtpStore};
-use parallax_types::DeviceSerial;
+use parallax_types::{DevicePath, DeviceSerial};
 
 use crate::storage::{Entry, Progress, Storage, split};
 use crate::{AMAZON_VENDOR_ID, Error, Result};
@@ -63,7 +63,7 @@ pub fn candidates() -> Vec<MtpCandidate> {
 pub struct MtpIdentity {
     pub manufacturer: String,
     pub model: String,
-    pub serial: String,
+    pub serial: DeviceSerial,
     /// Usually the firmware version.
     pub device_version: String,
 }
@@ -112,11 +112,11 @@ fn mtp(e: impl Into<mtp_rs::Error>) -> Error {
 
 impl MtpStorage {
     /// Opens the Kindle with this USB serial number.
-    pub fn open(serial: &str) -> Result<Self> {
+    pub fn open(serial: &DeviceSerial) -> Result<Self> {
         let device = block_on(
             MtpDevice::builder()
                 .known_devices(KNOWN_MTP_PIDS)
-                .open_by_serial(serial),
+                .open_by_serial(serial.as_str()),
         )
         .map_err(mtp)?;
         Self::from_device(device)
@@ -143,7 +143,7 @@ impl MtpStorage {
         let identity = MtpIdentity {
             manufacturer: info.manufacturer.clone(),
             model: info.model.clone(),
-            serial: info.serial_number.clone(),
+            serial: info.serial_number.as_str().into(),
             device_version: info.device_version.clone(),
         };
         let store = block_on(device.storages())
@@ -249,7 +249,7 @@ impl Inner {
         Ok(handle)
     }
 
-    fn file(&self, path: &str) -> Result<Option<ObjectInfo>> {
+    fn file(&self, path: &DevicePath) -> Result<Option<ObjectInfo>> {
         let (dir, name) = split(path);
         match self.folder(dir) {
             Ok(parent) => self.child(parent, name),
@@ -318,9 +318,9 @@ impl Inner {
 }
 
 impl Storage for MtpStorage {
-    fn list(&self, dir: &str) -> Result<Vec<Entry>> {
+    fn list(&self, dir: &DevicePath) -> Result<Vec<Entry>> {
         self.with(|inner| {
-            let parent = match inner.folder(dir) {
+            let parent = match inner.folder(dir.as_str()) {
                 Ok(parent) => parent,
                 Err(Error::NotFound(_)) => return Ok(Vec::new()),
                 Err(e) => return Err(e),
@@ -340,28 +340,28 @@ impl Storage for MtpStorage {
         })
     }
 
-    fn size(&self, path: &str) -> Result<Option<u64>> {
+    fn size(&self, path: &DevicePath) -> Result<Option<u64>> {
         self.with(|inner| Ok(inner.file(path)?.filter(|o| !o.is_folder()).map(|o| o.size)))
     }
 
-    fn is_dir(&self, path: &str) -> Result<bool> {
+    fn is_dir(&self, path: &DevicePath) -> Result<bool> {
         self.with(|inner| Ok(inner.file(path)?.is_some_and(|o| o.is_folder())))
     }
 
-    fn read(&self, path: &str) -> Result<Vec<u8>> {
+    fn read(&self, path: &DevicePath) -> Result<Vec<u8>> {
         self.with(|inner| {
             let object = inner
                 .file(path)?
-                .ok_or_else(|| Error::NotFound(path.to_owned()))?;
+                .ok_or_else(|| Error::NotFound(path.to_string()))?;
             block_on(inner.store.download_to_vec(object.handle)).map_err(mtp)
         })
     }
 
-    fn read_prefix(&self, path: &str, len: u64) -> Result<Vec<u8>> {
+    fn read_prefix(&self, path: &DevicePath, len: u64) -> Result<Vec<u8>> {
         self.with(|inner| {
             let object = inner
                 .file(path)?
-                .ok_or_else(|| Error::NotFound(path.to_owned()))?;
+                .ok_or_else(|| Error::NotFound(path.to_string()))?;
             let len = u32::try_from(len.min(object.size)).unwrap_or(u32::MAX);
             if len == 0 {
                 return Ok(Vec::new());
@@ -370,7 +370,7 @@ impl Storage for MtpStorage {
         })
     }
 
-    fn write(&self, path: &str, data: &[u8], progress: Progress) -> Result<()> {
+    fn write(&self, path: &DevicePath, data: &[u8], progress: Progress) -> Result<()> {
         let progress = RefCell::new(progress);
         self.with(|inner| {
             let mut progress = progress.borrow_mut();
@@ -402,15 +402,15 @@ impl Storage for MtpStorage {
         })
     }
 
-    fn remove(&self, path: &str) -> Result<()> {
+    fn remove(&self, path: &DevicePath) -> Result<()> {
         self.with(|inner| match inner.file(path)? {
             Some(object) => inner.delete(&object),
             None => Ok(()),
         })
     }
 
-    fn create_dir_all(&self, path: &str) -> Result<()> {
-        self.with(|inner| inner.ensure_folder(path).map(|_| ()))
+    fn create_dir_all(&self, path: &DevicePath) -> Result<()> {
+        self.with(|inner| inner.ensure_folder(path.as_str()).map(|_| ()))
     }
 
     fn free_space(&self) -> Option<u64> {

@@ -4,10 +4,10 @@ use std::{collections::BTreeMap, path::Path};
 
 use parallax_device::{DeviceBook, ReadStatus};
 use parallax_device_kobo::{
-    BOOKS_DIR, KoboDb, KoboDevice, ONBOARD_PREFIX, remove_book_with_progress,
+    BOOKS_DIR, KoboDb, KoboDevice, onboard_content_id, remove_book_with_progress,
 };
 use parallax_library::{Format, LibraryHandle};
-use parallax_types::{ContentId, DevicePath};
+use parallax_types::ContentId;
 
 use crate::comics::ComicTarget;
 use crate::device_books::{CatalogBook, OnDevice, RemoveOutcome};
@@ -40,16 +40,11 @@ pub fn device_catalog(
         .unwrap_or_default()
         .into_iter()
         .filter(|book| {
-            Path::new(&book.path).parent() == Some(Path::new(BOOKS_DIR))
-                && book.path.ends_with(".kepub.epub")
-                && book.content_id.strip_prefix(ONBOARD_PREFIX) == Some(book.path.as_str())
+            Path::new(book.path.as_str()).parent() == Some(Path::new(BOOKS_DIR))
+                && book.path.as_str().ends_with(".kepub.epub")
+                && book.content_id == onboard_content_id(&book.path)
         })
-        .map(|book| {
-            (
-                book.content_id,
-                (DevicePath::from(book.path), book.last_written, None),
-            )
-        })
+        .map(|book| (book.content_id, (book.path, book.last_written, None)))
         .collect();
     for copy in library.with(|library| library.device_copies(&device.version().serial))? {
         candidates.insert(

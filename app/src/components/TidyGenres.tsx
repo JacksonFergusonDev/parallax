@@ -1,12 +1,12 @@
 import { useEffect, useState } from "react";
-import type { TidyPlan } from "../api/bindings";
+import type { DeviceAddress, TidyPlan } from "../api/bindings";
 import { genresApply, genresPlan } from "../api/upkeep";
 import { Dialog } from "./Dialog";
 import { useAnnounce } from "../a11y/announce";
 
 interface Props {
   /** The connected, writable Kobo, whose collections are tidied too. */
-  mount: string | null;
+  mount: DeviceAddress | null;
   onDone: () => void;
   onClose: () => void;
 }

@@ -1,7 +1,9 @@
 //! Your library's books: listing, editing, removing and going back to a snapshot.
 
 use parallax_epub::MetadataEdit;
-use parallax_library::{BookDetail, ListedBookSummary, Snapshot, SnapshotOp, SnapshotRestore};
+use parallax_library::{
+    BookDetail, BookId, ListedBookSummary, Snapshot, SnapshotOp, SnapshotRestore,
+};
 use tauri::{AppHandle, Manager, State, Webview};
 
 use crate::blocking::blocking;
@@ -20,7 +22,7 @@ pub async fn library_list(state: State<'_, AppState>) -> CmdResult<Vec<ListedBoo
 }
 
 #[tauri::command]
-pub async fn library_book_detail(state: State<'_, AppState>, id: i64) -> CmdResult<BookDetail> {
+pub async fn library_book_detail(state: State<'_, AppState>, id: BookId) -> CmdResult<BookDetail> {
     state
         .library
         .run_blocking(move |lib| lib.book_detail(id).map_err(err))
@@ -30,7 +32,7 @@ pub async fn library_book_detail(state: State<'_, AppState>, id: i64) -> CmdResu
 #[tauri::command]
 pub async fn library_update(
     state: State<'_, AppState>,
-    id: i64,
+    id: BookId,
     edit: MetadataEdit,
 ) -> CmdResult<LibraryBook> {
     state
@@ -45,7 +47,7 @@ pub async fn library_update(
 #[tauri::command]
 pub async fn library_set_comic_kind(
     state: State<'_, AppState>,
-    id: i64,
+    id: BookId,
     kind: parallax_library::Kind,
     direction: parallax_library::Direction,
 ) -> CmdResult<LibraryBook> {
@@ -59,7 +61,7 @@ pub async fn library_set_comic_kind(
 }
 
 #[tauri::command]
-pub async fn library_comic_spreads(state: State<'_, AppState>, id: i64) -> CmdResult<usize> {
+pub async fn library_comic_spreads(state: State<'_, AppState>, id: BookId) -> CmdResult<usize> {
     let library = state.library.clone();
     blocking(move || {
         let source = library.lock().source(id).map_err(err)?;
@@ -73,7 +75,7 @@ pub async fn library_remove(
     app: AppHandle,
     webview: Webview,
     state: State<'_, AppState>,
-    ids: Vec<i64>,
+    ids: Vec<BookId>,
     progress: ReportTo<BookProgress>,
 ) -> CmdResult<()> {
     reader::close_windows(&app, Some(&ids));

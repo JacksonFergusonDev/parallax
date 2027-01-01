@@ -9,7 +9,7 @@
 use std::collections::{HashMap, HashSet};
 
 use parallax_epub::{Identifier, Metadata};
-use parallax_types::BookCode;
+use parallax_types::{BookCode, BookId};
 use rusqlite::{OptionalExtension, Row, params};
 
 use crate::book::code_in;
@@ -36,13 +36,13 @@ struct Entry {
 #[derive(Default)]
 pub(crate) struct SimilarIndex {
     data_version: i64,
-    books: HashMap<i64, Entry>,
-    by_code: HashMap<BookCode, HashSet<i64>>,
-    by_key: HashMap<String, HashSet<i64>>,
+    books: HashMap<BookId, Entry>,
+    by_code: HashMap<BookCode, HashSet<BookId>>,
+    by_key: HashMap<String, HashSet<BookId>>,
 }
 
 impl SimilarIndex {
-    fn remove(&mut self, id: i64) {
+    fn remove(&mut self, id: BookId) {
         let Some(old) = self.books.remove(&id) else {
             return;
         };
@@ -55,7 +55,7 @@ impl SimilarIndex {
     }
 
     fn insert(&mut self, row: &Row) -> rusqlite::Result<()> {
-        let id: i64 = row.get(0)?;
+        let id: BookId = row.get(0)?;
         let title: String = row.get(1)?;
         let authors: Vec<String> =
             serde_json::from_str(&row.get::<_, String>(2)?).unwrap_or_default();
@@ -76,7 +76,7 @@ impl SimilarIndex {
     }
 
     /// The first match in the library's order, as a scan of it would find.
-    fn first(&self, code: Option<&BookCode>, key: &str, exclude: Option<i64>) -> Option<i64> {
+    fn first(&self, code: Option<&BookCode>, key: &str, exclude: Option<BookId>) -> Option<BookId> {
         code.and_then(|code| self.by_code.get(code))
             .into_iter()
             .chain(self.by_key.get(key))
@@ -106,7 +106,7 @@ const COLUMNS: &str = "SELECT id, title, authors, identifiers FROM books";
 impl Library {
     /// A different book that is probably the same work: same ISBN or barcode, or same
     /// title and first author ignoring case and punctuation.
-    pub(crate) fn find_similar(&self, book: &Book) -> Result<Option<i64>> {
+    pub(crate) fn find_similar(&self, book: &Book) -> Result<Option<BookId>> {
         self.find_matching(
             &book.title,
             &book.authors,
@@ -117,7 +117,7 @@ impl Library {
 
     /// Whether book `id` has the title and first author of an EPUB's metadata,
     /// ignoring case and punctuation.
-    pub fn is_same_work(&self, id: i64, meta: &Metadata) -> bool {
+    pub fn is_same_work(&self, id: BookId, meta: &Metadata) -> bool {
         let title = meta.title.as_deref().unwrap_or_default();
         let key = similarity_key(title, &normalize_authors(&meta.authors));
         self.book(id).is_ok_and(|book| {
@@ -128,7 +128,7 @@ impl Library {
 
     /// A library book with the same ISBN or barcode, or the same title and first
     /// author, as an EPUB's metadata.
-    pub fn find_similar_to(&self, meta: &Metadata) -> Result<Option<i64>> {
+    pub fn find_similar_to(&self, meta: &Metadata) -> Result<Option<BookId>> {
         let code = code_in(&meta.identifiers);
         let title = meta.title.as_deref().unwrap_or_default();
         self.find_matching(
@@ -145,8 +145,8 @@ impl Library {
         title: &str,
         authors: &[String],
         code: Option<&BookCode>,
-        exclude: Option<i64>,
-    ) -> Result<Option<i64>> {
+        exclude: Option<BookId>,
+    ) -> Result<Option<BookId>> {
         let version: i64 = self
             .conn
             .pragma_query_value(None, "data_version", |r| r.get(0))?;
@@ -187,7 +187,7 @@ impl Library {
     }
 
     fn reread_stale(&self, index: &mut SimilarIndex) -> Result<()> {
-        let stale: Vec<i64> = self
+        let stale: Vec<BookId> = self
             .conn
             .prepare_cached("SELECT id FROM similar_stale")?
             .query_map([], |r| r.get(0))?
@@ -213,11 +213,12 @@ impl Library {
 #[cfg(test)]
 mod tests {
     use parallax_epub::Metadata;
+    use parallax_types::BookId;
 
     use crate::query_count::tests::with_books;
     use crate::{Library, SnapshotOp};
 
-    fn find(lib: &Library, title: &str) -> Option<i64> {
+    fn find(lib: &Library, title: &str) -> Option<BookId> {
         lib.find_similar_to(&Metadata {
             title: Some(title.to_owned()),
             ..Metadata::default()
@@ -228,14 +229,14 @@ mod tests {
     #[test]
     fn a_lookup_in_a_rolled_back_change_leaves_nothing_behind() {
         let (_dir, lib) = with_books(2);
-        assert_eq!(find(&lib, "book-0"), Some(1));
+        assert_eq!(find(&lib, "book-0"), Some(BookId::new(1)));
         let tx = lib.conn.unchecked_transaction().unwrap();
         tx.execute("UPDATE books SET title = 'Renamed' WHERE id = 1", [])
             .unwrap();
-        assert_eq!(find(&lib, "Renamed"), Some(1));
+        assert_eq!(find(&lib, "Renamed"), Some(BookId::new(1)));
         tx.rollback().unwrap();
         assert_eq!(find(&lib, "Renamed"), None);
-        assert_eq!(find(&lib, "book-0"), Some(1));
+        assert_eq!(find(&lib, "book-0"), Some(BookId::new(1)));
     }
 
     #[test]
@@ -256,7 +257,7 @@ mod tests {
                 [],
             )
             .unwrap();
-        assert_eq!(find(&lib, "Later"), Some(2));
+        assert_eq!(find(&lib, "Later"), Some(BookId::new(2)));
         let name = snapshot.file_name().unwrap().to_str().unwrap().to_owned();
         assert!(lib.restore_snapshot(&name).is_err());
         assert_eq!(find(&lib, "Later"), None);

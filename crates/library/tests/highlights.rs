@@ -7,8 +7,8 @@ use std::path::Path;
 use parallax_epub::positions::HighlightLocation;
 use parallax_library::HighlightColor;
 use parallax_library::{
-    Annotation, Book, Highlight, HighlightDraft, HighlightFilter, HighlightSort, ImportOutcome,
-    Library, Source, select_highlights,
+    Annotation, Book, BookId, Highlight, HighlightDraft, HighlightFilter, HighlightSort,
+    ImportOutcome, Library, Source, select_highlights,
 };
 use parallax_types::AnnotationKind;
 use parallax_types::DeviceKind;
@@ -40,7 +40,7 @@ fn epub(dir: &Path, title: &str, author: &str) -> std::path::PathBuf {
     path
 }
 
-fn add(library: &mut Library, dir: &Path, title: &str, author: &str) -> i64 {
+fn add(library: &mut Library, dir: &Path, title: &str, author: &str) -> BookId {
     match library.import(&epub(dir, title, author)).unwrap() {
         ImportOutcome::Added { book, .. } => book.id,
         other @ ImportOutcome::AlreadyInLibrary { .. } => panic!("{other:?}"),
@@ -91,7 +91,7 @@ fn placed(mut a: Annotation, range: &str) -> Annotation {
 
 struct Fixture {
     library: Library,
-    book: i64,
+    book: BookId,
     dir: tempfile::TempDir,
 }
 

@@ -1,4 +1,5 @@
 // Which of the library's windows are open, each with what it was opened for.
+import type { BookId } from "../api/bindings";
 import { useCallback, useState } from "react";
 import type { ReviewGroup } from "../components/DuplicateReview";
 import type { Purpose } from "../components/ImportReview";
@@ -10,10 +11,10 @@ interface Dialogs {
   searchInside: string;
   /** Naming a new collection for selected books already on the Kobo. */
   newCollection: true;
-  exporting: { ids: number[]; selection: boolean };
-  duplicates: Promise<ReviewGroup[]>;
+  exporting: { ids: BookId[]; selection: boolean };
+  duplicates: Promise<ReviewGroup<BookId>[]>;
   /** Books being looked up for series, genres and descriptions. */
-  enhancing: number[];
+  enhancing: BookId[];
   checking: true;
   tools: true;
   tuningUp: true;

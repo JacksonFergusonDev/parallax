@@ -11,6 +11,7 @@ import {
   sourcesLabel,
 } from "./highlights";
 import { mockHighlights } from "./dev/highlightsMock";
+import { bookId } from "./dev/ids";
 
 const book = (id: number, title: string, author: string) =>
   ({ id, title, authors: [author] }) as Book;
@@ -44,7 +45,7 @@ describe("highlights", () => {
   it("filters by book, source, colour and notes", () => {
     const find = (f: Partial<typeof NO_FILTERS>) =>
       keys(filterRows(rows, { ...NO_FILTERS, ...f }));
-    expect(find({ book: 5 })).toEqual(["mock:3", "mock:4"]);
+    expect(find({ book: bookId(5) })).toEqual(["mock:3", "mock:4"]);
     expect(find({ source: "parallax" })).toEqual([
       "mock:1",
       "mock:3",

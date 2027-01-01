@@ -1,7 +1,7 @@
 //! Automatic grouping rules, stored with the library. Planning and applying
 //! them against a device lives in `parallax-core`.
 
-use parallax_types::text_enum;
+use parallax_types::{int_id, text_enum};
 use rusqlite::params;
 use serde::{Deserialize, Serialize};
 
@@ -29,10 +29,15 @@ text_enum!(RuleKind {
     Genre = "genre",
 });
 
+int_id! {
+    /// A grouping rule.
+    RuleId
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "bindings", derive(specta::Type))]
 pub struct Rule {
-    pub id: i64,
+    pub id: RuleId,
     pub kind: RuleKind,
     pub enabled: bool,
     /// Only make a collection once at least this many books share the value.
@@ -60,7 +65,7 @@ impl Library {
         let rules = stmt
             .query_map([], |r| {
                 Ok((
-                    r.get::<_, i64>(0)?,
+                    r.get(0)?,
                     r.get::<_, String>(1)?,
                     r.get(2)?,
                     r.get::<_, i64>(3)?,
@@ -82,7 +87,7 @@ impl Library {
     }
 
     /// Adds a rule, or with `id` changes that one.
-    pub fn save_rule(&self, id: Option<i64>, rule: &RuleDraft) -> Result<Rule> {
+    pub fn save_rule(&self, id: Option<RuleId>, rule: &RuleDraft) -> Result<Rule> {
         let min_books = rule.min_books.max(1);
         let id = if let Some(id) = id {
             let changed = self.conn.execute(
@@ -98,7 +103,7 @@ impl Library {
                 "INSERT INTO rules (kind, enabled, min_books, prefix) VALUES (?1, ?2, ?3, ?4)",
                 params![rule.kind, rule.enabled, min_books, rule.prefix],
             )?;
-            self.conn.last_insert_rowid()
+            RuleId::new(self.conn.last_insert_rowid())
         };
         Ok(Rule {
             id,
@@ -109,7 +114,7 @@ impl Library {
         })
     }
 
-    pub fn delete_rule(&self, id: i64) -> Result<()> {
+    pub fn delete_rule(&self, id: RuleId) -> Result<()> {
         self.conn.execute("DELETE FROM rules WHERE id = ?1", [id])?;
         Ok(())
     }

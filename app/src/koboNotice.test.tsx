@@ -12,6 +12,7 @@ import {
   useKoboNotice,
   withModel,
 } from "./koboNotice";
+import { deviceAddress, deviceSerial } from "./dev/ids";
 
 vi.mock("@tauri-apps/api/core", () => ({
   invoke: vi.fn(),
@@ -29,8 +30,8 @@ const kobo = (
   kind: "kobo",
   model,
   firmware: "4.38.0",
-  serial: "N1",
-  mount: "/Volumes/KOBOeReader",
+  serial: deviceSerial("N1"),
+  mount: deviceAddress("/Volumes/KOBOeReader"),
   capabilities: {
     native_collections: true,
     series: true,
@@ -48,7 +49,7 @@ describe("what Parallax says about a Kindle", () => {
   const kindle = (unavailable: string | null = null): DeviceInfo => ({
     ...kobo("Kindle Paperwhite 6", false),
     kind: "kindle",
-    mount: "mtp:G0033W0000000000",
+    mount: deviceAddress("mtp:G0033W0000000000"),
     transport: "mtp",
     unavailable,
   });

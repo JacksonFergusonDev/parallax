@@ -13,7 +13,7 @@ use parallax_core::export::{
 };
 use parallax_core::ingest::import_archive;
 use parallax_epub::{Identifier, MetadataEdit};
-use parallax_library::{Book, ImportOutcome, Library};
+use parallax_library::{Book, BookId, ImportOutcome, Library};
 
 fn fixture() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures/epub/minimal.epub")
@@ -60,7 +60,7 @@ fn entry_names(path: &Path) -> Vec<String> {
 
 fn export(
     library: &mut Library,
-    id: i64,
+    id: BookId,
     options: &ExportOptions,
     to: &Path,
     kepubify: Option<&(dyn Converter + Sync)>,
@@ -241,7 +241,7 @@ fn kepub_needs_a_converter() {
 }
 
 /// Two books with the same title, from slightly different files.
-fn library_with_two(dir: &Path) -> (Library, Vec<i64>) {
+fn library_with_two(dir: &Path) -> (Library, Vec<BookId>) {
     let mut library = Library::open(dir.join("lib")).unwrap();
     let mut ids = Vec::new();
     for extra in [0usize, 1] {

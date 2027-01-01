@@ -19,6 +19,13 @@ import {
   toForm,
 } from "./library";
 import { applySort, nextSort, parseSort, type Sort } from "./sort";
+import {
+  bookId,
+  bookIds,
+  contentId,
+  devicePath,
+  deviceSerial,
+} from "./dev/ids";
 
 const book = (
   id: number,
@@ -26,7 +33,7 @@ const book = (
   authors: string[],
   extra: Partial<Book> = {},
 ): Book => ({
-  id,
+  id: bookId(id),
   title,
   authors,
   series: null,
@@ -69,26 +76,26 @@ describe("filterBooks", () => {
 
 describe("applyProgress", () => {
   it("maps batch indexes to book ids", () => {
-    let s = applyProgress({}, [7, 9], {
+    let s = applyProgress({}, bookIds(7, 9), {
       stage: "converting",
       index: 2,
       total: 2,
       file: "x",
     });
     expect(s).toEqual({ 9: { stage: "converting" } });
-    s = applyProgress(s, [7, 9], {
+    s = applyProgress(s, bookIds(7, 9), {
       stage: "failed",
       index: 2,
       total: 2,
       file: "x",
       error: "boom",
     });
-    s = applyProgress(s, [7, 9], {
+    s = applyProgress(s, bookIds(7, 9), {
       stage: "done",
       index: 1,
       total: 2,
       file: "y",
-      device_path: "KEpub/y",
+      device_path: devicePath("KEpub/y"),
     });
     expect(s).toEqual({
       7: { stage: "sent" },
@@ -109,7 +116,9 @@ describe("summarizeImport", () => {
       },
       {
         path: "/b.epub",
-        outcome: { Ok: { kind: "added", book: b, possible_duplicate_of: 1 } },
+        outcome: {
+          Ok: { kind: "added", book: b, possible_duplicate_of: bookId(1) },
+        },
       },
       {
         path: "/c.epub",
@@ -352,11 +361,11 @@ describe("isBookFile", () => {
 describe("skippedPagesNote", () => {
   const sent = (source: string, skipped: string[]): SendOutcome => ({
     source,
-    book_id: 1,
+    book_id: bookId(1),
     result: {
       Ok: {
-        device_path: "KEpub/x.kepub.epub",
-        content_id: "x",
+        device_path: devicePath("KEpub/x.kepub.epub"),
+        content_id: contentId("x"),
         bytes: 1,
         skipped_pages: skipped,
         details_only: false,
@@ -370,7 +379,7 @@ describe("skippedPagesNote", () => {
       skippedPagesNote([
         sent("Storm", ["02.png", "03.png"]),
         sent("Saga", []),
-        { source: "Bad", book_id: 2, result: { Err: "no" } },
+        { source: "Bad", book_id: bookId(2), result: { Err: "no" } },
       ]),
     ).toBe(
       "Damaged pages were left out: Storm (02.png, 03.png). Check library lists them.",
@@ -387,7 +396,7 @@ describe("read state from Goodreads", () => {
     shelves: [],
   });
   const reading = (status: "unread" | "reading" | "finished") => ({
-    device_serial: "x",
+    device_serial: deviceSerial("x"),
     status,
     percent: 40,
     last_read: null,

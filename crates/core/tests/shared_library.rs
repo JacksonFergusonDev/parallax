@@ -26,7 +26,7 @@ use parallax_device_kindle::KindleDevice;
 use parallax_device_kindle::storage::DriveStorage;
 use parallax_device_kobo::KoboDevice;
 use parallax_epub::Epub;
-use parallax_library::{Error, ImportOutcome, Library, LibraryHandle, SnapshotOp};
+use parallax_library::{BookId, Error, ImportOutcome, Library, LibraryHandle, SnapshotOp};
 
 const SERIAL: &str = "N000000000001";
 const VERSION: &str =
@@ -134,7 +134,7 @@ struct Setup {
     dir: tempfile::TempDir,
     library: Shared,
     kobo: KoboDevice,
-    id: i64,
+    id: BookId,
 }
 
 impl Setup {
@@ -181,14 +181,14 @@ impl Setup {
     }
 }
 
-fn added(outcome: ImportOutcome) -> i64 {
+fn added(outcome: ImportOutcome) -> BookId {
     match outcome {
         ImportOutcome::Added { book, .. } => book.id,
         other @ ImportOutcome::AlreadyInLibrary { .. } => panic!("not added: {other:?}"),
     }
 }
 
-fn retitle(library: &mut Library, id: i64, title: &str) {
+fn retitle(library: &mut Library, id: BookId, title: &str) {
     let mut edit = library.book(id).unwrap().edit();
     edit.title = title.into();
     library.update(id, &edit).unwrap();
@@ -353,7 +353,7 @@ struct Two {
     kindle: KindleDevice,
     kindle_root: PathBuf,
     third: PathBuf,
-    second: i64,
+    second: BookId,
     snapshot: String,
 }
 
@@ -591,7 +591,7 @@ fn never_takes_another_book_for_one_that_went(job: Job) {
             if meanwhile == Meanwhile::Edited && job != Job::Export {
                 // Only the second was read after it was edited.
                 two.setup.library(|library| {
-                    let copies = [SERIAL, two.kindle.serial()]
+                    let copies = [SERIAL, two.kindle.serial().as_str()]
                         .into_iter()
                         .flat_map(|serial| library.device_copies(&serial.into()).unwrap());
                     for copy in copies {
@@ -618,7 +618,7 @@ fn never_takes_another_book_for_one_that_went(job: Job) {
             }
             two.setup.library(|library| {
                 for book in library.books().unwrap() {
-                    let copies = [SERIAL, two.kindle.serial()]
+                    let copies = [SERIAL, two.kindle.serial().as_str()]
                         .into_iter()
                         .flat_map(|serial| library.device_copies(&serial.into()).unwrap())
                         .filter(|copy| copy.book_id == book.id)

@@ -1,16 +1,19 @@
 import { GeneratedCover } from "./GeneratedCover";
 import { useEffect, useMemo, useState, type ReactNode } from "react";
-import type { DuplicateReason } from "../api/bindings";
+import type { BookId, ContentId, DuplicateReason } from "../api/bindings";
 import { useBookProgress, type PrepareRemoval } from "../bookProgress";
 import { useWindowing } from "../useWindowing";
 import { BookProgressBar } from "./BookProgressBar";
 import { Dialog } from "./Dialog";
 
-const memberId = (m: ReviewMember) => m.id;
+/** A library's copies go by their book, a device's by what it calls them. */
+export type ReviewId = BookId | ContentId;
+
+const memberId = (m: ReviewMember<ReviewId>) => String(m.id);
 
 /** One copy in a group, already described for display. */
-export interface ReviewMember {
-  id: string;
+export interface ReviewMember<Id extends ReviewId> {
+  id: Id;
   title: string;
   subtitle: string;
   cover: string | null;
@@ -22,18 +25,18 @@ export interface ReviewMember {
   remove: boolean;
 }
 
-export interface ReviewGroup {
+export interface ReviewGroup<Id extends ReviewId> {
   key: string;
   reasons: DuplicateReason[];
-  members: ReviewMember[];
+  members: ReviewMember<Id>[];
 }
 
-interface Props {
+interface Props<Id extends ReviewId> {
   /** "library" or "Kobo", for wording. */
   place: string;
   /** Started when the review opens, so later list refreshes don't reshuffle it. */
-  groups: Promise<ReviewGroup[]>;
-  prepareRemove: PrepareRemoval<string>;
+  groups: Promise<ReviewGroup<Id>[]>;
+  prepareRemove: PrepareRemoval<Id>;
   dismiss: (key: string) => Promise<void>;
   onChanged: () => void;
   onClose: () => void;
@@ -48,7 +51,7 @@ const REASONS: Record<DuplicateReason, string> = {
 };
 
 /** Walks through probable duplicates one group at a time. */
-export function DuplicateReview({
+export function DuplicateReview<Id extends ReviewId>({
   place,
   groups: pending,
   prepareRemove,
@@ -56,8 +59,8 @@ export function DuplicateReview({
   onChanged,
   onClose,
   step,
-}: Props) {
-  const [groups, setGroups] = useState<ReviewGroup[] | null>(null);
+}: Props<Id>) {
+  const [groups, setGroups] = useState<ReviewGroup<Id>[] | null>(null);
   const [index, setIndex] = useState(0);
   const [error, setError] = useState<string | null>(null);
   const [operation, runBookOperation] = useBookProgress();
@@ -133,20 +136,20 @@ export function DuplicateReview({
   );
 }
 
-function GroupReview({
+function GroupReview<Id extends ReviewId>({
   group,
   onRemove,
   onDismiss,
   onSkip,
   onError,
 }: {
-  group: ReviewGroup;
-  onRemove: (ids: string[]) => Promise<void>;
+  group: ReviewGroup<Id>;
+  onRemove: (ids: Id[]) => Promise<void>;
   onDismiss: () => Promise<void>;
   onSkip: () => void;
   onError: (e: string | null) => void;
 }) {
-  const [chosen, setChosen] = useState<Set<string>>(
+  const [chosen, setChosen] = useState<Set<Id>>(
     () =>
       new Set(
         group.members.filter((m) => m.remove && !m.locked).map((m) => m.id),
@@ -164,7 +167,7 @@ function GroupReview({
   // At least one copy always stays.
   const keepsOne = chosen.size < group.members.length;
 
-  const toggle = (id: string) => {
+  const toggle = (id: Id) => {
     setChanged(true);
     setChosen((prev) => {
       const next = new Set(prev);

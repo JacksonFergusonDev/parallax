@@ -10,7 +10,7 @@ use std::io::Write as _;
 use std::path::Path;
 use std::time::Instant;
 
-use parallax_library::Library;
+use parallax_library::{BookId, Library};
 use rusqlite::{Connection, params};
 use zip::write::SimpleFileOptions;
 
@@ -360,8 +360,8 @@ fn bench(root: &Path, count: usize) {
             library.find_similar_to(&meta).unwrap();
         }
     });
-    let ids: Vec<i64> = (1..=1_000.min(count))
-        .map(|i| i64::try_from(i).unwrap())
+    let ids: Vec<BookId> = (1..=1_000.min(count))
+        .map(|i| BookId::new(i64::try_from(i).unwrap()))
         .collect();
     time("retag 1,000 books (tidy genres)", || {
         for &id in &ids {

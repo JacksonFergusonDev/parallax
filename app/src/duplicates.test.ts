@@ -7,9 +7,10 @@ import {
   formatSize,
   libraryReviewGroups,
 } from "./duplicates";
+import { bookId, contentId } from "./dev/ids";
 
 const book = (id: number, extra: Partial<Book> = {}): Book => ({
-  id,
+  id: bookId(id),
   title: "Dune",
   authors: ["Frank Herbert"],
   series: null,
@@ -69,8 +70,11 @@ describe("formatSize", () => {
 describe("libraryReviewGroups", () => {
   it("describes each copy and drops groups with unknown books", () => {
     const books = new Map([
-      [1, book(1, { series: "Dune", series_index: "1", tags: ["Sci-Fi"] })],
-      [2, book(2)],
+      [
+        bookId(1),
+        book(1, { series: "Dune", series_index: "1", tags: ["Sci-Fi"] }),
+      ],
+      [bookId(2), book(2)],
     ]);
     const groups = libraryReviewGroups(
       [
@@ -78,16 +82,16 @@ describe("libraryReviewGroups", () => {
           key: "1\n2",
           reasons: ["same_title_and_author"],
           members: [
-            { book_id: 1, remove: false },
-            { book_id: 2, remove: true },
+            { book_id: bookId(1), remove: false },
+            { book_id: bookId(2), remove: true },
           ],
         },
         {
           key: "2\n9",
           reasons: ["same_isbn"],
           members: [
-            { book_id: 2, remove: false },
-            { book_id: 9, remove: true },
+            { book_id: bookId(2), remove: false },
+            { book_id: bookId(9), remove: true },
           ],
         },
       ],
@@ -97,8 +101,8 @@ describe("libraryReviewGroups", () => {
     );
     expect(groups).toHaveLength(1);
     expect(groups[0].members.map((m) => [m.id, m.remove])).toEqual([
-      ["1", false],
-      ["2", true],
+      [1, false],
+      [2, true],
     ]);
     expect(groups[0].members[0].facts).toEqual([
       "Dune #1",
@@ -112,7 +116,7 @@ describe("libraryReviewGroups", () => {
 
 describe("deviceReviewGroups", () => {
   it("locks store copies and shows progress", () => {
-    const a = "file:///mnt/onboard/KEpub/Dune.kepub.epub";
+    const a = contentId("file:///mnt/onboard/KEpub/Dune.kepub.epub");
     const books = new Map([
       [
         a,
@@ -122,7 +126,10 @@ describe("deviceReviewGroups", () => {
           last_read: "2024-01-03T00:00:00Z",
         }),
       ],
-      ["store", deviceBook("store", { sideloaded: false, path: null })],
+      [
+        contentId("store"),
+        deviceBook("store", { sideloaded: false, path: null }),
+      ],
     ]);
     const [g] = deviceReviewGroups(
       [
@@ -138,7 +145,7 @@ describe("deviceReviewGroups", () => {
               remove: false,
             },
             {
-              content_id: "store",
+              content_id: contentId("store"),
               format: "Kobo store",
               size: null,
               removable: false,

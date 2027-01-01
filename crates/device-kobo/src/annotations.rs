@@ -134,7 +134,7 @@ fn clean(s: Option<String>) -> Option<String> {
 impl KoboDb {
     /// Visible annotations, for one book (by ContentID) or all, in reading
     /// order.
-    pub fn annotations(&self, book: Option<&str>) -> Result<Vec<Annotation>> {
+    pub fn annotations(&self, book: Option<&ContentId>) -> Result<Vec<Annotation>> {
         type Row = (
             String,
             String,

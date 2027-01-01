@@ -94,7 +94,11 @@ pub fn sync_annotations(
     }
     let backup = library
         .with(|library| library.root().join("annotation-files"))
-        .join(serial.replace(|c: char| !c.is_ascii_alphanumeric(), "_"));
+        .join(
+            serial
+                .as_str()
+                .replace(|c: char| !c.is_ascii_alphanumeric(), "_"),
+        );
     for (rel, path) in device.annotation_files() {
         let dest = backup.join(&rel);
         let same = std::fs::read(&dest).ok() == std::fs::read(&path).ok();

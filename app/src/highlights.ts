@@ -1,6 +1,11 @@
 // Searching, filtering and sorting the Highlights view. The rules match
 // `select_highlights` in crates/library, which the CLI uses.
-import type { Highlight, HighlightSource, ReaderPlace } from "./api/bindings";
+import type {
+  BookId,
+  Highlight,
+  HighlightSource,
+  ReaderPlace,
+} from "./api/bindings";
 import type { Book } from "./api/library";
 
 export const SOURCE_NAMES: Record<HighlightSource, string> = {
@@ -47,7 +52,7 @@ export function highlightRows(items: Highlight[], library: Book[]): Row[] {
 
 export interface Filters {
   search: string;
-  book: number | null;
+  book: BookId | null;
   source: HighlightSource | null;
   color: string | null;
   notes: boolean;

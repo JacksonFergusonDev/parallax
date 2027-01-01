@@ -1,5 +1,10 @@
 import { useEffect, useMemo, useState } from "react";
-import type { ImportProgress, Proposal } from "../api/bindings";
+import type {
+  BookId,
+  DeviceAddress,
+  ImportProgress,
+  Proposal,
+} from "../api/bindings";
 import { coverSrc } from "../api/covers";
 import { type Book, listBooks } from "../api/library";
 import {
@@ -29,14 +34,14 @@ import { Dialog } from "./Dialog";
 import { useAnnounce } from "../a11y/announce";
 
 interface Props {
-  ids: number[];
+  ids: BookId[];
   /** A connected Kobo whose series and folders are used as clues. */
-  mount: string | null;
+  mount: DeviceAddress | null;
   onApplied: (updated: Book[]) => void;
   /** Offered once changes are saved, for books with a copy on the Kobo. */
   kobo?: {
-    isOnKobo: (id: number) => boolean;
-    update: (ids: number[]) => Promise<void>;
+    isOnKobo: (id: BookId) => boolean;
+    update: (ids: BookId[]) => Promise<void>;
     /** Opens automatic collections. */
     collections?: () => void;
   };
@@ -49,7 +54,7 @@ type Phase =
       kind: "review";
       proposals: Proposal[];
       problems: string[];
-      books: Map<number, Book>;
+      books: Map<BookId, Book>;
     }
   | { kind: "saving" }
   | { kind: "done"; updated: Book[] }

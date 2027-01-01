@@ -6,7 +6,7 @@ import {
   type ReactNode,
 } from "react";
 import { convertFileSrc } from "@tauri-apps/api/core";
-import type { UpscalePreview } from "../api/bindings";
+import type { BookId, UpscalePreview } from "../api/bindings";
 import {
   applyUpscale,
   cancelDetailedUpscale,
@@ -34,7 +34,7 @@ interface Props {
 
 /** The detailed model's go at one cover, running or finished. */
 interface Retry {
-  id: number;
+  id: BookId;
   preview: UpscalePreview | null;
   /** Whether its result, rather than the fast one, is on screen. */
   showing: boolean;
@@ -60,14 +60,14 @@ export function UpscaleReview({ books, onChanged, onClose, step }: Props) {
   const [kept, setKept] = useState(0);
   const [saving, setSaving] = useState(false);
   const [status, setStatus] = useState<UpscaleStatus | null>(null);
-  const [workingOn, setWorkingOn] = useState<number | null>(null);
+  const [workingOn, setWorkingOn] = useState<BookId | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [retry, setRetry] = useState<Retry | null>(null);
   const [retryStatus, setRetryStatus] = useState<UpscaleStatus | null>(null);
   const [retryError, setRetryError] = useState<string | null>(null);
   const ids = useRef(books.map((b) => b.id));
   /** The retry being waited for. A dropped one no longer matches. */
-  const retrying = useRef<{ id: number; estimate: UpscaleEstimate } | null>(
+  const retrying = useRef<{ id: BookId; estimate: UpscaleEstimate } | null>(
     null,
   );
 

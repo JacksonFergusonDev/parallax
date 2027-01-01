@@ -11,6 +11,7 @@ use std::collections::HashMap;
 
 use parallax_epub::{RepairCounts, repairs};
 use parallax_library::{Book, Error, Format, Library, LibraryHandle, SnapshotOp};
+use parallax_types::BookId;
 use serde::Serialize;
 
 use crate::enhance::{Accepted, save};
@@ -20,7 +21,7 @@ use crate::health::read_files;
 /// What can be put right in one book.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct BookRepairs {
-    pub book_id: i64,
+    pub book_id: BookId,
     #[serde(flatten)]
     pub counts: RepairCounts,
 }
@@ -29,7 +30,7 @@ pub struct BookRepairs {
 /// between reading files.
 pub fn repairable(
     library: &mut impl LibraryHandle,
-    ids: &[i64],
+    ids: &[BookId],
 ) -> parallax_library::Result<Vec<BookRepairs>> {
     let found = read_files(library, ids, |book, files| {
         if book.format != Format::Epub || book.repaired {
@@ -48,7 +49,7 @@ pub fn repairable(
 }
 
 /// Repairs books found by [`repairable`]; returns them updated.
-pub fn repair(library: &mut Library, ids: &[i64]) -> parallax_library::Result<Vec<Book>> {
+pub fn repair(library: &mut Library, ids: &[BookId]) -> parallax_library::Result<Vec<Book>> {
     if !ids.is_empty() {
         let count = ids.len();
         let books = if count == 1 { "book" } else { "books" };

@@ -1,4 +1,4 @@
-import type { UpscaleProgress } from "./api/bindings";
+import type { BookId, UpscaleProgress } from "./api/bindings";
 
 /** Tiles to average over: long enough to steady, short enough to follow the
  * slowdown as the Mac heats up. */
@@ -21,7 +21,7 @@ export interface UpscaleStatus {
  */
 export class UpscaleEstimate {
   private earlier = 0;
-  private id: number | null = null;
+  private id: BookId | null = null;
   private done = 0;
   private total = 0;
   private last: number | null = null;

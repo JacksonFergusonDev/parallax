@@ -10,9 +10,10 @@ import {
   ticks,
   titleKey,
 } from "./stats";
+import { contentId } from "./dev/ids";
 
 const book = (finished_at: string | null): StatBook => ({
-  content_id: finished_at ?? "x",
+  content_id: contentId(finished_at ?? "x"),
   title: "T",
   author: null,
   percent: 100,
@@ -124,7 +125,7 @@ describe("readingHeadline", () => {
 describe("startedBooks", () => {
   const b = (time_secs: number | null, percent: number): StatBook => ({
     ...book(null),
-    content_id: `${time_secs}-${percent}`,
+    content_id: contentId(`${time_secs}-${percent}`),
     time_secs,
     percent,
   });

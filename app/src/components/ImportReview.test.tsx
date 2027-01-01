@@ -11,6 +11,7 @@ import { readCache } from "../readCache";
 import type { ReviewBatch } from "../importReview";
 import type { SendStatus } from "../library";
 import type { BatchTransferProgress } from "../transferEstimate";
+import { bookId, bookIds } from "../dev/ids";
 
 vi.mock("@tauri-apps/api/core", () => ({
   Channel: class<T> {
@@ -36,12 +37,12 @@ const book = (id: number, title: string) =>
   }) as unknown as Book;
 
 const batch = (...findings: [Issue, number][]): ReviewBatch => ({
-  ids: [...new Set(findings.map(([, id]) => id))],
+  ids: bookIds(...new Set(findings.map(([, id]) => id))),
   failed: [],
   review: {
     findings: findings.map(([issue, book_id]) => ({
       issue,
-      book_id,
+      book_id: bookId(book_id),
       detail: "",
     })),
     duplicates: [],
@@ -50,7 +51,7 @@ const batch = (...findings: [Issue, number][]): ReviewBatch => ({
 });
 
 const fantasy = (book_id: number): Proposal => ({
-  book_id,
+  book_id: bookId(book_id),
   series: null,
   genres: [{ name: "Fantasy", sources: ["Open Library"], confident: true }],
   problems: [],
@@ -95,7 +96,7 @@ describe("ImportReview", () => {
     purpose?: Purpose,
     prepareRemove: PrepareRemoval<number> = async (ids) => ({
       starting: "Saving a library snapshot…",
-      run: (report) => removeBooks(ids, report),
+      run: (report) => removeBooks(ids.map(bookId), report),
     }),
   ) =>
     act(async () => {
@@ -192,7 +193,7 @@ describe("ImportReview", () => {
         fixed: ["Repaired links or cover pages in 3 books"],
         proposals: [
           {
-            book_id: 2,
+            book_id: bookId(2),
             authors: {
               names: ["Bo Guess"],
               sources: ["Open Library"],
@@ -255,7 +256,7 @@ describe("ImportReview", () => {
   it("does not overwrite a ticked author proposal with a hidden manual author edit", async () => {
     proposals = [
       {
-        book_id: 1,
+        book_id: bookId(1),
         authors: {
           names: ["Albert Camus"],
           sources: ["Open Library"],
@@ -446,7 +447,7 @@ describe("ImportReview", () => {
 
   it("goes straight to sending when there's nothing to fix", async () => {
     await show(
-      { ids: [1, 2], failed: [], review: batch().review },
+      { ids: bookIds(1, 2), failed: [], review: batch().review },
       [book(1, "One"), book(2, "Two")],
       koboFor,
     );
@@ -459,7 +460,7 @@ describe("ImportReview", () => {
   });
 
   it("keeps batch progress visible as the active volume switches from pages to copying", async () => {
-    const review = { ids: [1, 2], failed: [], review: batch().review };
+    const review = { ids: bookIds(1, 2), failed: [], review: batch().review };
     const books = [book(1, "One"), book(2, "Two")];
     const progress = (label: string) =>
       host.querySelector<HTMLProgressElement>(

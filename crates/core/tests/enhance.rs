@@ -60,10 +60,9 @@ fn a_book_without_a_description_gets_one() {
     let applied = enhance::apply(
         &mut library,
         &[Accepted {
-            book_id: books[0].id,
             details: Some(details.values.clone()),
             details_source: details.source.clone(),
-            ..Accepted::default()
+            ..Accepted::none(books[0].id)
         }],
     )
     .unwrap();
@@ -92,12 +91,11 @@ fn an_edit_made_during_review_takes_precedence_over_a_stale_proposal() {
     };
     let id = book.id;
     let suggestion = Accepted {
-        book_id: id,
         series: Some(("Test Series".into(), Some("2".into()))),
         series_source: Some("Wikidata".into()),
         genres: vec!["Fantasy".into()],
         genre_sources: [("Fantasy".into(), vec!["Apple Books".into()])].into(),
-        ..Accepted::default()
+        ..Accepted::none(id)
     };
     let sourced = enhance::apply(&mut library, std::slice::from_ref(&suggestion))
         .unwrap()
@@ -164,10 +162,9 @@ fn adding_a_custom_tag_still_allows_genre_lookup() {
     let applied = enhance::apply(
         &mut library,
         &[Accepted {
-            book_id: book.id,
             genres: vec!["Fantasy".into()],
             genre_sources: [("Fantasy".into(), vec!["Apple Books".into()])].into(),
-            ..Accepted::default()
+            ..Accepted::none(book.id)
         }],
     )
     .unwrap();
@@ -214,7 +211,6 @@ fn applying_a_catalog_record_saves_identifiers_when_other_fields_are_filled() {
     let applied = enhance::apply(
         &mut library,
         &[Accepted {
-            book_id: comic.id,
             authors: vec!["Other Writer".into()],
             details: Some(enhance::Details {
                 contributors: Vec::new(),
@@ -226,7 +222,7 @@ fn applying_a_catalog_record_saves_identifiers_when_other_fields_are_filled() {
                 url: "https://metron.cloud/issue/42/".into(),
                 issue_id: Some(42),
             }),
-            ..Accepted::default()
+            ..Accepted::none(comic.id)
         }],
     )
     .unwrap();

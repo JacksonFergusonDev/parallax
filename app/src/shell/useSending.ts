@@ -1,7 +1,7 @@
 // Sending library books to the connected device, updating the copies there and
 // putting them in collections.
 import { useState } from "react";
-import type { DeviceInfo } from "../api/bindings";
+import type { BookId, DeviceInfo } from "../api/bindings";
 import { changeCollections } from "../api/collections";
 import type { Book } from "../api/library";
 import { getSetting } from "../api/settings";
@@ -48,7 +48,7 @@ export function useSending({
   const [into, setInto] = useState("");
   const [newCollection, setNewCollection] = useState("");
 
-  const transfer = async (kind: "sending" | "updating", ids: number[]) => {
+  const transfer = async (kind: "sending" | "updating", ids: BookId[]) => {
     if (!device || ids.length === 0) return;
     let thenEject = false;
     setWorking(kind);
@@ -170,7 +170,7 @@ export function useSending({
   };
 
   /** Sends books from the review, showing progress on them as usual. */
-  const sendReviewed = async (ids: number[]) => {
+  const sendReviewed = async (ids: BookId[]) => {
     if (!writable) return unfiled([]);
     // Books added during a send can be reviewed while it's still running. A
     // string, like the errors commands give.
@@ -194,8 +194,8 @@ export function useSending({
     setInto,
     newCollection,
     setNewCollection,
-    send: (ids: number[]) => transfer("sending", ids),
-    update: (ids: number[]) => transfer("updating", ids),
+    send: (ids: BookId[]) => transfer("sending", ids),
+    update: (ids: BookId[]) => transfer("updating", ids),
     addToCollection,
     sendReviewed,
   };

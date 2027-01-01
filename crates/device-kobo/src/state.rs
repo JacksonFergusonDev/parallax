@@ -18,16 +18,14 @@
 
 use std::collections::BTreeMap;
 use std::fs;
-use std::io::Read;
 use std::path::{Path, PathBuf};
 
 use chrono::{SecondsFormat, Utc};
-use parallax_types::{ContentId, DeviceSerial, Recorded, text_enum};
+use parallax_types::{BookId, ContentId, DevicePath, DeviceSerial, FileHash, Recorded, text_enum};
 use serde::{Deserialize, Serialize};
-use sha2::{Digest, Sha256};
 
 use crate::KoboDevice;
-use crate::db::ONBOARD_PREFIX;
+use crate::db::onboard_content_id;
 
 pub const STATE_DIR: &str = ".parallax";
 const LEGACY_STATE_DIR: &str = ".erc";
@@ -62,11 +60,11 @@ pub struct DeviceRecord {
 pub struct ManagedBook {
     pub content_id: ContentId,
     /// Relative to the mount point.
-    pub path: String,
+    pub path: DevicePath,
     /// The desktop library's id for the book, when it came from the library.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub library_book: Option<i64>,
-    pub sha256: String,
+    pub library_book: Option<BookId>,
+    pub sha256: FileHash,
     pub size: u64,
     pub first_written: String,
     pub last_written: String,
@@ -163,8 +161,8 @@ impl LogEntry {
         }
     }
 
-    pub fn ids(mut self, ids: impl IntoIterator<Item = impl Into<ContentId>>) -> Self {
-        self.content_ids = ids.into_iter().map(Into::into).collect();
+    pub fn ids(mut self, ids: impl IntoIterator<Item = ContentId>) -> Self {
+        self.content_ids = ids.into_iter().collect();
         self
     }
 
@@ -178,10 +176,10 @@ impl LogEntry {
 #[derive(Debug, Clone)]
 pub enum BookChange {
     Written {
-        path: String,
-        sha256: String,
+        path: DevicePath,
+        sha256: FileHash,
         size: u64,
-        library_book: Option<i64>,
+        library_book: Option<BookId>,
     },
     Removed {
         content_id: ContentId,
@@ -191,10 +189,10 @@ pub enum BookChange {
 impl BookChange {
     /// `src` is the local file that was copied to `path`; hashed now, while
     /// it still exists.
-    pub fn written(path: &str, src: &Path, library_book: Option<i64>) -> Option<Self> {
-        let (sha256, size) = hash_file(src).ok()?;
+    pub fn written(path: &DevicePath, src: &Path, library_book: Option<BookId>) -> Option<Self> {
+        let (sha256, size) = FileHash::of_file(src).ok()?;
         Some(Self::Written {
-            path: path.to_owned(),
+            path: path.clone(),
             sha256,
             size,
             library_book,
@@ -401,7 +399,7 @@ fn apply_change(books: &mut BTreeMap<ContentId, ManagedBook>, change: BookChange
             size,
             library_book,
         } => {
-            let content_id = ContentId::new(format!("{ONBOARD_PREFIX}{path}"));
+            let content_id = onboard_content_id(&path);
             let at = now();
             let previous = books.remove(&content_id);
             books.insert(
@@ -486,30 +484,18 @@ fn write_atomic(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     Ok(())
 }
 
-fn hash_file(path: &Path) -> std::io::Result<(String, u64)> {
-    let mut file = fs::File::open(path)?;
-    let mut hasher = Sha256::new();
-    let mut buf = vec![0u8; 1 << 16];
-    let mut size = 0u64;
-    loop {
-        let n = file.read(&mut buf)?;
-        if n == 0 {
-            break;
-        }
-        hasher.update(&buf[..n]);
-        size += n as u64;
-    }
-    let hex = hasher
-        .finalize()
-        .iter()
-        .map(|b| format!("{b:02x}"))
-        .collect();
-    Ok((hex, size))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_managed_book_is_written_as_plain_text_and_numbers() {
+        // As it is on Kobos that Parallax has already written to.
+        let json = r#"{"content_id":"file:///mnt/onboard/KEpub/A.kepub.epub","path":"KEpub/A.kepub.epub","library_book":42,"sha256":"ab12","size":3,"first_written":"2026-11-05T12:00:00Z","last_written":"2026-11-05T12:00:00Z","parallax_version":"0.1.0","writes":1}"#;
+        let book: ManagedBook = serde_json::from_str(json).unwrap();
+        assert_eq!(book.library_book, Some(BookId::new(42)));
+        assert_eq!(serde_json::to_string(&book).unwrap(), json);
+    }
 
     #[test]
     fn a_logged_operation_keeps_its_name_even_when_unknown() {

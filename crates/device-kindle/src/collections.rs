@@ -6,13 +6,15 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use parallax_types::DevicePath;
+
 use crate::storage::Storage;
 
 pub const COLLECTIONS_FILE: &str = "system/collections.json";
 
 /// Collection names for each book path ("documents/…"), when the file exists.
 pub fn read(storage: &dyn Storage) -> BTreeMap<String, BTreeSet<String>> {
-    let Ok(data) = storage.read(COLLECTIONS_FILE) else {
+    let Ok(data) = storage.read(&COLLECTIONS_FILE.into()) else {
         return BTreeMap::new();
     };
     parse(&data)
@@ -40,8 +42,8 @@ pub fn parse(data: &[u8]) -> BTreeMap<String, BTreeSet<String>> {
 }
 
 /// A book's collections from [`parse`]'s result.
-pub fn for_path(by_hash: &BTreeMap<String, BTreeSet<String>>, path: &str) -> Vec<String> {
-    let hash = sha1_smol::Sha1::from(format!("/mnt/us/{}", path.trim_matches('/')))
+pub fn for_path(by_hash: &BTreeMap<String, BTreeSet<String>>, path: &DevicePath) -> Vec<String> {
+    let hash = sha1_smol::Sha1::from(format!("/mnt/us/{}", path.as_str().trim_matches('/')))
         .digest()
         .to_string();
     by_hash
@@ -62,8 +64,8 @@ mod tests {
             r##"{{"Stoics@en-US": {{"items": ["*{hash}", "#B000FA5ZEG^EBOK"], "lastAccess": 1}}, "Bad": 3}}"##
         );
         let parsed = parse(json.as_bytes());
-        assert_eq!(for_path(&parsed, "documents/Book.azw3"), ["Stoics"]);
-        assert!(for_path(&parsed, "documents/Other.azw3").is_empty());
+        assert_eq!(for_path(&parsed, &"documents/Book.azw3".into()), ["Stoics"]);
+        assert!(for_path(&parsed, &"documents/Other.azw3".into()).is_empty());
         assert!(parse(b"not json").is_empty());
     }
 }

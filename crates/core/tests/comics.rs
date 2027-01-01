@@ -7,7 +7,7 @@ use std::path::Path;
 use parallax_convert::amazon::InProcess;
 use parallax_core::health::{Check, check_library};
 use parallax_core::ingest::import_file;
-use parallax_library::{Format, ImportOutcome, Library};
+use parallax_library::{BookId, Format, ImportOutcome, Library};
 use zip::ZipWriter;
 use zip::write::SimpleFileOptions;
 
@@ -68,7 +68,7 @@ fn check_library_reads_comics_as_comics() {
     let messy_id = id(library.import(&messy).unwrap());
 
     let findings = check_library(&mut library, |_, _| {}).unwrap();
-    let about = |book: i64| -> Vec<Check> {
+    let about = |book: BookId| -> Vec<Check> {
         findings
             .iter()
             .filter(|f| f.book_ids.contains(&book))
@@ -150,14 +150,13 @@ fn comic_enrichment_uses_the_embedded_issue_and_preserves_local_details() {
     assert!(details.values.publisher.is_none());
 
     let accepted = [Accepted {
-        book_id: books[0].id,
         authors: vec!["Must not replace a saved author".into()],
         details: Some(Details {
             publisher: Some("Must not replace a saved publisher".into()),
             ..details.values.clone()
         }),
         record: proposed.record.clone(),
-        ..Accepted::default()
+        ..Accepted::none(books[0].id)
     }];
     let applied = enhance::apply(&mut library, &accepted).unwrap();
     assert_eq!(applied[0].authors, ["Local Author"]);

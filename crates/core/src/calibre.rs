@@ -22,6 +22,7 @@ use parallax_library::{
     CoverImage, ImportOutcome, Library, LibraryHandle, SnapshotOp, file_hash, stage,
     stage_converted,
 };
+use parallax_types::{BookId, int_id};
 use rusqlite::config::DbConfig;
 use rusqlite::limits::Limit;
 use rusqlite::{Connection, OpenFlags};
@@ -69,10 +70,15 @@ pub enum Error {
     UnsafeDatabase(String),
 }
 
+int_id! {
+    /// A book in calibre's library, which isn't its id in this one.
+    CalibreId
+}
+
 /// A book as calibre's database describes it.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct CalibreBook {
-    pub id: i64,
+    pub id: CalibreId,
     pub uuid: Option<String>,
     pub title: String,
     pub authors: Vec<String>,
@@ -214,12 +220,12 @@ fn read_library_with_limits(
         "SELECT l.book, g.lang_code FROM books_languages_link l JOIN languages g ON g.id = l.lang_code ORDER BY l.item_order",
     )?;
     let mut comments = grouped(&conn, "SELECT book, text FROM comments")?;
-    let mut identifiers: HashMap<i64, Vec<(String, String)>> = HashMap::new();
+    let mut identifiers: HashMap<CalibreId, Vec<(String, String)>> = HashMap::new();
     {
         let mut stmt = conn.prepare("SELECT book, type, val FROM identifiers ORDER BY id")?;
         let rows = stmt.query_map([], |r| {
             Ok((
-                r.get::<_, i64>(0)?,
+                r.get::<_, CalibreId>(0)?,
                 r.get::<_, String>(1)?,
                 r.get::<_, String>(2)?,
             ))
@@ -232,12 +238,12 @@ fn read_library_with_limits(
                 .push((scheme.to_lowercase(), value));
         }
     }
-    let mut formats: HashMap<i64, Vec<(String, String)>> = HashMap::new();
+    let mut formats: HashMap<CalibreId, Vec<(String, String)>> = HashMap::new();
     {
         let mut stmt = conn.prepare("SELECT book, format, name FROM data")?;
         let rows = stmt.query_map([], |r| {
             Ok((
-                r.get::<_, i64>(0)?,
+                r.get::<_, CalibreId>(0)?,
                 r.get::<_, String>(1)?,
                 r.get::<_, String>(2)?,
             ))
@@ -253,7 +259,7 @@ fn read_library_with_limits(
     )?;
     let rows = stmt.query_map([], |r| {
         Ok((
-            r.get::<_, i64>(0)?,
+            r.get::<_, CalibreId>(0)?,
             r.get::<_, Option<String>>(1)?,
             r.get::<_, String>(2)?,
             r.get::<_, Option<f64>>(3)?,
@@ -423,11 +429,11 @@ fn is_virtual_table_sql(sql: &str) -> bool {
 }
 
 /// `book id → values` from a two-column query.
-fn grouped(conn: &Connection, sql: &str) -> rusqlite::Result<HashMap<i64, Vec<String>>> {
-    let mut map: HashMap<i64, Vec<String>> = HashMap::new();
+fn grouped(conn: &Connection, sql: &str) -> rusqlite::Result<HashMap<CalibreId, Vec<String>>> {
+    let mut map: HashMap<CalibreId, Vec<String>> = HashMap::new();
     let mut stmt = conn.prepare(sql)?;
     for row in stmt.query_map([], |r| {
-        Ok((r.get::<_, i64>(0)?, r.get::<_, Option<String>>(1)?))
+        Ok((r.get::<_, CalibreId>(0)?, r.get::<_, Option<String>>(1)?))
     })? {
         let (book, value) = row?;
         if let Some(value) = value.filter(|v| !v.trim().is_empty()) {
@@ -484,7 +490,7 @@ pub fn preview(library: &Library, books: &[CalibreBook]) -> CalibrePreview {
 }
 
 /// The library book this calibre book already is, if any.
-fn existing(library: &Library, book: &CalibreBook) -> Option<i64> {
+fn existing(library: &Library, book: &CalibreBook) -> Option<BookId> {
     if let Some(id) = book
         .uuid
         .as_deref()
@@ -517,11 +523,11 @@ fn identifiers(book: &CalibreBook) -> Vec<Identifier> {
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum CalibreImport {
     Added {
-        book_id: i64,
+        book_id: BookId,
     },
     /// Already in this library; left as it is.
     Matched {
-        book_id: i64,
+        book_id: BookId,
     },
     Skipped {
         reason: String,
@@ -533,7 +539,7 @@ type CalibreImportResult<E> = Result<CalibreImport, E>;
 #[derive(Debug, Serialize)]
 #[cfg_attr(feature = "bindings", derive(specta::Type))]
 pub struct CalibreImportOutcome {
-    pub calibre_id: i64,
+    pub calibre_id: CalibreId,
     pub title: String,
     #[serde(serialize_with = "crate::wire::result")]
     #[cfg_attr(feature = "bindings", specta(type = CalibreImportResult<String>))]
@@ -574,7 +580,7 @@ fn import_one(
     amazon: &dyn Converter,
     book: &CalibreBook,
 ) -> Result<CalibreImport, ingest::Error> {
-    let link = |library: &Library, book_id: i64| match &book.uuid {
+    let link = |library: &Library, book_id: BookId| match &book.uuid {
         Some(uuid) => library.record_calibre_link(uuid, book_id),
         None => Ok(()),
     };
@@ -679,7 +685,7 @@ mod tests {
     #[test]
     fn outcomes_serialize_failures_as_their_message() {
         let outcome = |result| CalibreImportOutcome {
-            calibre_id: 3,
+            calibre_id: CalibreId::new(3),
             title: "Dune".into(),
             result,
         };
@@ -692,7 +698,10 @@ mod tests {
             r#"{"calibre_id":3,"title":"Dune","result":{"Err":"not a valid EPUB: no spine"}}"#
         );
         assert_eq!(
-            serde_json::to_string(&outcome(Ok(CalibreImport::Matched { book_id: 1 }))).unwrap(),
+            serde_json::to_string(&outcome(Ok(CalibreImport::Matched {
+                book_id: BookId::new(1)
+            })))
+            .unwrap(),
             r#"{"calibre_id":3,"title":"Dune","result":{"Ok":{"kind":"matched","book_id":1}}}"#
         );
     }

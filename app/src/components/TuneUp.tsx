@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import type { Proposal, Review } from "../api/bindings";
+import type { BookId, DeviceAddress, Proposal, Review } from "../api/bindings";
 import { reviewBooks } from "../api/imports";
 import { enhancePropose, onEnhanceProgress } from "../api/metadata";
 import { tuneUpSave, tuneUpStart } from "../api/upkeep";
@@ -21,9 +21,9 @@ export interface TunedUp {
 
 interface Props {
   /** The whole library. */
-  ids: number[];
+  ids: BookId[];
   /** A connected Kobo whose series and folders are used as clues. */
-  mount: string | null;
+  mount: DeviceAddress | null;
   /** Something was saved; the library should be reloaded. */
   onChanged: () => Promise<void>;
   onDone: (result: TunedUp) => void;

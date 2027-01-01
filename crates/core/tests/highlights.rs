@@ -10,9 +10,9 @@ use parallax_core::highlights::{
 };
 use parallax_epub::Identifier;
 use parallax_library::HighlightColor;
-use parallax_library::{Book, Highlight, Source};
+use parallax_library::{Book, BookId, FileHash, Highlight, Source};
 
-fn book(id: i64, title: &str, author: &str) -> Book {
+fn book(id: BookId, title: &str, author: &str) -> Book {
     Book {
         id,
         title: title.into(),
@@ -47,7 +47,7 @@ fn book(id: i64, title: &str, author: &str) -> Book {
     }
 }
 
-fn highlight(book_id: i64, key: &str, text: &str) -> Highlight {
+fn highlight(book_id: BookId, key: &str, text: &str) -> Highlight {
     Highlight {
         key: key.into(),
         book_id,
@@ -64,10 +64,15 @@ fn highlight(book_id: i64, key: &str, text: &str) -> Highlight {
     }
 }
 
-fn ids(books: &[Book]) -> HashMap<i64, String> {
+fn ids(books: &[Book]) -> HashMap<BookId, FileHash> {
     books
         .iter()
-        .map(|b| (b.id, format!("{:016x}{}", b.id, "0".repeat(48))))
+        .map(|b| {
+            (
+                b.id,
+                format!("{:016x}{}", b.id.get(), "0".repeat(48)).into(),
+            )
+        })
         .collect()
 }
 
@@ -87,13 +92,17 @@ fn run(dir: &Path, books: &[Book], items: &[Highlight]) -> parallax_core::highli
 #[test]
 fn writes_a_file_for_each_book() {
     let dir = tempfile::tempdir().unwrap();
-    let books = [book(1, "Dune", "Frank Herbert")];
-    let mut removed = highlight(1, "b", "Line one\nLine two");
+    let books = [book(BookId::new(1), "Dune", "Frank Herbert")];
+    let mut removed = highlight(BookId::new(1), "b", "Line one\nLine two");
     removed.chapter = None;
     removed.note = Some("A note".into());
     removed.sources = vec![Source::Kobo, Source::Parallax];
     removed.on_device = Some(false);
-    let report = run(dir.path(), &books, &[highlight(1, "a", "Fear."), removed]);
+    let report = run(
+        dir.path(),
+        &books,
+        &[highlight(BookId::new(1), "a", "Fear."), removed],
+    );
     assert_eq!(report.created, ["Dune - Frank Herbert.md"]);
     let text = fs::read_to_string(dir.path().join(&report.created[0])).unwrap();
     for expected in [
@@ -110,15 +119,18 @@ fn writes_a_file_for_each_book() {
 #[test]
 fn exporting_again_updates_only_files_left_as_they_were() {
     let dir = tempfile::tempdir().unwrap();
-    let books = [book(1, "Dune", "Frank Herbert")];
-    let first = [highlight(1, "a", "One.")];
+    let books = [book(BookId::new(1), "Dune", "Frank Herbert")];
+    let first = [highlight(BookId::new(1), "a", "One.")];
     let name = run(dir.path(), &books, &first).created.remove(0);
     let path = dir.path().join(&name);
 
     let again = run(dir.path(), &books, &first);
     assert_eq!(again.unchanged, std::slice::from_ref(&name));
 
-    let two = [highlight(1, "a", "One."), highlight(1, "b", "Two.")];
+    let two = [
+        highlight(BookId::new(1), "a", "One."),
+        highlight(BookId::new(1), "b", "Two."),
+    ];
     let report = run(dir.path(), &books, &two);
     assert_eq!(report.updated, std::slice::from_ref(&name));
     assert!(fs::read_to_string(&path).unwrap().contains("> Two."));
@@ -131,7 +143,10 @@ fn exporting_again_updates_only_files_left_as_they_were() {
     assert_eq!(names(dir.path()), std::slice::from_ref(&name));
 
     // Something new: it goes beside the edited file.
-    let three = [highlight(1, "a", "One."), highlight(1, "c", "Three.")];
+    let three = [
+        highlight(BookId::new(1), "a", "One."),
+        highlight(BookId::new(1), "c", "Three."),
+    ];
     let report = run(dir.path(), &books, &three);
     assert_eq!(report.kept.len(), 1);
     assert_eq!(report.kept[0].file, name);
@@ -160,20 +175,32 @@ fn exporting_again_updates_only_files_left_as_they_were() {
 #[test]
 fn a_changed_line_ending_or_a_rename_is_respected() {
     let dir = tempfile::tempdir().unwrap();
-    let mut books = [book(1, "Dune", "Frank Herbert")];
-    let name = run(dir.path(), &books, &[highlight(1, "a", "One.")])
-        .created
-        .remove(0);
+    let mut books = [book(BookId::new(1), "Dune", "Frank Herbert")];
+    let name = run(
+        dir.path(),
+        &books,
+        &[highlight(BookId::new(1), "a", "One.")],
+    )
+    .created
+    .remove(0);
     fs::rename(dir.path().join(&name), dir.path().join("Mine.md")).unwrap();
     books[0].title = "Dune, revised".into();
-    let report = run(dir.path(), &books, &[highlight(1, "a", "One.")]);
+    let report = run(
+        dir.path(),
+        &books,
+        &[highlight(BookId::new(1), "a", "One.")],
+    );
     assert_eq!(report.updated, ["Mine.md"], "found by its id, not its name");
 
     let crlf = fs::read_to_string(dir.path().join("Mine.md"))
         .unwrap()
         .replace('\n', "\r\n");
     fs::write(dir.path().join("Mine.md"), &crlf).unwrap();
-    let report = run(dir.path(), &books, &[highlight(1, "a", "Changed.")]);
+    let report = run(
+        dir.path(),
+        &books,
+        &[highlight(BookId::new(1), "a", "Changed.")],
+    );
     assert_eq!(report.kept[0].file, "Mine.md");
     assert_eq!(
         fs::read_to_string(dir.path().join("Mine.md")).unwrap(),
@@ -186,8 +213,12 @@ fn never_writes_over_a_file_it_did_not_make() {
     let dir = tempfile::tempdir().unwrap();
     // Differs only in case, which macOS and Windows treat as the same file.
     fs::write(dir.path().join("dune - frank herbert.md"), "my notes").unwrap();
-    let books = [book(1, "Dune", "Frank Herbert")];
-    let report = run(dir.path(), &books, &[highlight(1, "a", "One.")]);
+    let books = [book(BookId::new(1), "Dune", "Frank Herbert")];
+    let report = run(
+        dir.path(),
+        &books,
+        &[highlight(BookId::new(1), "a", "One.")],
+    );
     assert_eq!(report.kept[0].written_as, "Dune - Frank Herbert (2).md");
     assert_eq!(
         fs::read_to_string(dir.path().join("dune - frank herbert.md")).unwrap(),
@@ -199,10 +230,13 @@ fn never_writes_over_a_file_it_did_not_make() {
 fn books_with_the_same_title_get_their_own_files() {
     let dir = tempfile::tempdir().unwrap();
     let books = [
-        book(1, "Dune", "Frank Herbert"),
-        book(2, "DUNE", "Frank Herbert"),
+        book(BookId::new(1), "Dune", "Frank Herbert"),
+        book(BookId::new(2), "DUNE", "Frank Herbert"),
     ];
-    let items = [highlight(1, "a", "One."), highlight(2, "b", "Two.")];
+    let items = [
+        highlight(BookId::new(1), "a", "One."),
+        highlight(BookId::new(2), "b", "Two."),
+    ];
     let report = run(dir.path(), &books, &items);
     assert_eq!(report.created.len(), 2);
     assert!(report.kept.is_empty());
@@ -214,7 +248,7 @@ fn books_with_the_same_title_get_their_own_files() {
 #[test]
 fn file_names_work_everywhere() {
     let stem = |title: &str| {
-        let mut b = book(1, title, "A");
+        let mut b = book(BookId::new(1), title, "A");
         b.authors.clear();
         file_stem(&b)
     };
@@ -240,8 +274,8 @@ fn markdown_is_escaped() {
         ),
         "\\# not a heading\n\\- not a list\n12\\. nor this\nnor code \\[\\[link\\]\\] \\<b\\> \\*x\\* \\%\\%hidden\\%\\% \\#tag"
     );
-    let books = [book(1, "A *Title*", "An_Author")];
-    let items = [highlight(1, "a", "> quoted")];
+    let books = [book(BookId::new(1), "A *Title*", "An_Author")];
+    let items = [highlight(BookId::new(1), "a", "> quoted")];
     let out = markdown(&group(&books, &items));
     assert!(out.contains("## A \\*Title\\*\n\nAn\\_Author\n"), "{out}");
     assert!(out.contains("> \\> quoted\n"), "{out}");
@@ -249,8 +283,8 @@ fn markdown_is_escaped() {
 
 #[test]
 fn json_and_csv_hold_every_field() {
-    let books = [book(1, "Dune", "Frank Herbert")];
-    let mut item = highlight(1, "a", "=HYPERLINK(\"x\")");
+    let books = [book(BookId::new(1), "Dune", "Frank Herbert")];
+    let mut item = highlight(BookId::new(1), "a", "=HYPERLINK(\"x\")");
     item.note = Some("-2, and a \"quote\"\nover two lines".into());
     item.color = Some(HighlightColor::Blue);
     item.on_device = Some(false);
@@ -278,13 +312,19 @@ fn json_and_csv_hold_every_field() {
 #[test]
 fn books_with_the_same_title_are_each_updated_in_place() {
     let dir = tempfile::tempdir().unwrap();
-    let books = [book(1, "Dune", "A"), book(2, "Dune", "A")];
-    let first = [highlight(1, "a", "One."), highlight(2, "b", "Two.")];
+    let books = [
+        book(BookId::new(1), "Dune", "A"),
+        book(BookId::new(2), "Dune", "A"),
+    ];
+    let first = [
+        highlight(BookId::new(1), "a", "One."),
+        highlight(BookId::new(2), "b", "Two."),
+    ];
     let created = run(dir.path(), &books, &first).created;
     assert_eq!(created, ["Dune - A.md", "Dune - A (2).md"]);
     let next = [
-        highlight(1, "a", "One again."),
-        highlight(2, "b", "Two again."),
+        highlight(BookId::new(1), "a", "One again."),
+        highlight(BookId::new(2), "b", "Two again."),
     ];
     let report = run(dir.path(), &books, &next);
     assert_eq!(report.updated, created);

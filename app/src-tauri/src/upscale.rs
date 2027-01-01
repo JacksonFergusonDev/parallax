@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
+use parallax_library::BookId;
 use parallax_upscale::{CoreMl, Model};
 use tauri::{AppHandle, Manager};
 
@@ -71,7 +72,7 @@ impl Upscaler {
         }
     }
 
-    pub fn after_file(&self, id: i64, run: u64) -> PathBuf {
+    pub fn after_file(&self, id: BookId, run: u64) -> PathBuf {
         self.previews.join(format!("{id}-{run}-after.png"))
     }
 }

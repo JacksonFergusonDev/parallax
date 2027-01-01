@@ -11,6 +11,7 @@ import { setPlatformForTest } from "./platform";
 import { collator } from "./sort";
 import { readCache } from "./readCache";
 import type { Book } from "./api/library";
+import { bookId } from "./dev/ids";
 
 vi.mock("@tauri-apps/api/core", () => ({
   Channel: class {},
@@ -33,7 +34,7 @@ vi.mock("@tauri-apps/plugin-dialog", () => ({
 
 const COUNT = 5000;
 const books: Book[] = Array.from({ length: COUNT }, (_, i) => ({
-  id: i + 1,
+  id: bookId(i + 1),
   title: `Book ${String(i + 1).padStart(5, "0")}`,
   authors: ["Author"],
   series: i % 2 ? `Series ${String(i % 400).padStart(3, "0")}` : null,

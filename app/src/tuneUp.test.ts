@@ -1,9 +1,10 @@
 import { describe, expect, it } from "vitest";
 import type { Proposal } from "./api/bindings";
 import { batches, fixedLines, splitSure } from "./tuneUp";
+import { bookId, bookIds } from "./dev/ids";
 
 const proposal = (over: Partial<Proposal>): Proposal => ({
-  book_id: 1,
+  book_id: bookId(1),
   series: null,
   genres: [],
   problems: [],
@@ -17,7 +18,7 @@ const genre = (name: string, confident: boolean) => ({
 
 describe("batches", () => {
   it("covers every book once", () => {
-    expect(batches([1, 2, 3, 4, 5], 2)).toEqual([[1, 2], [3, 4], [5]]);
+    expect(batches(bookIds(1, 2, 3, 4, 5), 2)).toEqual([[1, 2], [3, 4], [5]]);
     expect(batches([], 2)).toEqual([]);
   });
 });
@@ -66,7 +67,7 @@ describe("splitSure", () => {
   it("saves nothing that's only a guess", () => {
     const { accepted, unsure } = splitSure([
       proposal({ genres: [genre("History", false)] }),
-      proposal({ book_id: 2 }),
+      proposal({ book_id: bookId(2) }),
     ]);
     expect(accepted).toEqual([]);
     expect(unsure.map((p) => p.book_id)).toEqual([1]);

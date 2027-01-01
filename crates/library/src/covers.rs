@@ -6,6 +6,7 @@ use std::io;
 use std::path::PathBuf;
 
 use parallax_epub::Epub;
+use parallax_types::BookId;
 use rusqlite::params;
 use serde::Serialize;
 
@@ -47,13 +48,13 @@ impl CoverQuality {
 impl Library {
     /// Width and height of the cover sent to devices: the custom one if set,
     /// else the EPUB's own.
-    pub fn cover_size(&self, id: i64) -> Option<(u32, u32)> {
+    pub fn cover_size(&self, id: BookId) -> Option<(u32, u32)> {
         self.book_files(id).cover_size()
     }
 
     /// A book's file, held for reading it on other threads and without the
     /// library.
-    pub fn book_files(&self, id: i64) -> BookFiles {
+    pub fn book_files(&self, id: BookId) -> BookFiles {
         let custom_cover = self.custom_cover_file(id);
         BookFiles {
             book: self.book_file(id),
@@ -63,20 +64,20 @@ impl Library {
         }
     }
 
-    pub fn cover_file(&self, id: i64) -> Option<PathBuf> {
+    pub fn cover_file(&self, id: BookId) -> Option<PathBuf> {
         let path = self.book_dir(id).join("cover.jpg");
         path.is_file().then_some(path)
     }
 
     /// Uses `image` (any common format) as the book's cover from now on.
-    pub fn set_cover(&mut self, id: i64, image: &[u8]) -> Result<Book> {
+    pub fn set_cover(&mut self, id: BookId, image: &[u8]) -> Result<Book> {
         self.book(id)?;
         self.store_cover(id, &CoverImage::read(image)?, false)
     }
 
     /// Makes `cover` the book's cover. `upscaled` remembers that it's the
     /// upscaler's work.
-    pub fn store_cover(&mut self, id: i64, cover: &CoverImage, upscaled: bool) -> Result<Book> {
+    pub fn store_cover(&mut self, id: BookId, cover: &CoverImage, upscaled: bool) -> Result<Book> {
         self.book(id)?;
         let path = self.custom_cover_file(id);
         fs::write(&path, &cover.jpeg).map_err(|e| io_err(&path, e))?;
@@ -93,7 +94,7 @@ impl Library {
     }
 
     /// Goes back to the cover inside the EPUB.
-    pub fn reset_cover(&mut self, id: i64) -> Result<Book> {
+    pub fn reset_cover(&mut self, id: BookId) -> Result<Book> {
         self.book(id)?;
         let _ = fs::remove_file(self.custom_cover_file(id));
         let thumb = self.book_dir(id).join("cover.jpg");
@@ -117,7 +118,7 @@ impl Library {
         self.book(id)
     }
 
-    pub(crate) fn custom_cover_file(&self, id: i64) -> PathBuf {
+    pub(crate) fn custom_cover_file(&self, id: BookId) -> PathBuf {
         self.book_dir(id).join("custom-cover.jpg")
     }
 }

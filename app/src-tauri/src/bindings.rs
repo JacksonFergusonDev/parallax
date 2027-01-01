@@ -15,7 +15,8 @@ use std::io;
 use std::path::Path;
 
 use specta::datatype::{
-    DataType, Fields, Generic, NamedDataType, NamedReferenceType, Primitive, Reference,
+    DataType, Fields, Generic, NamedDataType, NamedReference, NamedReferenceType, Primitive,
+    Reference,
 };
 use specta::{FormatError, Type, Types};
 use specta_serde::{Phase, PhasesFormat, select_phase_datatype};
@@ -183,6 +184,7 @@ impl LanguageExt for Bindings<'_> {
             .map_err(io::Error::other)?;
         name_directions(&mut types, &config.commands, &events)?;
         rename(&mut types)?;
+        brand(&mut types);
         *self.0 = write(&types, &config.commands, &events)?;
         Ok(())
     }
@@ -334,6 +336,41 @@ fn rename(types: &mut Types) -> Result<(), Error> {
     }
 }
 
+/// Marks each type that's only text or a number by another name, as the ids
+/// are. To TypeScript an alias is the same as what it stands for, so without
+/// this a window could still pass one kind of id for another.
+fn brand(types: &mut Types) {
+    types.for_each_named_mut(|declared| {
+        let Some(DataType::Struct(body)) = &declared.ty else {
+            return;
+        };
+        let Fields::Unnamed(wrapped) = &body.fields else {
+            return;
+        };
+        let [only] = wrapped.fields.as_slice() else {
+            return;
+        };
+        let plain = match only.ty.as_ref().map(underneath) {
+            Some(DataType::Primitive(Primitive::str)) => "string",
+            Some(DataType::Primitive(_)) => "number",
+            _ => return,
+        };
+        let branded = format!("{plain} & Brand<\"{}\">", declared.name);
+        declared.ty = Some(define(branded).into());
+    });
+}
+
+/// What `dt` is written as: specta describes `String` as a reference to text.
+fn underneath(dt: &DataType) -> &DataType {
+    match dt {
+        DataType::Reference(Reference::Named(NamedReference {
+            inner: NamedReferenceType::Inline { dt, .. },
+            ..
+        })) => dt,
+        _ => dt,
+    }
+}
+
 fn write(
     types: &Types,
     commands: &[Command],
@@ -366,6 +403,9 @@ fn write_windows(
     let mut out = format!("import type {{ {CHANNEL} }} from \"@tauri-apps/api/core\";\n\n");
     out += "/** A Rust result inside an answer. A command's own failure rejects instead. */\n";
     out += "export type Result<T, E> = { Ok: T } | { Err: E };\n\n";
+    out += "declare const brand: unique symbol;\n\n";
+    out += "/** Tells apart types that are the same text or number underneath. */\n";
+    out += "export type Brand<Name extends string> = { readonly [brand]: Name };\n\n";
     out += "/** Each command's arguments and answer. */\nexport interface Commands {\n";
     for command in commands {
         let mut args = Vec::new();

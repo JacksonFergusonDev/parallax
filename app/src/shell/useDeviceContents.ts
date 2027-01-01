@@ -4,7 +4,9 @@
 // for the next.
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type {
+  BookId,
   Collection,
+  ContentId,
   DeviceBook,
   DeviceInfo,
   OnDevice,
@@ -18,8 +20,8 @@ import type { BookFacts } from "../libraryFilter";
 
 type DeviceChange = "updated" | "removed";
 
-const NO_CHANGES = new Map<number, DeviceChange>();
-const NO_COPIES = new Map<number, OnDevice>();
+const NO_CHANGES = new Map<BookId, DeviceChange>();
+const NO_COPIES = new Map<BookId, OnDevice>();
 
 export function useDeviceContents(device: DeviceInfo | null, books: Book[]) {
   /** The connection answers are wanted for; null once it ends. */
@@ -27,18 +29,18 @@ export function useDeviceContents(device: DeviceInfo | null, books: Book[]) {
   const copyRequest = useRef(0);
   const [copies, setCopies] = useState<{
     device: DeviceInfo;
-    byId: Map<number, OnDevice>;
+    byId: Map<BookId, OnDevice>;
   } | null>(null);
   const onDevice = copies?.device === device ? copies.byId : NO_COPIES;
   const [changed, setChanged] = useState<{
     device: DeviceInfo;
-    byId: Map<number, DeviceChange>;
+    byId: Map<BookId, DeviceChange>;
   } | null>(null);
   const changes = changed?.device === device ? changed.byId : NO_CHANGES;
   const [collections, setCollections] = useState<Collection[]>([]);
   const [catalog, setCatalog] = useState<{
     device: DeviceInfo;
-    byId: Map<string, DeviceBook>;
+    byId: Map<ContentId, DeviceBook>;
   } | null>(null);
   /** Counts what may have changed the device, for views that read it. */
   const [revision, setRevision] = useState(0);
@@ -119,7 +121,7 @@ export function useDeviceContents(device: DeviceInfo | null, books: Book[]) {
   }, [device, onDevice, collections, revision]);
 
   const markChanged = useCallback(
-    (target: DeviceInfo, ids: number[], change: DeviceChange) => {
+    (target: DeviceInfo, ids: BookId[], change: DeviceChange) => {
       if (!ids.length || active.current !== target) return;
       setChanged((previous) => {
         const byId = new Map(previous?.device === target ? previous.byId : []);
@@ -130,11 +132,11 @@ export function useDeviceContents(device: DeviceInfo | null, books: Book[]) {
     [],
   );
   const markUpdated = useCallback(
-    (target: DeviceInfo, ids: number[]) => markChanged(target, ids, "updated"),
+    (target: DeviceInfo, ids: BookId[]) => markChanged(target, ids, "updated"),
     [markChanged],
   );
   const markRemoved = useCallback(
-    (target: DeviceInfo, ids: number[]) => {
+    (target: DeviceInfo, ids: BookId[]) => {
       if (!ids.length || active.current !== target) return;
       markChanged(target, ids, "removed");
       setCopies((previous) => {
@@ -181,7 +183,7 @@ export function useDeviceContents(device: DeviceInfo | null, books: Book[]) {
   );
   const libraryBooks = useMemo(() => {
     const byId = new Map(books.map((b) => [b.id, b]));
-    const map = new Map<string, Book>();
+    const map = new Map<ContentId, Book>();
     for (const o of onDevice.values()) {
       const b = byId.get(o.book_id);
       if (b) map.set(o.content_id, b);

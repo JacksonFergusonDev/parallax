@@ -7,7 +7,7 @@ use clap::Args;
 use parallax_core::duplicates::device_duplicates;
 use parallax_core::kobo::catalog::remove_from_device;
 use parallax_core::kobo::reading::change_reading_status;
-use parallax_device::{ContentId, DeviceBook, ReadStatus};
+use parallax_device::{ContentId, DeviceBook, DevicePath, ReadStatus};
 use parallax_library::Library;
 
 use super::{Source, app_library, content_ids, find_kobo};
@@ -131,7 +131,7 @@ pub fn duplicates(mount: Option<&Path>, library: Option<PathBuf>, json: bool) ->
                 status_of(b),
                 b.title,
                 b.author.as_deref().unwrap_or("?"),
-                b.path.as_deref().unwrap_or(&b.id),
+                b.path.as_ref().map_or(b.id.as_str(), DevicePath::as_str),
             );
         }
     }

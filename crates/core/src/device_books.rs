@@ -3,7 +3,7 @@
 //! or importing each one.
 
 use parallax_device::DeviceBook;
-use parallax_types::{ContentId, DevicePath};
+use parallax_types::{BookId, ContentId, DevicePath};
 use serde::Serialize;
 
 use crate::ingest;
@@ -20,7 +20,7 @@ pub struct CatalogBook {
 #[derive(Debug, Clone, Serialize)]
 #[cfg_attr(feature = "bindings", derive(specta::Type))]
 pub struct OnDevice {
-    pub book_id: i64,
+    pub book_id: BookId,
     pub device_path: DevicePath,
     pub content_id: ContentId,
     pub sent_at: String,
@@ -46,7 +46,7 @@ type RemoveResult<E> = Result<(), E>;
 #[cfg_attr(feature = "bindings", derive(specta::Type))]
 pub struct RemoveOutcome {
     pub content_id: ContentId,
-    pub book_id: Option<i64>,
+    pub book_id: Option<BookId>,
     #[serde(serialize_with = "crate::wire::result")]
     #[cfg_attr(feature = "bindings", specta(type = RemoveResult<String>))]
     pub result: RemoveResult<RemoveError>,
@@ -59,11 +59,11 @@ const _: fn(RemoveOutcome) -> RemoveResult<RemoveError> = |outcome| outcome.resu
 pub enum DeviceImport {
     /// Added as a new library book.
     Added {
-        book_id: i64,
+        book_id: BookId,
     },
     /// The library already had this book; the device copy is now linked.
     Linked {
-        book_id: i64,
+        book_id: BookId,
     },
     Skipped {
         reason: String,
@@ -130,7 +130,7 @@ mod tests {
         let imported = DeviceImportOutcome {
             content_id: "a".into(),
             title: "Dune".into(),
-            result: Err(parallax_library::Error::NotFound(7).into()),
+            result: Err(parallax_library::Error::NotFound(BookId::new(7)).into()),
         };
         assert_eq!(
             serde_json::to_string(&imported).unwrap(),

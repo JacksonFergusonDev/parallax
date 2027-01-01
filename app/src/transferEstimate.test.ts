@@ -1,5 +1,6 @@
 import { expect, it } from "vitest";
 import { TransferEstimate } from "./transferEstimate";
+import { devicePath } from "./dev/ids";
 
 it("advances through pages, USB copying, and the final outcome", () => {
   const estimate = new TransferEstimate(2);
@@ -17,14 +18,20 @@ it("advances through pages, USB copying, and the final outcome", () => {
   expect(estimate.record({ ...copy, bytes: 0 }, 4200).value).toBe(0.8);
   expect(estimate.record({ ...copy, bytes: 100 }, 4900).value).toBe(0.99);
   expect(
-    estimate.record({ ...first, stage: "done", device_path: "first" }, 5000),
+    estimate.record(
+      { ...first, stage: "done", device_path: devicePath("first") },
+      5000,
+    ),
   ).toMatchObject({ completed: 1, value: 1, secondsLeft: 5 });
   const second = { ...first, index: 2, file: "Second" };
   expect(
     estimate.record({ ...copy, ...second, bytes: 50 }, 6000).value,
   ).toBeCloseTo(1.495);
   expect(
-    estimate.record({ ...second, stage: "done", device_path: "second" }, 7000),
+    estimate.record(
+      { ...second, stage: "done", device_path: devicePath("second") },
+      7000,
+    ),
   ).toMatchObject({ completed: 2, value: 2, secondsLeft: 0 });
 });
 
@@ -38,7 +45,10 @@ it("counts failures as finished without using them to predict later volumes", ()
   const second = { ...base, index: 2 };
   estimate.record({ ...second, stage: "preparing" }, 100);
   expect(
-    estimate.record({ ...second, stage: "done", device_path: "second" }, 6100),
+    estimate.record(
+      { ...second, stage: "done", device_path: devicePath("second") },
+      6100,
+    ),
   ).toMatchObject({ completed: 2, value: 2, secondsLeft: 6 });
   expect(
     estimate.record(

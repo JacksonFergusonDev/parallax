@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type {
+  BookId,
   ImportResult,
   Issue,
   LibraryDuplicateGroup,
@@ -24,6 +25,7 @@ import {
   type MeasuredCover,
   type ReviewBatch,
 } from "./importReview";
+import { bookId, bookIds } from "./dev/ids";
 
 const review = (
   findings: [Issue, number][],
@@ -31,20 +33,20 @@ const review = (
 ): Review => ({
   findings: findings.map(([issue, book_id]) => ({
     issue,
-    book_id,
+    book_id: bookId(book_id),
     detail: "",
   })),
   duplicates,
   bulk: false,
 });
 const batch = (r: Review, failed: ReviewBatch["failed"] = []): ReviewBatch => ({
-  ids: [1, 2],
+  ids: bookIds(1, 2),
   failed,
   review: r,
 });
 const proposal = (book_id: number, genre: string | null, series = false) =>
   ({
-    book_id,
+    book_id: bookId(book_id),
     series: series
       ? { name: "Saga", index: "1", source: "Wikidata", confident: true }
       : null,
@@ -59,13 +61,13 @@ const found = (...proposals: Proposal[]): Lookup => ({
   proposals,
   problems: [],
 });
-const none = new Set<number>();
+const none = new Set<BookId>();
 const pair: LibraryDuplicateGroup = {
   key: "k",
   reasons: ["same_isbn"],
   members: [
-    { book_id: 1, remove: false },
-    { book_id: 9, remove: true },
+    { book_id: bookId(1), remove: false },
+    { book_id: bookId(9), remove: true },
   ],
 };
 const cover = (height: number): MeasuredCover => ({
@@ -150,9 +152,9 @@ describe("reviewProposals", () => {
 
   it("drops removed books", () => {
     const r = review([["no_genre", 1]]);
-    expect(reviewProposals([proposal(1, "Fantasy")], r, new Set([1]))).toEqual(
-      [],
-    );
+    expect(
+      reviewProposals([proposal(1, "Fantasy")], r, new Set(bookIds(1))),
+    ).toEqual([]);
   });
 });
 
@@ -224,8 +226,10 @@ describe("reviewSteps", () => {
 
   it("forgets removed books", () => {
     const r = review([["no_cover", 1]]);
-    expect(coverIds(r, new Set([1]))).toEqual([]);
-    expect(reviewSteps(batch(r), found(), new Set([1]), true)).toEqual([]);
+    expect(coverIds(r, new Set(bookIds(1)))).toEqual([]);
+    expect(reviewSteps(batch(r), found(), new Set(bookIds(1)), true)).toEqual(
+      [],
+    );
   });
 });
 
@@ -311,7 +315,9 @@ describe("sending", () => {
 
   it("offers new books that aren't on the Kobo or removed", () => {
     const on = (id: number) => id === 2;
-    expect(sendableIds(batch(review([])), new Set([1]), notOn)).toEqual([2]);
+    expect(sendableIds(batch(review([])), new Set(bookIds(1)), notOn)).toEqual([
+      2,
+    ]);
     expect(sendableIds(batch(review([])), none, on)).toEqual([1]);
   });
 
@@ -328,7 +334,7 @@ describe("sending", () => {
       ["damaged", 2],
       ["no_genre", 3],
     ]);
-    expect([...initialSend([1, 2, 3, 4], r)]).toEqual([3, 4]);
+    expect([...initialSend(bookIds(1, 2, 3, 4), r)]).toEqual([3, 4]);
   });
 
   it("comes last among the steps", () => {

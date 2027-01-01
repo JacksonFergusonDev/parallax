@@ -1,17 +1,15 @@
 // The books in the library, with what Goodreads says about each.
 import { useCallback, useEffect, useMemo, useState } from "react";
-import type { GoodreadsMatch } from "../api/bindings";
 import { goodreadsMatches } from "../api/goodreads";
 import { onHighlightsChanged } from "../api/highlights";
+import type { Answer } from "../api/ipc";
 import { type Book, listBooks } from "../api/library";
 import type { Notify } from "./notice";
 
 export function useLibrary(notify: Notify) {
   const [stored, setBooks] = useState<Book[]>([]);
   /** Which books are on your Goodreads shelves, by library id. */
-  const [goodreads, setGoodreads] = useState<Record<string, GoodreadsMatch>>(
-    {},
-  );
+  const [goodreads, setGoodreads] = useState<Answer<"goodreads_matches">>({});
   const books = useMemo(
     () =>
       stored.map((b) =>

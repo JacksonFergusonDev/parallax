@@ -3,7 +3,7 @@
 use parallax_core::kobo::collections::{CollectionChange, FolderGroup};
 use parallax_core::kobo::rules::{PlannedCollection, Trigger};
 use parallax_device::{Collection, DeviceAddress};
-use parallax_library::{Rule, RuleDraft};
+use parallax_library::{Rule, RuleDraft, RuleId};
 use tauri::State;
 
 use crate::blocking::blocking;
@@ -82,7 +82,7 @@ pub async fn rules_list(state: State<'_, AppState>) -> CmdResult<Vec<Rule>> {
 #[tauri::command]
 pub async fn rules_save(
     state: State<'_, AppState>,
-    id: Option<i64>,
+    id: Option<RuleId>,
     rule: RuleDraft,
 ) -> CmdResult<Rule> {
     state
@@ -92,7 +92,7 @@ pub async fn rules_save(
 }
 
 #[tauri::command]
-pub async fn rules_delete(state: State<'_, AppState>, id: i64) -> CmdResult<()> {
+pub async fn rules_delete(state: State<'_, AppState>, id: RuleId) -> CmdResult<()> {
     state
         .library
         .run_blocking(move |lib| lib.delete_rule(id).map_err(err))

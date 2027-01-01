@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use anyhow::{Context, Result, bail};
 use clap::Subcommand;
 use parallax_core::kobo::rules;
-use parallax_library::{Library, RuleDraft, RuleKind};
+use parallax_library::{Library, RuleDraft, RuleId, RuleKind};
 
 use crate::kobo::find_kobo;
 use crate::output::{print_json, success, table, warning};
@@ -26,13 +26,13 @@ pub enum RulesCommand {
         prefix: String,
     },
     Enable {
-        id: i64,
+        id: RuleId,
     },
     Disable {
-        id: i64,
+        id: RuleId,
     },
     Rm {
-        id: i64,
+        id: RuleId,
     },
     /// Show what enabled rules would add on the connected Kobo (read-only).
     Preview {
@@ -106,7 +106,7 @@ fn add(lib: &Library, kind: &str, min: usize, prefix: String, json: bool) -> Res
     Ok(())
 }
 
-fn set_enabled(lib: &Library, id: i64, enabled: bool, json: bool) -> Result<()> {
+fn set_enabled(lib: &Library, id: RuleId, enabled: bool, json: bool) -> Result<()> {
     let rule = lib
         .rules()?
         .into_iter()
@@ -127,7 +127,7 @@ fn set_enabled(lib: &Library, id: i64, enabled: bool, json: bool) -> Result<()> 
     Ok(())
 }
 
-fn rm(lib: &Library, id: i64, json: bool) -> Result<()> {
+fn rm(lib: &Library, id: RuleId, json: bool) -> Result<()> {
     lib.delete_rule(id)?;
     if json {
         return print_json(&serde_json::json!({ "id": id }));

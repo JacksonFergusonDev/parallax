@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { save } from "@tauri-apps/plugin-dialog";
 import type {
+  ContentId,
   DeviceHistory,
   DeviceInfo,
   DeviceOp,
@@ -14,7 +15,7 @@ import { useAnnounce } from "../a11y/announce";
 interface Props {
   device: DeviceInfo;
   /** Titles of the books on the device, by ContentID. */
-  titles: Map<string, string>;
+  titles: Map<ContentId, string>;
   onClose: () => void;
 }
 
@@ -44,10 +45,10 @@ const when = (iso: string) =>
   });
 
 /** "KEpub/Dune - Frank Herbert.kepub.epub" → "Dune - Frank Herbert". */
-const bookName = (contentId: string) =>
+const bookName = (contentId: ContentId) =>
   (contentId.split("/").pop() ?? contentId).replace(/(\.kepub)?\.epub$/i, "");
 
-function describe(e: LogEntry, titles: Map<string, string>): string {
+function describe(e: LogEntry, titles: Map<ContentId, string>): string {
   const ids = e.content_ids ?? [];
   const books =
     ids.length === 1

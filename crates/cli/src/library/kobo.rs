@@ -11,7 +11,7 @@ use parallax_core::kobo::import::import_from_device;
 use parallax_core::kobo::send::{
     file_sent_books, kepub_options, send_library_books, update_on_device,
 };
-use parallax_library::Library;
+use parallax_library::{BookId, Library};
 
 use crate::kobo::{content_ids, find_kobo};
 use crate::output::{Reporter, failure, print_json, success, warning};
@@ -21,7 +21,7 @@ use crate::send::{finish_send, print_sent};
 #[derive(Args)]
 pub struct UpdateArgs {
     #[arg(required = true)]
-    ids: Vec<i64>,
+    ids: Vec<BookId>,
     #[arg(long)]
     mount: Option<PathBuf>,
     #[arg(long)]
@@ -31,7 +31,7 @@ pub struct UpdateArgs {
 #[derive(Args)]
 pub struct SendArgs {
     #[arg(required = true)]
-    ids: Vec<i64>,
+    ids: Vec<BookId>,
     /// Also add the books to this collection (created if needed).
     #[arg(long)]
     collection: Option<String>,

@@ -4,8 +4,8 @@ use std::path::{Path, PathBuf};
 
 use parallax_epub::{Contributor, Epub, MetadataEdit};
 use parallax_library::{
-    CoverImage, Error, HighlightColor, ImportOutcome, Library, SnapshotOp, file_hash, stage,
-    stage_converted,
+    BookId, CoverImage, Error, HighlightColor, ImportOutcome, Library, SnapshotOp, file_hash,
+    stage, stage_converted,
 };
 use zip::ZipWriter;
 use zip::write::SimpleFileOptions;
@@ -65,7 +65,7 @@ fn epub(
     path
 }
 
-fn added(outcome: ImportOutcome) -> (parallax_library::Book, Option<i64>) {
+fn added(outcome: ImportOutcome) -> (parallax_library::Book, Option<BookId>) {
     match outcome {
         ImportOutcome::Added {
             book,
@@ -503,7 +503,7 @@ fn length_and_publication_date_are_stored_and_backfilled() {
 mod snapshots {
     use super::*;
 
-    fn add(lib: &mut Library, dir: &Path, title: &str) -> i64 {
+    fn add(lib: &mut Library, dir: &Path, title: &str) -> BookId {
         let file = format!("{title}.epub");
         let path = epub(dir, &file, title, "An Author", None, title);
         added(lib.import(&path).unwrap()).0.id
@@ -613,7 +613,7 @@ mod snapshots {
     #[test]
     fn a_reused_id_with_a_file_of_the_same_size_isnt_mistaken_for_the_book() {
         // Zeros after a zip's end are ignored, and make the sizes equal.
-        fn add_padded(lib: &mut Library, dir: &Path, title: &str) -> (i64, Vec<u8>) {
+        fn add_padded(lib: &mut Library, dir: &Path, title: &str) -> (BookId, Vec<u8>) {
             let file = format!("{title}.epub");
             let path = epub(dir, &file, title, "An Author", None, title);
             let padded = File::options().write(true).open(&path).unwrap();
@@ -814,20 +814,20 @@ fn reader_highlights_stay_with_their_own_book() {
 }
 
 /// A library with one book in it.
-fn with_a_book(dir: &Path) -> (Library, i64) {
+fn with_a_book(dir: &Path) -> (Library, BookId) {
     let mut lib = Library::open(dir.join("lib")).unwrap();
     let path = epub(dir, "a.epub", "Dune", "Frank Herbert", None, "a");
     let id = added(lib.import(&path).unwrap()).0.id;
     (lib, id)
 }
 
-fn retitle(lib: &mut Library, id: i64, title: &str) {
+fn retitle(lib: &mut Library, id: BookId, title: &str) {
     let mut edit = lib.book(id).unwrap().edit();
     edit.title = title.into();
     lib.update(id, &edit).unwrap();
 }
 
-fn out_of_date(lib: &Library, id: i64) -> bool {
+fn out_of_date(lib: &Library, id: BookId) -> bool {
     let copies = lib.device_copies(&"KOBO".into()).unwrap();
     lib.book(id).unwrap().modified_at > copies[0].sent_at
 }
@@ -990,7 +990,9 @@ fn a_book_being_read_stays_where_it_is() {
 
     // Whoever wants to move the file can wait for it, without the library.
     let holds = lib.file_holds();
-    assert!(holds.any(Some(&[id])) && holds.any(None) && !holds.any(Some(&[id + 1])));
+    assert!(
+        holds.any(Some(&[id])) && holds.any(None) && !holds.any(Some(&[BookId::new(id.get() + 1)]))
+    );
     std::thread::scope(|s| {
         let waiting = s.spawn(|| holds.wait(Some(&[id])));
         drop(source);
@@ -1044,7 +1046,7 @@ fn a_folder_no_book_claims_is_set_aside() {
     fs::write(stray.join("custom-cover.jpg"), "another book's").unwrap();
     let path = epub(dir.path(), "a.epub", "Dune", "Frank Herbert", None, "a");
     let (book, _) = added(lib.import(&path).unwrap());
-    assert_eq!(book.id, 1);
+    assert_eq!(book.id, BookId::new(1));
     assert!(!stray.join("custom-cover.jpg").exists());
     assert_eq!(fs::read_dir(lib.root().join("removed")).unwrap().count(), 1);
 }
