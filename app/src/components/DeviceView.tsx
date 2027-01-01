@@ -52,7 +52,8 @@ import {
 } from "../device";
 import { applySort } from "../sort";
 import { deviceStateLabel } from "../library";
-import { clickSelect, selectionHint } from "../selection";
+import { useBookSelection } from "../bookSelection";
+import { only, selectionHint } from "../selection";
 import { deviceReviewGroups } from "../duplicates";
 import { AboutKobo } from "./AboutKobo";
 import { AboutKindle } from "./AboutKindle";
@@ -64,7 +65,6 @@ import { EnhanceReview } from "./EnhanceReview";
 import { CollectionMenu } from "./CollectionMenu";
 import { DeviceCard } from "./DeviceCard";
 import { BookGrid, BookRows } from "./BookWindow";
-import { only } from "../selection";
 import { FolderImport } from "./FolderImport";
 import { BookProgressBar } from "./BookProgressBar";
 import { useBookProgress, type PrepareRemoval } from "../bookProgress";
@@ -187,7 +187,6 @@ export function DeviceView({
   const [books, setBooks] = useState<DeviceBook[] | null>(null);
   const [collections, setCollections] = useState<Collection[]>([]);
   const [shelf, setShelf] = useState<string | null>(null);
-  const [selected, setSelected] = useState<Set<string>>(new Set());
   const [busy, setBusy] = useState<"working" | "ejecting" | null>(null);
   const [bookOperation, runBookOperation] = useBookProgress();
   const [dialog, setDialog] = useState<Dialog>(null);
@@ -213,12 +212,6 @@ export function DeviceView({
   const kindle = device.kind === "kindle";
   const name = brand(device);
   const hasLayout = useHasLayout();
-  const anchor = useRef<string | null>(null);
-  const rangeBase = useRef<ReadonlySet<string> | null>(null);
-  const clearSelectionAnchor = useCallback(() => {
-    anchor.current = null;
-    rangeBase.current = null;
-  }, []);
   const request = useRef({ generation: 0 });
   const { mode, setMode, sort, setSort } = useViewState<DeviceKey>(
     "device",
@@ -291,6 +284,9 @@ export function DeviceView({
     () => applySort(filterDeviceBooks(inShelf, query), shownSort, sortColumns),
     [inShelf, query, shownSort, sortColumns],
   );
+  const order = useMemo(() => visible.map(deviceBookId), [visible]);
+  const { selected, setSelected, clearAnchor, onSelect, onShiftSelect } =
+    useBookSelection(order);
   // A dialog left open when the Kobo goes away shouldn't return with it.
   useEffect(() => () => onAboutChange(false), [onAboutChange]);
   useAnnounce(
@@ -310,43 +306,6 @@ export function DeviceView({
     const local = libraryByContentId.get(b.id);
     if (local && koboChanges.get(local.id) === "updated") return "updated";
   };
-
-  const toggle = useCallback(
-    (id: string, e: React.MouseEvent) =>
-      setSelected((prev) =>
-        clickSelect(
-          prev,
-          id,
-          visible.map((b) => b.id),
-          anchor,
-          e,
-          rangeBase,
-        ),
-      ),
-    [visible],
-  );
-  const onShiftSelect = useCallback(
-    (from: DeviceBook, to: DeviceBook) => {
-      if (anchor.current === null) {
-        anchor.current = from.id;
-        rangeBase.current = null;
-      }
-      setSelected((prev) =>
-        clickSelect(
-          prev,
-          to.id,
-          visible.map((b) => b.id),
-          anchor,
-          { shiftKey: true, metaKey: false, ctrlKey: false },
-          rangeBase,
-        ),
-      );
-    },
-    [visible],
-  );
-  const onNavigate = useCallback(() => {
-    clearSelectionAnchor();
-  }, [clearSelectionAnchor]);
 
   useAnnounce(notice?.text, { urgent: notice?.kind === "error", key: notice });
 
@@ -694,7 +653,7 @@ export function DeviceView({
                 onClick={() => {
                   setShelf(c.name);
                   setSelected(new Set());
-                  clearSelectionAnchor();
+                  clearAnchor();
                 }}
               >
                 <span className="shelf-name">{c.name}</span>
@@ -817,7 +776,7 @@ export function DeviceView({
                 size={books?.length ?? 0}
                 keep={only(selected)}
                 onShiftSelect={onShiftSelect}
-                onNavigate={onNavigate}
+                onNavigate={clearAnchor}
                 render={(b) => {
                   const lib = libraryByContentId.get(b.id);
                   return (
@@ -827,7 +786,7 @@ export function DeviceView({
                       cover={deviceCoverSrc(b, lib)}
                       pending={pendingState(b)}
                       selected={selected.has(b.id)}
-                      onSelect={toggle}
+                      onSelect={onSelect}
                     />
                   );
                 }}
@@ -854,7 +813,7 @@ export function DeviceView({
                   size={books?.length ?? 0}
                   keep={only(selected)}
                   onShiftSelect={onShiftSelect}
-                  onNavigate={onNavigate}
+                  onNavigate={clearAnchor}
                   render={(b) => {
                     const lib = libraryByContentId.get(b.id);
                     const src = deviceCoverSrc(b, lib);
@@ -864,7 +823,7 @@ export function DeviceView({
                         key={b.id}
                         className={`list-row ${selected.has(b.id) ? "selected" : ""}`}
                         aria-pressed={selected.has(b.id)}
-                        onClick={(e) => toggle(b.id, e)}
+                        onClick={(e) => onSelect(b.id, e)}
                       >
                         <span className="thumb">
                           {src ? (
