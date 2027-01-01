@@ -188,7 +188,8 @@ repos:
         name: pytest
         entry: uv run --directory scripts --locked pytest -q
         language: system
-        files: ^(CHANGELOG\.md|scripts/(.*\.py|pyproject\.toml|uv\.lock|\.python-version))$
+        # test_architecture.py reads the Rust, its manifests and the crate table.
+        files: ^(CHANGELOG\.md|scripts/(.*\.py|pyproject\.toml|uv\.lock|\.python-version)|((crates|app/src-tauri)/.*)?Cargo\.toml|(crates|app/src-tauri)/.*\.rs|engineering/architecture\.md)$
         pass_filenames: false
         stages: [pre-push]
 
