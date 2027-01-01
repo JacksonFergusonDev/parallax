@@ -97,7 +97,11 @@ describe("menu ids", () => {
       ...[...menu.matchAll(/command\("([\w.]+)"/g)].map((m) => m[1]),
       ...sorts,
     ]);
-    const used = ["./App.tsx", "./components/DeviceView.tsx", "./menu.ts"]
+    const used = [
+      "./shell/useLibraryMenu.ts",
+      "./components/DeviceView.tsx",
+      "./menu.ts",
+    ]
       .flatMap((path) => [
         ...read(path).matchAll(
           /"((?:file|edit|view|library|kobo|sort|help)\.\w+)"/g,

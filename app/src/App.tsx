@@ -19,7 +19,7 @@ import { prefetchReading } from "./api/reading";
 import { dismissDuplicates, libraryDuplicates } from "./api/upkeep";
 import { brand, isKindle } from "./device";
 import { isFiltered, NO_FILTER, type LibraryFilter } from "./libraryFilter";
-import { isPrimaryMod, shortcut } from "./platform";
+import { shortcut } from "./platform";
 import { useBookSelection } from "./bookSelection";
 import { only, selectionHint } from "./selection";
 import { BatchTransferBar } from "./components/BatchTransferBar";
@@ -37,15 +37,11 @@ import { NameDialog } from "./components/NameDialog";
 import { DeviceBadge } from "./components/DeviceBadge";
 import { DeviceView } from "./components/DeviceView";
 import { EnhanceReview } from "./components/EnhanceReview";
-import { ImportReview, type Purpose } from "./components/ImportReview";
+import { ImportReview } from "./components/ImportReview";
 import { LibraryCheck } from "./components/LibraryCheck";
-import { LibraryTools, type ToolGroup } from "./components/LibraryTools";
 import { TuneUp } from "./components/TuneUp";
-import { RevertChanges, type RevertScope } from "./components/RevertChanges";
-import {
-  DuplicateReview,
-  type ReviewGroup,
-} from "./components/DuplicateReview";
+import { RevertChanges } from "./components/RevertChanges";
+import { DuplicateReview } from "./components/DuplicateReview";
 import { EditPanel } from "./components/EditPanel";
 import { LibraryFilters } from "./components/LibraryFilters";
 import { SavedSearches } from "./components/SavedSearches";
@@ -58,14 +54,8 @@ import {
   listTracks,
 } from "./components/ViewControls";
 import { libraryReviewGroups } from "./duplicates";
-import { flaggedCount, plural, type ReviewBatch } from "./importReview";
+import { flaggedCount, plural } from "./importReview";
 import { usePresentation } from "./presentation";
-import {
-  duringSetup,
-  useMenuCommands,
-  type MenuCommands,
-  sortCommands,
-} from "./menu";
 import { useBookProgress } from "./bookProgress";
 import { BookProgressBar } from "./components/BookProgressBar";
 import { SetupFlow } from "./setup/SetupFlow";
@@ -75,11 +65,10 @@ import { UpdateNotice } from "./components/UpdateNotice";
 import { useUpdate } from "./updates";
 import { useSetup } from "./setup/setup";
 import { useAnnounce } from "./a11y/announce";
-import { modalOpen } from "./a11y/layers";
 import { tabList } from "./a11y/roving";
 import type { Notice } from "./shell/notice";
 import { useLibrary } from "./shell/useLibrary";
-import { useLibraryView, LIBRARY_KEYS } from "./shell/useLibraryView";
+import { useLibraryView } from "./shell/useLibraryView";
 import { useMainView } from "./shell/useMainView";
 import { useConnectedDevice } from "./shell/useConnectedDevice";
 import { useDeviceContents } from "./shell/useDeviceContents";
@@ -93,6 +82,10 @@ import { runExport } from "./shell/exportBooks";
 import type { Work } from "./shell/work";
 import { useReviewQueue } from "./shell/useReviewQueue";
 import { useImports } from "./shell/useImports";
+import { useDialogs } from "./shell/useDialogs";
+import { useShortcuts } from "./shell/useShortcuts";
+import { useLibraryMenu, type LibraryActions } from "./shell/useLibraryMenu";
+import { LibraryToolsWindow } from "./shell/LibraryToolsWindow";
 import "./styles.css";
 
 const bookId = (b: Book) => b.id;
@@ -118,41 +111,18 @@ export default function App() {
   useReconcile(device, contents, refresh, setNotice);
   const transfers = useTransferProgress();
   const { statuses } = transfers;
-  /** Naming a new collection for selected books already on the Kobo. */
-  const [naming, setNaming] = useState(false);
-  const [exporting, setExporting] = useState<{
-    ids: number[];
-    selection: boolean;
-  } | null>(null);
-  /** What searching inside books was opened with; null while it's closed. */
-  const [inside, setInside] = useState<string | null>(null);
+  const dialogs = useDialogs();
+  const { open, show, close } = dialogs;
+  const { exporting } = open;
   const [aboutOpen, setAboutOpen] = useState(false);
   const searchRef = useRef<HTMLInputElement>(null);
   const [working, setWorking] = useState<Work | null>(null);
-  const [duplicates, setDuplicates] = useState<Promise<ReviewGroup[]> | null>(
-    null,
-  );
-  /** Books being looked up for series, genres and descriptions. */
-  const [enhancing, setEnhancing] = useState<number[] | null>(null);
-  const [checking, setChecking] = useState(false);
-  const [choosingTool, setChoosingTool] = useState(false);
-  const [tuningUp, setTuningUp] = useState(false);
-  /** Choosing covers found wanting by Check library, or what's left to decide
-   *  after tuning up. */
-  const [fixing, setFixing] = useState<{
-    batch: ReviewBatch;
-    purpose: Purpose;
-  } | null>(null);
-  const [reverting, setReverting] = useState<RevertScope | null>(null);
   const [canUpscale, setCanUpscale] = useState(false);
   useEffect(() => {
     upscaleAvailable()
       .then(setCanUpscale)
       .catch(() => {});
   }, []);
-  const [fromCalibre, setFromCalibre] = useState(false);
-  const [fromGoodreads, setFromGoodreads] = useState(false);
-  const [tidying, setTidying] = useState(false);
   /** Bumped when an enhance saves, so an open edit form reloads. */
   const [enhanced, setEnhanced] = useState(0);
   const [bookOperation, runBookOperation] = useBookProgress();
@@ -248,11 +218,6 @@ export default function App() {
     if (loaded && detected) prefetchReading();
   }, [loaded, detected]);
 
-  const exportLibrary = () => {
-    const ids = selected.size ? [...selected] : visible.map((b) => b.id);
-    if (ids.length > 0) setExporting({ ids, selection: selected.size > 0 });
-  };
-
   /** Clears the selection. From the details panel, which goes with it, or with
    * the keyboard nowhere (a Save button that disabled itself drops it), the
    * keyboard goes back to the book. */
@@ -270,77 +235,6 @@ export default function App() {
     clearAnchor();
     book?.focus();
   }, [clearAnchor, setSelected]);
-
-  useEffect(() => {
-    // Setup has the window to itself, so its shortcuts would act unseen.
-    if (setup.open) return;
-    const onKey = (e: KeyboardEvent) => {
-      // A dialog has the keyboard to itself.
-      if (modalOpen()) return;
-      const mod = isPrimaryMod(e) && !e.shiftKey;
-      const key = e.key.toLowerCase();
-      // App-wide shortcuts work even while typing.
-      if (isPrimaryMod(e) && e.shiftKey && key === "f") {
-        e.preventDefault();
-        setInside(query);
-        return;
-      }
-      if (mod && key === "f") {
-        e.preventDefault();
-        searchRef.current?.focus();
-        searchRef.current?.select();
-        return;
-      }
-      if (mod && key === "i") {
-        e.preventDefault();
-        appRef.current
-          ?.querySelector<HTMLElement>(".panel-slot :is(input, button, select)")
-          ?.focus();
-        return;
-      }
-      if (mod && key === "o") {
-        e.preventDefault();
-        chooseFiles();
-        return;
-      }
-      if (mod && (key === "1" || key === "2" || key === "3")) {
-        e.preventDefault();
-        setSelected(new Set());
-        showView(key === "1" ? "library" : key === "2" ? "device" : "reading");
-        return;
-      }
-      const typing = (e.target as HTMLElement).closest(
-        "input, textarea, select",
-      );
-      if (typing) {
-        if (e.key === "Escape") {
-          // Out of the field, but not out of the panel it's in.
-          const field = e.target as HTMLElement;
-          const panel = field.closest<HTMLElement>(".panel-slot > *");
-          if (panel) {
-            panel.tabIndex = -1;
-            panel.focus();
-          } else field.blur();
-        }
-        return;
-      }
-      if (e.key === "Escape") closeDetails();
-      if (mod && key === "a") {
-        e.preventDefault();
-        setSelected(new Set(visible.map((b) => b.id)));
-      }
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [
-    visible,
-    chooseFiles,
-    closeDetails,
-    setup.open,
-    query,
-    setSelected,
-    showView,
-  ]);
 
   const save = async (id: number, edit: MetadataEdit) => {
     const updated = await updateBook(id, edit);
@@ -364,17 +258,6 @@ export default function App() {
     }
   };
 
-  const findDuplicates = () => {
-    const byId = new Map(books.map((b) => [b.id, b]));
-    setDuplicates(
-      libraryDuplicates().then((groups) =>
-        libraryReviewGroups(groups, byId, (id) => onDevice.has(id), coverSrc),
-      ),
-    );
-  };
-  const enhance = () =>
-    setEnhancing(selected.size ? [...selected] : visible.map((b) => b.id));
-
   const toolsButton = useRef<HTMLButtonElement>(null);
   /** Books were fixed: reload them, and any open edit form. */
   const libraryChanged = () => {
@@ -383,187 +266,69 @@ export default function App() {
     void refreshCopies(device);
   };
   const closeTools = useCallback(() => {
-    setChoosingTool(false);
+    close("tools");
     toolsButton.current?.focus();
-  }, []);
-  const actsOn = (all: number) =>
-    selected.size
-      ? `${selected.size} selected ${selected.size === 1 ? "book" : "books"}`
-      : all === books.length
-        ? `All ${all === 1 ? "1 book" : `${all} books`}`
-        : `The ${all === 1 ? "1 book" : `${all} books`} shown`;
-  const toolGroups: ToolGroup[] = [
-    {
-      name: "Improve your books",
-      tools: [
-        {
-          name: "Find metadata",
-          about: "Fill in missing descriptions, series, genres and authors.",
-          art: "metadata",
-          scope: actsOn(visible.length),
-          disabled: selected.size === 0 && visible.length === 0,
-          onPick: enhance,
-        },
-        {
-          name: "Find duplicates",
-          about: "Compare copies of the same book and choose which to keep.",
-          art: "duplicates",
-          onPick: findDuplicates,
-        },
-        {
-          name: "Tidy genres",
-          about: "Give each genre one name, so “sci-fi” and “SciFi” match.",
-          art: "genres",
-          onPick: () => setTidying(true),
-        },
-      ],
+  }, [close]);
+  /** What the tools act on: the selected books, or all shown without any. */
+  const chosen = () =>
+    selected.size ? [...selected] : visible.map((b) => b.id);
+  const actions: LibraryActions = {
+    addFiles: () => void chooseFiles(),
+    addComicFolder: () => void chooseComicFolder(),
+    focusSearch: () => {
+      searchRef.current?.focus();
+      searchRef.current?.select();
     },
-    {
-      name: "Protect your library",
-      tools: [
-        {
-          name: "Check library",
-          about: "Find and fix broken links, poor covers and missing authors.",
-          art: "check",
-          onPick: () => setChecking(true),
-        },
-        {
-          name: "Export library",
-          about: "Save your books, edits and covers to share or back up.",
-          art: "export",
-          scope: actsOn(visible.length),
-          disabled:
-            busy !== null || (selected.size === 0 && visible.length === 0),
-          onPick: exportLibrary,
-        },
-        {
-          name: "Revert changes",
-          about: "Go back to how your library was before a change.",
-          art: "revert",
-          disabled: busy !== null,
-          onPick: () => setReverting("library"),
-        },
-      ],
+    searchInside: () => show("searchInside", query),
+    exportBooks: () => {
+      const ids = chosen();
+      if (ids.length > 0)
+        show("exporting", { ids, selection: selected.size > 0 });
     },
-    {
-      name: "Bring books and history in",
-      tools: [
-        {
-          name: "Import from calibre",
-          about: "Copy your books over. calibre's library stays as it is.",
-          art: "calibre",
-          onPick: () => setFromCalibre(true),
-        },
-        {
-          name: "Import from Goodreads",
-          about: "Add your shelves, ratings and reading history.",
-          art: "goodreads",
-          onPick: () => setFromGoodreads(true),
-        },
-        {
-          name: "Add comic folder",
-          about: "Turn a folder of page images into one comic.",
-          art: "comic",
-          disabled: busy !== null,
-          onPick: () => void chooseComicFolder(),
-        },
-      ],
+    enhance: () => show("enhancing", chosen()),
+    findDuplicates: () => {
+      const byId = new Map(books.map((b) => [b.id, b]));
+      show(
+        "duplicates",
+        libraryDuplicates().then((groups) =>
+          libraryReviewGroups(groups, byId, (id) => onDevice.has(id), coverSrc),
+        ),
+      );
     },
-  ];
-
-  const canSend =
-    !!device && device.read_only === null && toSend.length > 0 && busy === null;
-  const inLibrary = activeView === "library";
-  /** Runs `run` in the library view, where its results show. */
-  const fromLibrary = (run: () => void) => () => {
-    showView("library");
-    run();
+    remove: () => void remove(),
+    send: () => void sending.send(toSend.map((b) => b.id)),
+    update: () => void sending.update(toUpdate.map((b) => b.id)),
+    eject: () => void changes.eject(),
   };
-  const commands: MenuCommands = {
-    "help.welcome": { run: setup.show, enabled: !setup.open },
-    "file.add": { run: () => void chooseFiles() },
-    "file.calibre": { run: () => setFromCalibre(true) },
-    "file.goodreads": { run: () => setFromGoodreads(true) },
-    "file.export": {
-      run: fromLibrary(exportLibrary),
-      enabled: books.length > 0 && busy === null,
+  // Setup has the window to itself, so its shortcuts would act unseen.
+  useShortcuts(!setup.open, {
+    focusSearch: actions.focusSearch,
+    searchInside: actions.searchInside,
+    focusDetails: () =>
+      appRef.current
+        ?.querySelector<HTMLElement>(".panel-slot :is(input, button, select)")
+        ?.focus(),
+    addFiles: actions.addFiles,
+    show: (next) => {
+      setSelected(new Set());
+      showView(next);
     },
-    "edit.find": {
-      run: () => {
-        searchRef.current?.focus();
-        searchRef.current?.select();
-      },
-    },
-    "edit.findInside": {
-      run: () => setInside(query),
-    },
-    "view.library": {
-      run: () => showView("library"),
-      checked: activeView === "library",
-    },
-    "view.device": {
-      run: () => showView("device"),
-      enabled: device !== null,
-      checked: activeView === "device",
-    },
-    "view.reading": {
-      run: () => {
-        showView("reading");
-        view.setReadingSource("kobo");
-      },
-      checked: activeView === "reading" && view.readingSource === "kobo",
-    },
-    "view.goodreads": {
-      run: () => {
-        showView("reading");
-        view.setReadingSource("goodreads");
-      },
-      checked: activeView === "reading" && view.readingSource === "goodreads",
-    },
-    ...(inLibrary && {
-      "view.grid": { run: () => setMode("grid"), checked: mode === "grid" },
-      "view.list": { run: () => setMode("list"), checked: mode === "list" },
-      ...sortCommands(sort, setSort, LIBRARY_KEYS),
-    }),
-    "library.tune_up": {
-      run: fromLibrary(() => setTuningUp(true)),
-      enabled: books.length > 0 && busy === null,
-    },
-    "library.enhance": {
-      run: fromLibrary(enhance),
-      enabled: books.length > 0,
-    },
-    "library.duplicates": {
-      run: fromLibrary(findDuplicates),
-      enabled: books.length > 1,
-    },
-    "library.check": {
-      run: () => setChecking(true),
-      enabled: books.length > 0,
-    },
-    "library.tidy": { run: () => setTidying(true), enabled: books.length > 0 },
-    "library.remove": {
-      run: () => void remove(),
-      enabled: inLibrary && selected.size > 0 && busy === null,
-    },
-    "library.revert": {
-      run: () => setReverting("library"),
-      enabled: busy === null,
-    },
-    "kobo.send": {
-      run: () => void sending.send(toSend.map((b) => b.id)),
-      enabled: canSend,
-    },
-    "kobo.update": {
-      run: () => void sending.update(toUpdate.map((b) => b.id)),
-      enabled: !!device && toUpdate.length > 0 && busy === null,
-    },
-    "kobo.eject": {
-      run: () => void changes.eject(),
-      enabled: device !== null && busy === null,
-    },
-  };
-  useMenuCommands(setup.open ? duringSetup(commands) : commands);
+    selectAll: () => setSelected(new Set(visible.map((b) => b.id))),
+    closeDetails,
+  });
+  useLibraryMenu({
+    actions,
+    show,
+    view,
+    layout: listing.layout,
+    setup,
+    books: books.length,
+    selected: selected.size,
+    connected: device !== null,
+    canSend: device?.read_only === null && toSend.length > 0,
+    canUpdate: device !== null && toUpdate.length > 0,
+    busy: busy !== null,
+  });
 
   const transferStatus = (id: number) => {
     const status = device ? statuses[id] : undefined;
@@ -641,7 +406,8 @@ export default function App() {
             onKeyDown={(e) => {
               // While composing, Enter picks a candidate.
               if (e.nativeEvent.isComposing || e.keyCode === 229) return;
-              if (e.key === "Enter" && query.trim()) setInside(query);
+              if (e.key === "Enter" && query.trim())
+                show("searchInside", query);
             }}
           />
           <DeviceBadge device={device} onOpen={() => setAboutOpen(true)} />
@@ -682,7 +448,7 @@ export default function App() {
                 mount={device && !isKindle(device) ? device.mount : null}
                 library={books}
                 goodreadsStamp={goodreads}
-                onGoodreadsImport={() => setFromGoodreads(true)}
+                onGoodreadsImport={() => show("goodreads")}
               />
             </main>
           </div>
@@ -721,7 +487,7 @@ export default function App() {
                 }}
                 about={aboutOpen}
                 onAboutChange={setAboutOpen}
-                onRevert={() => setReverting("kobo")}
+                onRevert={() => show("reverting", "kobo")}
                 active={activeView === "device"}
                 onShow={() => showView("device")}
                 onChanged={() => {
@@ -760,7 +526,10 @@ export default function App() {
                         : `${visible.length} of ${books.length}`}
                     </span>
                     {query.trim() && (
-                      <button className="link" onClick={() => setInside(query)}>
+                      <button
+                        className="link"
+                        onClick={() => show("searchInside", query)}
+                      >
                         Search inside books
                       </button>
                     )}
@@ -768,8 +537,8 @@ export default function App() {
                       className="secondary"
                       ref={toolsButton}
                       aria-haspopup="dialog"
-                      aria-expanded={choosingTool}
-                      onClick={() => setChoosingTool(true)}
+                      aria-expanded={open.tools ?? false}
+                      onClick={() => show("tools")}
                     >
                       <SlidersHorizontal />
                       Library tools
@@ -778,7 +547,7 @@ export default function App() {
                       className="secondary"
                       disabled={busy !== null}
                       title="Fix everything that can be fixed across your library"
-                      onClick={() => setTuningUp(true)}
+                      onClick={() => show("tuningUp")}
                     >
                       <WandSparkles />
                       Tune up library
@@ -855,7 +624,7 @@ export default function App() {
                       </button>
                       <button
                         className="secondary"
-                        onClick={() => setFromCalibre(true)}
+                        onClick={() => show("calibre")}
                       >
                         Import from calibre…
                       </button>
@@ -885,7 +654,7 @@ export default function App() {
                         <p className="muted">No books match “{query}”.</p>
                         <button
                           className="secondary"
-                          onClick={() => setInside(query)}
+                          onClick={() => show("searchInside", query)}
                         >
                           Search inside books
                         </button>
@@ -977,7 +746,7 @@ export default function App() {
                   cover={panel.cover}
                   canUpscale={canUpscale}
                   onSave={save}
-                  onEnhance={(id) => setEnhancing([id])}
+                  onEnhance={(id) => show("enhancing", [id])}
                   onGoodreadsChanged={() => void refreshGoodreads()}
                   onChanged={(updated) => {
                     replace([updated]);
@@ -1133,7 +902,7 @@ export default function App() {
                   collections={collections}
                   disabled={busy !== null}
                   onPick={sending.addToCollection}
-                  onNew={() => setNaming(true)}
+                  onNew={() => show("newCollection")}
                 />
               )}
             <button
@@ -1165,30 +934,30 @@ export default function App() {
           onLibraryChanged={refresh}
           onChooseFiles={() => void chooseFiles()}
           onChooseComicFolder={() => void chooseComicFolder()}
-          onCalibre={() => setFromCalibre(true)}
-          onGoodreads={() => setFromGoodreads(true)}
+          onCalibre={() => show("calibre")}
+          onGoodreads={() => show("goodreads")}
           onFinish={(outcome) => {
             setup.finish(outcome);
             showView("library");
           }}
         />
       )}
-      {inside !== null && (
+      {open.searchInside !== undefined && (
         <SearchInside
-          initial={inside}
+          initial={open.searchInside}
           books={books}
-          onClose={() => setInside(null)}
+          onClose={() => close("searchInside")}
         />
       )}
-      {naming && (
+      {open.newCollection && (
         <NameDialog
           title={`New collection with ${alreadyOnKobo.length} ${alreadyOnKobo.length === 1 ? "book" : "books"}`}
           confirmLabel="Create"
-          onClose={() => setNaming(false)}
+          onClose={() => close("newCollection")}
           onSubmit={sending.addToCollection}
         />
       )}
-      {tidying && (
+      {open.tidyingGenres && (
         <TidyGenres
           mount={
             device && device.read_only === null && !isKindle(device)
@@ -1202,7 +971,7 @@ export default function App() {
               void refreshCollections(device);
             }
           }}
-          onClose={() => setTidying(false)}
+          onClose={() => close("tidyingGenres")}
         />
       )}
       {exporting && (
@@ -1210,27 +979,27 @@ export default function App() {
           count={exporting.ids.length}
           selection={exporting.selection}
           onExport={(request) => {
-            setExporting(null);
+            close("exporting");
             void runExport(exporting.ids, request, {
               runBookOperation,
               setWorking,
               notify: setNotice,
             });
           }}
-          onClose={() => setExporting(null)}
+          onClose={() => close("exporting")}
         />
       )}
-      {fromCalibre && (
+      {open.calibre && (
         <CalibreImport
           onImported={(ids) => {
             void refresh().then(() => reviews.add(ids, [], "calibre"));
           }}
-          onClose={() => setFromCalibre(false)}
+          onClose={() => close("calibre")}
         />
       )}
-      {fromGoodreads && (
+      {open.goodreads && (
         <GoodreadsImport
-          onClose={() => setFromGoodreads(false)}
+          onClose={() => close("goodreads")}
           onImported={(report) => {
             void refreshGoodreads();
             setNotice({
@@ -1240,12 +1009,12 @@ export default function App() {
           }}
         />
       )}
-      {reverting && (
+      {open.reverting && (
         <RevertChanges
           device={device}
-          start={reverting}
+          start={open.reverting}
           onReverted={(scope, text) => {
-            setReverting(null);
+            close("reverting");
             setSelected(new Set());
             setNotice({ kind: "info", text });
             if (scope === "library") void refresh();
@@ -1259,22 +1028,22 @@ export default function App() {
               void refreshCollections(device);
             }
           }}
-          onClose={() => setReverting(null)}
+          onClose={() => close("reverting")}
         />
       )}
-      {checking && (
+      {open.checking && (
         <LibraryCheck
           books={new Map(books.map((b) => [b.id, b]))}
           onShow={(id) => {
-            setChecking(false);
+            close("checking");
             showView("library");
             setSelected(new Set([id]));
           }}
           mount={device?.mount ?? null}
           onCovers={(findings) => {
-            setChecking(false);
+            close("checking");
             const ids = findings.flatMap((f) => f.book_ids);
-            setFixing({
+            show("fixing", {
               purpose: { kind: "covers" },
               batch: {
                 ids,
@@ -1298,25 +1067,21 @@ export default function App() {
             });
           }}
           onChanged={libraryChanged}
-          onClose={() => setChecking(false)}
+          onClose={() => close("checking")}
         />
       )}
-      {choosingTool && (
-        <LibraryTools
-          featured={{
-            name: "Tune up library",
-            about:
-              "Do it all in one go: repair books, fill in details, tidy genres and improve covers. It asks before anything it isn't sure of.",
-            art: "tune-up",
-            scope: `All ${books.length === 1 ? "1 book" : `${books.length} books`}`,
-            disabled: busy !== null,
-            onPick: () => setTuningUp(true),
-          }}
-          groups={toolGroups}
+      {open.tools && (
+        <LibraryToolsWindow
+          actions={actions}
+          show={show}
+          books={books.length}
+          shown={visible.length}
+          selected={selected.size}
+          busy={busy !== null}
           onClose={closeTools}
         />
       )}
-      {tuningUp && (
+      {open.tuningUp && (
         <TuneUp
           ids={books.map((b) => b.id)}
           mount={device?.mount ?? null}
@@ -1326,8 +1091,8 @@ export default function App() {
             void refreshCopies(device);
           }}
           onDone={({ review, ...left }) => {
-            setTuningUp(false);
-            setFixing({
+            close("tuningUp");
+            show("fixing", {
               purpose: { kind: "tune-up", ...left },
               batch: {
                 ids: books.map((b) => b.id),
@@ -1336,13 +1101,13 @@ export default function App() {
               },
             });
           }}
-          onClose={() => setTuningUp(false)}
+          onClose={() => close("tuningUp")}
         />
       )}
-      {fixing && (
+      {open.fixing && (
         <ImportReview
-          batch={fixing.batch}
-          purpose={fixing.purpose}
+          batch={open.fixing.batch}
+          purpose={open.fixing.purpose}
           books={new Map(books.map((b) => [b.id, b]))}
           mount={device?.mount ?? null}
           canUpscale={canUpscale}
@@ -1352,12 +1117,12 @@ export default function App() {
           batchTransfer={null}
           prepareRemove={prepareLibraryRemoval}
           onChanged={libraryChanged}
-          onClose={() => setFixing(null)}
+          onClose={() => close("fixing")}
         />
       )}
-      {enhancing && (
+      {open.enhancing && (
         <EnhanceReview
-          ids={enhancing}
+          ids={open.enhancing}
           mount={device?.mount ?? null}
           onApplied={(updated) => {
             replace(updated);
@@ -1378,7 +1143,7 @@ export default function App() {
                 }
               : undefined
           }
-          onClose={() => setEnhancing(null)}
+          onClose={() => close("enhancing")}
         />
       )}
       {reviews.current && (
@@ -1401,14 +1166,14 @@ export default function App() {
           onClose={reviews.next}
         />
       )}
-      {duplicates && (
+      {open.duplicates && (
         <DuplicateReview
           place="library"
-          groups={duplicates}
+          groups={open.duplicates}
           prepareRemove={(ids) => prepareLibraryRemoval(ids.map(Number))}
           dismiss={(key) => dismissDuplicates(key, null)}
           onChanged={refresh}
-          onClose={() => setDuplicates(null)}
+          onClose={() => close("duplicates")}
         />
       )}
     </div>

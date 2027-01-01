@@ -4,3 +4,6 @@ export type Work =
   "removing" | "sending" | "updating" | "ejecting" | "exporting" | "emailing";
 
 export type SetWork = (work: Work | null) => void;
+
+/** What keeps the library's buttons off. */
+export type Busy = Work | "importing";
