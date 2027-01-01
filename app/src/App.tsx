@@ -13,62 +13,26 @@ import {
   Trash2,
 } from "lucide-react";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
-import {
-  ask,
-  message,
-  open,
-  save as saveDialog,
-} from "@tauri-apps/plugin-dialog";
-import type {
-  DeviceInfo,
-  ExportRequest,
-  MetadataEdit,
-  Progress,
-  SendOutcome,
-  Sent,
-} from "./api/bindings";
-import { changeCollections } from "./api/collections";
+import { ask, open } from "@tauri-apps/plugin-dialog";
+import type { MetadataEdit } from "./api/bindings";
 import { coverSrc, upscaleAvailable } from "./api/covers";
-import { booksOnDevice, ejectDevice, removeFromDevice } from "./api/devices";
-import {
-  applyArchiveSettings,
-  archiveSettings,
-  exportBooks,
-} from "./api/exports";
+import { applyArchiveSettings, archiveSettings } from "./api/exports";
 import {
   importBooks,
   onWatchFolderFound,
   reviewBooks,
   watchFolderAdded,
 } from "./api/imports";
-import type { ReportBookProgress } from "./api/ipc";
-import { type Book, removeBooks, updateBook } from "./api/library";
+import { type Book, updateBook } from "./api/library";
 import { prefetchReading } from "./api/reading";
-import { getSetting, kindleEmailSettings } from "./api/settings";
-import {
-  comicTransferEstimate,
-  emailToKindle,
-  sendBooks,
-  updateBooks,
-} from "./api/transfers";
+import { getSetting } from "./api/settings";
 import { dismissDuplicates, libraryDuplicates } from "./api/upkeep";
 import { brand, isKindle } from "./device";
-import {
-  applyProgress,
-  BOOK_EXTENSIONS,
-  isBookFile,
-  skippedPagesNote,
-  summarizeImport,
-  type SendStatus,
-} from "./library";
+import { BOOK_EXTENSIONS, isBookFile, summarizeImport } from "./library";
 import { isFiltered, NO_FILTER, type LibraryFilter } from "./libraryFilter";
 import { isPrimaryMod, shortcut } from "./platform";
 import { useBookSelection } from "./bookSelection";
 import { only, selectionHint } from "./selection";
-import {
-  TransferEstimate,
-  type BatchTransferProgress,
-} from "./transferEstimate";
 import { BatchTransferBar } from "./components/BatchTransferBar";
 import { BookCard } from "./components/BookCard";
 import { BookGrid, BookRows, BookShelves } from "./components/BookWindow";
@@ -108,7 +72,7 @@ import {
   ViewControls,
   listTracks,
 } from "./components/ViewControls";
-import { formatSize, libraryReviewGroups } from "./duplicates";
+import { libraryReviewGroups } from "./duplicates";
 import {
   addedIds,
   anyBetterCover,
@@ -127,7 +91,7 @@ import {
   type MenuCommands,
   sortCommands,
 } from "./menu";
-import { useBookProgress, type PrepareRemoval } from "./bookProgress";
+import { useBookProgress } from "./bookProgress";
 import { BookProgressBar } from "./components/BookProgressBar";
 import { SetupFlow } from "./setup/SetupFlow";
 import { KoboNotice } from "./components/KoboNotice";
@@ -145,18 +109,18 @@ import { useMainView } from "./shell/useMainView";
 import { useConnectedDevice } from "./shell/useConnectedDevice";
 import { useDeviceContents } from "./shell/useDeviceContents";
 import { useReconcile } from "./shell/useReconcile";
+import { useTransferProgress } from "./shell/useTransferProgress";
+import { deviceChanges } from "./shell/deviceChanges";
+import { useSending, NEW_COLLECTION } from "./shell/useSending";
+import { useEmailToKindle } from "./shell/useEmailToKindle";
+import { libraryRemoval } from "./shell/removal";
+import { runExport } from "./shell/exportBooks";
+import type { Work } from "./shell/work";
 import "./styles.css";
 
-const NEW_COLLECTION = "\u0000new";
 const bookId = (b: Book) => b.id;
 
 const none = new Set<number>();
-
-/** A transfer that doesn't add books to collections. */
-const unfiled = (outcomes: SendOutcome[]): Sent => ({
-  outcomes,
-  filing_error: null,
-});
 
 export default function App() {
   const [notice, setNotice] = useState<Notice | null>(null);
@@ -177,9 +141,8 @@ export default function App() {
   const { onDevice, collections, refreshCopies, refreshCollections, touch } =
     contents;
   useReconcile(device, contents, refresh, setNotice);
-  /** Collection to put sent books in: "" none, NEW_COLLECTION, or a name. */
-  const [sendCollection, setSendCollection] = useState("");
-  const [newCollection, setNewCollection] = useState("");
+  const transfers = useTransferProgress();
+  const { statuses } = transfers;
   /** Naming a new collection for selected books already on the Kobo. */
   const [naming, setNaming] = useState(false);
   const [exporting, setExporting] = useState<{
@@ -190,21 +153,10 @@ export default function App() {
   const [inside, setInside] = useState<string | null>(null);
   const [aboutOpen, setAboutOpen] = useState(false);
   const searchRef = useRef<HTMLInputElement>(null);
-  const [statuses, setStatuses] = useState<Record<number, SendStatus>>({});
-  const [batchTransfer, setBatchTransfer] =
-    useState<BatchTransferProgress | null>(null);
   /** Adding books. Apart from the rest, since dropped files and the watched
    *  folder can add some while books are being sent. */
   const [importing, setImporting] = useState(false);
-  const [working, setWorking] = useState<
-    | "removing"
-    | "sending"
-    | "updating"
-    | "ejecting"
-    | "exporting"
-    | "emailing"
-    | null
-  >(null);
+  const [working, setWorking] = useState<Work | null>(null);
   const busy = working ?? (importing ? "importing" : null);
   const [dragging, setDragging] = useState(false);
   const [duplicates, setDuplicates] = useState<Promise<ReviewGroup[]> | null>(
@@ -245,186 +197,6 @@ export default function App() {
   useEffect(() => {
     sendTo.current = writable;
   });
-
-  const confirmComicTransfer = async (
-    target: DeviceInfo,
-    ids: number[],
-    updating = false,
-  ) => {
-    const comics = books.filter(
-      (book) => book.format === "cbz" && ids.includes(book.id),
-    );
-    if (comics.length === 0) return true;
-    const estimate = await comicTransferEstimate(target.mount, ids);
-    if (!estimate) return true;
-    const screen =
-      estimate.source === "assumed"
-        ? " The screen size is assumed."
-        : estimate.source === "covers"
-          ? " The screen size was estimated from Kobo covers."
-          : "";
-    const storage =
-      estimate.bytes > estimate.free
-        ? " The transfer may exceed the available space."
-        : "";
-    const series =
-      !updating && comics.some((book) => book.series)
-        ? " Reconnect after the Kobo imports the comics to apply series."
-        : "";
-    return ask(
-      `Prepare comics for ${estimate.width} × ${estimate.height}.${screen}
-
-Estimated transfer: ${formatSize(estimate.bytes)}. Available: ${formatSize(estimate.free)}.${storage}
-
-Notes and bookmarks are unavailable on the Kobo for sideloaded fixed-layout books.${series}`,
-      {
-        title: updating ? "Update comics on Kobo?" : "Send comics to Kobo?",
-        okLabel: updating ? "Update" : "Send",
-        cancelLabel: "Cancel",
-      },
-    );
-  };
-
-  /** Comics on the Kobo as their original CBZ only take edited details.
-   * Says what updating them will and won't do before it happens. */
-  const confirmOriginalComics = (ids: number[]) => {
-    const originals = books.filter(
-      (b) => ids.includes(b.id) && onDevice.get(b.id)?.original_comic,
-    );
-    if (originals.length === 0) return Promise.resolve(true);
-    const one = originals.length === 1;
-    const [it, its, files] = one
-      ? ["it", "its", "file"]
-      : ["them", "their", "files"];
-    const which = one
-      ? `“${originals[0].title}” is`
-      : `${originals.length} comics are`;
-    return ask(
-      `${which} on your Kobo as the original CBZ ${files}, so Parallax updates ${its} title, author and series there. You keep your place.
-
-The pages and cover on your Kobo stay as they are, so comic page settings and cover changes won't show. To get a copy prepared for your Kobo's screen instead, remove ${it} from your Kobo and send ${it} again. You'll start from the beginning.`,
-      {
-        title: "Update comic details?",
-        okLabel: "Update Details",
-        cancelLabel: "Cancel",
-      },
-    );
-  };
-
-  const updateOnKobo = async (
-    target: DeviceInfo,
-    ids: number[],
-    report?: (p: Progress) => void,
-  ) => {
-    const outcomes = await updateBooks(target.mount, ids, report);
-    contents.markUpdated(
-      target,
-      outcomes.flatMap(({ book_id, result }) =>
-        book_id !== null && "Ok" in result ? [book_id] : [],
-      ),
-    );
-    return outcomes;
-  };
-
-  const removeOnKobo = async (
-    target: DeviceInfo,
-    contentIds: string[],
-    report?: ReportBookProgress,
-  ) => {
-    try {
-      const outcomes = await removeFromDevice(
-        target.mount,
-        contentIds,
-        report,
-        target.serial,
-      );
-      const succeeded = outcomes.filter(({ result }) => "Ok" in result);
-      const removed = succeeded.flatMap(({ book_id }) =>
-        book_id == null ? [] : [book_id],
-      );
-      contents.markRemoved(target, removed);
-      if (succeeded.length && contents.isConnected(target)) {
-        setNotice({
-          kind: "info",
-          text: `Removed ${succeeded.length} ${succeeded.length === 1 ? "book" : "books"} from your ${brand(target)}. Eject to let it refresh its library.`,
-        });
-      }
-      if (removed.length && contents.isConnected(target)) {
-        setStatuses((previous) => {
-          const next = { ...previous };
-          for (const id of removed) delete next[id];
-          return next;
-        });
-      }
-      return outcomes;
-    } finally {
-      await refreshCopies(target);
-      if (contents.isConnected(target)) touch();
-    }
-  };
-
-  const runTransfer = async (
-    ids: number[],
-    action: (report: (p: Progress) => void) => Promise<Sent>,
-  ) => {
-    const estimate = new TransferEstimate(ids.length);
-    setBatchTransfer(estimate.initial());
-    setStatuses(Object.fromEntries(ids.map((id) => [id, { stage: "queued" }])));
-    let active = true;
-    try {
-      const sent = await action((p) => {
-        if (active) {
-          setBatchTransfer(estimate.record(p, performance.now()));
-          setStatuses((current) => applyProgress(current, ids, p));
-        }
-      });
-      setStatuses((current) => {
-        const next = { ...current };
-        for (const { book_id, result } of sent.outcomes) {
-          if (book_id !== null)
-            next[book_id] =
-              "Ok" in result
-                ? { stage: "sent" }
-                : { stage: "failed", error: result.Err };
-        }
-        return next;
-      });
-      return sent;
-    } catch (error) {
-      setStatuses((current) => {
-        const next = { ...current };
-        for (const id of ids) {
-          if (next[id]?.stage !== "sent" && next[id]?.stage !== "failed")
-            next[id] = { stage: "failed", error: String(error) };
-        }
-        return next;
-      });
-      throw error;
-    } finally {
-      active = false;
-      setBatchTransfer(null);
-    }
-  };
-
-  /** Sends books from the review, showing progress on them as usual. */
-  const sendReviewed = async (ids: number[]) => {
-    if (!writable) return unfiled([]);
-    // Books added during a send can be reviewed while it's still running. A
-    // string, like the errors commands give.
-    if (working)
-      throw "Parallax is still working on your other books. Try again once it's done.";
-    setWorking("sending");
-    try {
-      if (!(await confirmComicTransfer(writable, ids))) return null;
-      return await runTransfer(ids, (report) =>
-        sendBooks(writable.mount, ids, null, report),
-      );
-    } finally {
-      await refreshCopies(writable);
-      if (contents.isConnected(writable)) touch();
-      setWorking(null);
-    }
-  };
 
   /** Looks over new books and raises what's worth fixing, if anything. */
   const reviewAdded = useCallback(
@@ -604,6 +376,40 @@ The pages and cover on your Kobo stay as they are, so comic page settings and co
   const alreadyOnKobo = visible.filter(
     (b) => selected.has(b.id) && onDevice.has(b.id),
   );
+  const changes = deviceChanges({
+    device,
+    disconnect,
+    contents,
+    transfers,
+    setWorking,
+    notify: setNotice,
+  });
+  const sending = useSending({
+    device,
+    writable,
+    books,
+    alreadyThere: alreadyOnKobo,
+    contents,
+    changes,
+    transfers,
+    working,
+    setWorking,
+    notify: setNotice,
+  });
+  const email = useEmailToKindle({
+    selected,
+    busy: busy !== null,
+    transfers,
+    setWorking,
+    notify: setNotice,
+  });
+  const prepareLibraryRemoval = libraryRemoval({
+    writable,
+    contents,
+    changes,
+    onRemoved: () => setSelected(new Set()),
+    refresh,
+  });
   const activeView = view.active;
   useAnnounce(
     activeView === "library" && (query.trim() || isFiltered(listing.filter))
@@ -623,48 +429,6 @@ The pages and cover on your Kobo stay as they are, so comic page settings and co
     if (picked) doImport(Array.isArray(picked) ? picked : [picked]);
   }, [doImport]);
 
-  /** Exports the selected books, or every book shown, as the Export Library
-   * dialog chose: into one ZIP file or a folder. */
-  const runExport = async (ids: number[], request: ExportRequest) => {
-    setExporting(null);
-    const books = ids.length === 1 ? "1 book" : `${ids.length} books`;
-    const date = new Date().toISOString().slice(0, 10);
-    const destination = request.archive
-      ? await saveDialog({
-          title: `Export ${books}`,
-          defaultPath: `Parallax Library ${date}.zip`,
-          filters: [{ name: "ZIP file", extensions: ["zip"] }],
-        })
-      : await open({
-          directory: true,
-          title: `Export ${books} to a folder`,
-        });
-    if (typeof destination !== "string") return;
-    setNotice(null);
-    try {
-      const exported = await runBookOperation("Exporting", (report) => {
-        setWorking("exporting");
-        return exportBooks(ids, destination, request, report);
-      });
-      const failed = exported.filter((s) => "Err" in s.result);
-      const done = exported.length - failed.length;
-      setNotice(
-        failed.length
-          ? {
-              kind: "error",
-              text: `Exported ${done} of ${exported.length}. ${failed[0].title}: ${"Err" in failed[0].result ? failed[0].result.Err : ""}`,
-            }
-          : {
-              kind: "info",
-              text: `Exported ${done === 1 ? "1 book" : `${done} books`} ${request.archive ? "to the ZIP file" : "to the folder"}.`,
-            },
-      );
-    } catch (e) {
-      setNotice({ kind: "error", text: String(e) });
-    } finally {
-      setWorking(null);
-    }
-  };
   const exportLibrary = () => {
     const ids = selected.size ? [...selected] : visible.map((b) => b.id);
     if (ids.length > 0) setExporting({ ids, selection: selected.size > 0 });
@@ -774,206 +538,6 @@ The pages and cover on your Kobo stay as they are, so comic page settings and co
     void refreshCopies(device);
   };
 
-  const transfer = async (kind: "sending" | "updating", ids: number[]) => {
-    if (!device || ids.length === 0) return;
-    let thenEject = false;
-    setWorking(kind);
-    setNotice(null);
-    try {
-      if (kind === "updating" && !(await confirmOriginalComics(ids))) return;
-      if (
-        !(await confirmComicTransfer(
-          device,
-          kind === "updating"
-            ? ids.filter((id) => !onDevice.get(id)?.original_comic)
-            : ids,
-          kind === "updating",
-        ))
-      )
-        return;
-      const collection = !device.capabilities.native_collections
-        ? null
-        : sendCollection === NEW_COLLECTION
-          ? newCollection.trim() || null
-          : sendCollection || null;
-      const { outcomes, filing_error } = await runTransfer(
-        ids,
-        async (report) =>
-          kind === "sending"
-            ? sendBooks(device.mount, ids, collection, report)
-            : unfiled(await updateOnKobo(device, ids, report)),
-      );
-      let filingError = filing_error;
-      if (kind === "sending" && collection && alreadyOnKobo.length > 0) {
-        // Selected books that were already on the Kobo join the collection too.
-        await changeCollections(device.mount, [
-          {
-            kind: "add",
-            name: collection,
-            content_ids: alreadyOnKobo.map(
-              (b) => onDevice.get(b.id)!.content_id,
-            ),
-          },
-        ]).catch((e) => (filingError ??= String(e)));
-      }
-      if (kind === "sending" && collection && !filingError) {
-        await refreshCollections(device);
-        setSendCollection(collection);
-        setNewCollection("");
-      }
-      const failed = outcomes.filter((o) => "Err" in o.result).length;
-      thenEject =
-        kind === "sending" &&
-        failed === 0 &&
-        !filingError &&
-        (await getSetting("eject_after_send").catch(() => null)) === "on";
-      setNotice(
-        failed || filingError
-          ? {
-              kind: "error",
-              text: [
-                failed
-                  ? `${failed} of ${outcomes.length} failed. Hover a book to see why.`
-                  : "Sent.",
-                skippedPagesNote(outcomes),
-                filingError &&
-                  `The books on your ${deviceName} couldn't be added to collections: ${filingError}`,
-              ]
-                .filter(Boolean)
-                .join(" "),
-            }
-          : {
-              kind: "info",
-              text: [
-                kind === "sending"
-                  ? `Sent. Eject your ${deviceName} and unplug it to see the new books.`
-                  : `Updated. Eject your ${deviceName} to see the changes.`,
-                skippedPagesNote(outcomes),
-              ]
-                .filter(Boolean)
-                .join(" "),
-            },
-      );
-    } catch (e) {
-      setNotice({ kind: "error", text: String(e) });
-    } finally {
-      await refreshCopies(device);
-      // Even a partially failed transfer may have changed device metadata.
-      touch();
-      if (device.capabilities.native_collections)
-        void refreshCollections(device);
-      setWorking(null);
-    }
-    if (thenEject) await eject();
-  };
-
-  /** Puts selected books that are already on the Kobo into a collection. */
-  const addToCollection = async (name: string) => {
-    if (!device) return;
-    const n = alreadyOnKobo.length;
-    try {
-      await changeCollections(device.mount, [
-        {
-          kind: "add",
-          name,
-          content_ids: alreadyOnKobo.map((b) => onDevice.get(b.id)!.content_id),
-        },
-      ]);
-      setNotice({
-        kind: "info",
-        text: `Added ${n} ${n === 1 ? "book" : "books"} to “${name}”. Eject your Kobo to see it.`,
-      });
-    } catch (e) {
-      setNotice({ kind: "error", text: String(e) });
-    }
-    touch();
-    await refreshCollections(device);
-  };
-
-  const prepareLibraryRemoval: PrepareRemoval<number> = async (ids) => {
-    const target = writable;
-    const selectedIds = new Set(ids);
-    const copies = target
-      ? await booksOnDevice(target.mount).catch(() => [])
-      : [];
-    const contentIds =
-      target && contents.isConnected(target)
-        ? [
-            ...new Set(
-              copies
-                .filter((copy) => selectedIds.has(copy.book_id))
-                .map((copy) => copy.content_id),
-            ),
-          ]
-        : [];
-    const count = contentIds.length;
-    const question = `Remove ${ids.length} ${ids.length === 1 ? "book" : "books"} from your library?`;
-    const options = { title: "Remove from library", kind: "warning" } as const;
-
-    let koboCount = 0;
-    if (count) {
-      const libraryOnly = "Library Only";
-      const both = `Library and ${brand(target)}`;
-      const answer = await message(
-        `${question} ${count === 1 ? "One selected book has a copy" : `${count} selected books have copies`} on your ${brand(target)}. Removing it there also removes the reading progress and highlights stored there.`,
-        {
-          ...options,
-          buttons: { yes: libraryOnly, no: both, cancel: "Cancel" },
-        },
-      );
-      if (answer === both) koboCount = count;
-      else if (answer !== libraryOnly) return null;
-    } else if (
-      !(await ask(question, {
-        ...options,
-        okLabel: "Remove",
-        cancelLabel: "Cancel",
-      }))
-    ) {
-      return null;
-    }
-    const total = ids.length + koboCount;
-    return {
-      starting: koboCount
-        ? isKindle(target)
-          ? "Removing from Kindle…"
-          : "Backing up Kobo…"
-        : "Saving a library snapshot…",
-      run: async (report) => {
-        try {
-          if (target && koboCount) {
-            if (!contents.isConnected(target)) {
-              throw new Error(
-                `The ${brand(target)} connection changed. Confirm the removal again.`,
-              );
-            }
-            const outcomes = await removeOnKobo(
-              target,
-              contentIds,
-              (progress) => report({ ...progress, total }),
-            );
-            const failure = outcomes.find((outcome) => "Err" in outcome.result);
-            if (failure && "Err" in failure.result) {
-              throw new Error(
-                `Could not remove every selected copy from your ${brand(target)}. Your library books were kept. ${failure.result.Err}`,
-              );
-            }
-          }
-          await removeBooks(ids, (progress) =>
-            report({
-              ...progress,
-              total,
-              completed: koboCount + progress.completed,
-            }),
-          );
-          setSelected(new Set());
-        } finally {
-          await refresh();
-        }
-      },
-    };
-  };
-
   const remove = async () => {
     if (!selected.size || busy) return;
     setWorking("removing");
@@ -982,71 +546,6 @@ The pages and cover on your Kobo stay as they are, so comic page settings and co
       if (!removal) return;
       setNotice(null);
       await runBookOperation("Removing", removal.run, removal.starting);
-    } catch (e) {
-      setNotice({ kind: "error", text: String(e) });
-    } finally {
-      setWorking(null);
-    }
-  };
-
-  /** The Kindle address books are emailed to, once set in Settings. */
-  const [emailTo, setEmailTo] = useState("");
-  const hasSelection = selected.size > 0;
-  useEffect(() => {
-    // Read again when a selection starts, as Settings may have changed it.
-    if (!hasSelection) return;
-    let alive = true;
-    kindleEmailSettings()
-      .then((s) => alive && setEmailTo(s.to.trim()))
-      .catch(() => {});
-    return () => {
-      alive = false;
-    };
-  }, [hasSelection]);
-
-  const emailBooks = async () => {
-    const ids = [...selected];
-    if (!ids.length || busy) return;
-    setWorking("emailing");
-    setNotice(null);
-    try {
-      const { outcomes } = await runTransfer(ids, async (report) =>
-        unfiled(await emailToKindle(ids, report)),
-      );
-      const sent = outcomes.filter((o) => "Ok" in o.result).length;
-      const failed = outcomes.length - sent;
-      setNotice(
-        failed
-          ? {
-              kind: "error",
-              text: `${failed} of ${outcomes.length} weren't emailed. Hover a book to see why.`,
-            }
-          : {
-              kind: "info",
-              text: `Emailed ${sent} ${sent === 1 ? "book" : "books"} to ${emailTo}. Amazon delivers them to your Kindle in a few minutes.`,
-            },
-      );
-    } catch (e) {
-      setNotice({ kind: "error", text: String(e) });
-    } finally {
-      setWorking(null);
-    }
-  };
-
-  const eject = async () => {
-    if (!device) return;
-    setWorking("ejecting");
-    try {
-      await ejectDevice(device.mount);
-      disconnect();
-      contents.clearChanges();
-      setStatuses({});
-      setNotice({
-        kind: "info",
-        text: isKindle(device)
-          ? "Ejected. You can unplug your Kindle."
-          : "Ejected. Unplug your Kobo to let it refresh its library.",
-      });
     } catch (e) {
       setNotice({ kind: "error", text: String(e) });
     } finally {
@@ -1241,23 +740,15 @@ The pages and cover on your Kobo stay as they are, so comic page settings and co
       enabled: busy === null,
     },
     "kobo.send": {
-      run: () =>
-        void transfer(
-          "sending",
-          toSend.map((b) => b.id),
-        ),
+      run: () => void sending.send(toSend.map((b) => b.id)),
       enabled: canSend,
     },
     "kobo.update": {
-      run: () =>
-        void transfer(
-          "updating",
-          toUpdate.map((b) => b.id),
-        ),
+      run: () => void sending.update(toUpdate.map((b) => b.id)),
       enabled: !!device && toUpdate.length > 0 && busy === null,
     },
     "kobo.eject": {
-      run: () => void eject(),
+      run: () => void changes.eject(),
       enabled: device !== null && busy === null,
     },
   };
@@ -1411,8 +902,8 @@ The pages and cover on your Kobo stay as they are, so comic page settings and co
                 query={query}
                 libraryByContentId={contents.libraryBooks}
                 koboChanges={contents.changes}
-                onRemove={(ids, report) => removeOnKobo(device, ids, report)}
-                onUpdate={(ids) => updateOnKobo(device, ids)}
+                onRemove={(ids, report) => changes.remove(device, ids, report)}
+                onUpdate={(ids) => changes.update(device, ids)}
                 onLibraryChanged={refresh}
                 onBooksAdded={(ids) => {
                   void refresh().then(() => reviewAdded(ids, [], "kobo"));
@@ -1428,15 +919,11 @@ The pages and cover on your Kobo stay as they are, so comic page settings and co
                     void refreshCollections(device);
                 }}
                 onEjected={() => {
-                  disconnect();
-                  contents.clearChanges();
-                  setStatuses({});
-                  setNotice({
-                    kind: "info",
-                    text: isKindle(device)
+                  changes.ejected(
+                    isKindle(device)
                       ? "Ejected. You can unplug your Kindle."
                       : "Ejected. Unplug your Kobo; it will refresh its library.",
-                  });
+                  );
                 }}
               />
             )}
@@ -1718,8 +1205,8 @@ The pages and cover on your Kobo stay as they are, so comic page settings and co
           </div>
 
           <footer className="actions">
-            {batchTransfer && !reviews[0] && (
-              <BatchTransferBar progress={batchTransfer} />
+            {transfers.batch && !reviews[0] && (
+              <BatchTransferBar progress={transfers.batch} />
             )}
             <button
               className="secondary"
@@ -1769,12 +1256,12 @@ The pages and cover on your Kobo stay as they are, so comic page settings and co
                 Remove
               </button>
             )}
-            {emailTo && selected.size > 0 && (
+            {email.to && selected.size > 0 && (
               <button
                 className="secondary"
-                onClick={emailBooks}
+                onClick={email.send}
                 disabled={busy !== null}
-                title={`Email the selected books to ${emailTo} with Send to Kindle`}
+                title={`Email the selected books to ${email.to} with Send to Kindle`}
               >
                 <Mail />
                 {busy === "emailing" ? "Emailing…" : "Email to Kindle"}
@@ -1783,7 +1270,7 @@ The pages and cover on your Kobo stay as they are, so comic page settings and co
             {device && contents.ejectShowsChanges && (
               <button
                 className="secondary"
-                onClick={eject}
+                onClick={changes.eject}
                 disabled={busy !== null}
               >
                 <Eject />
@@ -1793,12 +1280,7 @@ The pages and cover on your Kobo stay as they are, so comic page settings and co
             {toUpdate.length > 0 && (
               <button
                 className="secondary"
-                onClick={() =>
-                  transfer(
-                    "updating",
-                    toUpdate.map((b) => b.id),
-                  )
-                }
+                onClick={() => sending.update(toUpdate.map((b) => b.id))}
                 disabled={!device || busy !== null}
                 title={`Send your edits to the copies on your ${deviceName}, keeping reading progress`}
               >
@@ -1813,8 +1295,8 @@ The pages and cover on your Kobo stay as they are, so comic page settings and co
                 <select
                   className="collection-select"
                   aria-label="Collection for sent books"
-                  value={sendCollection}
-                  onChange={(e) => setSendCollection(e.target.value)}
+                  value={sending.into}
+                  onChange={(e) => sending.setInto(e.target.value)}
                   disabled={busy !== null}
                 >
                   <option value="">No collection</option>
@@ -1825,13 +1307,13 @@ The pages and cover on your Kobo stay as they are, so comic page settings and co
                   ))}
                   <option value={NEW_COLLECTION}>New collection…</option>
                 </select>
-                {sendCollection === NEW_COLLECTION && (
+                {sending.into === NEW_COLLECTION && (
                   <input
                     className="new-collection"
                     aria-label="Collection name"
                     placeholder="Collection name"
-                    value={newCollection}
-                    onChange={(e) => setNewCollection(e.target.value)}
+                    value={sending.newCollection}
+                    onChange={(e) => sending.setNewCollection(e.target.value)}
                     autoFocus
                   />
                 )}
@@ -1845,18 +1327,13 @@ The pages and cover on your Kobo stay as they are, so comic page settings and co
                   label={`Add ${alreadyOnKobo.length} to collection`}
                   collections={collections}
                   disabled={busy !== null}
-                  onPick={addToCollection}
+                  onPick={sending.addToCollection}
                   onNew={() => setNaming(true)}
                 />
               )}
             <button
               className="primary"
-              onClick={() =>
-                transfer(
-                  "sending",
-                  toSend.map((b) => b.id),
-                )
-              }
+              onClick={() => sending.send(toSend.map((b) => b.id))}
               disabled={!writable || toSend.length === 0 || busy !== null}
               title={
                 !device
@@ -1903,7 +1380,7 @@ The pages and cover on your Kobo stay as they are, so comic page settings and co
           title={`New collection with ${alreadyOnKobo.length} ${alreadyOnKobo.length === 1 ? "book" : "books"}`}
           confirmLabel="Create"
           onClose={() => setNaming(false)}
-          onSubmit={addToCollection}
+          onSubmit={sending.addToCollection}
         />
       )}
       {tidying && (
@@ -1927,7 +1404,14 @@ The pages and cover on your Kobo stay as they are, so comic page settings and co
         <ExportLibrary
           count={exporting.ids.length}
           selection={exporting.selection}
-          onExport={(request) => void runExport(exporting.ids, request)}
+          onExport={(request) => {
+            setExporting(null);
+            void runExport(exporting.ids, request, {
+              runBookOperation,
+              setWorking,
+              notify: setNotice,
+            });
+          }}
           onClose={() => setExporting(null)}
         />
       )}
@@ -1963,7 +1447,7 @@ The pages and cover on your Kobo stay as they are, so comic page settings and co
             if (device) {
               if (scope === "kobo") {
                 contents.clearChanges();
-                setStatuses({});
+                transfers.clear();
               }
               touch();
               refreshCopies(device);
@@ -2079,7 +1563,7 @@ The pages and cover on your Kobo stay as they are, so comic page settings and co
               ? {
                   isOnKobo: (id) => onDevice.has(id),
                   update: async (ids) => {
-                    const outcomes = await updateOnKobo(device, ids);
+                    const outcomes = await changes.update(device, ids);
                     await refreshCopies(device);
                     touch();
                     const failed = outcomes.find((o) => "Err" in o.result);
@@ -2100,9 +1584,13 @@ The pages and cover on your Kobo stay as they are, so comic page settings and co
           mount={device?.mount ?? null}
           canUpscale={canUpscale}
           onKobo={(id) => onDevice.has(id)}
-          kobo={writable ? { name: writable.model, send: sendReviewed } : null}
+          kobo={
+            writable
+              ? { name: writable.model, send: sending.sendReviewed }
+              : null
+          }
           statuses={statuses}
-          batchTransfer={batchTransfer}
+          batchTransfer={transfers.batch}
           prepareRemove={prepareLibraryRemoval}
           onChanged={libraryChanged}
           onClose={() => setReviews((queue) => queue.slice(1))}

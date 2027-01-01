@@ -43,3 +43,5 @@ export function useBookProgress() {
   );
   return [operation, run] as const;
 }
+
+export type RunBookOperation = ReturnType<typeof useBookProgress>[1];
