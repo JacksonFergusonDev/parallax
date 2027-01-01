@@ -104,7 +104,7 @@ it("adds what's dropped or found during an import once it ends", async () => {
   expect(result.current.importing).toBe(false);
   expect(result.current.notice).toEqual({
     kind: "info",
-    text: "Added 3 books · couldn't read a.epub",
+    text: "Added 3 books · couldn't read a.epub · skipped notes.txt, which Parallax can't add",
   });
   expect(review).toHaveBeenCalledTimes(3);
 });
@@ -154,7 +154,21 @@ it("says what it couldn't add along with what it did", async () => {
   expect(result.current.importing).toBe(false);
 });
 
-it("keeps what other work said, and names files it can't add", async () => {
+it("counts the files it skips, but not hidden ones or folders", async () => {
+  const { result } = await imports();
+  const finish = holdImports();
+  await drop("/in/a.epub", "/in/.DS_Store", "/in/.hidden.txt", "/in/Comics");
+  await finish(0, added("a.epub", 1));
+  expect(result.current.notice?.text).toBe("Added 1 book");
+  await drop("/in/b.epub", "/in/notes.txt", "/in/photo.jpg");
+  await finish(1, added("b.epub", 2));
+  expect(result.current.notice).toEqual({
+    kind: "info",
+    text: "Added 1 book · skipped 2 files Parallax can't add",
+  });
+});
+
+it("keeps what other work said, and says when a waiting drop can't be added", async () => {
   const { result } = await imports();
   const finish = holdImports();
   await drop("a.epub");

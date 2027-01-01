@@ -21,6 +21,23 @@ interface Batch {
   from: "files" | "comic folder" | "watched folder";
 }
 
+/** Files among `paths` that can't be added. Leaves out hidden files and what
+ * looks like a folder, as you didn't mean to add those. */
+const unsupported = (paths: string[]) =>
+  paths
+    .map((path) => path.split(/[/\\]/).pop() ?? path)
+    .filter(
+      (name) =>
+        !isBookFile(name) &&
+        /\.[a-z][a-z0-9]*$/i.test(name) &&
+        !/^(\.|thumbs\.db$|desktop\.ini$)/i.test(name),
+    );
+
+const summarizeSkipped = (names: string[]) =>
+  names.length === 1
+    ? `skipped ${names[0]}, which Parallax can't add`
+    : `skipped ${names.length} files Parallax can't add`;
+
 export function useImports({
   runInTurn,
   refresh,
@@ -97,12 +114,16 @@ export function useImports({
       tell(null);
       // Said together, as each batch's progress covers what was said before it.
       const added: ImportResult[] = [];
+      const skipped: string[] = [];
       const others: Notice[] = [];
       let said: Notice | null = null;
       const say = () => {
         const other = latestNotice.current;
         if (other && other !== said) others.push(other);
-        const summary = added.length ? [summarizeImport(added)] : [];
+        const summary = [
+          ...(added.length ? [summarizeImport(added)] : []),
+          ...(skipped.length ? [summarizeSkipped(skipped)] : []),
+        ];
         said = {
           kind: others.some((o) => o.kind === "error") ? "error" : "info",
           text: [...new Set([...others.map((o) => o.text), ...summary])]
@@ -114,6 +135,9 @@ export function useImports({
       try {
         for (let next; (next = waiting.shift());) {
           try {
+            // Without any it can add, that's what the error says instead.
+            if (next.from === "files" && next.paths.some(isBookFile))
+              skipped.push(...unsupported(next.paths));
             const { files, results } = await importBatch(next);
             added.push(...results);
             say();
