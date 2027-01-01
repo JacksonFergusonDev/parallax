@@ -306,7 +306,9 @@ pub fn run(command: KindleCommand, json: bool) -> Result<()> {
             } else {
                 kindle.eject()?;
             }
-            if !json {
+            if json {
+                print_json(&serde_json::json!({ "ejected": kindle.serial() }))?;
+            } else {
                 eprintln!("Ejected. You can unplug the Kindle.");
             }
         }

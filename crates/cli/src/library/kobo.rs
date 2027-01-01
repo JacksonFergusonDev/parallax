@@ -155,26 +155,44 @@ pub fn import(lib: &mut Library, books: &[String], mount: Option<&Path>, json: b
     Ok(())
 }
 
-pub fn reconcile(lib: &mut Library, mount: Option<&Path>) -> Result<()> {
+pub fn reconcile(lib: &mut Library, mount: Option<&Path>, json: bool) -> Result<()> {
     let kobo = find_kobo(mount)?;
-    connect::reconcile(lib, &kobo, &backup_root()?, print_reconciled)?;
-    Ok(())
+    let backups = backup_root()?;
+    if !json {
+        connect::reconcile(lib, &kobo, &backups, print_reconciled)?;
+        return Ok(());
+    }
+    // A failure leaves no payload, so say on stderr what was done before it.
+    let mut finished = Vec::new();
+    match connect::reconcile(lib, &kobo, &backups, |step| finished.push(step)) {
+        Ok(done) => print_json(&done),
+        Err(e) => {
+            for step in finished {
+                eprintln!("{}", describe(step));
+            }
+            Err(e.into())
+        }
+    }
 }
 
 /// What a finished step of `library reconcile` did.
 fn print_reconciled(step: Done) {
+    println!("{}", describe(step));
+}
+
+fn describe(step: Done) -> String {
     match step {
-        Done::Series(n) => println!("applied series to {n} books"),
-        Done::Grouped(n) => println!("grouping rules added {n} books to collections"),
-        Done::Positions(n) => println!("put back the place in {n} books sent again"),
-        Done::Layout(n) => println!("set the reading layout on {n} books"),
-        Done::Reading(n) => println!("updated reading progress for {n} books"),
-        Done::Places(places) => println!(
+        Done::Series(n) => format!("applied series to {n} books"),
+        Done::Grouped(n) => format!("grouping rules added {n} books to collections"),
+        Done::Positions(n) => format!("put back the place in {n} books sent again"),
+        Done::Layout(n) => format!("set the reading layout on {n} books"),
+        Done::Reading(n) => format!("updated reading progress for {n} books"),
+        Done::Places(places) => format!(
             "moved the place in {} books to the Kobo's and {} to the desktop reader's",
             places.to_reader, places.to_kobo
         ),
         Done::Annotations(n) => {
-            println!("copied {n} new or changed highlights, notes and bookmarks");
+            format!("copied {n} new or changed highlights, notes and bookmarks")
         }
     }
 }

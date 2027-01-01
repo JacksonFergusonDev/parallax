@@ -140,37 +140,34 @@ pub fn run(library: Option<PathBuf>, command: LibraryCommand, json: bool) -> Res
     let mut lib = Library::open(library_root(library)?)?;
     let lib = &mut lib;
     match command {
-        LibraryCommand::Add { files } => books::add(lib, &files),
+        LibraryCommand::Add { files } => books::add(lib, &files, json),
         LibraryCommand::Ls => books::ls(lib, json),
         LibraryCommand::Search(args) => search::run(lib, &args, json),
-        LibraryCommand::Edit(args) => books::edit(lib, args),
-        LibraryCommand::Rm { id } => books::rm(lib, id),
-        LibraryCommand::Snapshots => {
-            snapshots::ls(lib);
-            Ok(())
-        }
-        LibraryCommand::Restore { file } => snapshots::restore(lib, &file),
+        LibraryCommand::Edit(args) => books::edit(lib, args, json),
+        LibraryCommand::Rm { id } => books::rm(lib, id, json),
+        LibraryCommand::Snapshots => snapshots::ls(lib, json),
+        LibraryCommand::Restore { file } => snapshots::restore(lib, &file, json),
         LibraryCommand::Covers { id } => covers::search(lib, id, json),
-        LibraryCommand::Upscale(args) => covers::upscale(lib, &args),
-        LibraryCommand::Cover(args) => covers::set(lib, args),
+        LibraryCommand::Upscale(args) => covers::upscale(lib, &args, json),
+        LibraryCommand::Cover(args) => covers::set(lib, args, json),
         LibraryCommand::Update(args) => kobo::update(lib, &args, json),
-        LibraryCommand::Export { id, out } => export::one(lib, id, &out),
+        LibraryCommand::Export { id, out } => export::one(lib, id, &out, json),
         LibraryCommand::Save(args) => export::save(lib, args, json),
         LibraryCommand::Rules(command) => rules::run(lib, command, json),
         LibraryCommand::Duplicates => checks::duplicates(lib, json),
-        LibraryCommand::Annotations(args) => annotations::run(lib, &args),
+        LibraryCommand::Annotations(args) => annotations::run(lib, &args, json),
         LibraryCommand::Highlights(args) => highlights::run(lib, args, json),
         LibraryCommand::Repair { ids, apply } => checks::repair(lib, ids, apply, json),
         LibraryCommand::Check => checks::check(lib, json),
         LibraryCommand::Review { ids } => checks::review(lib, &ids, json),
         LibraryCommand::Enhance(args) => enhance::run(lib, args, json),
-        LibraryCommand::Setting(args) => settings::run(lib, args),
+        LibraryCommand::Setting(args) => settings::run(lib, args, json),
         LibraryCommand::FromKobo { books, mount } => {
             kobo::import(lib, &books, mount.as_deref(), json)
         }
         LibraryCommand::Genres(args) => genres::run(lib, &args, json),
         LibraryCommand::FromCalibre { path, dry_run } => calibre::run(lib, path, dry_run, json),
-        LibraryCommand::Reconcile { mount } => kobo::reconcile(lib, mount.as_deref()),
+        LibraryCommand::Reconcile { mount } => kobo::reconcile(lib, mount.as_deref(), json),
         LibraryCommand::Send(args) => kobo::send(lib, args, json),
     }
 }

@@ -10,9 +10,13 @@ use parallax_device_kobo::{ONBOARD_PREFIX, remove_orphaned_images, tidy_apple_do
 use super::find_kobo;
 use crate::output::{print_json, success, warning};
 
-pub fn tidy(mount: Option<&Path>) -> Result<()> {
+pub fn tidy(mount: Option<&Path>, json: bool) -> Result<()> {
     let kobo = find_kobo(mount)?;
-    println!("removed {} macOS ._ files", tidy_apple_double(&kobo));
+    let removed = tidy_apple_double(&kobo);
+    if json {
+        return print_json(&serde_json::json!({ "removed": removed }));
+    }
+    println!("removed {removed} macOS ._ files");
     Ok(())
 }
 
@@ -60,8 +64,11 @@ pub fn check(mount: Option<&Path>, json: bool) -> Result<()> {
     Ok(())
 }
 
-pub fn clean_images(mount: Option<&Path>) -> Result<()> {
+pub fn clean_images(mount: Option<&Path>, json: bool) -> Result<()> {
     let (files, bytes) = remove_orphaned_images(&find_kobo(mount)?)?;
+    if json {
+        return print_json(&serde_json::json!({ "files": files, "bytes": bytes }));
+    }
     println!(
         "removed {files} leftover cover images ({} KB)",
         bytes / 1024
@@ -145,13 +152,16 @@ pub fn firmware(mount: Option<&Path>, json: bool) -> Result<()> {
     Ok(())
 }
 
-pub fn report(mount: Option<&Path>, out: Option<&Path>) -> Result<()> {
+pub fn report(mount: Option<&Path>, out: Option<&Path>, json: bool) -> Result<()> {
     let report = find_kobo(mount)?.report();
-    let json = serde_json::to_string_pretty(&report)?;
+    let text = serde_json::to_string_pretty(&report)?;
     match out {
         Some(path) => {
-            std::fs::write(path, json + "\n")
+            std::fs::write(path, text + "\n")
                 .with_context(|| format!("could not write {}", path.display()))?;
+            if json {
+                return print_json(&serde_json::json!({ "path": path }));
+            }
             eprintln!(
                 "{}",
                 success(&format!(
@@ -161,7 +171,7 @@ pub fn report(mount: Option<&Path>, out: Option<&Path>) -> Result<()> {
                 ))
             );
         }
-        None => println!("{json}"),
+        None => println!("{text}"),
     }
     Ok(())
 }

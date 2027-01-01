@@ -44,7 +44,8 @@ pub fn run(lib: &mut Library, args: &GenresArgs, json: bool) -> Result<()> {
         return print_json(&plan);
     }
     let tags: Vec<_> = plan.tags.iter().filter(|t| t.exact || loose).collect();
-    for t in &plan.tags {
+    // --apply --json prints only what was changed.
+    for t in plan.tags.iter().filter(|_| !json) {
         let chosen = t.exact || loose;
         println!(
             "{} tag “{}” → “{}” ({} {}){}",
@@ -64,7 +65,7 @@ pub fn run(lib: &mut Library, args: &GenresArgs, json: bool) -> Result<()> {
             }
         );
     }
-    for c in &plan.collections {
+    for c in plan.collections.iter().filter(|_| !json) {
         println!(
             "{} Kobo collection “{}” → “{}” ({} books)",
             if c.merge { " merge" } else { "rename" },
@@ -74,6 +75,9 @@ pub fn run(lib: &mut Library, args: &GenresArgs, json: bool) -> Result<()> {
         );
     }
     if tags.is_empty() && plan.collections.is_empty() {
+        if json {
+            return print_json(&genres::TidyResult::default());
+        }
         println!("Genres already use standard names.");
         return Ok(());
     }
