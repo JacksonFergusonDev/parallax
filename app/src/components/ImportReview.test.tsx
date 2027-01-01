@@ -6,6 +6,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { ImportReview, type Purpose } from "./ImportReview";
 import type { Issue, Proposal, SendOutcome, Sent } from "../api/bindings";
 import { type Book, removeBooks } from "../api/library";
+import type { PrepareRemoval } from "../bookProgress";
 import { readCache } from "../readCache";
 import type { ReviewBatch } from "../importReview";
 import type { SendStatus } from "../library";
@@ -92,6 +93,10 @@ describe("ImportReview", () => {
     statuses: Record<number, SendStatus> = {},
     batchTransfer: BatchTransferProgress | null = null,
     purpose?: Purpose,
+    prepareRemove: PrepareRemoval<number> = async (ids) => ({
+      starting: "Saving a library snapshot…",
+      run: (report) => removeBooks(ids, report),
+    }),
   ) =>
     act(async () => {
       root.render(
@@ -105,10 +110,7 @@ describe("ImportReview", () => {
           kobo={kobo}
           statuses={statuses}
           batchTransfer={batchTransfer}
-          prepareRemove={async (ids) => ({
-            starting: "Saving a library snapshot…",
-            run: (report) => removeBooks(ids, report),
-          })}
+          prepareRemove={prepareRemove}
           onChanged={onChanged}
           onClose={onClose}
         />,
@@ -154,6 +156,28 @@ describe("ImportReview", () => {
     await click("Keep as is");
     expect(onClose).toHaveBeenCalled();
     expect(calls("enhance_apply")).toHaveLength(0);
+  });
+
+  it("asks once about a removal, however often it's clicked", async () => {
+    let cancel!: () => void;
+    const prepareRemove = vi.fn<PrepareRemoval<number>>(
+      () => new Promise((resolve) => (cancel = () => resolve(null))),
+    );
+    await show(
+      batch(["damaged", 1]),
+      [book(1, "One")],
+      null,
+      {},
+      null,
+      undefined,
+      prepareRemove,
+    );
+    await click("Remove");
+    await click("Remove");
+    expect(prepareRemove).toHaveBeenCalledTimes(1);
+    await act(async () => cancel());
+    await click("Remove");
+    expect(prepareRemove).toHaveBeenCalledTimes(2);
   });
 
   it("shows what tuning up fixed, and looks nothing up again", async () => {

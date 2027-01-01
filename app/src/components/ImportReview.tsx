@@ -342,13 +342,19 @@ export function ImportReview({
     };
   };
 
+  const asking = useRef(false);
   const removeWarned = async (target: number[]) => {
+    // The question can take a moment to appear.
+    if (asking.current) return;
+    asking.current = true;
     try {
       const removal = await prepareReviewRemoval(target);
       if (removal)
         await runBookOperation("Removing", removal.run, removal.starting);
     } catch (e) {
       setError(String(e));
+    } finally {
+      asking.current = false;
     }
   };
 
