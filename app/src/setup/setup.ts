@@ -2,7 +2,7 @@
 // `setup` setting is `started` once it has shown, then `skipped` or `done`.
 import { useCallback, useEffect, useState } from "react";
 import type { KoboHealth, SettingKey } from "../api/bindings";
-import { getSetting, setSetting } from "../api/settings";
+import { getSetting, setSetting, type Settings } from "../api/settings";
 
 export type SetupOutcome = "skipped" | "done";
 
@@ -49,10 +49,8 @@ export const SETUP_SETTINGS = [
   "reader_windows",
 ] as const satisfies readonly SettingKey[];
 
-type Values = Partial<Record<SettingKey, string | null>>;
-
 /** Those of `SETUP_SETTINGS` changed from what's recommended. */
-export const customised = (values: Values) =>
+export const customised = (values: Settings) =>
   SETUP_SETTINGS.filter((key) => values[key] != null);
 
 /** Things worth tidying on a Kobo. Books it hasn't imported yet are normal. */

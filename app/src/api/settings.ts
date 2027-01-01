@@ -6,9 +6,29 @@ import type {
   ReaderSettings,
   SettingChange,
   SettingKey,
+  SettingValues,
 } from "./bindings";
 import { inTurn, onceSaved } from "./saves";
 import { call, on } from "./ipc";
+
+/** A setting as saved, or null for its default. A newer version may have saved
+ * something not listed, so read anything you don't expect as the default. */
+export type SettingValue<K extends SettingKey> = SettingValues[K] | null;
+export type Settings = { [K in SettingKey]?: SettingValue<K> };
+/** A setting and its new value: checking the key tells you the value's type. */
+export type SettingUpdate = {
+  [K in SettingKey]: { key: K; value: SettingValue<K> };
+}[SettingKey];
+/** The settings saved as free text or a number. */
+export type TextSettingKey = {
+  [K in SettingKey]: string extends SettingValues[K] ? K : never;
+}[SettingKey];
+/** The settings with a few values, `V` among them. */
+export type SettingKeySaving<V extends string> = {
+  [K in Exclude<SettingKey, TextSettingKey>]: V extends SettingValues[K]
+    ? K
+    : never;
+}[Exclude<SettingKey, TextSettingKey>];
 
 /** Every comic page setting; "Reset to recommended" clears them together.
  * Matches the `comic_` keys in crates/core/src/settings.rs. */
@@ -31,16 +51,22 @@ export const KOBO_LAYOUT_PARTS = [
   "kobo_layout_alignment",
 ] as const satisfies readonly SettingKey[];
 
-export const getSetting = (key: SettingKey) =>
-  onceSaved(() => call("setting_get", { key }));
-export const setSetting = (key: SettingKey, value: string | null) =>
-  inTurn(() => call("setting_set", { key, value }));
-export const allSettings = () => onceSaved(() => call("settings_all"));
+// What the app answers is text; these say which text each key holds.
+export const getSetting = <K extends SettingKey>(key: K) =>
+  onceSaved(() => call("setting_get", { key }) as Promise<SettingValue<K>>);
+export const setSetting = <K extends SettingKey>(
+  key: K,
+  value: SettingValue<K>,
+) => inTurn(() => call("setting_set", { key, value }));
+export const allSettings = () =>
+  onceSaved(() => call("settings_all") as Promise<Settings>);
 /** Puts preferences back to their defaults; keeps the Google Books key. */
 export const resetSettings = () => inTurn(() => call("settings_reset"));
 /** Each setting change, from whichever window made it. */
-export const onSettingChange = (handler: (change: SettingChange) => void) =>
-  on("setting-changed", handler);
+export const onSettingChange = (handler: (change: SettingUpdate) => void) =>
+  on("setting-changed", (change: SettingChange) =>
+    handler(change as SettingUpdate),
+  );
 
 export const readerSettings = () =>
   onceSaved(() => call("reader_settings_get"));

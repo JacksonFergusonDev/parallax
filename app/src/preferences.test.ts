@@ -7,6 +7,6 @@ describe("opening view", () => {
     expect(openingView("reading", null)).toBe("reading");
     expect(openingView("last", "device")).toBe("device");
     expect(openingView("last", null)).toBeNull();
-    expect(openingView("last", "elsewhere")).toBeNull();
+    expect(openingView("last", "elsewhere" as "library")).toBeNull();
   });
 });

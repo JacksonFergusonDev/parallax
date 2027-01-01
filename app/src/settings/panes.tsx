@@ -1,20 +1,23 @@
 import { useId, useState, type ReactNode } from "react";
 import { ask, open } from "@tauri-apps/plugin-dialog";
-import type { SettingKey } from "../api/bindings";
+import type { SettingKey, SettingValues } from "../api/bindings";
 import {
   COMIC_PAGE_SETTINGS,
   resetSettings,
   showFolder,
+  type SettingKeySaving,
+  type SettingValue,
+  type Settings,
+  type TextSettingKey,
 } from "../api/settings";
 import { appTheme } from "../design/theme";
 import { ThemePicker } from "../components/ThemePicker";
 import { showInFileManagerLabel, trashName, updateMenuName } from "../platform";
-import type { Values } from "./useSettings";
 import { SearchInsideSetting } from "./SearchInsideSetting";
 
 export interface PaneProps {
-  values: Values;
-  set: (key: SettingKey, value: string | null) => void;
+  values: Settings;
+  set: <K extends SettingKey>(key: K, value: SettingValue<K>) => void;
 }
 
 /** A labelled row: the label on the left, its controls and hint beside it. */
@@ -64,13 +67,15 @@ export function Check({
   disabled = false,
   children,
   hint,
-}: PaneProps & {
-  name: SettingKey;
-  defaultOn?: boolean;
-  disabled?: boolean;
-  children: ReactNode;
-  hint?: ReactNode;
-}) {
+}: PaneProps &
+  (
+    | { name: SettingKeySaving<"off">; defaultOn?: true }
+    | { name: SettingKeySaving<"on">; defaultOn: false }
+  ) & {
+    disabled?: boolean;
+    children: ReactNode;
+    hint?: ReactNode;
+  }) {
   const on = defaultOn ? values[name] !== "off" : values[name] === "on";
   return (
     <div className="settings-check">
@@ -145,12 +150,10 @@ export function GeneralPane({ values, set }: PaneProps) {
         <select
           id={openId}
           value={values.open_view ?? "library"}
-          onChange={(e) =>
-            set(
-              "open_view",
-              e.target.value === "library" ? null : e.target.value,
-            )
-          }
+          onChange={(e) => {
+            const to = e.target.value;
+            set("open_view", to === "reading" || to === "last" ? to : null);
+          }}
         >
           <option value="library">Library</option>
           <option value="reading">Reading</option>
@@ -372,7 +375,7 @@ function TextSetting({
   placeholder,
   describedBy,
 }: PaneProps & {
-  name: SettingKey;
+  name: TextSettingKey;
   id: string;
   label?: string;
   placeholder?: string;
@@ -420,12 +423,13 @@ function SendingSection(props: PaneProps) {
         <select
           id={hyphenation}
           value={props.values.kepub_hyphenation ?? "book"}
-          onChange={(e) =>
+          onChange={(e) => {
+            const to = e.target.value;
             props.set(
               "kepub_hyphenation",
-              e.target.value === "book" ? null : e.target.value,
-            )
-          }
+              to === "on" || to === "off" ? to : null,
+            );
+          }}
         >
           <option value="book">As the book sets it</option>
           <option value="on">Always hyphenate</option>
@@ -481,7 +485,7 @@ const KOBO_FONTS = [
   "Rakuten Serif",
 ];
 /** Matches LINE_HEIGHTS in crates/device-kobo/src/layout.rs. */
-const LINE_HEIGHTS = [
+const LINE_HEIGHTS: SettingValues["kobo_layout_line_height"][] = [
   "1.0",
   "1.05",
   "1.07",
@@ -509,7 +513,7 @@ function NumberSetting({
   max,
   placeholder,
 }: PaneProps & {
-  name: SettingKey;
+  name: TextSettingKey;
   id: string;
   min: number;
   max: number;
@@ -565,8 +569,6 @@ function LayoutSection(props: PaneProps) {
     values.kobo_layout_font && !KOBO_FONTS.includes(values.kobo_layout_font)
       ? [...KOBO_FONTS, values.kobo_layout_font]
       : KOBO_FONTS;
-  const pick = (key: SettingKey) => (e: React.ChangeEvent<HTMLSelectElement>) =>
-    set(key, e.target.value || null);
   return (
     <>
       <h2 className="settings-section">Reading layout</h2>
@@ -580,7 +582,7 @@ function LayoutSection(props: PaneProps) {
         <select
           id={font}
           value={values.kobo_layout_font ?? ""}
-          onChange={pick("kobo_layout_font")}
+          onChange={(e) => set("kobo_layout_font", e.target.value || null)}
         >
           <option value="">As the Kobo sets it</option>
           {fonts.map((name) => (
@@ -608,7 +610,12 @@ function LayoutSection(props: PaneProps) {
         <select
           id={spacing}
           value={values.kobo_layout_line_height ?? ""}
-          onChange={pick("kobo_layout_line_height")}
+          onChange={(e) =>
+            set(
+              "kobo_layout_line_height",
+              LINE_HEIGHTS.find((h) => h === e.target.value) ?? null,
+            )
+          }
         >
           <option value="">As the Kobo sets it</option>
           {LINE_HEIGHTS.map((h) => (
@@ -632,7 +639,13 @@ function LayoutSection(props: PaneProps) {
         <select
           id={alignment}
           value={values.kobo_layout_alignment ?? ""}
-          onChange={pick("kobo_layout_alignment")}
+          onChange={(e) => {
+            const to = e.target.value;
+            set(
+              "kobo_layout_alignment",
+              to === "left" || to === "justify" ? to : null,
+            );
+          }}
         >
           <option value="">As the book sets it</option>
           <option value="left">Left</option>
@@ -759,7 +772,7 @@ export function AdvancedPane({
 }
 
 /** Strength presets, as percentages of the recommended strength. */
-const STRENGTHS: [string | null, string][] = [
+const STRENGTHS: [SettingValue<"comic_colour_separation">, string][] = [
   ["0", "Off"],
   ["50", "50%"],
   ["75", "75%"],
@@ -775,13 +788,19 @@ function Strength({
   name,
   id,
   hint,
-}: PaneProps & { name: SettingKey; id: string; hint: string }) {
+}: PaneProps & {
+  name: "comic_colour_separation" | "comic_midtone_darkening";
+  id: string;
+  hint: string;
+}) {
   return (
     <select
       id={id}
       aria-describedby={hint}
       value={values[name] ?? ""}
-      onChange={(e) => set(name, e.target.value || null)}
+      onChange={(e) =>
+        set(name, STRENGTHS.find(([v]) => v === e.target.value)?.[0] ?? null)
+      }
     >
       {STRENGTHS.map(([value, label]) => (
         <option key={label} value={value ?? ""}>
@@ -843,12 +862,13 @@ export function ComicsPane(props: PaneProps) {
         <select
           id={spreads}
           value={props.values.comic_spreads ?? "split"}
-          onChange={(e) =>
+          onChange={(e) => {
+            const to = e.target.value;
             props.set(
               "comic_spreads",
-              e.target.value === "split" ? null : e.target.value,
-            )
-          }
+              to === "keep_whole" || to === "whole_then_halves" ? to : null,
+            );
+          }}
         >
           <option value="split">Split (recommended)</option>
           <option value="keep_whole">Keep whole</option>

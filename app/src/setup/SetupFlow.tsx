@@ -729,12 +729,13 @@ function SettingsStep({
               <select
                 id={openId}
                 value={values.open_view ?? "library"}
-                onChange={(e) =>
+                onChange={(e) => {
+                  const to = e.target.value;
                   set(
                     "open_view",
-                    e.target.value === "library" ? null : e.target.value,
-                  )
-                }
+                    to === "reading" || to === "last" ? to : null,
+                  );
+                }}
               >
                 <option value="library">Library</option>
                 <option value="reading">Reading</option>
