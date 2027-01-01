@@ -27,9 +27,6 @@ pub const MANIFEST_VERSION: u32 = 1;
 /// Manifests larger than this aren't read.
 const MANIFEST_MAX_BYTES: u64 = 64 * 1024 * 1024;
 
-/// The export options the app last used, as JSON it reads back.
-pub const EXPORT_OPTIONS: &str = "export_options";
-
 /// Each author's books in a folder, series books numbered.
 pub const DEFAULT_TEMPLATE: &str = "{author}/[{series} {series_index} - ]{title}";
 

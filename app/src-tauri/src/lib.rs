@@ -17,6 +17,10 @@ use parallax_core::kobo::collections::{CollectionChange, FolderGroup};
 use parallax_core::kobo::device::device_catalog;
 use parallax_core::kobo::rules::{PlannedCollection, Trigger};
 use parallax_core::kobo::send::{send_library_books, update_on_device};
+use parallax_core::settings::{
+    AppTheme, KOBO_FIRMWARE_CHECK, KOBO_LAYOUT, KOBO_POSITIONS, KOBO_READER_SYNC, KOBO_RULES,
+    KOBO_SERIES, is_on,
+};
 use parallax_core::transfer::SendOutcome;
 use parallax_covers::{Candidate, CoverQuery};
 use parallax_device::{Collection, DeviceInfo};
@@ -795,7 +799,7 @@ async fn send_books(
         progress.map(|id| id.channel_on(webview));
     let library = state.library.clone();
     let backups = state.backup_root.clone();
-    let rules = !settings::is(&state, settings::KOBO_RULES, "off");
+    let rules = is_on(&state.library(), KOBO_RULES);
     let kindles = state.kindles.clone();
     tauri::async_runtime::spawn_blocking(move || {
         // A Kindle has no collections Parallax can reach, so `collection`
@@ -963,7 +967,7 @@ async fn library_export(
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         let settings = if request.archive && request.settings {
-            Some(settings::portable_settings(&lib)?)
+            Some(parallax_core::settings::exported(&lib).map_err(err)?)
         } else {
             None
         };
@@ -1038,11 +1042,7 @@ async fn kobo_firmware_check(
     state: State<'_, AppState>,
     mount: PathBuf,
 ) -> CmdResult<Option<parallax_core::kobo::firmware::FirmwareUpdate>> {
-    if !settings::is(
-        &state,
-        parallax_core::kobo::firmware::KOBO_FIRMWARE_CHECK,
-        "on",
-    ) {
+    if !is_on(&state.library(), KOBO_FIRMWARE_CHECK) {
         return Ok(None);
     }
     tauri::async_runtime::spawn_blocking(move || {
@@ -1583,11 +1583,11 @@ struct Reconciled {
 async fn reconcile_device(state: State<'_, AppState>, mount: PathBuf) -> CmdResult<Reconciled> {
     let library = state.library.clone();
     let backups = state.backup_root.clone();
-    let series = !settings::is(&state, settings::KOBO_SERIES, "off");
-    let rules = !settings::is(&state, settings::KOBO_RULES, "off");
-    let positions = !settings::is(&state, settings::KOBO_POSITIONS, "off");
-    let places = !settings::is(&state, settings::KOBO_READER_SYNC, "off");
-    let layout = settings::is(&state, parallax_core::kobo::layout::KOBO_LAYOUT, "on");
+    let series = is_on(&state.library(), KOBO_SERIES);
+    let rules = is_on(&state.library(), KOBO_RULES);
+    let positions = is_on(&state.library(), KOBO_POSITIONS);
+    let places = is_on(&state.library(), KOBO_READER_SYNC);
+    let layout = is_on(&state.library(), KOBO_LAYOUT);
     let kindles = state.kindles.clone();
     tauri::async_runtime::spawn_blocking(move || {
         if let Some(device) = kindle::open(&kindles, &mount) {
@@ -2038,7 +2038,9 @@ pub fn run() {
                 kindles: kindle::Shared::default(),
             });
             app.manage(reader::OpenBooks::default());
-            settings::apply_theme(app.handle(), settings::AppTheme::saved(&app.state()));
+            // On its own line, so the library is free again before windows change.
+            let theme = AppTheme::saved(&app.state::<AppState>().library());
+            settings::apply_theme(app.handle(), theme);
             app.manage(menu::MenuState::default());
             app.manage(updates::Pending::default());
             app.set_menu(menu::build(app.handle())?)?;

@@ -1156,7 +1156,7 @@ export const enhanceApply = (accepted: Accepted[]) =>
 export const openMetadataSource = (url: string) =>
   invoke<void>("open_metadata_source", { url });
 /** Settings kept in the library; a missing value is the default. See
- * src-tauri/src/settings.rs for what each may hold. */
+ * crates/core/src/settings.rs for what each may hold. */
 export type SettingKey =
   | "google_books_key"
   | "metron_token"
@@ -1233,7 +1233,7 @@ export const emailToKindle = (ids: number[], report?: (p: Progress) => void) =>
   });
 
 /** Every comic page setting; "Reset to recommended" clears them together.
- * Matches `COMIC_PAGE_SETTINGS` in crates/core/src/comics.rs. */
+ * Matches the `comic_` keys in crates/core/src/settings.rs. */
 export const COMIC_PAGE_SETTINGS = [
   "comic_spreads",
   "comic_crop",

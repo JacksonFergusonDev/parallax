@@ -18,6 +18,7 @@ pub mod ingest;
 pub mod kindle;
 pub mod kobo;
 pub mod review;
+pub mod settings;
 pub mod transfer;
 pub mod tune_up;
 pub mod watch;

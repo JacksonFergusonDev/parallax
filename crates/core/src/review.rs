@@ -12,8 +12,6 @@ use crate::duplicates::LibraryGroup;
 use crate::enhance::has_genre;
 use crate::health::{Check, check_files};
 
-/// Library setting: "off" stops the review after adding books.
-pub const REVIEW_ON_ADD: &str = "review_on_add";
 /// More books than this are offered for review rather than opening it and
 /// looking them up unasked.
 pub const AUTO_REVIEW_LIMIT: usize = 25;

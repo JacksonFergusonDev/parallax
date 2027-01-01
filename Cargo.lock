@@ -3802,6 +3802,7 @@ dependencies = [
  "parallax-library",
  "parallax-metadata",
  "parallax-paths",
+ "parallax-search",
  "parallax-testkit",
  "rayon",
  "rusqlite",

@@ -11,11 +11,6 @@ use std::time::UNIX_EPOCH;
 
 use serde::{Deserialize, Serialize};
 
-/// The folder to watch; unset watches nothing.
-pub const WATCH_FOLDER: &str = "watch_folder";
-/// `on` to move files to the Trash once they're in the library.
-pub const WATCH_FOLDER_TRASH: &str = "watch_folder_trash";
-
 /// Endings browsers and download tools give files still being written.
 const PARTIAL: [&str; 5] = ["crdownload", "part", "download", "partial", "tmp"];
 

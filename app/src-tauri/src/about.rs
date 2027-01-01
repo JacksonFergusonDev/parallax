@@ -1,8 +1,9 @@
+use parallax_core::settings::AppTheme;
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, EventTarget, Manager, State, WebviewUrl, WebviewWindowBuilder};
 use tauri_plugin_opener::OpenerExt;
 
-use crate::{AppState, CmdResult, err, menu::REPOSITORY, settings::AppTheme};
+use crate::{AppState, CmdResult, err, menu::REPOSITORY};
 
 pub const LABEL: &str = "about";
 
@@ -46,7 +47,7 @@ pub struct AboutInfo {
 pub fn about_info(app: AppHandle, state: State<AppState>) -> AboutInfo {
     AboutInfo {
         version: app.package_info().version.to_string(),
-        theme: AppTheme::saved(&state),
+        theme: AppTheme::saved(&state.library()),
     }
 }
 

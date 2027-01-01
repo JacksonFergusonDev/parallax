@@ -134,7 +134,7 @@ mod tests {
     use parallax_library::{Direction, ImportOutcome};
 
     use super::*;
-    use crate::comics::{
+    use crate::settings::{
         COMIC_AUTOCONTRAST, COMIC_COLOUR_CONTRAST, COMIC_COLOUR_SEPARATION, COMIC_CROP,
         COMIC_DITHER, COMIC_MIDTONE_DARKENING, COMIC_SPREADS, COMIC_UPSCALE,
     };

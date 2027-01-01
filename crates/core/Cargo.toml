@@ -20,6 +20,7 @@ parallax-epub.workspace = true
 parallax-library.workspace = true
 parallax-metadata.workspace = true
 parallax-paths.workspace = true
+parallax-search.workspace = true
 image.workspace = true
 keyring = "4.1"
 lettre = { version = "0.11", default-features = false, features = ["smtp-transport", "builder", "hostname", "rustls-tls"] }

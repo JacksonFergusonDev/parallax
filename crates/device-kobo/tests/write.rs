@@ -1136,3 +1136,42 @@ fn sets_reading_layout_on_imported_books_only() {
         [cid(BOOK)].into_iter().collect()
     );
 }
+
+#[test]
+fn an_unsafe_line_height_never_reaches_the_kobo() {
+    use parallax_device_kobo::{Layout, apply_layout};
+    let dir = tempfile::tempdir().unwrap();
+    let (kobo, db) = fake_kobo(dir.path());
+    let mut writer = kobo.open_writer(&dir.path().join("backups")).unwrap();
+    for height in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY, 0.0, 99.0] {
+        let only = Layout {
+            line_height: Some(height),
+            ..Layout::default()
+        };
+        assert_eq!(apply_layout(&mut writer, &[cid(BOOK)], &only).unwrap(), 0);
+        // The rest of the layout is still set.
+        let with_size = Layout {
+            font_size: Some(24),
+            ..only
+        };
+        assert_eq!(
+            apply_layout(&mut writer, &[cid(BOOK)], &with_size).unwrap(),
+            1
+        );
+    }
+    writer.close().unwrap();
+    assert_eq!(
+        count(
+            &db,
+            "SELECT count(*) FROM content_settings WHERE ReadingLineHeight IS NOT NULL"
+        ),
+        0
+    );
+    assert_eq!(
+        count(
+            &db,
+            "SELECT count(*) FROM content_settings WHERE ReadingFontSize = 24"
+        ),
+        1
+    );
+}

@@ -8,33 +8,10 @@ use parallax_device::{Screen, ScreenSource};
 use parallax_epub::Cover;
 use parallax_library::{Book, Direction, Library};
 
-pub const COMIC_SPREADS: &str = "comic_spreads";
-pub const COMIC_CROP: &str = "comic_crop";
-pub const COMIC_AUTOCONTRAST: &str = "comic_autocontrast";
-pub const COMIC_UPSCALE: &str = "comic_upscale";
-/// Dithering of greyscale pages; on unless set to "off".
-pub const COMIC_DITHER: &str = "comic_dither";
-/// Colour pages on greyscale screens: colour separation strength, a
-/// percentage of the recommended strength, which is the default.
-pub const COMIC_COLOUR_SEPARATION: &str = "comic_colour_separation";
-/// Colour pages on greyscale screens: contrast stretch; on unless "off".
-pub const COMIC_COLOUR_CONTRAST: &str = "comic_colour_contrast";
-/// Colour pages on greyscale screens: mid-tone darkening on mostly light
-/// pages, a percentage of the recommended amount, which is the default.
-pub const COMIC_MIDTONE_DARKENING: &str = "comic_midtone_darkening";
-/// The percentages strength settings may hold; no value is 100.
-pub const COMIC_STRENGTHS: [&str; 6] = ["0", "50", "75", "125", "150", "200"];
-/// Every comic page setting, for resetting them to recommended together.
-pub const COMIC_PAGE_SETTINGS: [&str; 8] = [
-    COMIC_SPREADS,
-    COMIC_CROP,
-    COMIC_AUTOCONTRAST,
-    COMIC_UPSCALE,
-    COMIC_DITHER,
-    COMIC_COLOUR_SEPARATION,
-    COMIC_COLOUR_CONTRAST,
-    COMIC_MIDTONE_DARKENING,
-];
+use crate::settings::{
+    COMIC_AUTOCONTRAST, COMIC_COLOUR_CONTRAST, COMIC_COLOUR_SEPARATION, COMIC_CROP, COMIC_DITHER,
+    COMIC_MIDTONE_DARKENING, COMIC_SPREADS, COMIC_UPSCALE, try_is_on,
+};
 
 pub(crate) struct ComicTarget {
     pub profile: Profile,
@@ -51,8 +28,7 @@ impl ComicTarget {
             colour,
             source,
         } = screen;
-        let on = |key| library.setting(key).map(|s| s.as_deref() == Some("on"));
-        let not_off = |key| library.setting(key).map(|s| s.as_deref() != Some("off"));
+        let on = |key| try_is_on(library, key);
         // A strength percentage; anything unset or unexpected is recommended.
         let percent = |key| {
             library.setting(key).map(|s| {
@@ -81,9 +57,9 @@ impl ComicTarget {
                 upscale: on(COMIC_UPSCALE)?,
                 rtl: false,
                 // Chosen on a Libra 2: very subtly better, for about 4% more space.
-                dither: not_off(COMIC_DITHER)?,
+                dither: on(COMIC_DITHER)?,
                 colour_separation: percent(COMIC_COLOUR_SEPARATION)?,
-                colour_contrast: not_off(COMIC_COLOUR_CONTRAST)?,
+                colour_contrast: on(COMIC_COLOUR_CONTRAST)?,
                 midtone_darkening: percent(COMIC_MIDTONE_DARKENING)?,
                 jpeg: false,
             },

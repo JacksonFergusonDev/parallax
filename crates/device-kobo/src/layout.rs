@@ -37,6 +37,7 @@ pub enum Alignment {
 pub struct Layout {
     pub font_family: Option<String>,
     pub font_size: Option<i64>,
+    /// One of [`LINE_HEIGHTS`]; anything else is left out.
     pub line_height: Option<f64>,
     /// Left and right margins together, as Nickel's slider sets them.
     pub margins: Option<i64>,
@@ -44,8 +45,9 @@ pub struct Layout {
 }
 
 impl Layout {
+    /// Whether this would change nothing on a Kobo.
     pub fn is_empty(&self) -> bool {
-        self == &Self::default()
+        self.assignments().is_empty()
     }
 
     /// Column assignments for what this layout sets.
@@ -60,7 +62,9 @@ impl Layout {
                 size.clamp(*FONT_SIZES.start(), *FONT_SIZES.end()).into(),
             ));
         }
-        if let Some(height) = self.line_height {
+        // Left out rather than moved to the nearest one: nothing is near NaN or
+        // infinity, and a spacing Nickel's slider can't show isn't worth guessing at.
+        if let Some(height) = self.line_height.filter(|h| offered_line_height(*h)) {
             set.push(("ReadingLineHeight", height.into()));
         }
         if let Some(margin) = self.margins {
@@ -77,6 +81,11 @@ impl Layout {
         }
         set
     }
+}
+
+/// Whether Nickel's slider has a stop at `height`.
+fn offered_line_height(height: f64) -> bool {
+    LINE_HEIGHTS.iter().any(|h| h.parse() == Ok(height))
 }
 
 impl KoboDb {
@@ -178,5 +187,23 @@ mod tests {
         assert_eq!(get("ReadingFontSize"), Some(10_i64.into()));
         assert_eq!(get("ReadingAlignment"), Some("Justify".to_owned().into()));
         assert_eq!(get("ReadingFontFamily"), None);
+    }
+
+    #[test]
+    fn only_line_heights_nickel_offers_are_set() {
+        let with = |line_height| Layout {
+            line_height: Some(line_height),
+            ..Layout::default()
+        };
+        for height in LINE_HEIGHTS {
+            let height: f64 = height.parse().unwrap();
+            assert_eq!(
+                with(height).assignments(),
+                [("ReadingLineHeight", height.into())]
+            );
+        }
+        for height in [f64::NAN, f64::INFINITY, -1.0, 0.0, 0.99, 1.3, 3.01, 99.0] {
+            assert!(with(height).is_empty(), "{height}");
+        }
     }
 }
