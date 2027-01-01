@@ -104,10 +104,6 @@
   color: var(--accent);
 }
 
-.chips {
-  color: var(--accent);
-}
-
 .filter-bar .segmented {
   flex-wrap: wrap;
   max-width: 100%;

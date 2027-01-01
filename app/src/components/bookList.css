@@ -98,12 +98,6 @@
   font-size: var(--text-small);
 }
 
-.row-status,
-.row-date {
-  font-size: var(--text-small);
-  text-align: right;
-}
-
 .status-reading {
   color: var(--warn);
 }
