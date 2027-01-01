@@ -7,16 +7,17 @@ use parallax_covers::Candidate;
 use parallax_library::{CUSTOM_COVER_MAX_HEIGHT, CoverImage, CoverQuality};
 use parallax_upscale::{CoreMl, Model};
 use serde::Serialize;
-use tauri::{AppHandle, Emitter, Manager, State};
+use tauri::{AppHandle, Manager, State};
 
 use crate::blocking::blocking;
 use crate::error::{CmdResult, err};
+use crate::events::Event;
 use crate::library_book::{LibraryBook, with_cover};
 use crate::shared_library::SharedLibrary;
 use crate::state::AppState;
 
 /// Event carrying [`UpscaleProgress`] while a cover is upscaled.
-const UPSCALE_PROGRESS: &str = "upscale-progress";
+pub const UPSCALE_PROGRESS: Event<UpscaleProgress> = Event::new("upscale-progress");
 
 /// Makes `image` the book's cover, reading it before taking the library.
 fn store(library: &SharedLibrary, id: i64, image: &[u8], upscaled: bool) -> CmdResult<LibraryBook> {
@@ -84,6 +85,7 @@ pub async fn cover_reset(state: State<'_, AppState>, id: i64) -> CmdResult<Libra
 }
 
 #[derive(Serialize)]
+#[cfg_attr(test, derive(specta::Type))]
 pub struct CoverInfo {
     width: u32,
     height: u32,
@@ -158,8 +160,10 @@ pub async fn cover_upscale_tiles(state: State<'_, AppState>, ids: Vec<i64>) -> C
 }
 
 #[derive(Clone, Serialize)]
+#[cfg_attr(test, derive(specta::Type))]
 pub struct UpscaleProgress {
     id: i64,
+    /// Whether the slower, detailed model is the one running.
     detailed: bool,
     done: usize,
     total: usize,
@@ -167,6 +171,7 @@ pub struct UpscaleProgress {
 
 /// An upscaled cover waiting to be kept or discarded.
 #[derive(Serialize)]
+#[cfg_attr(test, derive(specta::Type))]
 pub struct UpscalePreview {
     id: i64,
     run: u64,
@@ -230,7 +235,7 @@ pub async fn cover_upscale_preview(
                     done,
                     total,
                 };
-                let _ = app.emit(UPSCALE_PROGRESS, progress);
+                UPSCALE_PROGRESS.emit(&app, &progress);
             },
             &cancelled,
         );

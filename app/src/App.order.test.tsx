@@ -6,9 +6,10 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { invoke } from "@tauri-apps/api/core";
 import App from "./App";
-import { goodreadsMatches, listBooks, updateBook } from "./api";
+import { goodreadsMatches } from "./api/goodreads";
+import { listBooks, updateBook } from "./api/library";
 import { readCache } from "./readCache";
-import type { Book } from "./api";
+import type { Book } from "./api/library";
 
 let drop: (event: unknown) => void;
 vi.mock("@tauri-apps/api/core", () => ({

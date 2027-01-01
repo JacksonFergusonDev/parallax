@@ -9,6 +9,7 @@ const VERSION: u8 = 1;
 
 /// Part of speech for a WordNet sense group.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize)]
+#[cfg_attr(feature = "bindings", derive(specta::Type))]
 #[serde(rename_all = "lowercase")]
 pub enum PartOfSpeech {
     Noun,

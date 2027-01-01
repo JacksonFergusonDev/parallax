@@ -4,14 +4,8 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { invoke } from "@tauri-apps/api/core";
 import { ImportReview, type Purpose } from "./ImportReview";
-import {
-  removeBooks,
-  type Book,
-  type Issue,
-  type Proposal,
-  type SendOutcome,
-  type Sent,
-} from "../api";
+import type { Issue, Proposal, SendOutcome, Sent } from "../api/bindings";
+import { type Book, removeBooks } from "../api/library";
 import { readCache } from "../readCache";
 import type { ReviewBatch } from "../importReview";
 import type { SendStatus } from "../library";

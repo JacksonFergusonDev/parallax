@@ -1,4 +1,4 @@
-import type { DeviceInfo } from "../api";
+import type { DeviceInfo } from "../api/bindings";
 import { brand } from "../device";
 
 /** A tiny e-reader whose screen lights up while one is connected. */

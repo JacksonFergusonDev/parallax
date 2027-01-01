@@ -1,4 +1,4 @@
-import type { ExportRequest } from "./api";
+import type { ExportRequest } from "./api/bindings";
 
 /** Ways to organise an export. Templates match PRESETS in
  * crates/core/src/export.rs. */

@@ -67,6 +67,7 @@ pub async fn settings_reset(app: AppHandle, state: State<'_, AppState>) -> CmdRe
 }
 
 #[derive(Serialize)]
+#[cfg_attr(test, derive(specta::Type))]
 pub struct BackupSettings {
     policy: BackupPolicy,
     /// What the backup folder takes now.
@@ -115,6 +116,7 @@ pub async fn backup_delete_all(state: State<'_, AppState>) -> CmdResult<BackupSe
 }
 
 #[derive(Debug, Clone, Copy, Deserialize)]
+#[cfg_attr(test, derive(specta::Type))]
 #[serde(rename_all = "lowercase")]
 pub enum Folder {
     Library,

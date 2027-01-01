@@ -1,13 +1,9 @@
 import { useCallback, useEffect, useState } from "react";
 import { ask } from "@tauri-apps/plugin-dialog";
-import {
-  cleanImages,
-  koboHealth,
-  mergeCollections,
-  type KoboHealth,
-  type RemoveOutcome,
-  type ReportBookProgress,
-} from "../api";
+import type { KoboHealth, RemoveOutcome } from "../api/bindings";
+import { mergeCollections } from "../api/collections";
+import { cleanImages, koboHealth } from "../api/devices";
+import type { ReportBookProgress } from "../api/ipc";
 import { formatSize } from "../duplicates";
 
 interface Props {

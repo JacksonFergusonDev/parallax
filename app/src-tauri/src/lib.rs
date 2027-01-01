@@ -13,6 +13,8 @@ use tauri::Manager;
 
 mod about;
 mod app_windows;
+#[cfg(test)]
+mod bindings;
 mod blocking;
 mod collections;
 mod connected;
@@ -21,6 +23,7 @@ mod devices;
 #[cfg(feature = "e2e")]
 mod e2e;
 mod error;
+mod events;
 mod export;
 mod goodreads;
 mod highlights;
@@ -58,68 +61,11 @@ use crate::state::AppState;
 use crate::upscale::{Upscaler, find_upscale_models};
 use crate::window_size::{WINDOW_STATE_FILE, size_first_window};
 
-#[cfg_attr(mobile, tauri::mobile_entry_point)]
-pub fn run() {
-    #[allow(unused_mut)]
-    let mut context = tauri::generate_context!();
-    #[cfg(feature = "e2e")]
-    e2e::prepare(&mut context);
-    let app = tauri::Builder::default()
-        .plugin(tauri_plugin_dialog::init())
-        .plugin(tauri_plugin_opener::init())
-        .plugin(tauri_plugin_updater::Builder::new().build())
-        // Move the data before the window state plugin reads its saved layout.
-        .plugin(
-            tauri::plugin::Builder::<_, ()>::new("parallax-data")
-                .setup(|_, _| {
-                    parallax_core::app_data::migrate(&parallax_core::app_data::data_dir()?)?;
-                    Ok(())
-                })
-                .build(),
-        )
-        // Reopens the window where and how big it was last time.
-        .plugin(
-            tauri_plugin_window_state::Builder::default()
-                .with_filename(WINDOW_STATE_FILE)
-                .with_denylist(&[app_windows::ABOUT])
-                .with_state_flags(
-                    tauri_plugin_window_state::StateFlags::all()
-                        - tauri_plugin_window_state::StateFlags::VISIBLE,
-                )
-                .build(),
-        )
-        .setup(|app| {
-            let data = parallax_core::app_data::data_dir()?;
-            let library = Library::open(data.join("library"))?;
-            // tauri.conf.json scopes covers to `$APPDATA`, which doesn't follow
-            // PARALLAX_DATA_DIR, so allow the library actually in use.
-            app.asset_protocol_scope()
-                .allow_directory(data.join("library").join("books"), true)?;
-            let previews = app.path().app_cache_dir()?.join("upscale-previews");
-            let models = find_upscale_models(app.handle());
-            app.manage(AppState {
-                library: SharedLibrary::new(library),
-                backup_root: data.join("device-backups"),
-                upscaler: Arc::new(Upscaler::new(models, previews)),
-                devices: Arc::default(),
-            });
-            app.manage(reader::OpenBooks::default());
-            // On its own line, so the library is free again before windows change.
-            let theme = AppTheme::saved(&app.state::<AppState>().library.lock());
-            theme::apply(app.handle(), theme);
-            app.manage(menu::MenuState::default());
-            app.manage(updates::Pending::default());
-            app.set_menu(menu::build(app.handle())?)?;
-            app.on_menu_event(menu::on_event);
-            #[cfg(feature = "e2e")]
-            e2e::start(app);
-            size_first_window(app)?;
-            updates::start(app.handle());
-            watch::start(app.handle())?;
-            search::start(app.handle())?;
-            Ok(())
-        })
-        .invoke_handler(tauri::generate_handler![
+/// Gives `$make!` every command, so the handler and [`typed_commands`] share one
+/// list.
+macro_rules! every_command {
+    ($($make:tt)+) => {
+        $($make)+![
             app_windows::show_window,
             about::about_info,
             about::about_open_repository,
@@ -236,7 +182,78 @@ pub fn run() {
             search::search_pause,
             search::search_info,
             search::search_set_enabled
-        ])
+        ]
+    };
+}
+
+/// The same commands with their types, for `bindings.rs`.
+#[cfg(test)]
+fn typed_commands() -> tauri_specta::Commands<tauri::Wry> {
+    every_command!(tauri_specta::collect_commands)
+}
+
+#[cfg_attr(mobile, tauri::mobile_entry_point)]
+pub fn run() {
+    #[allow(unused_mut)]
+    let mut context = tauri::generate_context!();
+    #[cfg(feature = "e2e")]
+    e2e::prepare(&mut context);
+    let app = tauri::Builder::default()
+        .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_opener::init())
+        .plugin(tauri_plugin_updater::Builder::new().build())
+        // Move the data before the window state plugin reads its saved layout.
+        .plugin(
+            tauri::plugin::Builder::<_, ()>::new("parallax-data")
+                .setup(|_, _| {
+                    parallax_core::app_data::migrate(&parallax_core::app_data::data_dir()?)?;
+                    Ok(())
+                })
+                .build(),
+        )
+        // Reopens the window where and how big it was last time.
+        .plugin(
+            tauri_plugin_window_state::Builder::default()
+                .with_filename(WINDOW_STATE_FILE)
+                .with_denylist(&[app_windows::ABOUT])
+                .with_state_flags(
+                    tauri_plugin_window_state::StateFlags::all()
+                        - tauri_plugin_window_state::StateFlags::VISIBLE,
+                )
+                .build(),
+        )
+        .setup(|app| {
+            let data = parallax_core::app_data::data_dir()?;
+            let library = Library::open(data.join("library"))?;
+            // tauri.conf.json scopes covers to `$APPDATA`, which doesn't follow
+            // PARALLAX_DATA_DIR, so allow the library actually in use.
+            app.asset_protocol_scope()
+                .allow_directory(data.join("library").join("books"), true)?;
+            let previews = app.path().app_cache_dir()?.join("upscale-previews");
+            let models = find_upscale_models(app.handle());
+            app.manage(AppState {
+                library: SharedLibrary::new(library),
+                backup_root: data.join("device-backups"),
+                upscaler: Arc::new(Upscaler::new(models, previews)),
+                devices: Arc::default(),
+            });
+            app.manage(reader::OpenBooks::default());
+            // On its own line, so the library is free again before windows change.
+            let theme = AppTheme::saved(&app.state::<AppState>().library.lock());
+            theme::apply(app.handle(), theme);
+            app.manage(menu::MenuState::default());
+            app.manage(updates::Pending::default());
+            app.set_menu(menu::build(app.handle())?)?;
+            app.on_menu_event(menu::on_event);
+            #[cfg(feature = "e2e")]
+            e2e::start(app);
+            size_first_window(app)?;
+            updates::start(app.handle());
+            watch::start(app.handle())?;
+            search::start(app.handle())?;
+            Ok(())
+        })
+        .invoke_handler(every_command!(tauri::generate_handler))
         .on_window_event(|window, event| match event {
             tauri::WindowEvent::Focused(true) => menu::focused(window.app_handle(), window.label()),
             tauri::WindowEvent::Destroyed => menu::closed(window.app_handle(), window.label()),
@@ -278,9 +295,9 @@ mod tests {
                 .collect()
         }
 
-        let handled = names(include_str!("lib.rs"), "generate_handler![\n", ']');
+        let handled = names(include_str!("lib.rs"), "$($make)+![\n", ']');
         let declared = names(include_str!("../build.rs"), "&[&str] = &[\n", ']');
-        assert_eq!(handled, declared, "build.rs differs from generate_handler!");
+        assert_eq!(handled, declared, "build.rs differs from every_command!");
 
         let main = granted(include_str!("../capabilities/default.json"));
         let reader = granted(include_str!("../capabilities/reader.json"));

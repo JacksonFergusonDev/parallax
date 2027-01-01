@@ -1,16 +1,13 @@
 import { useEffect, useMemo, useState } from "react";
+import type { ImportProgress, Proposal } from "../api/bindings";
+import { coverSrc } from "../api/covers";
+import { type Book, listBooks } from "../api/library";
 import {
-  coverSrc,
   enhanceApply,
   enhancePropose,
-  getSetting,
-  listBooks,
   onEnhanceProgress,
-  setSetting,
-  type Book,
-  type ImportProgress,
-  type Proposal,
-} from "../api";
+} from "../api/metadata";
+import { getSetting, setSetting } from "../api/settings";
 import {
   chooseResolved,
   countChanges,

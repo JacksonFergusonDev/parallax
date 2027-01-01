@@ -1,5 +1,9 @@
 // Pure helpers for the device view.
-import type { DeviceBook, DeviceImportOutcome, DeviceInfo } from "./api";
+import type {
+  DeviceBook,
+  DeviceImportOutcome,
+  DeviceInfo,
+} from "./api/bindings";
 
 /** The brand to name the device by in copy: "Kindle" or "Kobo". */
 export const brand = (device: Pick<DeviceInfo, "kind"> | null | undefined) =>

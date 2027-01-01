@@ -1,7 +1,8 @@
 // Highlights and notes: their colours on the page, the list of them, placing
 // the little toolbar beside a selection, and copying them out.
 import { compare as compareCfi } from "foliate-js/epubcfi.js";
-import type { HighlightColor, ReadHighlight } from "./backend";
+import type { ReadHighlight } from "./backend";
+import type { HighlightColor } from "../api/bindings";
 
 export const COLORS: HighlightColor[] = ["yellow", "green", "blue", "pink"];
 

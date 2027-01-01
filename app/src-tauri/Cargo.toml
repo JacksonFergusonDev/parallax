@@ -53,7 +53,15 @@ windows-core = "0.62"
 
 [dev-dependencies]
 tempfile.workspace = true
+parallax-core = { workspace = true, features = ["bindings"] }
+parallax-dictionary = { workspace = true, features = ["bindings"] }
 parallax-library = { workspace = true, features = ["test-support"] }
+# bindings.rs writes the windows' TypeScript types from the commands' own.
+specta.workspace = true
+specta-serde = "0.1"
+specta-typescript = "0.1"
+specta-util = "0.1"
+tauri-specta = "2"
 tauri = { version = "2", features = ["protocol-asset", "test"] }
 
 # The workspace forbids unsafe code. Windows WebView2 subframe navigation

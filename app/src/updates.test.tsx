@@ -2,7 +2,7 @@
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { UpdateInfo } from "./api";
+import type { UpdateInfo } from "./api/bindings";
 import { UpdateNotice } from "./components/UpdateNotice";
 import { downloadedShare, type UpdateStage } from "./updates";
 

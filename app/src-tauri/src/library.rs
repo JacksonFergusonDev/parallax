@@ -2,12 +2,12 @@
 
 use parallax_epub::MetadataEdit;
 use parallax_library::{BookDetail, ListedBookSummary, Snapshot, SnapshotRestore};
-use tauri::ipc::JavaScriptChannelId;
 use tauri::{AppHandle, Manager, State, Webview};
 
 use crate::blocking::blocking;
 use crate::error::{CmdResult, err};
 use crate::library_book::{LibraryBook, with_cover};
+use crate::progress::{BookProgress, ReportTo};
 use crate::state::AppState;
 use crate::{progress, reader};
 
@@ -74,10 +74,10 @@ pub async fn library_remove(
     webview: Webview,
     state: State<'_, AppState>,
     ids: Vec<i64>,
-    progress: Option<JavaScriptChannelId>,
+    progress: ReportTo<BookProgress>,
 ) -> CmdResult<()> {
     reader::close_windows(&app, Some(&ids));
-    let progress = progress.map(|id| id.channel_on(webview));
+    let progress = progress.open(webview);
     let library = state.library.clone();
     blocking(move || {
         let mut lib = library.lock_unread(Some(&ids));

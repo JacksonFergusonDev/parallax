@@ -1,7 +1,7 @@
 // Opening a book at a given place: finding it on the page, hearing about later
 // requests for this window, and holding the saved reading place until the
 // reader moves on.
-import type { ReaderPlace } from "./backend";
+import type { ReaderPlace } from "../api/bindings";
 
 let latest: ReaderPlace | null = null;
 let listener: ((place: ReaderPlace) => void) | null = null;

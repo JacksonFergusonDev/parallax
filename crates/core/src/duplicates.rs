@@ -21,6 +21,7 @@ use serde::Serialize;
 use sha2::{Digest, Sha256};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize)]
+#[cfg_attr(feature = "bindings", derive(specta::Type))]
 #[serde(rename_all = "snake_case")]
 pub enum Reason {
     SameFile,
@@ -160,6 +161,7 @@ pub fn device_scope(serial: &str) -> String {
 }
 
 #[derive(Debug, Clone, Serialize)]
+#[cfg_attr(feature = "bindings", derive(specta::Type))]
 pub struct LibraryMember {
     pub book_id: i64,
     /// Suggested for removal.
@@ -167,6 +169,7 @@ pub struct LibraryMember {
 }
 
 #[derive(Debug, Clone, Serialize)]
+#[cfg_attr(feature = "bindings", derive(specta::Type))]
 pub struct LibraryGroup {
     pub key: String,
     pub reasons: Vec<Reason>,
@@ -227,6 +230,7 @@ pub fn library_duplicates(library: &Library) -> parallax_library::Result<Vec<Lib
 }
 
 #[derive(Debug, Clone, Serialize)]
+#[cfg_attr(feature = "bindings", derive(specta::Type))]
 pub struct DeviceMember {
     pub content_id: String,
     /// "KEPUB", "EPUB", "PDF"… or "Kobo store".
@@ -239,6 +243,7 @@ pub struct DeviceMember {
 }
 
 #[derive(Debug, Clone, Serialize)]
+#[cfg_attr(feature = "bindings", derive(specta::Type))]
 pub struct DeviceGroup {
     pub key: String,
     pub reasons: Vec<Reason>,

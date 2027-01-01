@@ -6,6 +6,13 @@ edition.workspace = true
 publish.workspace = true
 license.workspace = true
 
+[features]
+# Describes the types the app's windows see, for app/src/api/bindings.ts.
+bindings = [
+    "dep:specta",
+    "parallax-device/bindings",
+]
+
 [dependencies]
 chrono.workspace = true
 parallax-device.workspace = true
@@ -17,6 +24,7 @@ sha2.workspace = true
 thiserror.workspace = true
 uuid.workspace = true
 zstd.workspace = true
+specta = { workspace = true, optional = true }
 
 [dev-dependencies]
 tempfile.workspace = true

@@ -3,7 +3,12 @@
 // crates/core/src/goodreads_insights.rs does. Presentation only; the Rust
 // tests check the real numbers.
 
-import type { Book, GoodreadsBook, GoodreadsInsights } from "../api";
+import type {
+  GoodreadsBook,
+  GoodreadsInsights,
+  GoodreadsMatch,
+} from "../api/bindings";
+import type { Book } from "../api/library";
 
 const INVENTED: [string, string, string | null][] = [
   ["The Lantern Keepers", "Mira Okafor", "Lanterns, #1"],
@@ -143,6 +148,31 @@ const counted = (m: Map<string, number>) =>
   [...m]
     .map(([name, books]) => ({ name, books }))
     .sort((a, b) => b.books - a.books || a.name.localeCompare(b.name));
+
+/** What's on a shelf for `book`, as Goodreads' export would have it. */
+export const goodreadsBook = (
+  match: GoodreadsMatch,
+  book?: Book,
+): GoodreadsBook => ({
+  goodreads_id: match.goodreads_id,
+  title: book?.title ?? "",
+  series: null,
+  authors: book?.authors ?? [],
+  isbn: null,
+  isbn13: null,
+  publisher: null,
+  binding: null,
+  pages: book?.pages ?? null,
+  year_published: null,
+  original_year: null,
+  rating: match.rating,
+  shelf: match.shelf,
+  shelves: match.shelves.map((name) => ({ name, position: null })),
+  date_read: match.date_read,
+  date_added: null,
+  read_count: 0,
+  review: null,
+});
 
 export function mockInsights(
   library: Book[],

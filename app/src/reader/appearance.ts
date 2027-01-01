@@ -3,7 +3,7 @@ import {
   type AppTheme,
   type ShownTheme,
 } from "../design/theme";
-import type { Settings, Theme } from "./backend";
+import type { ReaderSettings, Theme } from "../api/bindings";
 
 export type { ShownTheme };
 
@@ -53,7 +53,10 @@ export function stepFontSize(size: number, direction: 1 | -1): number {
 }
 
 /** `settings` a text size up or down. */
-export const resized = (settings: Settings, direction: 1 | -1): Settings => ({
+export const resized = (
+  settings: ReaderSettings,
+  direction: 1 | -1,
+): ReaderSettings => ({
   ...settings,
   fontSize: stepFontSize(settings.fontSize, direction),
 });
@@ -64,7 +67,9 @@ const MARGINS = { narrow: "3%", medium: "6%", wide: "10%" };
 const LINE_HEIGHTS = { book: null, relaxed: 1.55, loose: 1.85 };
 
 /** The engine's page layout, as attributes on its renderer. */
-export function layoutAttributes(settings: Settings): Record<string, string> {
+export function layoutAttributes(
+  settings: ReaderSettings,
+): Record<string, string> {
   return {
     flow: settings.flow,
     "max-inline-size": LINE_WIDTHS[settings.width],
@@ -78,7 +83,10 @@ export function layoutAttributes(settings: Settings): Record<string, string> {
  * override them, because dark text on a dark page is unreadable. Images keep
  * their own colours either way.
  */
-export function bookStyles(settings: Settings, theme: ShownTheme): string {
+export function bookStyles(
+  settings: ReaderSettings,
+  theme: ShownTheme,
+): string {
   const { background, text, link } = PALETTES[theme];
   const size = `html { font-size: ${settings.fontSize}% !important; }`;
   const page = `html, body { background: ${background} !important; color: ${text}; }`;

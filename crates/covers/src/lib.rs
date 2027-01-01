@@ -36,6 +36,7 @@ pub struct CoverQuery {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
+#[cfg_attr(feature = "bindings", derive(specta::Type))]
 pub struct Candidate {
     pub source: &'static str,
     /// Largest image the provider offers.

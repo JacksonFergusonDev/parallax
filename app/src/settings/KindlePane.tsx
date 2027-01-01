@@ -1,13 +1,10 @@
 import { useEffect, useId, useState } from "react";
-import {
-  kindleEmailSettings,
-  setKindleEmailSettings,
-  type KindleEmailSettings,
-} from "../api";
+import type { EmailSettings } from "../api/bindings";
+import { kindleEmailSettings, setKindleEmailSettings } from "../api/settings";
 import { credentialStoreName, isMac } from "../platform";
 import { Check, Row, type PaneProps } from "./panes";
 
-const EMPTY: KindleEmailSettings = {
+const EMPTY: EmailSettings = {
   to: "",
   host: "",
   port: null,
@@ -18,8 +15,8 @@ const EMPTY: KindleEmailSettings = {
 
 /** Send to Kindle by email: where books go and the account that sends them. */
 function EmailSection() {
-  const [saved, setSaved] = useState<KindleEmailSettings | null>(null);
-  const [draft, setDraft] = useState<KindleEmailSettings>(EMPTY);
+  const [saved, setSaved] = useState<EmailSettings | null>(null);
+  const [draft, setDraft] = useState<EmailSettings>(EMPTY);
   const [passwordSaved, setPasswordSaved] = useState(false);
   const [password, setPassword] = useState("");
   const [status, setStatus] = useState<{ error: boolean; text: string } | null>(

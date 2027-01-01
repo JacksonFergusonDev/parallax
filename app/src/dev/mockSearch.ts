@@ -2,15 +2,16 @@
 // ?indexing shows a library part way through being read, ?searcherror a search
 // that fails, ?searchoff searching turned off, ?lowspace a full disk and
 // ?unavailable books whose files are missing.
-import type { Book } from "../api";
+import type { Book } from "../api/library";
+import type { Mocked } from "./mockBackend";
 import type {
   BookHit,
   IndexActivity,
+  SnippetPart,
   SearchInfo,
   SearchOptions,
   SearchResults,
-  SnippetPart,
-} from "../bookSearch";
+} from "../api/bindings";
 
 const LINES = [
   "The lighthouse keeper never slept on stormy nights, and the sea kept its own counsel.",
@@ -109,20 +110,16 @@ export function mockSearch(library: () => Book[], params: URLSearchParams) {
       },
     };
   };
-  return (command: string, args: Record<string, unknown>) => {
-    switch (command) {
-      case "search_books":
-        return search(args.query as string, args.options as SearchOptions);
-      case "search_info":
-        return info();
-      case "search_set_enabled":
-        enabled = args.enabled as boolean;
-        return info();
-      case "search_activity":
-        return activity();
-      case "search_pause":
-        paused = args.paused as boolean;
-        return null;
-    }
-  };
+  return {
+    search_books: async ({ query, options }) => search(query, options ?? {}),
+    search_info: async () => info(),
+    search_set_enabled: async (args) => {
+      enabled = args.enabled;
+      return info();
+    },
+    search_activity: async () => activity(),
+    search_pause: async (args) => {
+      paused = args.paused;
+    },
+  } satisfies Mocked;
 }

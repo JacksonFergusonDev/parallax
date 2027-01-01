@@ -37,6 +37,7 @@ const FORMAT: u32 = 1;
 pub const PARALLAX_VERSION: &str = env!("CARGO_PKG_VERSION");
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "bindings", derive(specta::Type))]
 pub struct Stamp {
     pub at: String,
     #[serde(alias = "erc_version")]
@@ -46,6 +47,7 @@ pub struct Stamp {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "bindings", derive(specta::Type))]
 pub struct DeviceRecord {
     pub format: u32,
     pub device_id: String,
@@ -55,6 +57,7 @@ pub struct DeviceRecord {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "bindings", derive(specta::Type))]
 pub struct ManagedBook {
     pub content_id: String,
     /// Relative to the mount point.
@@ -78,6 +81,7 @@ struct BooksFile {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "bindings", derive(specta::Type))]
 pub struct LogEntry {
     pub at: String,
     #[serde(alias = "erc_version")]
@@ -158,6 +162,7 @@ pub struct Record {
 /// What `/.parallax/` says, for display. Problems reading it are listed rather
 /// than returned as errors.
 #[derive(Debug, Clone, Default, Serialize)]
+#[cfg_attr(feature = "bindings", derive(specta::Type))]
 pub struct DeviceState {
     pub device: Option<DeviceRecord>,
     pub books: Vec<ManagedBook>,

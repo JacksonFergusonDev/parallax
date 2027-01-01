@@ -1,4 +1,4 @@
-import type { Progress } from "./api";
+import type { Progress } from "./api/bindings";
 
 export interface BatchTransferProgress {
   completed: number;

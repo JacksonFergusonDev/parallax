@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { save } from "@tauri-apps/plugin-dialog";
-import { saveDeviceReport, type DeviceInfo } from "../api";
+import type { DeviceInfo } from "../api/bindings";
+import { saveDeviceReport } from "../api/devices";
 import { screenText } from "./AboutKobo";
 import { Dialog } from "./Dialog";
 import { useAnnounce } from "../a11y/announce";

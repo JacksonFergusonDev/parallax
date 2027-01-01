@@ -13,6 +13,7 @@ const LENGTH: usize = 220;
 
 /// A run of a snippet; `hit` for the words that matched.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "bindings", derive(specta::Type))]
 pub struct Part {
     pub text: String,
     pub hit: bool,

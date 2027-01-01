@@ -10,17 +10,18 @@ use serde::Deserialize;
 use tauri::menu::{
     CheckMenuItem, IsMenuItem, Menu, MenuEvent, MenuItem, MenuItemKind, PredefinedMenuItem, Submenu,
 };
-use tauri::{AppHandle, Emitter, EventTarget, Manager, State};
+use tauri::{AppHandle, Manager, State};
 use tauri_plugin_opener::OpenerExt;
 
 use crate::about::REPOSITORY;
 use crate::app_windows::{MAIN, READER_PREFIX, show_library};
 use crate::error::CmdResult;
+use crate::events::Event;
 use crate::{about, reader_events, settings, updates};
 
 const SITE: &str = "https://parallax.jacksonferguson.me";
 /// The event the main window gets with a menu command's id.
-const COMMAND: &str = "menu-command";
+pub const COMMAND: Event<String> = Event::new("menu-command");
 
 /// Where a menu item's command goes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -196,6 +197,7 @@ const HELP: &[Command] = &[
 
 /// What a window says about one of its commands.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
+#[cfg_attr(test, derive(specta::Type))]
 pub struct ItemState {
     enabled: bool,
     #[serde(default)]
@@ -780,7 +782,7 @@ pub fn run(app: &AppHandle, id: &str) {
 
 fn to_main(app: &AppHandle, id: &str) {
     let _ = show_library(app);
-    let _ = app.emit_to(EventTarget::webview_window(MAIN), COMMAND, id);
+    COMMAND.emit_to(app, MAIN, &id.to_owned());
 }
 
 fn to_reader(app: &AppHandle, id: &str) {

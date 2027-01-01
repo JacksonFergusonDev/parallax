@@ -1,5 +1,6 @@
 // Labels and grouping for "Check library" findings.
-import type { Book, CheckKind, Finding, RepairCounts } from "./api";
+import type { CheckKind, Finding, RepairCounts } from "./api/bindings";
+import type { Book } from "./api/library";
 
 export interface CheckInfo {
   label: string;

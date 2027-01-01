@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
-import { genresApply, genresPlan, type TidyPlan } from "../api";
+import type { TidyPlan } from "../api/bindings";
+import { genresApply, genresPlan } from "../api/upkeep";
 import { Dialog } from "./Dialog";
 import { useAnnounce } from "../a11y/announce";
 

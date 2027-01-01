@@ -5,7 +5,7 @@ import type {
   LibraryDuplicateGroup,
   Proposal,
   Review,
-} from "./api";
+} from "./api/bindings";
 import {
   addedIds,
   bestCover,

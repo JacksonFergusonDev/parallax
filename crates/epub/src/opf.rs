@@ -13,6 +13,7 @@ const OPF_NS: &str = "http://www.idpf.org/2007/opf";
 const CONTAINER_NS: &str = "urn:oasis:names:tc:opendocument:xmlns:container";
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "bindings", derive(specta::Type))]
 pub struct Identifier {
     /// e.g. "isbn", "uuid", "calibre"; lowercased.
     pub scheme: Option<String>,
@@ -23,6 +24,7 @@ pub struct Identifier {
 /// translator, "ill" illustrator, "edt" editor, "nrt" narrator…), as the ePub
 /// Extended Metadata calibre plugin (un-pogaz) reads and writes them.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "bindings", derive(specta::Type))]
 pub struct Contributor {
     pub name: String,
     pub role: String,

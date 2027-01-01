@@ -8,6 +8,7 @@ use parallax_library::{BookKey, FileHold, LibraryHandle};
 use serde::Serialize;
 
 #[derive(Debug, Clone, Serialize)]
+#[cfg_attr(feature = "bindings", derive(specta::Type))]
 #[serde(rename_all = "snake_case", tag = "stage")]
 pub enum Progress {
     Preparing {
@@ -158,18 +159,25 @@ fn not_enough_space(device: DeviceKind, needed: u64, free: u64) -> String {
     }
 }
 
+type SendResult<E> = Result<SentInfo, E>;
+
 /// `E` is a [`SendError`] for a device; emailing a book fails in its own ways.
 #[derive(Debug, Serialize)]
+#[cfg_attr(feature = "bindings", derive(specta::Type))]
+#[cfg_attr(feature = "bindings", specta(bound = ""))]
 #[serde(bound = "E: Display")]
 pub struct SendOutcome<E = SendError> {
     /// What was sent: a file path, or a library book's title.
     pub source: String,
     pub book_id: Option<i64>,
     #[serde(serialize_with = "crate::wire::result")]
-    pub result: Result<SentInfo, E>,
+    #[cfg_attr(feature = "bindings", specta(type = SendResult<String>))]
+    pub result: SendResult<E>,
 }
+const _: fn(SendOutcome<String>) -> SendResult<String> = |outcome| outcome.result;
 
 #[derive(Debug, Clone, Serialize)]
+#[cfg_attr(feature = "bindings", derive(specta::Type))]
 pub struct SentInfo {
     pub device_path: String,
     pub content_id: String,

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import type { SectionExtent } from "./backend";
+import type { SectionExtent } from "../api/bindings";
 import { chapterMarks, duration, pageCount, whereabouts } from "./progress";
 
 describe("time and page formatting", () => {

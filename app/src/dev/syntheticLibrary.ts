@@ -1,7 +1,7 @@
 // A large, repeatable library for the browser mock: `?books=10000`. It mirrors
 // the Rust generator in crates/core/examples/large_library.rs closely enough
 // to time the interface; `?onkobo=N` puts N of them on the mock device.
-import type { Book } from "../api";
+import type { LibraryBook } from "../api/bindings";
 
 const ADJECTIVES =
   "Silent Crimson Lost Winter Hidden Broken Golden Last Pale Northern Burning Quiet Hollow Distant Iron Glass Salt Amber Forgotten Second".split(
@@ -65,10 +65,13 @@ function cover(title: string, i: number): string {
   return `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`;
 }
 
-export function syntheticBooks(count: number, template: Book): Book[] {
+export function syntheticBooks(
+  count: number,
+  template: LibraryBook,
+): LibraryBook[] {
   const next = random(7);
   const authors = Math.max(20, Math.floor(count / 6));
-  const books: Book[] = Array.from({ length: count }, (_, index) => {
+  const books: LibraryBook[] = Array.from({ length: count }, (_, index) => {
     const id = index + 1;
     const a = next(authors);
     const author = `${FIRST[a % FIRST.length]} ${LAST[a % LAST.length]}${a >= 400 ? ` ${Math.floor(a / 400)}` : ""}`;

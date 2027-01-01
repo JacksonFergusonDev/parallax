@@ -69,6 +69,7 @@ pub const FIELDS: [&str; 10] = [
 
 /// The file format books are exported in. Comics stay CBZ either way.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "bindings", derive(specta::Type))]
 #[serde(rename_all = "lowercase")]
 pub enum BookFormat {
     /// Standard EPUB, which any reader and app opens.
@@ -157,14 +158,19 @@ pub enum TemplateError {
     NoField,
 }
 
+type ExportResult<E> = Result<String, E>;
+
 #[derive(Debug, Serialize)]
+#[cfg_attr(feature = "bindings", derive(specta::Type))]
 pub struct Exported {
     pub book_id: i64,
     pub title: String,
     /// Where it went: a file path, or its name inside the archive.
     #[serde(serialize_with = "crate::wire::result")]
-    pub result: Result<String, BookError>,
+    #[cfg_attr(feature = "bindings", specta(type = ExportResult<String>))]
+    pub result: ExportResult<BookError>,
 }
+const _: fn(Exported) -> ExportResult<BookError> = |outcome| outcome.result;
 
 /// What an exported archive says about itself and its books.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]

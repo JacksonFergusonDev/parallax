@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import type { Proposal } from "./api";
+import type { Proposal } from "./api/bindings";
 import {
   countChanges,
   initialSelection,

@@ -31,13 +31,15 @@ import {
   saveLatestPosition,
   saveSettings,
   type Highlight,
-  type HighlightColor,
   type ReadHighlight,
   type OpenedBook,
-  type Position,
-  type ReaderPlace,
-  type Settings,
 } from "./backend";
+import type {
+  HighlightColor,
+  ReaderPlace,
+  ReaderPosition,
+  ReaderSettings,
+} from "../api/bindings";
 import { contentsList, markCurrent } from "./contents";
 import {
   focusReading,
@@ -98,7 +100,7 @@ function announce(text: string) {
 const nextFrame = () => new Promise((done) => requestAnimationFrame(done));
 
 /** Goes back to where the book was left, by the best route still working. */
-async function resume(view: View, position: Position | null) {
+async function resume(view: View, position: ReaderPosition | null) {
   try {
     await within(
       view.init({ lastLocation: position?.cfi, showTextStart: true }),
@@ -186,13 +188,13 @@ function setUpAppearance(view: View, opened: OpenedBook) {
     view.renderer.setStyles?.(styles());
     element("size").textContent = `${settings.fontSize}%`;
     for (const choice of choices) {
-      const key = choice.dataset.setting as keyof Settings;
+      const key = choice.dataset.setting as keyof ReaderSettings;
       const on = String(settings[key]) === choice.dataset.value;
       choice.setAttribute("aria-checked", String(on));
     }
     for (const listener of listeners) listener();
   };
-  const change = (next: Partial<Settings>) => {
+  const change = (next: Partial<ReaderSettings>) => {
     settings = { ...settings, ...next };
     apply();
     saveSettings(settings).catch(console.error);

@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
-import { changeCollections, folderGroups, type FolderGroup } from "../api";
+import type { FolderGroup } from "../api/bindings";
+import { changeCollections, folderGroups } from "../api/collections";
 import { Dialog } from "./Dialog";
 
 interface Props {

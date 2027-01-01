@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
-import { searchInfo, setSearchInside, type SearchInfo } from "../bookSearch";
+import type { SearchInfo } from "../api/bindings";
+import { searchInfo, setSearchInside } from "../api/search";
 import { formatBytes } from "../formatBytes";
 
 /** The switch for searching inside books, and the room its index takes. */

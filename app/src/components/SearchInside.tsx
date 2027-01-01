@@ -1,5 +1,14 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { coverSrc, openReader, type Book } from "../api";
+import { coverSrc } from "../api/covers";
+import type { Book } from "../api/library";
+import { openReader } from "../api/windows";
+import type {
+  BookHit,
+  IndexActivity,
+  Passage,
+  SearchInfo,
+  SearchResults,
+} from "../api/bindings";
 import {
   onSearchIndex,
   pauseIndexing,
@@ -7,12 +16,7 @@ import {
   searchBooks,
   searchInfo,
   setSearchInside,
-  type BookHit,
-  type IndexActivity,
-  type Passage,
-  type SearchInfo,
-  type SearchResults,
-} from "../bookSearch";
+} from "../api/search";
 import { formatBytes } from "../formatBytes";
 import { announce } from "../a11y/announce";
 import { Dialog } from "./Dialog";

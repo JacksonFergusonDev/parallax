@@ -1,14 +1,15 @@
 import { useMemo, useState } from "react";
+import type {
+  Accepted,
+  ImportProgress,
+  ProposedAuthors,
+} from "../api/bindings";
+import { type Book, updateBook } from "../api/library";
 import {
   enhanceApply,
   enhancePropose,
   onEnhanceProgress,
-  updateBook,
-  type Accepted,
-  type Book,
-  type ImportProgress,
-  type ProposedAuthors,
-} from "../api";
+} from "../api/metadata";
 import { authorGroups, sameNames } from "../checks";
 import { fromForm, toForm } from "../library";
 import { plural } from "../importReview";

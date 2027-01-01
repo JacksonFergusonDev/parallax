@@ -9,14 +9,14 @@ import App from "./App";
 import { setPlatformForTest } from "./platform";
 import { readCache } from "./readCache";
 import type {
-  Book,
   BookProgress,
   DeviceBook,
   DeviceInfo,
   Progress,
   RemoveOutcome,
   Sent,
-} from "./api";
+} from "./api/bindings";
+import type { Book } from "./api/library";
 
 vi.mock("@tauri-apps/api/core", () => ({
   Channel: class<T> {
@@ -100,6 +100,7 @@ const koboBook: DeviceBook = {
   file_size: 100,
   collections: [],
   cover: "/cached-kobo.jpg",
+  pending_import: false,
 };
 
 let root: Root;
@@ -341,6 +342,7 @@ describe("book operation progress", () => {
       finish(
         [koboBook, other].map((b) => ({
           content_id: b.id,
+          book_id: null,
           result: { Ok: null },
         })),
       ),

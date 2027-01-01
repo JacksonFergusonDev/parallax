@@ -1,13 +1,12 @@
 import { useEffect, useState } from "react";
 import { save } from "@tauri-apps/plugin-dialog";
+import type { Annotation, ReaderHighlight } from "../api/bindings";
 import {
   annotationsExport,
   annotationsList,
   bookHighlights,
-  type Annotation,
-  type Book,
-  type ParallaxHighlight,
-} from "../api";
+} from "../api/highlights";
+import type { Book } from "../api/library";
 import { Dialog } from "./Dialog";
 import { useAnnounce } from "../a11y/announce";
 
@@ -36,7 +35,7 @@ const safeName = (s: string) => s.replace(/[/\\:*?"<>|]/g, "_").trim();
 /** A book's highlights and notes, from a device or Parallax, with export. */
 export function AnnotationsDialog({ book, onClose }: Props) {
   const [items, setItems] = useState<Annotation[] | null>(null);
-  const [own, setOwn] = useState<ParallaxHighlight[]>([]);
+  const [own, setOwn] = useState<ReaderHighlight[]>([]);
   const [message, setMessage] = useState<{
     error: boolean;
     text: string;

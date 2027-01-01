@@ -18,6 +18,7 @@ const MAX_QUOTE: usize = 1_000;
 /// CFI, then the quote within `href`, then the fraction of the whole book,
 /// then the start of `href`. In a comic, `href` is a `comic-page/N`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(specta::Type))]
 pub struct ReaderPlace {
     pub href: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]

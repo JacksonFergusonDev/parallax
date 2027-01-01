@@ -2,21 +2,20 @@
 
 use std::path::{Path, PathBuf};
 
-use parallax_core::device_books::{CatalogBook, OnDevice, RemoveOutcome};
+use parallax_core::device_books::{OnDevice, RemoveOutcome};
 use parallax_core::kobo::catalog::device_catalog;
 use parallax_core::kobo::connect::{Reconciled, reconcile};
 use parallax_core::kobo::upkeep::{History, history};
 use parallax_core::settings::{KINDLE_FREE_FROM_PHOTOS, KOBO_FIRMWARE_CHECK, is_on};
 use parallax_device::DeviceInfo;
 use parallax_device_kobo::{BackupInfo, RestoreOutcome, tidy_apple_double};
-use serde::Serialize;
-use tauri::ipc::JavaScriptChannelId;
 use tauri::{AppHandle, State, Webview};
 
 use crate::blocking::blocking;
 use crate::connected::Connected;
 use crate::error::{CmdResult, err};
-use crate::progress::BookProgress;
+use crate::library_book::DeviceBookView;
+use crate::progress::{BookProgress, ReportTo};
 use crate::state::AppState;
 use crate::{kindle, progress};
 
@@ -91,43 +90,33 @@ pub async fn books_on_device(
     .await
 }
 
-#[derive(Serialize)]
-pub struct KoboBook {
-    #[serde(flatten)]
-    entry: CatalogBook,
-    cover: Option<PathBuf>,
-}
-
 /// Imported books and library sends still waiting to be imported.
 #[tauri::command]
 pub async fn device_books(
     app: AppHandle,
     state: State<'_, AppState>,
     mount: PathBuf,
-) -> CmdResult<serde_json::Value> {
+) -> CmdResult<Vec<DeviceBookView>> {
     let cache = kindle::cover_cache(&app)?;
     let mut library = state.library.clone();
     let devices = state.devices.clone();
     blocking(move || {
         devices.with(&mount, |connected| match connected {
-            Connected::Kindle(device) => {
-                let books = kindle::device_books(&devices.kindles, &device, &cache)?;
-                serde_json::to_value(books).map_err(err)
-            }
+            Connected::Kindle(device) => kindle::device_books(&devices.kindles, &device, &cache),
             Connected::Kobo(device) => {
                 let db = device.open_db().map_err(err)?;
                 let catalog = device_catalog(&mut library, &device, &db).map_err(err)?;
                 let images = db.image_ids().map_err(err)?;
-                let books: Vec<_> = catalog
+                let books = catalog
                     .into_iter()
                     .map(|entry| {
                         let cover = images
                             .get(&entry.book.id)
                             .and_then(|id| device.cache_cover(id, &cache));
-                        KoboBook { entry, cover }
+                        DeviceBookView { entry, cover }
                     })
                     .collect();
-                serde_json::to_value(books).map_err(err)
+                Ok(books)
             }
         })
     })
@@ -137,13 +126,13 @@ pub async fn device_books(
 #[tauri::command]
 pub async fn remove_from_device(
     webview: Webview,
-    progress: Option<JavaScriptChannelId>,
+    progress: ReportTo<BookProgress>,
     state: State<'_, AppState>,
     mount: PathBuf,
     content_ids: Vec<String>,
     expected_serial: Option<String>,
 ) -> CmdResult<Vec<RemoveOutcome>> {
-    let progress = progress.map(|id| id.channel_on(webview));
+    let progress = progress.open(webview);
     let mut library = state.library.clone();
     let backups = state.backup_root.clone();
     let devices = state.devices.clone();

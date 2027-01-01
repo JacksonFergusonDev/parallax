@@ -1,11 +1,11 @@
 // Offline English dictionary popover in the reader chrome.
 // Runs outside the sandboxed publisher iframe and queries Rust via `defineWord`.
-import {
-  defineWord,
-  type DictionaryEntry,
-  type DictionaryLookup,
-  type PartOfSpeech,
-} from "./backend";
+import { defineWord } from "./backend";
+import type {
+  DictionaryEntry,
+  DictionaryLookup,
+  PartOfSpeech,
+} from "../api/bindings";
 import { placeNear } from "./highlights";
 import { focusInto } from "./panels";
 

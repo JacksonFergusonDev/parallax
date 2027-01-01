@@ -2,15 +2,14 @@
 // src-tauri/src/updates.rs. Nothing installs until the user says so, even
 // when the update downloaded on its own.
 import { useCallback, useEffect, useState } from "react";
+import type { UpdateInfo, UpdateProgress } from "./api/bindings";
 import {
   installUpdate,
   onUpdateAvailable,
   onUpdateProgress,
   skipUpdate,
   updateAvailable,
-  type UpdateInfo,
-  type UpdateProgress,
-} from "./api";
+} from "./api/updates";
 
 /** How far the download is, from 0 to 1, or null when its size is unknown. */
 export function downloadedShare({ downloaded, total }: UpdateProgress) {

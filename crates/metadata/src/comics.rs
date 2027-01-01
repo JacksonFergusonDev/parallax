@@ -11,6 +11,7 @@ const MANGAINFO: &str = "https://mangainfo.com/api/v1";
 const METRON: &str = "https://metron.cloud/api/issue/";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "bindings", derive(specta::Type))]
 #[serde(rename_all = "snake_case")]
 pub enum Catalog {
     Mangainfo,
@@ -55,6 +56,7 @@ impl Catalog {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "bindings", derive(specta::Type))]
 pub struct CatalogRecord {
     pub catalog: Catalog,
     pub url: String,
@@ -68,6 +70,7 @@ pub struct Credit {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "bindings", derive(specta::Type))]
 pub struct IssueChoice {
     pub id: u64,
     pub title: String,

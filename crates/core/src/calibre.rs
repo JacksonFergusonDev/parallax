@@ -443,6 +443,7 @@ fn format_index(index: f64) -> String {
 
 /// What importing the library would do, without changing anything.
 #[derive(Debug, Clone, Default, PartialEq, Serialize)]
+#[cfg_attr(feature = "bindings", derive(specta::Type))]
 pub struct CalibrePreview {
     pub total: usize,
     /// Books with an EPUB (or KEPUB) not yet in this library.
@@ -511,6 +512,7 @@ fn identifiers(book: &CalibreBook) -> Vec<Identifier> {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
+#[cfg_attr(feature = "bindings", derive(specta::Type))]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum CalibreImport {
     Added {
@@ -525,13 +527,18 @@ pub enum CalibreImport {
     },
 }
 
+type CalibreImportResult<E> = Result<CalibreImport, E>;
+
 #[derive(Debug, Serialize)]
+#[cfg_attr(feature = "bindings", derive(specta::Type))]
 pub struct CalibreImportOutcome {
     pub calibre_id: i64,
     pub title: String,
     #[serde(serialize_with = "crate::wire::result")]
-    pub result: Result<CalibreImport, ingest::Error>,
+    #[cfg_attr(feature = "bindings", specta(type = CalibreImportResult<String>))]
+    pub result: CalibreImportResult<ingest::Error>,
 }
+const _: fn(CalibreImportOutcome) -> CalibreImportResult<ingest::Error> = |outcome| outcome.result;
 
 /// Imports `books` into `library`, using `amazon` to turn books that only have
 /// Amazon formats into EPUBs. `on_progress(index, total, title)` is called

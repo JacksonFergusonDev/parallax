@@ -1,5 +1,5 @@
 import { FolderPlus } from "lucide-react";
-import type { Collection } from "../api";
+import type { Collection } from "../api/bindings";
 import { DropMenu } from "./DropMenu";
 
 interface Props {

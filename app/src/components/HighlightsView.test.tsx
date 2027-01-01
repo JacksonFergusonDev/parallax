@@ -7,7 +7,8 @@ import { open } from "@tauri-apps/plugin-dialog";
 import { HighlightsView, PAGE } from "./HighlightsView";
 import { mockHighlights } from "../dev/highlightsMock";
 import { readCache } from "../readCache";
-import type { Book, Highlight } from "../api";
+import type { Highlight } from "../api/bindings";
+import type { Book } from "../api/library";
 
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
 vi.mock("@tauri-apps/plugin-dialog", () => ({ open: vi.fn(), save: vi.fn() }));

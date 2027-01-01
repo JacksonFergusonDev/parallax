@@ -1,5 +1,6 @@
 import { useCallback, useRef, useState } from "react";
-import type { BookProgress, ReportBookProgress } from "./api";
+import type { BookProgress } from "./api/bindings";
+import type { ReportBookProgress } from "./api/ipc";
 
 export interface BookOperation {
   label: string;

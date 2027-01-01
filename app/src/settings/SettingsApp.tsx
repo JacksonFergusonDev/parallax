@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { invoke, isTauri } from "@tauri-apps/api/core";
+import { isTauri } from "@tauri-apps/api/core";
+import { showWindow } from "../api/windows";
 import {
   Archive,
   BookImage,
@@ -69,7 +70,7 @@ export function SettingsApp() {
   useEffect(() => {
     if ((!ready && !error) || shown.current) return;
     shown.current = true;
-    if (isTauri()) void invoke("show_window").catch(console.error);
+    if (isTauri()) void showWindow().catch(console.error);
   }, [ready, error]);
 
   const choose = (next: Tab) => {

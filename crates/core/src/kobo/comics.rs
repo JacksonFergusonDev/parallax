@@ -60,6 +60,7 @@ pub(crate) fn prepare_kepub(
 }
 
 #[derive(Debug, Serialize)]
+#[cfg_attr(feature = "bindings", derive(specta::Type))]
 pub struct TransferEstimate {
     pub bytes: u64,
     pub free: u64,

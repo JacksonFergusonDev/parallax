@@ -6,20 +6,16 @@ import {
   useState,
   type ReactNode,
 } from "react";
+import type { Proposal, Sent } from "../api/bindings";
+import { coverSrc, setCoverFromUrl } from "../api/covers";
+import { type Book, updateBook } from "../api/library";
 import {
-  coverSrc,
-  dismissDuplicates,
   enhanceApply,
   enhancePropose,
-  getSetting,
   onEnhanceProgress,
-  setCoverFromUrl,
-  setSetting,
-  updateBook,
-  type Book,
-  type Proposal,
-  type Sent,
-} from "../api";
+} from "../api/metadata";
+import { getSetting, setSetting } from "../api/settings";
+import { dismissDuplicates } from "../api/upkeep";
 import { TransferProgress } from "./TransferProgress";
 import { BatchTransferBar } from "./BatchTransferBar";
 import type { BatchTransferProgress } from "../transferEstimate";

@@ -17,6 +17,7 @@ use parallax_library::LibraryHandle;
 use serde::Serialize;
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
+#[cfg_attr(feature = "bindings", derive(specta::Type))]
 pub struct StatBook {
     pub content_id: String,
     pub title: String,
@@ -35,6 +36,7 @@ pub struct StatBook {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
+#[cfg_attr(feature = "bindings", derive(specta::Type))]
 pub struct ReadingStats {
     pub device_model: String,
     /// Reading time over the books on the device.

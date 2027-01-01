@@ -17,6 +17,7 @@ use crate::settings::{
 
 /// What [`reconcile`] did. A step turned off in Settings counts nothing.
 #[derive(Debug, Default, Clone, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "bindings", derive(specta::Type))]
 pub struct Reconciled {
     /// Books whose series was applied.
     pub series: usize,

@@ -15,10 +15,11 @@ use parallax_search::{
     Cancel, Info, LowSpace, Options, Results, SETTING, Search, Stamp, library_stamp, setting_value,
 };
 use serde::Serialize;
-use tauri::{AppHandle, Emitter, EventTarget, Manager, State};
+use tauri::{AppHandle, Manager, State};
 
 use crate::blocking::blocking;
 use crate::error::{CmdResult, err};
+use crate::events::Event;
 use crate::shared_library::SharedLibrary;
 use crate::state::AppState;
 use crate::{app_windows, preferences};
@@ -32,10 +33,11 @@ const RETRY: Duration = Duration::from_mins(10);
 /// The longest pause between one book and the next.
 const REST: Duration = Duration::from_millis(500);
 /// The event that reports indexing to the main window.
-const CHANGED: &str = "search-index";
+pub const CHANGED: Event<Activity> = Event::new("search-index");
 
 /// What the indexing thread is doing.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+#[cfg_attr(test, derive(specta::Type))]
 pub struct Activity {
     indexing: bool,
     /// Books done and to do in the current pass.
@@ -120,11 +122,7 @@ impl Indexer {
             }
             state.activity.clone()
         };
-        let _ = app.emit_to(
-            EventTarget::webview_window(app_windows::MAIN),
-            CHANGED,
-            activity,
-        );
+        CHANGED.emit_to(app, app_windows::MAIN, &activity);
     }
 
     /// Waits for the next look to be due; true if something asked for it.

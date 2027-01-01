@@ -1,5 +1,6 @@
 // Selection state for reviewing series and genre proposals.
-import { enhancePropose, type Accepted, type Proposal } from "./api";
+import type { Accepted, Proposal } from "./api/bindings";
+import { enhancePropose } from "./api/metadata";
 
 /** What's ticked for one book. */
 export interface Choice {

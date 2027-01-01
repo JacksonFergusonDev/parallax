@@ -10,7 +10,7 @@ import App from "./App";
 import { setPlatformForTest } from "./platform";
 import { collator } from "./sort";
 import { readCache } from "./readCache";
-import type { Book } from "./api";
+import type { Book } from "./api/library";
 
 vi.mock("@tauri-apps/api/core", () => ({
   Channel: class {},

@@ -1,7 +1,8 @@
 import { TransferProgress } from "./TransferProgress";
 import { GeneratedCover } from "./GeneratedCover";
 import { memo } from "react";
-import { coverSrc, type Book } from "../api";
+import { coverSrc } from "../api/covers";
+import type { Book } from "../api/library";
 import { shortDate } from "../device";
 import {
   deviceStateLabels,

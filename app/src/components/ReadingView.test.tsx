@@ -2,11 +2,12 @@
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { peekSavedReadingStats, type ReadingStats } from "../api";
+import type { ReadingStats } from "../api/bindings";
+import { peekSavedReadingStats } from "../api/reading";
 import { ReadingView } from "./ReadingView";
 
-vi.mock("../api", () => ({
-  coverSrc: vi.fn(),
+vi.mock("../api/covers", () => ({ coverSrc: vi.fn() }));
+vi.mock("../api/reading", () => ({
   peekSavedReadingStats: vi.fn(),
   refreshReadingStats: vi.fn(),
   savedReadingStats: vi.fn(),

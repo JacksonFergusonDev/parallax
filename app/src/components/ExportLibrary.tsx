@@ -1,5 +1,6 @@
 import { useEffect, useId, useState } from "react";
-import { getSetting, setSetting, type ExportRequest } from "../api";
+import type { ExportRequest } from "../api/bindings";
+import { getSetting, setSetting } from "../api/settings";
 import {
   DEFAULT_CHOICES,
   ORGANIZE,

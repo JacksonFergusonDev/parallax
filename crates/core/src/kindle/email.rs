@@ -101,6 +101,7 @@ pub enum MessageError {
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "bindings", derive(specta::Type))]
 pub struct EmailSettings {
     /// The Kindle's address, e.g. `name_abc@kindle.com`.
     pub to: String,

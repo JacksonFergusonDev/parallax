@@ -7,6 +7,11 @@ publish.workspace = true
 license.workspace = true
 
 [features]
+# Describes the types the app's windows see, for app/src/api/bindings.ts.
+bindings = [
+    "dep:specta",
+    "parallax-epub/bindings",
+]
 # Lets tests in other crates count what a command asks of the database.
 test-support = ["rusqlite/trace"]
 
@@ -23,6 +28,7 @@ sha2.workspace = true
 tempfile.workspace = true
 thiserror.workspace = true
 zip.workspace = true
+specta = { workspace = true, optional = true }
 
 [dev-dependencies]
 parallax-comic.workspace = true

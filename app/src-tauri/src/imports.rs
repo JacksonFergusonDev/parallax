@@ -7,15 +7,16 @@ use parallax_core::ingest::import_path;
 use parallax_core::review::{Review, review};
 use parallax_library::{ImportOutcome, LibraryHandle};
 use serde::Serialize;
-use tauri::ipc::JavaScriptChannelId;
 use tauri::{State, Webview};
 
 use crate::blocking::blocking;
 use crate::error::{CmdResult, err};
 use crate::progress;
+use crate::progress::{BookProgress, ReportTo};
 use crate::state::AppState;
 
 #[derive(Serialize)]
+#[cfg_attr(test, derive(specta::Type))]
 pub struct ImportResult {
     path: PathBuf,
     outcome: Result<ImportOutcome, String>,
@@ -24,12 +25,12 @@ pub struct ImportResult {
 #[tauri::command]
 pub async fn library_import(
     webview: Webview,
-    progress: Option<JavaScriptChannelId>,
+    progress: ReportTo<BookProgress>,
     state: State<'_, AppState>,
     paths: Vec<PathBuf>,
     comic_folder: Option<bool>,
 ) -> CmdResult<Vec<ImportResult>> {
-    let progress = progress.map(|id| id.channel_on(webview));
+    let progress = progress.open(webview);
     let comic_folder = comic_folder == Some(true);
     let mut library = state.library.clone();
     blocking(move || {
@@ -88,11 +89,11 @@ pub async fn calibre_preview(
 #[tauri::command]
 pub async fn calibre_import(
     webview: Webview,
-    progress: Option<JavaScriptChannelId>,
+    progress: ReportTo<BookProgress>,
     state: State<'_, AppState>,
     path: PathBuf,
 ) -> CmdResult<Vec<parallax_core::calibre::CalibreImportOutcome>> {
-    let progress = progress.map(|id| id.channel_on(webview));
+    let progress = progress.open(webview);
     let mut library = state.library.clone();
     blocking(move || {
         let books = parallax_core::calibre::read_library(&path).map_err(err)?;

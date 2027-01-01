@@ -1,5 +1,6 @@
 import { Download, X } from "lucide-react";
-import { openHelp, type UpdateInfo } from "../api";
+import type { UpdateInfo } from "../api/bindings";
+import { openHelp } from "../api/windows";
 import type { UpdateStage } from "../updates";
 import { useAnnounce } from "../a11y/announce";
 

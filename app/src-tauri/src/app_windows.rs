@@ -3,6 +3,8 @@
 
 use tauri::{AppHandle, Manager, Runtime, WebviewWindowBuilder};
 
+use crate::error::{CmdResult, err};
+
 pub const MAIN: &str = "main";
 pub const SETTINGS: &str = "settings";
 pub const ABOUT: &str = "about";
@@ -11,9 +13,8 @@ pub const READER_PREFIX: &str = "reader-";
 
 /// The app's own pages call this once their first layout is ready.
 #[tauri::command]
-pub fn show_window(window: tauri::WebviewWindow) -> tauri::Result<()> {
-    window.show()?;
-    window.set_focus()
+pub fn show_window(window: tauri::WebviewWindow) -> CmdResult<()> {
+    window.show().and_then(|()| window.set_focus()).map_err(err)
 }
 
 /// Brings the main window forward, making it again if it was closed.

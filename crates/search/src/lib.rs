@@ -74,6 +74,7 @@ pub type Result<T> = std::result::Result<T, Error>;
 
 /// How much of the library the index covers.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "bindings", derive(specta::Type))]
 pub struct Status {
     /// Books with text to index, comics aside.
     pub books: usize,
@@ -108,6 +109,7 @@ pub struct Synced {
 
 /// Free space that's short of what indexing needs.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "bindings", derive(specta::Type))]
 pub struct LowSpace {
     pub free: u64,
     pub needed: u64,
@@ -115,6 +117,7 @@ pub struct LowSpace {
 
 /// Whether searching inside books is on, and what it takes.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "bindings", derive(specta::Type))]
 pub struct Info {
     pub enabled: bool,
     /// Books it would cover.
@@ -143,6 +146,7 @@ impl Cancel {
 }
 
 #[derive(Debug, Clone, Deserialize)]
+#[cfg_attr(feature = "bindings", derive(specta::Type))]
 #[serde(default)]
 pub struct Options {
     /// Only this book, paging through its passages rather than through books.
@@ -166,6 +170,7 @@ impl Default for Options {
 }
 
 #[derive(Debug, Clone, Serialize)]
+#[cfg_attr(feature = "bindings", derive(specta::Type))]
 pub struct Passage {
     /// The document it's in, as a reader addresses it.
     pub href: String,
@@ -178,6 +183,7 @@ pub struct Passage {
 }
 
 #[derive(Debug, Clone, Serialize)]
+#[cfg_attr(feature = "bindings", derive(specta::Type))]
 pub struct BookHit {
     pub book_id: i64,
     pub title: String,
@@ -188,6 +194,7 @@ pub struct BookHit {
 }
 
 #[derive(Debug, Clone, Default, Serialize)]
+#[cfg_attr(feature = "bindings", derive(specta::Type))]
 pub struct Results {
     /// A page of books, best first.
     pub books: Vec<BookHit>,

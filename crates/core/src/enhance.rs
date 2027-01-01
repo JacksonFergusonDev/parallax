@@ -34,6 +34,7 @@ use crate::settings::{self, GOOGLE_BOOKS_KEY, METRON_TOKEN};
 const WORKERS: usize = 4;
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
+#[cfg_attr(feature = "bindings", derive(specta::Type))]
 pub struct ProposedSeries {
     pub name: String,
     pub index: Option<String>,
@@ -44,6 +45,7 @@ pub struct ProposedSeries {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
+#[cfg_attr(feature = "bindings", derive(specta::Type))]
 pub struct ProposedGenre {
     pub name: String,
     pub sources: Vec<String>,
@@ -52,6 +54,7 @@ pub struct ProposedGenre {
 
 /// Who wrote a book that doesn't say.
 #[derive(Debug, Clone, PartialEq, Serialize)]
+#[cfg_attr(feature = "bindings", derive(specta::Type))]
 pub struct ProposedAuthors {
     pub names: Vec<String>,
     /// Where they came from: "Apple Books", "Same series in your library"…
@@ -60,6 +63,7 @@ pub struct ProposedAuthors {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
+#[cfg_attr(feature = "bindings", derive(specta::Type))]
 pub struct Proposal {
     pub book_id: i64,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -117,6 +121,7 @@ impl Proposal {
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "bindings", derive(specta::Type))]
 pub struct Details {
     pub contributors: Vec<Contributor>,
     pub description: Option<String>,
@@ -130,6 +135,7 @@ impl Details {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "bindings", derive(specta::Type))]
 pub struct ProposedDetails {
     #[serde(flatten)]
     pub values: Details,
@@ -142,6 +148,7 @@ pub struct ProposedDetails {
 
 /// What the user accepted for one book.
 #[derive(Debug, Clone, Default, Deserialize)]
+#[cfg_attr(feature = "bindings", derive(specta::Type))]
 pub struct Accepted {
     pub book_id: i64,
     #[serde(default)]

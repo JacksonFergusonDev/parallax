@@ -18,11 +18,13 @@ const styles = Object.fromEntries(
       readFileSync(new URL(path, sourceRoot), "utf8") as string,
     ]),
 );
+// api/bindings.ts is generated and only types; the reader's settings have a fontSize.
 const authoredFiles = (
   readdirSync(sourceRoot, { recursive: true }) as string[]
 ).filter(
   (path) =>
     /\.tsx?$/.test(path) &&
+    path !== "api/bindings.ts" &&
     !path.endsWith(".test.ts") &&
     !path.endsWith(".test.tsx"),
 );

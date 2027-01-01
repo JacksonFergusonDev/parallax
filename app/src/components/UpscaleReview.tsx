@@ -6,6 +6,7 @@ import {
   type ReactNode,
 } from "react";
 import { convertFileSrc } from "@tauri-apps/api/core";
+import type { UpscalePreview } from "../api/bindings";
 import {
   applyUpscale,
   cancelDetailedUpscale,
@@ -13,9 +14,8 @@ import {
   onUpscaleProgress,
   previewUpscale,
   upscaleTiles,
-  type Book,
-  type UpscalePreview,
-} from "../api";
+} from "../api/covers";
+import type { Book } from "../api/library";
 import {
   timeLeft,
   UpscaleEstimate,

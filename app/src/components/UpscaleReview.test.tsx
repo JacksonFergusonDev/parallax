@@ -4,7 +4,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { invoke } from "@tauri-apps/api/core";
 import { UpscaleReview } from "./UpscaleReview";
-import type { Book } from "../api";
+import type { Book } from "../api/library";
 
 vi.mock("@tauri-apps/api/core", () => ({
   invoke: vi.fn(),

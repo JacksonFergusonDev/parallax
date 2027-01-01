@@ -6,6 +6,10 @@ edition.workspace = true
 publish.workspace = true
 license.workspace = true
 
+[features]
+# Describes the types the app's windows see, for app/src/api/bindings.ts.
+bindings = ["dep:specta"]
+
 [dependencies]
 sevenz-rust2.workspace = true
 parallax-convert.workspace = true
@@ -21,6 +25,7 @@ tempfile.workspace = true
 thiserror.workspace = true
 zip.workspace = true
 memory-stats = "1.2.0"
+specta = { workspace = true, optional = true }
 
 [dev-dependencies]
 parallax-testkit.workspace = true

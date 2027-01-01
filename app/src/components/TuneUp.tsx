@@ -1,13 +1,8 @@
 import { useEffect, useRef, useState } from "react";
-import {
-  enhancePropose,
-  onEnhanceProgress,
-  reviewBooks,
-  tuneUpSave,
-  tuneUpStart,
-  type Proposal,
-  type Review,
-} from "../api";
+import type { Proposal, Review } from "../api/bindings";
+import { reviewBooks } from "../api/imports";
+import { enhancePropose, onEnhanceProgress } from "../api/metadata";
+import { tuneUpSave, tuneUpStart } from "../api/upkeep";
 import { plural } from "../importReview";
 import { batches, fixedLines, splitSure, type Fixed } from "../tuneUp";
 import { ToolArt } from "./ToolArt";

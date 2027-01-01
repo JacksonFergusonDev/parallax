@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import type { GoodreadsPlan, GoodreadsReport } from "./api";
+import type { GoodreadsPlan, GoodreadsReport } from "./api/bindings";
 import { goodreadsSummary } from "./goodreads";
 
 const plan = (p: Partial<GoodreadsPlan>): GoodreadsPlan => ({

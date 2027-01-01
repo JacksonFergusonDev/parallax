@@ -1,12 +1,11 @@
 import { useEffect, useState } from "react";
 import { open } from "@tauri-apps/plugin-dialog";
+import type { CalibreImportOutcome, CalibrePreview } from "../api/bindings";
 import {
   calibreDefaultLibrary,
   calibreImport,
   calibrePreview,
-  type CalibreImportOutcome,
-  type CalibrePreview,
-} from "../api";
+} from "../api/imports";
 
 import { BookProgressBar } from "./BookProgressBar";
 import { useBookProgress } from "../bookProgress";

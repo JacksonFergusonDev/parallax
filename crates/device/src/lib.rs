@@ -17,6 +17,7 @@ use serde::{Deserialize, Serialize};
 pub use volumes::{Volume, available_space, eject_volume, mounted_volumes, volumes_in_dir};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "bindings", derive(specta::Type))]
 #[serde(rename_all = "snake_case")]
 pub enum DeviceKind {
     Kobo,
@@ -25,6 +26,7 @@ pub enum DeviceKind {
 
 /// How the computer reaches the device's storage.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "bindings", derive(specta::Type))]
 #[serde(rename_all = "snake_case")]
 pub enum Transport {
     /// Mounted as a drive (USB mass storage).
@@ -35,6 +37,7 @@ pub enum Transport {
 
 /// What a connected device supports natively.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "bindings", derive(specta::Type))]
 pub struct Capabilities {
     /// Collections the user sees on the device itself.
     pub native_collections: bool,
@@ -48,6 +51,7 @@ pub struct Capabilities {
 
 /// Where a device's screen size came from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "bindings", derive(specta::Type))]
 #[serde(rename_all = "snake_case")]
 pub enum ScreenSource {
     /// A known model's published screen size.
@@ -60,6 +64,7 @@ pub enum ScreenSource {
 
 /// The screen pages are prepared for, in portrait pixels.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "bindings", derive(specta::Type))]
 pub struct Screen {
     pub width: u32,
     pub height: u32,
@@ -69,6 +74,7 @@ pub struct Screen {
 }
 
 #[derive(Debug, Clone, Serialize)]
+#[cfg_attr(feature = "bindings", derive(specta::Type))]
 pub struct DeviceInfo {
     pub kind: DeviceKind,
     /// Human-readable model, e.g. "Kobo Libra 2".
@@ -80,6 +86,7 @@ pub struct DeviceInfo {
     pub mount: PathBuf,
     pub transport: Transport,
     pub capabilities: Capabilities,
+    /// The screen comics are prepared for, in portrait pixels.
     pub screen: Screen,
     /// Why the app won't change this device (an untested model, firmware or
     /// database); `None` when it will. Reading still works.
@@ -94,6 +101,7 @@ pub struct DeviceInfo {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "bindings", derive(specta::Type))]
 #[serde(rename_all = "snake_case")]
 pub enum ReadStatus {
     Unread,
@@ -102,6 +110,7 @@ pub enum ReadStatus {
 }
 
 #[derive(Debug, Clone, Serialize)]
+#[cfg_attr(feature = "bindings", derive(specta::Type))]
 pub struct DeviceBook {
     /// Stable device-side identifier (Kobo: `ContentID`).
     pub id: String,
@@ -125,6 +134,7 @@ pub struct DeviceBook {
 }
 
 #[derive(Debug, Clone, Serialize)]
+#[cfg_attr(feature = "bindings", derive(specta::Type))]
 pub struct Collection {
     pub name: String,
     pub book_count: usize,

@@ -1,5 +1,5 @@
 import { useEffect, useId, useState } from "react";
-import type { ReaderSettings } from "../api";
+import type { ReaderSettings } from "../api/bindings";
 import { FONT_SIZES, resized } from "../reader/appearance";
 import { RATES } from "../reader/speech";
 import { Row } from "./panes";

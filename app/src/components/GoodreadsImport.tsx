@@ -1,12 +1,11 @@
 import { useEffect, useRef, useState } from "react";
 import { open } from "@tauri-apps/plugin-dialog";
-import {
-  goodreadsImport,
-  goodreadsPlan,
-  type GoodreadsPlan,
-  type GoodreadsReport,
-  type GoodreadsResolutions,
-} from "../api";
+import type {
+  GoodreadsPlan,
+  GoodreadsReport,
+  GoodreadsResolutions,
+} from "../api/bindings";
+import { goodreadsImport, goodreadsPlan } from "../api/goodreads";
 import {
   exportOverview,
   goodreadsSummary,
@@ -137,7 +136,7 @@ export function GoodreadsImport({ onClose, onImported }: Props) {
   const needsDecisions =
     (plan?.conflicts.length ?? 0) + (plan?.missing.length ?? 0) > 0;
   const recommended: GoodreadsResolutions = { conflicts: {}, missing: {} };
-  const chosen: GoodreadsResolutions = {
+  const chosen = {
     conflicts: Object.fromEntries(
       (plan?.conflicts ?? []).map((c) => [
         c.goodreads_id,
@@ -150,7 +149,7 @@ export function GoodreadsImport({ onClose, onImported }: Props) {
         missingPicks[m.goodreads_id] ?? "keep",
       ]),
     ),
-  };
+  } satisfies GoodreadsResolutions;
   const removing = Object.values(chosen.missing).filter(
     (v) => v === "remove",
   ).length;

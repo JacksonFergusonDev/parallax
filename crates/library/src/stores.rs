@@ -13,6 +13,7 @@ use crate::{Library, Result};
 
 /// A highlight, note or bookmark copied from a device.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "bindings", derive(specta::Type))]
 pub struct Annotation {
     /// The device's id for it (Kobo `BookmarkID`).
     pub id: String,
@@ -34,6 +35,7 @@ pub struct Annotation {
 
 /// A device annotation whose range was verified against the reader's EPUB.
 #[derive(Debug, Clone, Serialize)]
+#[cfg_attr(feature = "bindings", derive(specta::Type))]
 pub struct DeviceReaderHighlight {
     pub cfi: String,
     pub href: String,
@@ -44,6 +46,7 @@ pub struct DeviceReaderHighlight {
 
 /// Reading progress as a device last reported it.
 #[derive(Debug, Clone, PartialEq, Serialize)]
+#[cfg_attr(feature = "bindings", derive(specta::Type))]
 pub struct Reading {
     pub device_serial: String,
     /// "unread", "reading" or "finished".
@@ -77,6 +80,7 @@ pub(crate) fn reading_from_row(r: &rusqlite::Row) -> rusqlite::Result<Reading> {
 /// `cfi` is exact but only holds for this copy of the book; `href`, `fraction`
 /// and `quote` find the place again if it stops resolving.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "bindings", derive(specta::Type))]
 pub struct ReaderPosition {
     /// An EPUB section path, or a comic's zero-based `comic-page/<index>`.
     pub href: String,
@@ -89,6 +93,7 @@ pub struct ReaderPosition {
 
 /// A highlight, with an optional note, made in the in-app reader.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "bindings", derive(specta::Type))]
 pub struct ReaderHighlight {
     pub id: i64,
     pub cfi: String,

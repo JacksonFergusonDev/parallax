@@ -1,5 +1,5 @@
 import { Info, TriangleAlert, X } from "lucide-react";
-import { openHelp } from "../api";
+import { openHelp } from "../api/windows";
 import type { KoboStanding } from "../koboNotice";
 import { useAnnounce } from "../a11y/announce";
 

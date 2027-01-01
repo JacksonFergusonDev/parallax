@@ -18,7 +18,10 @@ use serde::Serialize;
 
 use crate::goodreads::{self, Book, GoodreadsError, Shelf};
 
+/// What your saved Goodreads shelves say about your reading. Books refer to
+/// each other by Goodreads Book Id; `books` has every one.
 #[derive(Debug, Clone, PartialEq, Serialize)]
+#[cfg_attr(feature = "bindings", derive(specta::Type))]
 pub struct Insights {
     /// The latest import, if any was recorded.
     pub import: Option<GoodreadsImport>,
@@ -51,6 +54,7 @@ pub struct Insights {
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "bindings", derive(specta::Type))]
 pub struct Totals {
     pub books: usize,
     pub read: usize,
@@ -70,6 +74,7 @@ pub struct Totals {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "bindings", derive(specta::Type))]
 pub struct YearCount {
     pub year: i32,
     pub books: usize,
@@ -77,6 +82,7 @@ pub struct YearCount {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "bindings", derive(specta::Type))]
 pub struct Pace {
     pub year: i32,
     pub this_year: usize,
@@ -86,6 +92,7 @@ pub struct Pace {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
+#[cfg_attr(feature = "bindings", derive(specta::Type))]
 pub struct Ratings {
     /// Read books with each rating, one star first.
     pub stars: [usize; 5],
@@ -97,6 +104,7 @@ pub struct Ratings {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
+#[cfg_attr(feature = "bindings", derive(specta::Type))]
 pub struct RatingGap {
     /// Books you rated that have a Goodreads average.
     pub books: usize,
@@ -105,6 +113,7 @@ pub struct RatingGap {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
+#[cfg_attr(feature = "bindings", derive(specta::Type))]
 pub struct Backlog {
     pub books: usize,
     /// Already in your library, ready to read.
@@ -121,6 +130,7 @@ pub struct Backlog {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "bindings", derive(specta::Type))]
 pub struct Wait {
     /// Books added before the day they were read.
     pub books: usize,
@@ -133,6 +143,7 @@ pub struct Wait {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
+#[cfg_attr(feature = "bindings", derive(specta::Type))]
 pub struct AuthorCount {
     pub name: String,
     pub read: usize,
@@ -143,6 +154,7 @@ pub struct AuthorCount {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "bindings", derive(specta::Type))]
 pub struct SeriesProgress {
     pub name: String,
     pub author: Option<String>,
@@ -155,6 +167,7 @@ pub struct SeriesProgress {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "bindings", derive(specta::Type))]
 pub struct DecadeCount {
     /// The decade's first year; `None` for anything before 1900.
     pub decade: Option<i32>,
@@ -163,6 +176,7 @@ pub struct DecadeCount {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
+#[cfg_attr(feature = "bindings", derive(specta::Type))]
 pub struct Lengths {
     pub buckets: Vec<LengthBucket>,
     /// Over read books with a page count.
@@ -172,6 +186,7 @@ pub struct Lengths {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "bindings", derive(specta::Type))]
 pub struct LengthBucket {
     pub min: u32,
     /// Exclusive; `None` for the last.
@@ -181,12 +196,14 @@ pub struct LengthBucket {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "bindings", derive(specta::Type))]
 pub struct Count {
     pub name: String,
     pub books: usize,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
+#[cfg_attr(feature = "bindings", derive(specta::Type))]
 pub struct InsightBook {
     #[serde(flatten)]
     pub book: Book,

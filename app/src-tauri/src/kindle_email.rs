@@ -3,16 +3,17 @@
 use parallax_core::kindle::email::{self, EmailSettings};
 use parallax_core::transfer::{Progress, SendOutcome};
 use serde::{Deserialize, Serialize};
-use tauri::ipc::{Channel, JavaScriptChannelId};
 use tauri::{State, Webview};
 
 use crate::blocking::blocking;
 use crate::error::{CmdResult, err};
 use crate::progress;
+use crate::progress::ReportTo;
 use crate::state::AppState;
 
 /// Email settings for the Settings window, with whether a password is saved.
 #[derive(Serialize)]
+#[cfg_attr(test, derive(specta::Type))]
 pub struct EmailSettingsView {
     #[serde(flatten)]
     settings: EmailSettings,
@@ -34,6 +35,7 @@ pub async fn kindle_email_settings(state: State<'_, AppState>) -> CmdResult<Emai
 }
 
 #[derive(Deserialize)]
+#[cfg_attr(test, derive(specta::Type))]
 pub struct EmailSettingsUpdate {
     #[serde(flatten)]
     settings: EmailSettings,
@@ -71,11 +73,11 @@ pub async fn kindle_email_settings_set(
 #[tauri::command]
 pub async fn kindle_email_send(
     webview: Webview,
-    progress: Option<JavaScriptChannelId>,
+    progress: ReportTo<Progress>,
     state: State<'_, AppState>,
     ids: Vec<i64>,
 ) -> CmdResult<Vec<SendOutcome<email::BookError>>> {
-    let progress: Option<Channel<Progress>> = progress.map(|id| id.channel_on(webview));
+    let progress = progress.open(webview);
     let mut library = state.library.clone();
     blocking(move || {
         let settings = EmailSettings::load(&library.lock());

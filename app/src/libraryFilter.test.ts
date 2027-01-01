@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import type { Book } from "./api";
+import type { Book } from "./api/library";
 import type { DeviceCopyState } from "./library";
 import {
   filterLibrary,

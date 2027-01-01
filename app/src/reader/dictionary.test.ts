@@ -2,7 +2,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import readerPage from "../../reader.html?raw";
 import { violations } from "../a11y/axe";
-import type { DictionaryLookup } from "./backend";
+import type { DictionaryLookup } from "../api/bindings";
 import { isDefinableSelection, setUpDictionary } from "./dictionary";
 
 const element = (id: string) => document.getElementById(id) as HTMLElement;

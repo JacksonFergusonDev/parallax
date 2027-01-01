@@ -27,6 +27,7 @@ pub struct ListedBook {
 /// contributors, publisher, language, publication date, word count) out of the
 /// bulk `library_list` payload until a book is selected.
 #[derive(Debug, Clone, Serialize, PartialEq)]
+#[cfg_attr(feature = "bindings", derive(specta::Type))]
 pub struct BookSummary {
     pub id: i64,
     pub title: String,
@@ -55,6 +56,7 @@ pub struct BookSummary {
 /// A summary row as sent by `library_list`: lightweight book fields plus its
 /// cover thumbnail, latest reading state and note count.
 #[derive(Debug, Clone, Serialize)]
+#[cfg_attr(feature = "bindings", derive(specta::Type))]
 pub struct ListedBookSummary {
     #[serde(flatten)]
     pub book: BookSummary,
@@ -68,6 +70,7 @@ pub struct ListedBookSummary {
 /// Heavy and detail-only fields loaded on demand when a book's details panel
 /// opens.
 #[derive(Debug, Clone, Serialize, PartialEq)]
+#[cfg_attr(feature = "bindings", derive(specta::Type))]
 pub struct BookDetail {
     pub contributors: Option<Vec<Contributor>>,
     pub language: Option<String>,

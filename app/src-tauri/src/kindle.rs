@@ -15,11 +15,11 @@ use parallax_device_kindle::{
     Connections, KindleBook, KindleDevice, MTP_PREFIX, MetaCache, models,
 };
 use parallax_library::LibraryHandle;
-use serde::Serialize;
 use tauri::ipc::Channel;
 use tauri::{AppHandle, Manager};
 
 use crate::error::{CmdResult, err};
+use crate::library_book::DeviceBookView;
 use crate::progress;
 use crate::shared_library::SharedLibrary;
 
@@ -108,19 +108,11 @@ pub fn detect(kindles: &Kindles, free_from_photos: bool) -> Vec<DeviceInfo> {
     found
 }
 
-/// A book in the device view, with its cover cached on this computer.
-#[derive(Serialize)]
-pub struct KindleBookView {
-    #[serde(flatten)]
-    entry: parallax_core::device_books::CatalogBook,
-    cover: Option<PathBuf>,
-}
-
 pub fn device_books(
     kindles: &Kindles,
     device: &KindleDevice,
     cover_cache: &Path,
-) -> CmdResult<Vec<KindleBookView>> {
+) -> CmdResult<Vec<DeviceBookView>> {
     let books = kindles.scan(device).map_err(err)?;
     let _ = std::fs::create_dir_all(cover_cache);
     Ok(books
@@ -136,7 +128,7 @@ pub fn device_books(
                 std::fs::write(&file, jpeg).ok()?;
                 Some(file)
             });
-            KindleBookView { entry, cover }
+            DeviceBookView { entry, cover }
         })
         .collect())
 }

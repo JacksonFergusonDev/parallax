@@ -33,6 +33,7 @@ struct Item {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
+#[cfg_attr(feature = "bindings", derive(specta::Type))]
 pub struct PlannedCollection {
     pub name: String,
     /// The collection doesn't exist on the device yet.

@@ -1,4 +1,4 @@
-import type { UpscaleProgress } from "./api";
+import type { UpscaleProgress } from "./api/bindings";
 
 /** Tiles to average over: long enough to steady, short enough to follow the
  * slowdown as the Mac heats up. */

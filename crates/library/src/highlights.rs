@@ -20,6 +20,7 @@ use crate::{Book, Library, Result, cfi};
 
 /// Where a highlight was made.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[cfg_attr(feature = "bindings", derive(specta::Type))]
 #[serde(rename_all = "lowercase")]
 pub enum Source {
     Kobo,
@@ -39,6 +40,7 @@ impl Source {
 
 /// Where to open the reader; the reader's `ReaderPlace`.
 #[derive(Debug, Clone, PartialEq, Serialize)]
+#[cfg_attr(feature = "bindings", derive(specta::Type))]
 pub struct HighlightPlace {
     pub href: String,
     pub cfi: Option<String>,
@@ -47,6 +49,7 @@ pub struct HighlightPlace {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
+#[cfg_attr(feature = "bindings", derive(specta::Type))]
 pub struct Highlight {
     /// Names one stored copy. Holds the device's serial number, so it is
     /// left out of everything written out; the app sends it alongside.

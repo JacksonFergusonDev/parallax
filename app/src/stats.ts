@@ -1,7 +1,7 @@
 // Grouping and formatting for the Reading screen. Grouping happens here, not
 // when the stats are read, so saved stats stay right as time passes.
 
-import type { StatBook } from "./api";
+import type { StatBook } from "./api/bindings";
 
 export interface Bucket {
   /** "2024" or "2024-03". */

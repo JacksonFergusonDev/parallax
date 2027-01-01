@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import type { Book, Highlight } from "./api";
+import type { Highlight } from "./api/bindings";
+import type { Book } from "./api/library";
 import {
   copyText,
   filterRows,

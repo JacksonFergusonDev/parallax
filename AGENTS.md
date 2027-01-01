@@ -35,6 +35,7 @@
 ## Shared code and tests
 
 - Keep library and device behavior shared by the desktop app and CLI in the Rust crates under `crates/`. Keep Tauri commands and CLI presentation in their respective entry points. When changing a CLI command that supports `--json`, keep stdout limited to the JSON payload and suppress progress output in JSON mode.
+- After changing a command, event, setting or a type a window sees, run `just bindings` and commit the updated `app/src/api/bindings.ts`.
 - Use fixtures and temporary directories for automated tests that write files, including `tempfile::TempDir` in Rust and `tmp_path` in Python. Isolate test libraries and device databases from real user data. Use the hardware checklist for physical-device verification and claim it only for workflows actually tested on hardware.
 
 ## Writing conventions

@@ -1,32 +1,12 @@
 // The reader's whole view of the app. The window's label picks the book in
 // Rust, so nothing here can ask for another one.
-import { invoke } from "@tauri-apps/api/core";
 import type { BookLoader } from "foliate-js/epub.js";
+import type * as app from "../api/bindings";
+import type { HighlightColor, ReaderSettings } from "../api/bindings";
+import { call } from "../api/ipc";
 import { appTheme, type AppTheme } from "../design/theme";
 
-export type Theme = "auto" | Exclude<AppTheme, "system">;
-
-export type Flow = "paginated" | "scrolled";
-export type Measure = "narrow" | "medium" | "wide";
-export type Spread = "auto" | "single";
-export type Spacing = "book" | "relaxed" | "loose";
-
-export interface Settings {
-  fontSize: number;
-  theme: Theme;
-  flow: Flow;
-  /** How long a line may get. */
-  width: Measure;
-  margins: Measure;
-  spread: Spread;
-  spacing: Spacing;
-  /** Read-aloud speed, as a percent of normal. */
-  speechRate: number;
-  /** The system voice's URI; null for the default voice. */
-  voice: string | null;
-}
-
-export const DEFAULT_SETTINGS: Settings = {
+export const DEFAULT_SETTINGS: ReaderSettings = {
   fontSize: 100,
   theme: "auto",
   flow: "paginated",
@@ -38,17 +18,8 @@ export const DEFAULT_SETTINGS: Settings = {
   voice: null,
 };
 
-export type HighlightColor = "yellow" | "green" | "blue" | "pink";
-
 /** A highlight as the reader makes it. */
-export interface HighlightDraft {
-  cfi: string;
-  href: string;
-  fraction: number;
-  text: string;
-  note: string | null;
-  color: HighlightColor;
-}
+export type HighlightDraft = Required<app.HighlightDraft>;
 
 export interface Highlight extends HighlightDraft {
   id: number;
@@ -59,78 +30,14 @@ export interface Highlight extends HighlightDraft {
 export type DeviceHighlight = HighlightDraft & { source: "kobo" };
 export type ReadHighlight = Highlight | DeviceHighlight;
 
-export interface Position {
-  href: string;
-  cfi: string;
-  fraction: number;
-  quote: string | null;
-}
-
-/** Somewhere to open a book. The reader takes the first that works: the CFI,
- * then the quote within `href`, then the fraction of the whole book, then the
- * start of `href`. In a comic, `href` is a `comic-page/N`. */
-export interface ReaderPlace {
-  href: string;
-  cfi?: string;
-  quote?: string;
-  fraction?: number;
-}
-
-export interface ComicBook {
-  direction: "ltr" | "rtl";
-  cover: number;
-  pages: { width: number; height: number }[];
-  chapters: { page: number; title: string }[];
-}
-
-export interface SectionExtent {
-  href: string;
-  words: number;
-  is_image_page: boolean;
-  linear: boolean;
-}
-
-export type PartOfSpeech = "noun" | "verb" | "adjective" | "adverb";
-
-export interface DictionarySense {
-  definition: string;
-  examples: string[];
-  synonyms: string[];
-}
-
-export interface DictionaryPosGroup {
-  partOfSpeech: PartOfSpeech;
-  senses: DictionarySense[];
-}
-
-export interface DictionaryEntry {
-  lemma: string;
-  displayLemma: string;
-  groups: DictionaryPosGroup[];
-}
-
-export interface DictionaryLookup {
-  query: string;
-  matched: string;
-  entries: DictionaryEntry[];
-}
-
-export interface OpenedBook {
-  title: string;
-  entries: { name: string; size: number }[];
-  sections?: SectionExtent[];
-  comic?: ComicBook;
-  position: Position | null;
-  /** Where the window was asked to open, ahead of `position`. */
-  place?: ReaderPlace;
-  settings: Settings;
+export type OpenedBook = Omit<app.ReaderBook, "app_theme"> & {
   appTheme: AppTheme;
-}
+};
 
 export const openedBook = async (): Promise<OpenedBook> => {
-  const { app_theme, ...book } = await invoke<
-    Omit<OpenedBook, "appTheme"> & { app_theme?: string }
-  >("reader_book", { speechAvailable: Boolean(window.speechSynthesis) });
+  const { app_theme, ...book } = await call("reader_book", {
+    speechAvailable: Boolean(window.speechSynthesis),
+  });
   return {
     ...book,
     settings: { ...DEFAULT_SETTINGS, ...book.settings },
@@ -140,7 +47,7 @@ export const openedBook = async (): Promise<OpenedBook> => {
 
 /** What the app sends an open reader when Settings change. */
 export interface SettingsPush {
-  settings?: Settings;
+  settings?: ReaderSettings;
   appTheme?: string;
 }
 
@@ -169,12 +76,12 @@ export function onSettingsPush(handler: (push: SettingsPush) => void) {
   );
 }
 
-export const savePosition = (position: Position) =>
-  invoke<void>("reader_save_position", { position });
+export const savePosition = (position: app.ReaderPosition) =>
+  call("reader_save_position", { position });
 
 /** Sends the latest position, one at a time, skipping any overtaken. */
 export function saveLatestPosition() {
-  let waiting: Position | null = null;
+  let waiting: app.ReaderPosition | null = null;
   let saving = false;
   const flush = async () => {
     saving = true;
@@ -185,21 +92,14 @@ export function saveLatestPosition() {
     }
     saving = false;
   };
-  return (position: Position) => {
+  return (position: app.ReaderPosition) => {
     waiting = position;
     if (!saving) void flush();
   };
 }
 
-export const saveSettings = (settings: Settings) =>
-  invoke<void>("reader_save_settings", { settings });
-
-interface StoredHighlight extends Omit<HighlightDraft, "color"> {
-  id: number;
-  color: string;
-  created_at: string;
-  updated_at: string;
-}
+export const saveSettings = (settings: ReaderSettings) =>
+  call("reader_save_settings", { settings });
 
 const COLORS: HighlightColor[] = ["yellow", "green", "blue", "pink"];
 
@@ -208,7 +108,7 @@ const fromStored = ({
   updated_at,
   color,
   ...rest
-}: StoredHighlight): Highlight => ({
+}: app.ReaderHighlight): Highlight => ({
   ...rest,
   color: COLORS.includes(color as HighlightColor)
     ? (color as HighlightColor)
@@ -217,10 +117,7 @@ const fromStored = ({
   updatedAt: updated_at,
 });
 
-type StoredDeviceHighlight = Omit<HighlightDraft, "color">;
-
-const storedHighlights = () =>
-  invoke<(StoredHighlight | StoredDeviceHighlight)[]>("reader_highlights");
+const storedHighlights = () => call("reader_highlights");
 
 export const highlights = async () =>
   (await storedHighlights()).filter((entry) => "id" in entry).map(fromStored);
@@ -236,28 +133,22 @@ export const readerHighlights = async (): Promise<ReadHighlight[]> =>
 export const saveHighlight = async (
   highlight: HighlightDraft,
   id: number | null = null,
-) =>
-  fromStored(
-    await invoke<StoredHighlight>("reader_save_highlight", { id, highlight }),
-  );
+) => fromStored(await call("reader_save_highlight", { id, highlight }));
 
 export const deleteHighlight = (id: number) =>
-  invoke<void>("reader_delete_highlight", { id });
+  call("reader_delete_highlight", { id });
 
 /** Looks up a word or short phrase in the bundled offline English dictionary. */
-export const defineWord = (query: string) =>
-  invoke<DictionaryLookup | null>("reader_define", { query });
+export const defineWord = (query: string) => call("reader_define", { query });
 
 /** The reader window can only request raster pages from its own comic. */
 export const comicPage = async (index: number) =>
-  new Blob([
-    await invoke<ArrayBuffer>("reader_entry", { name: `comic-page/${index}` }),
-  ]);
+  new Blob([await call("reader_entry", { name: `comic-page/${index}` })]);
 
 /** Feeds the engine one file at a time, as it asks for them. */
 export function bookLoader(entries: OpenedBook["entries"]): BookLoader {
   const sizes = new Map(entries.map(({ name, size }) => [name, size]));
-  const bytes = (name: string) => invoke<ArrayBuffer>("reader_entry", { name });
+  const bytes = (name: string) => call("reader_entry", { name });
   const decoder = new TextDecoder();
   return {
     entries: entries.map(({ name }) => ({ filename: name })),

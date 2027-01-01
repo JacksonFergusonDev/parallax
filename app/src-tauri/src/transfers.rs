@@ -7,14 +7,14 @@ use parallax_core::device_books::DeviceImportOutcome;
 use parallax_core::kobo::send::{
     file_sent_books, kepub_options, send_library_books, update_on_device,
 };
-use parallax_core::transfer::{Choose, SendOutcome};
+use parallax_core::transfer::{Choose, Progress, SendOutcome};
 use serde::Serialize;
-use tauri::ipc::{Channel, JavaScriptChannelId};
 use tauri::{State, Webview};
 
 use crate::blocking::blocking;
 use crate::connected::Connected;
 use crate::error::{CmdResult, err};
+use crate::progress::{BookProgress, ReportTo};
 use crate::shared_library::SharedLibrary;
 use crate::state::AppState;
 use crate::{kindle, progress};
@@ -48,6 +48,7 @@ pub async fn comic_transfer_estimate(
 
 /// What sending books did.
 #[derive(Serialize)]
+#[cfg_attr(test, derive(specta::Type))]
 pub struct Sent {
     outcomes: Vec<SendOutcome>,
     /// Why the books that were sent couldn't be added to collections. They're
@@ -58,14 +59,13 @@ pub struct Sent {
 #[tauri::command]
 pub async fn send_books(
     webview: Webview,
-    progress: Option<JavaScriptChannelId>,
+    progress: ReportTo<Progress>,
     state: State<'_, AppState>,
     mount: PathBuf,
     ids: Vec<i64>,
     collection: Option<String>,
 ) -> CmdResult<Sent> {
-    let progress: Option<Channel<parallax_core::transfer::Progress>> =
-        progress.map(|id| id.channel_on(webview));
+    let progress = progress.open(webview);
     let mut library = state.library.clone();
     let backups = state.backup_root.clone();
     let devices = state.devices.clone();
@@ -104,13 +104,12 @@ pub async fn send_books(
 #[tauri::command]
 pub async fn update_books(
     webview: Webview,
-    progress: Option<JavaScriptChannelId>,
+    progress: ReportTo<Progress>,
     state: State<'_, AppState>,
     mount: PathBuf,
     ids: Vec<i64>,
 ) -> CmdResult<Vec<SendOutcome>> {
-    let progress: Option<Channel<parallax_core::transfer::Progress>> =
-        progress.map(|id| id.channel_on(webview));
+    let progress = progress.open(webview);
     let mut library = state.library.clone();
     let backups = state.backup_root.clone();
     let devices = state.devices.clone();
@@ -138,12 +137,12 @@ pub async fn update_books(
 #[tauri::command]
 pub async fn import_from_device(
     webview: Webview,
-    progress: Option<JavaScriptChannelId>,
+    progress: ReportTo<BookProgress>,
     state: State<'_, AppState>,
     mount: PathBuf,
     content_ids: Option<Vec<String>>,
 ) -> CmdResult<Vec<DeviceImportOutcome>> {
-    let progress = progress.map(|id| id.channel_on(webview));
+    let progress = progress.open(webview);
     let mut library = state.library.clone();
     let devices = state.devices.clone();
     blocking(move || {

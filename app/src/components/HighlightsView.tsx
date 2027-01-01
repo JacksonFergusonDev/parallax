@@ -7,14 +7,10 @@ import {
   useRef,
   useState,
 } from "react";
-import {
-  openReader,
-  peekHighlights,
-  refreshHighlights,
-  type Book,
-  type Highlight,
-  type HighlightSource,
-} from "../api";
+import type { Highlight, HighlightSource } from "../api/bindings";
+import { peekHighlights, refreshHighlights } from "../api/highlights";
+import type { Book } from "../api/library";
+import { openReader } from "../api/windows";
 import {
   copyText,
   filterRows,
@@ -29,7 +25,7 @@ import {
   type Sort,
 } from "../highlights";
 import { COLOR_NAMES, COLOR_VALUES, COLORS } from "../reader/highlights";
-import type { HighlightColor } from "../reader/backend";
+import type { HighlightColor } from "../api/bindings";
 import { useAnnounce } from "../a11y/announce";
 import { HighlightsExport } from "./HighlightsExport";
 import { ShelfArt } from "./ShelfArt";

@@ -66,6 +66,7 @@ const POLICY_FILE: &str = "policy.json";
 
 /// Which backups each Kobo keeps.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "bindings", derive(specta::Type))]
 #[serde(rename_all = "lowercase")]
 pub enum Keep {
     /// Recent changes, each day's first, and removals: see the constants.
@@ -77,6 +78,7 @@ pub enum Keep {
 
 /// How much of the Kobo's history is kept on this computer.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "bindings", derive(specta::Type))]
 #[serde(default)]
 pub struct BackupPolicy {
     pub keep: Keep,
@@ -161,6 +163,7 @@ fn device_dirs(root: &Path) -> Vec<PathBuf> {
 
 /// What's known about a backup, newest first in [`KoboDevice::backups`].
 #[derive(Debug, Clone, Serialize)]
+#[cfg_attr(feature = "bindings", derive(specta::Type))]
 pub struct BackupInfo {
     pub file: String,
     pub at: String,
@@ -174,6 +177,7 @@ pub struct BackupInfo {
 }
 
 #[derive(Debug, Clone, Serialize)]
+#[cfg_attr(feature = "bindings", derive(specta::Type))]
 pub struct RestoreOutcome {
     /// The backup of how the Kobo was just before going back.
     pub safety_backup: String,

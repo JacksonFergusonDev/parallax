@@ -3,8 +3,8 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { invoke } from "@tauri-apps/api/core";
-import type { SearchResults } from "../bookSearch";
-import type { IndexActivity } from "../bookSearch";
+import type { SearchResults } from "../api/bindings";
+import type { IndexActivity } from "../api/bindings";
 import { SearchInside } from "./SearchInside";
 
 vi.mock("@tauri-apps/api/core", () => ({

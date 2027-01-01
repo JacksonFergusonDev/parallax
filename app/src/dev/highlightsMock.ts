@@ -1,6 +1,6 @@
 // Highlights for the browser mock, from all three places. `?highlights=none`
 // shows the empty view and `?highlights=many` a few thousand of them.
-import type { Highlight } from "../api";
+import type { Highlight } from "../api/bindings";
 
 function highlight(
   n: number,

@@ -31,6 +31,7 @@ const MAX_ENTRIES: usize = 3;
 
 /// One meaning of a word.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "bindings", derive(specta::Type))]
 #[serde(rename_all = "camelCase")]
 pub struct Sense {
     pub definition: String,
@@ -40,6 +41,7 @@ pub struct Sense {
 
 /// Senses grouped under one part of speech.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "bindings", derive(specta::Type))]
 #[serde(rename_all = "camelCase")]
 pub struct PosGroup {
     pub part_of_speech: PartOfSpeech,
@@ -48,6 +50,7 @@ pub struct PosGroup {
 
 /// Dictionary entry for one resolved headword (lemma).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "bindings", derive(specta::Type))]
 #[serde(rename_all = "camelCase")]
 pub struct DictionaryEntry {
     pub lemma: String,
@@ -57,6 +60,7 @@ pub struct DictionaryEntry {
 
 /// Result returned for a lookup query.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "bindings", derive(specta::Type))]
 #[serde(rename_all = "camelCase")]
 pub struct LookupResult {
     /// Original query string passed by the caller.

@@ -8,6 +8,7 @@ use serde::Serialize;
 use crate::ingest;
 
 #[derive(Debug, Serialize)]
+#[cfg_attr(feature = "bindings", derive(specta::Type))]
 pub struct CatalogBook {
     #[serde(flatten)]
     pub book: DeviceBook,
@@ -16,6 +17,7 @@ pub struct CatalogBook {
 
 /// A library book whose copy is on the connected device.
 #[derive(Debug, Clone, Serialize)]
+#[cfg_attr(feature = "bindings", derive(specta::Type))]
 pub struct OnDevice {
     pub book_id: i64,
     pub device_path: String,
@@ -37,15 +39,21 @@ pub enum RemoveError {
     Kindle(#[from] parallax_device_kindle::Error),
 }
 
+type RemoveResult<E> = Result<(), E>;
+
 #[derive(Debug, Serialize)]
+#[cfg_attr(feature = "bindings", derive(specta::Type))]
 pub struct RemoveOutcome {
     pub content_id: String,
     pub book_id: Option<i64>,
     #[serde(serialize_with = "crate::wire::result")]
-    pub result: Result<(), RemoveError>,
+    #[cfg_attr(feature = "bindings", specta(type = RemoveResult<String>))]
+    pub result: RemoveResult<RemoveError>,
 }
+const _: fn(RemoveOutcome) -> RemoveResult<RemoveError> = |outcome| outcome.result;
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
+#[cfg_attr(feature = "bindings", derive(specta::Type))]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum DeviceImport {
     /// Added as a new library book.
@@ -84,13 +92,19 @@ impl From<std::io::Error> for DeviceImportError {
     }
 }
 
+type DeviceImportResult<E> = Result<DeviceImport, E>;
+
 #[derive(Debug, Serialize)]
+#[cfg_attr(feature = "bindings", derive(specta::Type))]
 pub struct DeviceImportOutcome {
     pub content_id: String,
     pub title: String,
     #[serde(serialize_with = "crate::wire::result")]
-    pub result: Result<DeviceImport, DeviceImportError>,
+    #[cfg_attr(feature = "bindings", specta(type = DeviceImportResult<String>))]
+    pub result: DeviceImportResult<DeviceImportError>,
 }
+const _: fn(DeviceImportOutcome) -> DeviceImportResult<DeviceImportError> =
+    |outcome| outcome.result;
 
 #[cfg(test)]
 mod tests {

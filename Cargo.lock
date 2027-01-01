@@ -3710,12 +3710,17 @@ dependencies = [
  "parallax-upscale",
  "serde",
  "serde_json",
+ "specta",
+ "specta-serde",
+ "specta-typescript",
+ "specta-util",
  "tauri",
  "tauri-build",
  "tauri-plugin-dialog",
  "tauri-plugin-opener",
  "tauri-plugin-updater",
  "tauri-plugin-window-state",
+ "tauri-specta",
  "tempfile",
  "tokio",
  "trash",
@@ -3766,6 +3771,7 @@ dependencies = [
  "serde",
  "serde_json",
  "sevenz-rust2",
+ "specta",
  "tempfile",
  "thiserror 2.0.21",
  "zip",
@@ -3812,6 +3818,7 @@ dependencies = [
  "serde_json",
  "sevenz-rust2",
  "sha2",
+ "specta",
  "tempfile",
  "thiserror 2.0.21",
  "zip",
@@ -3825,6 +3832,7 @@ dependencies = [
  "reqwest",
  "serde",
  "serde_json",
+ "specta",
  "thiserror 2.0.21",
 ]
 
@@ -3835,6 +3843,7 @@ dependencies = [
  "chrono",
  "fs4",
  "serde",
+ "specta",
  "tempfile",
  "windows-sys 0.101.0",
 ]
@@ -3870,6 +3879,7 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2",
+ "specta",
  "tempfile",
  "thiserror 2.0.21",
  "uuid",
@@ -3882,6 +3892,7 @@ version = "0.2.0"
 dependencies = [
  "parallax-testkit",
  "serde",
+ "specta",
  "zstd",
 ]
 
@@ -3893,6 +3904,7 @@ dependencies = [
  "quick-xml",
  "roxmltree",
  "serde",
+ "specta",
  "tempfile",
  "thiserror 2.0.21",
  "zip",
@@ -3911,6 +3923,7 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2",
+ "specta",
  "tempfile",
  "thiserror 2.0.21",
  "zip",
@@ -3926,6 +3939,7 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2",
+ "specta",
  "tempfile",
  "thiserror 2.0.21",
 ]
@@ -3944,6 +3958,7 @@ dependencies = [
  "rusqlite",
  "serde",
  "serde_json",
+ "specta",
  "tempfile",
  "thiserror 2.0.21",
  "unicode-normalization",
@@ -5180,6 +5195,55 @@ dependencies = [
 ]
 
 [[package]]
+name = "specta"
+version = "2.0.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "7cb57d61f80110ade88b7d59744684d51ffa01689a6192c5282b8ed6ad79924b"
+dependencies = [
+ "chrono",
+ "rustc_version",
+ "specta-macros",
+]
+
+[[package]]
+name = "specta-macros"
+version = "2.0.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "b6ec1456d3962707ee94df10d89a5b4e8464a4649959acebd79f36e369ddbd38"
+dependencies = [
+ "proc-macro2",
+ "quote",
+ "syn 3.0.10",
+]
+
+[[package]]
+name = "specta-serde"
+version = "0.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "6f8d9b3a7b47dd78226871cc04398fb7a59911f566d39c9598d69a3c837950bf"
+dependencies = [
+ "specta",
+]
+
+[[package]]
+name = "specta-typescript"
+version = "0.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "0c639cf35a9a1d4897fa734651bc220812d4bf4c865b30d176ba3b5b12bac1ca"
+dependencies = [
+ "specta",
+]
+
+[[package]]
+name = "specta-util"
+version = "0.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "3ad13e5af96ae0645045f137a268988008ee66b8d1b983095db72f312958a753"
+dependencies = [
+ "specta",
+]
+
+[[package]]
 name = "sqlite-wasm-rs"
 version = "0.6.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -5442,6 +5506,7 @@ dependencies = [
  "serde_json",
  "serde_repr",
  "serialize-to-javascript",
+ "specta",
  "swift-rs",
  "tauri-build",
  "tauri-macros",
@@ -5692,6 +5757,44 @@ dependencies = [
  "webview2-com",
  "windows 0.62.2",
  "wry",
+]
+
+[[package]]
+name = "tauri-specta"
+version = "2.0.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "3e7c1ccfc4ba7aeb418449a085c07459a13c767a34152c01766975d6eff5da6c"
+dependencies = [
+ "heck",
+ "serde",
+ "serde_json",
+ "specta",
+ "specta-serde",
+ "tauri",
+ "tauri-specta-macros",
+ "tauri-specta-pin",
+ "thiserror 2.0.21",
+]
+
+[[package]]
+name = "tauri-specta-macros"
+version = "2.0.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "0e4c74e635cc2d3532c9d38f1b04b3177339f5c4bffa4697f17330192d780f65"
+dependencies = [
+ "heck",
+ "proc-macro2",
+ "quote",
+ "syn 3.0.10",
+]
+
+[[package]]
+name = "tauri-specta-pin"
+version = "0.1.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "f635c5a32ce1c74182fe9edabdb8a89b43212bdab7d2a0dc1a9541aba320ae4c"
+dependencies = [
+ "tauri",
 ]
 
 [[package]]

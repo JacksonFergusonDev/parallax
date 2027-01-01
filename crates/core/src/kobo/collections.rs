@@ -14,6 +14,7 @@ use parallax_library::LibraryHandle;
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "bindings", derive(specta::Type))]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum CollectionChange {
     Create {
@@ -91,6 +92,7 @@ impl CollectionChange {
 /// genre is named by the genre's standard name ("Sci-Fi" → "Science
 /// Fiction"), so variant folders share one collection.
 #[derive(Debug, Clone, PartialEq, Serialize)]
+#[cfg_attr(feature = "bindings", derive(specta::Type))]
 pub struct FolderGroup {
     pub folder: String,
     pub content_ids: Vec<String>,

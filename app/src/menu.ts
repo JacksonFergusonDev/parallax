@@ -2,8 +2,8 @@
 // register the commands they can run; the menu shows which are available,
 // with checkmarks, and a click runs the same code as the matching button.
 import { useEffect, useRef } from "react";
-import { invoke, isTauri } from "@tauri-apps/api/core";
-import { listen } from "@tauri-apps/api/event";
+import { isTauri } from "@tauri-apps/api/core";
+import { call, on } from "./api/ipc";
 import type { Sort } from "./sort";
 
 export interface MenuCommand {
@@ -48,7 +48,7 @@ function report() {
     const json = JSON.stringify(items);
     if (json === reported) return;
     reported = json;
-    if (isTauri()) void invoke("menu_state", { items }).catch(console.error);
+    if (isTauri()) void call("menu_state", { items }).catch(console.error);
   });
 }
 
@@ -62,7 +62,7 @@ let listening = false;
 function listenOnce() {
   if (listening || !isTauri()) return;
   listening = true;
-  void listen<string>("menu-command", (event) => runMenuCommand(event.payload));
+  void on("menu-command", runMenuCommand);
 }
 
 /**

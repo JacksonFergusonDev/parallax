@@ -5,7 +5,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { invoke } from "@tauri-apps/api/core";
 import { usePanelBook, type PanelBook } from "./panelBook";
 import { readCache } from "./readCache";
-import type { Book, BookDetail, CoverInfo } from "./api";
+import type { BookDetail, CoverInfo } from "./api/bindings";
+import type { Book } from "./api/library";
 
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
 

@@ -177,6 +177,7 @@ fn seen_since(seen_at: &str, sent_at: &str) -> bool {
 
 /// What [`sync_reader_places`] moved, by direction.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "bindings", derive(specta::Type))]
 pub struct PlacesSynced {
     /// Books whose desktop reader place now follows the Kobo.
     pub to_reader: usize,
