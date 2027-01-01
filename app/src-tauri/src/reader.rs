@@ -5,7 +5,7 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use parallax_comic::Cbz;
-use parallax_core::settings::{self, AppTheme, READER, READER_WINDOWS, ReaderSettings};
+use parallax_core::settings::{self, AppTheme, READER_WINDOWS, ReaderSettings};
 use parallax_epub::{BookFile, Entry, SectionExtent, has_drm};
 use parallax_library::{
     Book, DeviceReaderHighlight, Direction, Format, HighlightDraft, ReaderHighlight, ReaderPosition,
@@ -19,10 +19,12 @@ use tauri::{
     WebviewWindowBuilder, WindowEvent,
 };
 
+use crate::app_windows::READER_PREFIX;
+use crate::blocking::blocking;
+use crate::error::{CmdResult, err};
 use crate::reader_place::{self, Places, ReaderPlace};
-use crate::{AppState, CmdResult, err};
-
-pub const LABEL_PREFIX: &str = "reader-";
+use crate::state::AppState;
+use crate::{app_windows, menu, preferences};
 
 enum OpenBook {
     Epub(Box<BookFile>),
@@ -85,43 +87,6 @@ impl OpenBooks {
     }
 }
 
-/// Saves the reader appearance and shows it in every reader but `from`, and
-/// in the Settings window.
-pub async fn store_settings(
-    app: &AppHandle,
-    state: &AppState,
-    settings: ReaderSettings,
-    from: Option<&str>,
-) -> CmdResult<()> {
-    settings.check().map_err(err)?;
-    let library = state.library.clone();
-    let json = serde_json::to_string(&settings).map_err(err)?;
-    let saved = json.clone();
-    tauri::async_runtime::spawn_blocking(move || {
-        library
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .set_setting(READER, Some(&saved))
-            .map_err(err)
-    })
-    .await
-    .map_err(err)??;
-    let _ = app.emit_to(
-        EventTarget::webview_window("settings"),
-        "reader-settings-changed",
-        &settings,
-    );
-    push(app, "settings", &json, from);
-    Ok(())
-}
-
-/// Tells open readers the app's theme changed.
-pub fn push_app_theme(app: &AppHandle, theme: AppTheme) {
-    if let Ok(json) = serde_json::to_string(&theme) {
-        push(app, "appTheme", &json, None);
-    }
-}
-
 /// Requests closure of matching reader windows. File handles are released
 /// separately while the library is locked for the mutation.
 pub fn close_windows(app: &AppHandle, ids: Option<&[i64]>) {
@@ -130,44 +95,6 @@ pub fn close_windows(app: &AppHandle, ids: Option<&[i64]>) {
             && ids.is_none_or(|ids| ids.contains(&id))
         {
             let _ = window.close();
-        }
-    }
-}
-
-/// The reader commands the menu sends, as the reader knows them.
-pub(crate) const COMMANDS: [&str; 8] = [
-    "edit.find",
-    "book.larger",
-    "book.smaller",
-    "book.contents",
-    "book.notes",
-    "book.listen",
-    "book.back",
-    "book.forward",
-];
-
-/// Runs a menu command in the reader `label`. Only known commands are sent.
-pub fn push_command(app: &AppHandle, label: &str, command: &str) {
-    if !COMMANDS.contains(&command) || !label.starts_with(LABEL_PREFIX) {
-        return;
-    }
-    if let Some(window) = app.get_webview_window(label) {
-        let _ = window.eval(format!(
-            "window.dispatchEvent(new CustomEvent('parallax-command', {{ detail: '{command}' }}))"
-        ));
-    }
-}
-
-/// Readers can't listen for events (a book could too), so the app sends
-/// them `{ [name]: json }` as a DOM event. `json` is serialised from a typed
-/// value, so it is data and nothing else.
-fn push(app: &AppHandle, name: &str, json: &str, except: Option<&str>) {
-    let script = format!(
-        "window.dispatchEvent(new CustomEvent('parallax-settings', {{ detail: {{ {name}: {json} }} }}))"
-    );
-    for (label, window) in app.webview_windows() {
-        if label.starts_with(LABEL_PREFIX) && Some(label.as_str()) != except {
-            let _ = window.eval(&script);
         }
     }
 }
@@ -283,7 +210,7 @@ fn validate_comic_page(book: &Book, reference: &str) -> CmdResult<()> {
 
 fn book_id(label: &str) -> CmdResult<i64> {
     label
-        .strip_prefix(LABEL_PREFIX)
+        .strip_prefix(READER_PREFIX)
         .and_then(|id| id.parse().ok())
         .ok_or_else(|| "not a reader window".to_owned())
 }
@@ -323,32 +250,31 @@ pub async fn reader_open(
     if let Some(place) = &place {
         place.check()?;
     }
-    let label = format!("{LABEL_PREFIX}{id}");
+    let label = format!("{READER_PREFIX}{id}");
     if let Some(window) = app.get_webview_window(&label) {
         window.unminimize().map_err(err)?;
         window.set_focus().map_err(err)?;
         show_place(&app, id, place);
         return Ok(());
     }
-    let library = state.library.clone();
-    let title = tauri::async_runtime::spawn_blocking(move || -> CmdResult<String> {
-        let lib = library.lock().unwrap_or_else(PoisonError::into_inner);
-        let book = lib.book(id).map_err(err)?;
-        if book.format == Format::Epub && has_drm(&lib.book_file(id)).map_err(err)? {
-            return Err(format!(
-                "{} is DRM-protected, so it can't be read here",
-                book.title
-            ));
-        }
-        Ok(book.title)
-    })
-    .await
-    .map_err(err)??;
+    let title = state
+        .library
+        .run_blocking(move |lib| {
+            let book = lib.book(id).map_err(err)?;
+            if book.format == Format::Epub && has_drm(&lib.book_file(id)).map_err(err)? {
+                return Err(format!(
+                    "{} is DRM-protected, so it can't be read here",
+                    book.title
+                ));
+            }
+            Ok(book.title)
+        })
+        .await?;
 
-    if settings::read(&state.library(), READER_WINDOWS).as_deref() == Some("one") {
+    if settings::read(&state.library.lock(), READER_WINDOWS).as_deref() == Some("one") {
         // One reader: this book takes the place of any other.
         for (other, window) in app.webview_windows() {
-            if other.starts_with(LABEL_PREFIX) {
+            if other.starts_with(READER_PREFIX) {
                 window.close().map_err(err)?;
             }
         }
@@ -364,7 +290,7 @@ pub async fn reader_open(
         .on_navigation(may_navigate)
         .on_new_window(|_, _| NewWindowResponse::Deny);
     #[cfg(feature = "e2e")]
-    let builder = crate::e2e::reader_window(builder);
+    let builder = crate::reader_loose_csp::reader_window(builder);
     let open = app.state::<OpenBooks>();
     let slot = ReaderSlot::default();
     {
@@ -403,7 +329,7 @@ pub async fn reader_open(
 fn show_place(app: &AppHandle, id: i64, place: Option<ReaderPlace>) {
     let Some(place) = place else { return };
     if let Some(place) = app.state::<OpenBooks>().1.deliver(id, place)
-        && let Some(window) = app.get_webview_window(&format!("{LABEL_PREFIX}{id}"))
+        && let Some(window) = app.get_webview_window(&format!("{READER_PREFIX}{id}"))
     {
         reader_place::push(&window, &place);
     }
@@ -425,10 +351,10 @@ pub async fn reader_book(
         .cloned()
         .ok_or("the reader is closed")?;
     let library = state.library.clone();
-    let app_theme = AppTheme::saved(&state.library());
+    let app_theme = AppTheme::saved(&state.library.lock());
     let window_slot = slot.clone();
-    let (mut book, can_speak) = tauri::async_runtime::spawn_blocking(move || {
-        let lib = library.lock().unwrap_or_else(PoisonError::into_inner);
+    let (mut book, can_speak) = blocking(move || {
+        let lib = library.lock();
         let mut file = slot.lock().unwrap_or_else(PoisonError::into_inner);
         if matches!(*file, ReaderFile::Closed) {
             return Err("the reader is closed".into());
@@ -498,14 +424,13 @@ pub async fn reader_book(
             format == Format::Epub && speech_available,
         ))
     })
-    .await
-    .map_err(err)??;
+    .await?;
     book.place = open.1.start(id);
     let label = webview.label().to_owned();
     let handle = app.clone();
     app.run_on_main_thread(move || {
         if handle.state::<OpenBooks>().is_current(id, &window_slot) {
-            crate::menu::reader_speech(&handle, label, can_speak);
+            menu::reader_speech(&handle, label, can_speak);
         }
     })
     .map_err(err)?;
@@ -525,8 +450,8 @@ pub async fn reader_entry(
         .get(&id)
         .cloned()
         .ok_or_else(|| "the book isn't open".to_owned())?;
-    let data = tauri::async_runtime::spawn_blocking(move || {
-        match &mut *book.lock().unwrap_or_else(PoisonError::into_inner) {
+    let data = blocking(
+        move || match &mut *book.lock().unwrap_or_else(PoisonError::into_inner) {
             ReaderFile::Open(OpenBook::Epub(epub)) => epub.read(&name).map_err(err),
             ReaderFile::Open(OpenBook::Comic(cbz)) => {
                 let index = comic_page_index(&name, cbz.pages().len())?;
@@ -536,10 +461,9 @@ pub async fn reader_entry(
                 Ok(bytes)
             }
             ReaderFile::Pending | ReaderFile::Closed => Err("the book isn't open".to_owned()),
-        }
-    })
-    .await
-    .map_err(err)??;
+        },
+    )
+    .await?;
     Ok(Response::new(data))
 }
 
@@ -550,20 +474,19 @@ pub async fn reader_save_position(
     position: ReaderPosition,
 ) -> CmdResult<()> {
     let id = book_id(webview.label())?;
-    let library = state.library.clone();
-    tauri::async_runtime::spawn_blocking(move || {
-        let lib = library.lock().unwrap_or_else(PoisonError::into_inner);
-        let book = lib.book(id).map_err(err)?;
-        if book.format == Format::Cbz {
-            validate_comic_page(&book, &position.href)?;
-            if !position.cfi.is_empty() || !position.fraction.is_finite() {
-                return Err("that isn't a place in the comic".into());
+    state
+        .library
+        .run_blocking(move |lib| {
+            let book = lib.book(id).map_err(err)?;
+            if book.format == Format::Cbz {
+                validate_comic_page(&book, &position.href)?;
+                if !position.cfi.is_empty() || !position.fraction.is_finite() {
+                    return Err("that isn't a place in the comic".into());
+                }
             }
-        }
-        lib.set_reader_position(id, &position).map_err(err)
-    })
-    .await
-    .map_err(err)?
+            lib.set_reader_position(id, &position).map_err(err)
+        })
+        .await
 }
 
 /// Takes a typed value, so a book can only ever store valid settings.
@@ -575,7 +498,7 @@ pub async fn reader_save_settings(
     settings: ReaderSettings,
 ) -> CmdResult<()> {
     book_id(webview.label())?;
-    store_settings(&app, &state, settings, Some(webview.label())).await
+    preferences::store_reader(&app, &state, settings, Some(webview.label())).await
 }
 
 #[derive(Serialize)]
@@ -592,19 +515,18 @@ pub async fn reader_highlights(
     state: State<'_, AppState>,
 ) -> CmdResult<Vec<StoredHighlight>> {
     let id = book_id(webview.label())?;
-    let library = state.library.clone();
-    tauri::async_runtime::spawn_blocking(move || {
-        let lib = library.lock().unwrap_or_else(PoisonError::into_inner);
-        let device = lib.device_reader_highlights(id).map_err(err)?;
-        let reader = lib.reader_highlights(id).map_err(err)?;
-        Ok(device
-            .into_iter()
-            .map(StoredHighlight::Device)
-            .chain(reader.into_iter().map(StoredHighlight::Reader))
-            .collect())
-    })
-    .await
-    .map_err(err)?
+    state
+        .library
+        .run_blocking(move |lib| {
+            let device = lib.device_reader_highlights(id).map_err(err)?;
+            let reader = lib.reader_highlights(id).map_err(err)?;
+            Ok(device
+                .into_iter()
+                .map(StoredHighlight::Device)
+                .chain(reader.into_iter().map(StoredHighlight::Reader))
+                .collect())
+        })
+        .await
 }
 
 /// Adds a highlight, or with `id` changes one, in the window's book only.
@@ -616,22 +538,21 @@ pub async fn reader_save_highlight(
     highlight: HighlightInput,
 ) -> CmdResult<ReaderHighlight> {
     let book = book_id(webview.label())?;
-    let library = state.library.clone();
-    let saved = tauri::async_runtime::spawn_blocking(move || {
-        let lib = library.lock().unwrap_or_else(PoisonError::into_inner);
-        let book = lib.book(book).map_err(err)?;
-        let comic = book.format == Format::Cbz;
-        if comic {
-            validate_comic_page(&book, &highlight.href)?;
-            if highlight.cfi != highlight.href {
-                return Err("that isn't a bookmark in this comic".into());
+    let saved = state
+        .library
+        .run_blocking(move |lib| {
+            let book = lib.book(book).map_err(err)?;
+            let comic = book.format == Format::Cbz;
+            if comic {
+                validate_comic_page(&book, &highlight.href)?;
+                if highlight.cfi != highlight.href {
+                    return Err("that isn't a bookmark in this comic".into());
+                }
             }
-        }
-        let draft = highlight.draft(comic)?;
-        lib.save_reader_highlight(book.id, id, &draft).map_err(err)
-    })
-    .await
-    .map_err(err)?;
+            let draft = highlight.draft(comic)?;
+            lib.save_reader_highlight(book.id, id, &draft).map_err(err)
+        })
+        .await;
     if saved.is_ok() {
         highlights_changed(webview.app_handle());
     }
@@ -645,16 +566,10 @@ pub async fn reader_delete_highlight(
     id: i64,
 ) -> CmdResult<()> {
     let book = book_id(webview.label())?;
-    let library = state.library.clone();
-    let deleted = tauri::async_runtime::spawn_blocking(move || {
-        library
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .delete_reader_highlight(book, id)
-            .map_err(err)
-    })
-    .await
-    .map_err(err)?;
+    let deleted = state
+        .library
+        .run_blocking(move |lib| lib.delete_reader_highlight(book, id).map_err(err))
+        .await;
     if deleted.is_ok() {
         highlights_changed(webview.app_handle());
     }
@@ -671,15 +586,13 @@ pub async fn reader_define(
     if query.is_empty() || query.len() > parallax_dictionary::MAX_QUERY_BYTES {
         return Ok(None);
     }
-    tauri::async_runtime::spawn_blocking(move || parallax_dictionary::lookup(&query))
-        .await
-        .map_err(err)
+    blocking(move || Ok(parallax_dictionary::lookup(&query))).await
 }
 
 /// Tells the library window, which shows highlights and counts them.
 fn highlights_changed(app: &AppHandle) {
     let _ = app.emit_to(
-        EventTarget::webview_window("main"),
+        EventTarget::webview_window(app_windows::MAIN),
         "highlights-changed",
         (),
     );

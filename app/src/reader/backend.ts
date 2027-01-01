@@ -144,7 +144,7 @@ export interface SettingsPush {
   appTheme?: string;
 }
 
-/** The menu bar commands a reader runs; see `COMMANDS` in reader.rs. */
+/** The menu bar commands a reader runs; see `COMMANDS` in reader_events.rs. */
 export type MenuCommand =
   | "edit.find"
   | "book.larger"

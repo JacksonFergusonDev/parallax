@@ -1,4 +1,4 @@
-// Typed wrappers over the Tauri commands in src-tauri/src/lib.rs. Shapes
+// Typed wrappers over the Tauri commands in src-tauri/src. Shapes
 // mirror the serde output of the Rust types.
 import { Channel, convertFileSrc, invoke } from "@tauri-apps/api/core";
 import type { ReaderPlace, Settings as ReaderSettings } from "./reader/backend";

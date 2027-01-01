@@ -186,15 +186,19 @@ describe("rows of different heights", () => {
     );
   });
 
-  it("settles across headings that wrap", async () => {
+  // One sweep down the whole list, in quarters: in one test its many steps ran
+  // past the time limit on a busy machine.
+  it.each([0, 1, 2, 3])("settles across headings that wrap (%i)", async (q) => {
     const groups = Array.from({ length: 60 }, (_, g) => ({
       name: `Series ${g}`,
       heading: g % 4 === 1 ? 58 : 36,
       members: list(8, () => false).map((x) => ({ ...x, id: g * 8 + x.id })),
     }));
     await show(groups);
-    for (let y = 0; y < 60 * (36 + 8 * ROW); y += 53) {
-      await scrollTo(y);
+    const steps = Math.ceil((60 * (36 + 8 * ROW)) / 53);
+    const quarter = Math.ceil(steps / 4);
+    for (let i = q * quarter; i < Math.min(steps, (q + 1) * quarter); i++) {
+      await scrollTo(i * 53);
       expect(errors).toEqual([]);
       expect(onScreen().length).toBeGreaterThan(0);
     }

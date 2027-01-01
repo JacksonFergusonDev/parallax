@@ -10,14 +10,15 @@ use serde::Deserialize;
 use tauri::menu::{
     CheckMenuItem, IsMenuItem, Menu, MenuEvent, MenuItem, MenuItemKind, PredefinedMenuItem, Submenu,
 };
-use tauri::{AppHandle, Emitter, EventTarget, Manager, Runtime, State, WebviewWindowBuilder};
+use tauri::{AppHandle, Emitter, EventTarget, Manager, State};
 use tauri_plugin_opener::OpenerExt;
 
-use crate::{about, reader, settings};
+use crate::about::REPOSITORY;
+use crate::app_windows::{MAIN, READER_PREFIX, show_library};
+use crate::error::CmdResult;
+use crate::{about, reader_events, settings, updates};
 
-pub(crate) const REPOSITORY: &str = "https://github.com/JacksonFergusonDev/parallax";
-pub(crate) const SITE: &str = "https://parallax.jacksonferguson.me";
-const MAIN: &str = "main";
+const SITE: &str = "https://parallax.jacksonferguson.me";
 /// The event the main window gets with a menu command's id.
 const COMMAND: &str = "menu-command";
 
@@ -227,7 +228,7 @@ impl Inner {
     fn reader_in_front(&self) -> Option<&str> {
         self.front
             .as_deref()
-            .filter(|label| label.starts_with(reader::LABEL_PREFIX))
+            .filter(|label| label.starts_with(READER_PREFIX))
     }
 
     /// Whether `id`, going to `target`, can run now, and its checkmark.
@@ -280,7 +281,7 @@ pub fn menu_state(state: State<MenuState>, items: HashMap<String, ItemState>) {
 
 /// Notes the window used last, which book commands and Find go to.
 pub fn focused(app: &AppHandle, label: &str) {
-    if label != MAIN && !label.starts_with(reader::LABEL_PREFIX) {
+    if label != MAIN && !label.starts_with(READER_PREFIX) {
         return;
     }
     let state = app.state::<MenuState>();
@@ -317,12 +318,13 @@ pub fn closed(app: &AppHandle, label: &str) {
         inner.refresh();
     }
     #[cfg(not(target_os = "macos"))]
-    if label == MAIN || label.starts_with(reader::LABEL_PREFIX) {
-        let has_primary = app.webview_windows().keys().any(|other| {
-            other != label && (other == MAIN || other.starts_with(reader::LABEL_PREFIX))
-        });
+    if label == MAIN || label.starts_with(READER_PREFIX) {
+        let has_primary = app
+            .webview_windows()
+            .keys()
+            .any(|other| other != label && (other == MAIN || other.starts_with(READER_PREFIX)));
         if !has_primary {
-            for utility in [about::LABEL, settings::LABEL] {
+            for utility in [crate::app_windows::ABOUT, crate::app_windows::SETTINGS] {
                 if let Some(window) = app.get_webview_window(utility) {
                     let _ = window.close();
                 }
@@ -680,25 +682,9 @@ pub fn build(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
     Ok(menu)
 }
 
-/// Brings the main window forward, making it again if it was closed.
-pub fn show_library<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<()> {
-    if let Some(window) = app.get_webview_window(MAIN) {
-        window.unminimize()?;
-        // A window still loading shows itself once its library is ready.
-        if window.is_visible()? {
-            window.set_focus()?;
-        }
-        return Ok(());
-    }
-    if let Some(config) = app.config().app.windows.iter().find(|w| w.label == MAIN) {
-        WebviewWindowBuilder::from_config(app, config)?.build()?;
-    }
-    Ok(())
-}
-
 /// Opens a Help page from the main window, as its Help menu item does.
 #[tauri::command]
-pub fn open_help(app: AppHandle, page: &str) -> crate::CmdResult<()> {
+pub fn open_help(app: AppHandle, page: &str) -> CmdResult<()> {
     match page {
         "devices" | "issue" | "releases" => {
             run(&app, &format!("help.{page}"));
@@ -745,7 +731,7 @@ pub fn run(app: &AppHandle, id: &str) {
         }
         ("updates.check", _) => {
             let app = app.clone();
-            tauri::async_runtime::spawn(async move { crate::updates::check(&app, true).await });
+            tauri::async_runtime::spawn(async move { updates::check(&app, true).await });
         }
         ("settings", _) => {
             let _ = settings::open_window(app);
@@ -804,7 +790,7 @@ fn to_reader(app: &AppHandle, id: &str) {
         .reader_in_front()
         .map(str::to_owned);
     if let Some(label) = label {
-        reader::push_command(app, &label, id);
+        reader_events::push_command(app, &label, id);
     }
 }
 
@@ -866,7 +852,7 @@ mod tests {
             .filter(|c| matches!(c.target, Reader | Front))
             .map(|c| c.id)
             .collect();
-        let mut known = reader::COMMANDS.to_vec();
+        let mut known = reader_events::COMMANDS.to_vec();
         let mut sent_sorted = sent.clone();
         known.sort_unstable();
         sent_sorted.sort_unstable();

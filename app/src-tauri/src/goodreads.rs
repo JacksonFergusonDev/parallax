@@ -1,0 +1,71 @@
+//! Your Goodreads export, saved with the library.
+
+use std::path::PathBuf;
+
+use tauri::State;
+
+use crate::error::{CmdResult, err};
+use crate::state::AppState;
+
+/// What importing a Goodreads export would change and what needs a decision. Writes nothing.
+#[tauri::command]
+pub async fn goodreads_plan(
+    state: State<'_, AppState>,
+    path: PathBuf,
+) -> CmdResult<parallax_core::goodreads::ImportPlan> {
+    state
+        .library
+        .run_blocking(move |lib| parallax_core::goodreads::plan_file(lib, &path).map_err(err))
+        .await
+}
+
+/// Saves a Goodreads export with the user's decisions (anything undecided
+/// gets the recommended choice). A newer export updates the books saved
+/// before by their Goodreads Book Id instead of adding them again.
+#[tauri::command]
+pub async fn goodreads_import(
+    state: State<'_, AppState>,
+    path: PathBuf,
+    resolutions: parallax_core::goodreads::Resolutions,
+) -> CmdResult<parallax_core::goodreads::ImportReport> {
+    state
+        .library
+        .run_blocking(move |lib| {
+            parallax_core::goodreads::import_file(lib, &path, &resolutions).map_err(err)
+        })
+        .await
+}
+
+/// Which library books are on your saved Goodreads shelves, by library id.
+#[tauri::command(async)]
+pub fn goodreads_matches(
+    state: State<AppState>,
+) -> CmdResult<std::collections::HashMap<i64, parallax_core::goodreads::LibraryMatch>> {
+    let lib = state.library.lock();
+    let saved = parallax_core::goodreads::saved(&lib).map_err(err)?;
+    let books = lib.books().map_err(err)?;
+    Ok(parallax_core::goodreads::library_matches(&saved, &books))
+}
+
+/// Changes a saved Goodreads book here: its status, rating, date read or shelves.
+#[tauri::command]
+pub fn goodreads_edit(
+    state: State<AppState>,
+    goodreads_id: String,
+    edit: parallax_core::goodreads::Edit,
+) -> CmdResult<parallax_core::goodreads::Book> {
+    parallax_core::goodreads::edit_today(&mut state.library.lock(), &goodreads_id, &edit)
+        .map_err(err)
+}
+
+/// What your saved Goodreads shelves say about your reading, with every book.
+#[tauri::command]
+pub async fn goodreads_insights(
+    state: State<'_, AppState>,
+) -> CmdResult<parallax_core::goodreads_insights::Insights> {
+    use parallax_core::goodreads_insights::{insights, today};
+    state
+        .library
+        .run_blocking(|lib| insights(lib, today()).map_err(err))
+        .await
+}

@@ -9,7 +9,10 @@ use parallax_core::settings::{self, WATCH_FOLDER, WATCH_FOLDER_TRASH};
 use parallax_core::watch::Watcher;
 use tauri::{AppHandle, Emitter, EventTarget, Manager, State};
 
-use crate::{AppState, CmdResult, err};
+use crate::app_windows;
+use crate::blocking::blocking;
+use crate::error::{CmdResult, err};
+use crate::state::AppState;
 
 /// How often the folder is looked at. Two looks a file holds still across
 /// decide it's finished, so a book shows up within about twice this.
@@ -18,7 +21,7 @@ const EVERY: Duration = Duration::from_secs(4);
 const FOUND: &str = "watch-folder-found";
 
 fn folder(state: &AppState) -> Option<PathBuf> {
-    settings::read(&state.library(), WATCH_FOLDER)
+    settings::read(&state.library.lock(), WATCH_FOLDER)
         .map(PathBuf::from)
         .filter(|p| p.is_dir())
 }
@@ -38,7 +41,8 @@ pub fn start(app: &AppHandle) -> tauri::Result<()> {
                 };
                 let found = watcher.scan(&folder);
                 if !found.is_empty() {
-                    let _ = app.emit_to(EventTarget::webview_window("main"), FOUND, found);
+                    let _ =
+                        app.emit_to(EventTarget::webview_window(app_windows::MAIN), FOUND, found);
                 }
             }
         })?;
@@ -49,7 +53,7 @@ pub fn start(app: &AppHandle) -> tauri::Result<()> {
 /// when Settings asks for that. Only files directly in that folder.
 #[tauri::command]
 pub async fn watch_folder_added(state: State<'_, AppState>, paths: Vec<PathBuf>) -> CmdResult<()> {
-    if !settings::is_on(&state.library(), WATCH_FOLDER_TRASH) {
+    if !settings::is_on(&state.library.lock(), WATCH_FOLDER_TRASH) {
         return Ok(());
     }
     let Some(folder) = folder(&state) else {
@@ -62,7 +66,5 @@ pub async fn watch_folder_added(state: State<'_, AppState>, paths: Vec<PathBuf>)
     if inside.is_empty() {
         return Ok(());
     }
-    tauri::async_runtime::spawn_blocking(move || trash::delete_all(&inside).map_err(err))
-        .await
-        .map_err(err)?
+    blocking(move || trash::delete_all(&inside).map_err(err)).await
 }

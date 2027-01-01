@@ -16,19 +16,17 @@
 //!   the message when it sets `#e2e-failed:<encoded message>` or the backstop
 //!   passes. The native window title doesn't follow `document.title`.
 //! - `PARALLAX_E2E_LOOSE=1`: serve the reader page without its CSP and with a loose
-//!   one in its place, so the test can show its detector catches scripts.
+//!   one in its place, so the test can show its detector catches scripts
+//!   (`reader_loose_csp.rs`).
 
-use std::borrow::Cow;
 use std::thread::sleep;
 use std::time::{Duration, Instant};
 
-use tauri::{App, Context, Manager, Runtime, WebviewWindowBuilder};
+use tauri::{App, Context, Manager, Runtime};
 
-use crate::{AppState, reader, settings};
-
-const LOOSE_CSP: &str = "default-src * 'unsafe-inline' 'unsafe-eval' data: blob: ipc:; \
-    script-src * 'unsafe-inline' 'unsafe-eval' data: blob:; \
-    connect-src * ipc: http://ipc.localhost";
+use crate::app_windows::READER_PREFIX;
+use crate::state::AppState;
+use crate::{app_windows, menu, reader, settings};
 
 fn book() -> Option<i64> {
     std::env::var("PARALLAX_E2E_OPEN").ok()?.parse().ok()
@@ -57,18 +55,18 @@ pub fn start(app: &App) {
                 .and_then(|json| serde_json::from_str(&json).ok());
             let opened = reader::reader_open(app.clone(), app.state::<AppState>(), id, place).await;
             eprintln!("e2e: reader_open {opened:?}");
-            let label = format!("reader-{id}");
+            let label = format!("{READER_PREFIX}{id}");
             // Headless Linux under bare xvfb-run may never deliver WindowEvent::Focused(true),
             // so mark the reader frontmost explicitly on the main thread for `menu:<id>` steps.
             let menu_app = app.clone();
             let menu_label = label.clone();
             let _ = app.run_on_main_thread(move || {
-                crate::menu::focused(&menu_app, &menu_label);
+                menu::focused(&menu_app, &menu_label);
             });
             label
         } else {
             eprintln!("e2e: settings {:?}", settings::open_window(&app));
-            "settings".to_owned()
+            app_windows::SETTINGS.to_owned()
         };
         let steps = std::env::var("PARALLAX_E2E_STEPS").unwrap_or_default();
         let secs = std::env::var("PARALLAX_E2E_SECS")
@@ -84,7 +82,7 @@ pub fn start(app: &App) {
             }
             for step in steps.split("@@").filter(|s| !s.is_empty()) {
                 if let Some(id) = step.strip_prefix("menu:") {
-                    crate::menu::run(&app, id);
+                    menu::run(&app, id);
                     eprintln!("e2e: menu {id}");
                 } else if let Some(window) = app.get_webview_window(&label) {
                     eprintln!("e2e: step {:?}", window.eval(step).is_ok());
@@ -196,27 +194,4 @@ fn percent_decode(text: &str) -> String {
         }
     }
     String::from_utf8_lossy(&out).into_owned()
-}
-
-pub fn reader_window<R: Runtime, M: Manager<R>>(
-    builder: WebviewWindowBuilder<'_, R, M>,
-) -> WebviewWindowBuilder<'_, R, M> {
-    if std::env::var_os("PARALLAX_E2E_LOOSE").is_none() {
-        return builder;
-    }
-    builder.on_web_resource_request(|request, response| {
-        if !request.uri().path().ends_with("reader.html") {
-            return;
-        }
-        let page = String::from_utf8_lossy(response.body()).into_owned();
-        let page = page.replacen(
-            "http-equiv=\"Content-Security-Policy\"",
-            "name=\"removed-csp\"",
-            1,
-        );
-        *response.body_mut() = Cow::Owned(page.into_bytes());
-        response
-            .headers_mut()
-            .insert("content-security-policy", LOOSE_CSP.parse().unwrap());
-    })
 }

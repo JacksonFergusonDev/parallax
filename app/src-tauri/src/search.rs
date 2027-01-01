@@ -17,7 +17,11 @@ use parallax_search::{
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, EventTarget, Manager, State};
 
-use crate::{AppState, CmdResult, err, settings};
+use crate::blocking::blocking;
+use crate::error::{CmdResult, err};
+use crate::shared_library::SharedLibrary;
+use crate::state::AppState;
+use crate::{app_windows, preferences};
 
 /// Time for the app to open before indexing begins.
 const START: Duration = Duration::from_secs(5);
@@ -75,8 +79,8 @@ struct Last {
 
 /// Holds the library still while a file in it is open. Only Windows needs it:
 /// there a folder can't be moved or removed while a file in it is open.
-fn guard<'a>(library: &'a Mutex<Library>) -> impl Fn() -> Option<MutexGuard<'a, Library>> {
-    || cfg!(windows).then(|| library.lock().unwrap_or_else(PoisonError::into_inner))
+fn guard<'a>(library: &'a SharedLibrary) -> impl Fn() -> Option<MutexGuard<'a, Library>> {
+    || cfg!(windows).then(|| library.lock())
 }
 
 impl Indexer {
@@ -116,7 +120,11 @@ impl Indexer {
             }
             state.activity.clone()
         };
-        let _ = app.emit_to(EventTarget::webview_window("main"), CHANGED, activity);
+        let _ = app.emit_to(
+            EventTarget::webview_window(app_windows::MAIN),
+            CHANGED,
+            activity,
+        );
     }
 
     /// Waits for the next look to be due; true if something asked for it.
@@ -198,13 +206,7 @@ impl Indexer {
 
 /// Starts indexing in the background; the thread lives as long as the app.
 pub fn start(app: &AppHandle) -> tauri::Result<()> {
-    let root = app
-        .state::<AppState>()
-        .library
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner)
-        .root()
-        .to_path_buf();
+    let root = app.state::<AppState>().library.lock().root().to_path_buf();
     let indexer = Arc::new(Indexer {
         search: Search::new(root.clone()),
         state: Mutex::default(),
@@ -224,15 +226,6 @@ pub fn start(app: &AppHandle) -> tauri::Result<()> {
             }
         })?;
     Ok(())
-}
-
-/// Runs `work` off the main thread.
-async fn blocking<T: Send + 'static>(
-    work: impl FnOnce() -> CmdResult<T> + Send + 'static,
-) -> CmdResult<T> {
-    tauri::async_runtime::spawn_blocking(work)
-        .await
-        .map_err(err)?
 }
 
 /// Passages in the library's books matching `query`, and books waiting to be
@@ -292,7 +285,7 @@ pub async fn search_set_enabled(
     enabled: bool,
 ) -> CmdResult<Info> {
     let value = setting_value(enabled).map(str::to_owned);
-    settings::store(&app, &app.state::<AppState>(), SETTING, value)?;
+    preferences::store(&app, &app.state::<AppState>(), SETTING, value)?;
     let indexer = indexer.inner().clone();
     if !enabled {
         indexer.supersede();

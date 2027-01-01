@@ -8,7 +8,7 @@ use std::sync::{Mutex, MutexGuard, PoisonError};
 use serde::{Deserialize, Serialize};
 use tauri::WebviewWindow;
 
-use crate::CmdResult;
+use crate::error::CmdResult;
 
 const MAX_HREF: usize = 4_096;
 const MAX_CFI: usize = 4_096;

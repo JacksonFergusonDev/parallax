@@ -1,14 +1,13 @@
 //! Kindle adapter: finds Kindles for `list_devices`, routes device commands
-//! for a Kindle's mount (or `mtp:` key) to `parallax_core::kindle`, and the
-//! Send to Kindle email commands. No business logic here.
+//! for a Kindle's mount (or `mtp:` key) to `parallax_core::kindle`. No
+//! business logic here.
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 use parallax_core::kindle as core_kindle;
-use parallax_core::kindle::email::{self, EmailSettings};
-use parallax_core::settings::{KINDLE_FREE_FROM_PHOTOS, KINDLE_PAGE_NUMBERS, is_on};
+use parallax_core::settings::{KINDLE_PAGE_NUMBERS, is_on};
 use parallax_core::transfer::{Progress, SendOutcome};
 use parallax_device::{Capabilities, DeviceInfo, DeviceKind, Transport};
 use parallax_device_kindle::detect::{self, Unavailable};
@@ -16,11 +15,13 @@ use parallax_device_kindle::{
     Connections, KindleBook, KindleDevice, MTP_PREFIX, MetaCache, models,
 };
 use parallax_library::Library;
-use serde::{Deserialize, Serialize};
-use tauri::ipc::{Channel, JavaScriptChannelId};
-use tauri::{AppHandle, Manager, State, Webview};
+use serde::Serialize;
+use tauri::ipc::Channel;
+use tauri::{AppHandle, Manager};
 
-use crate::{AppState, CmdResult, err};
+use crate::error::{CmdResult, err};
+use crate::progress;
+use crate::shared_library::SharedLibrary;
 
 /// Kindles and what's been read from them this session.
 #[derive(Default)]
@@ -105,16 +106,6 @@ pub fn detect(kindles: &Kindles, free_from_photos: bool) -> Vec<DeviceInfo> {
     found
 }
 
-pub fn free_from_photos(state: &AppState) -> bool {
-    is_on(&state.library(), KINDLE_FREE_FROM_PHOTOS)
-}
-
-fn lock(library: &Mutex<Library>) -> std::sync::MutexGuard<'_, Library> {
-    library
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
-}
-
 /// A book in the device view, with its cover cached on this computer.
 #[derive(Serialize)]
 pub struct KindleBookView {
@@ -150,11 +141,11 @@ pub fn device_books(
 
 pub fn books_on_device(
     kindles: &Kindles,
-    library: &Mutex<Library>,
+    library: &SharedLibrary,
     device: &KindleDevice,
 ) -> CmdResult<Vec<parallax_core::device_books::OnDevice>> {
     let books = kindles.scan(device).map_err(err)?;
-    core_kindle::books_on_device(&lock(library), device, &books).map_err(err)
+    core_kindle::books_on_device(&library.lock(), device, &books).map_err(err)
 }
 
 fn converter() -> CmdResult<parallax_convert::amazon::ChildProcess> {
@@ -164,22 +155,20 @@ fn converter() -> CmdResult<parallax_convert::amazon::ChildProcess> {
 }
 
 pub fn send(
-    library: &Mutex<Library>,
+    library: &SharedLibrary,
     device: &KindleDevice,
     ids: &[i64],
     update: bool,
     progress: Option<&Channel<Progress>>,
 ) -> CmdResult<Vec<SendOutcome>> {
-    let lib = lock(library);
+    let lib = library.lock();
     let converter = converter()?;
     let options = core_kindle::SendOptions {
         converter: &converter,
         page_numbers: is_on(&lib, KINDLE_PAGE_NUMBERS),
     };
     let report = |event| {
-        if let Some(channel) = progress {
-            let _ = channel.send(event);
-        }
+        progress::send(progress, event);
     };
     Ok(if update {
         core_kindle::update_on_device(&lib, device, &options, ids, report)
@@ -189,25 +178,24 @@ pub fn send(
 }
 
 pub fn remove(
-    library: &Mutex<Library>,
+    library: &Library,
     device: &KindleDevice,
     paths: &[String],
     mut progress: impl FnMut(usize, usize),
 ) -> Vec<parallax_core::device_books::RemoveOutcome> {
-    let lib = lock(library);
-    core_kindle::remove_from_device(Some(&lib), device, paths, &mut progress)
+    core_kindle::remove_from_device(Some(library), device, paths, &mut progress)
 }
 
 pub fn import(
     kindles: &Kindles,
-    library: &Mutex<Library>,
+    library: &SharedLibrary,
     device: &KindleDevice,
     paths: Option<&[String]>,
     progress: impl FnMut(usize, usize, &str),
 ) -> CmdResult<Vec<parallax_core::device_books::DeviceImportOutcome>> {
     let books = kindles.scan(device).map_err(err)?;
     let converter = parallax_convert::amazon::ChildProcess::current().map_err(err)?;
-    let mut lib = lock(library);
+    let mut lib = library.lock();
     Ok(core_kindle::import_from_device(
         &mut lib, device, &books, paths, &converter, progress,
     ))
@@ -215,10 +203,10 @@ pub fn import(
 
 pub fn reconcile(
     kindles: &Kindles,
-    library: &Mutex<Library>,
+    library: &SharedLibrary,
     device: &KindleDevice,
 ) -> CmdResult<core_kindle::Reconciled> {
-    let mut lib = lock(library);
+    let mut lib = library.lock();
     kindles
         .with_cache(device, |cache| {
             core_kindle::reconcile(&mut lib, device, cache)
@@ -239,79 +227,6 @@ pub fn report(kindles: &Kindles, device: &KindleDevice, path: &Path) -> CmdResul
     let report = core_kindle::report::report(device, &books);
     let json = serde_json::to_string_pretty(&report).map_err(err)?;
     std::fs::write(path, json + "\n").map_err(err)
-}
-
-/// Email settings for the Settings window, with whether a password is saved.
-#[derive(Serialize)]
-pub struct EmailSettingsView {
-    #[serde(flatten)]
-    settings: EmailSettings,
-    password_saved: bool,
-}
-
-#[tauri::command]
-pub fn kindle_email_settings(state: State<AppState>) -> EmailSettingsView {
-    let settings = EmailSettings::load(&state.library());
-    EmailSettingsView {
-        password_saved: email::has_password(settings.user.trim()),
-        settings,
-    }
-}
-
-#[derive(Deserialize)]
-pub struct EmailSettingsUpdate {
-    #[serde(flatten)]
-    settings: EmailSettings,
-    /// A new password; `None` keeps the saved one, empty removes it.
-    password: Option<String>,
-}
-
-#[tauri::command]
-pub async fn kindle_email_settings_set(
-    state: State<'_, AppState>,
-    update: EmailSettingsUpdate,
-) -> CmdResult<()> {
-    let library = state.library.clone();
-    tauri::async_runtime::spawn_blocking(move || {
-        let lib = lock(&library);
-        let old_user = EmailSettings::load(&lib).user;
-        update.settings.save(&lib).map_err(err)?;
-        let user = update.settings.user.trim().to_owned();
-        if let Some(password) = update.password {
-            email::set_password(&user, &password).map_err(err)?;
-        }
-        // The password belongs to the old account name; don't leave it behind.
-        if !old_user.trim().is_empty() && old_user.trim() != user {
-            let _ = email::set_password(old_user.trim(), "");
-        }
-        Ok(())
-    })
-    .await
-    .map_err(err)?
-}
-
-/// Emails library books to the Kindle address in Settings.
-#[tauri::command]
-pub async fn kindle_email_send(
-    webview: Webview,
-    progress: Option<JavaScriptChannelId>,
-    state: State<'_, AppState>,
-    ids: Vec<i64>,
-) -> CmdResult<Vec<SendOutcome<email::BookError>>> {
-    let progress: Option<Channel<Progress>> = progress.map(|id| id.channel_on(webview));
-    let library = state.library.clone();
-    tauri::async_runtime::spawn_blocking(move || {
-        let lib = lock(&library);
-        let settings = EmailSettings::load(&lib);
-        email::send_books(&lib, &settings, &ids, |event| {
-            if let Some(channel) = &progress {
-                let _ = channel.send(event);
-            }
-        })
-        .map_err(err)
-    })
-    .await
-    .map_err(err)?
 }
 
 /// Where Kindle covers are cached on this computer.
