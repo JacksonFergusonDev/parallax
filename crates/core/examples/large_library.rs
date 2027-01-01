@@ -348,7 +348,7 @@ fn bench(root: &Path, count: usize) {
         parallax_core::health::series_gaps(&books)
     });
     time("tidy genres plan", || {
-        parallax_core::genres::plan(&mut library, None).unwrap()
+        parallax_core::kobo::genres::plan(&mut library, None).unwrap()
     });
     let meta = parallax_epub::Metadata {
         title: Some("Nothing Like Any Other".into()),
