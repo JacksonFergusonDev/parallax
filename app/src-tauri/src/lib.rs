@@ -754,7 +754,7 @@ async fn comic_transfer_estimate(
         let lib = library
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        parallax_core::kobo::comics::estimate(&lib, &kobo, &ids)
+        parallax_core::kobo::comics::estimate(&lib, &kobo, &ids).map_err(err)
     })
     .await
     .map_err(err)?
@@ -953,6 +953,7 @@ async fn library_export(
                 .map(|c| c as &(dyn parallax_convert::Converter + Sync)),
             |index, title| report_books(progress.as_ref(), index, total, Some(title)),
         )
+        .map_err(err)
     })
     .await
     .map_err(err)?
@@ -1000,7 +1001,7 @@ async fn kobo_firmware_check(
     }
     tauri::async_runtime::spawn_blocking(move || {
         let kobo = KoboDevice::open(&mount).map_err(err)?;
-        parallax_core::kobo::firmware::check_online(kobo.version())
+        parallax_core::kobo::firmware::check_online(kobo.version()).map_err(err)
     })
     .await
     .map_err(err)?
@@ -1114,7 +1115,7 @@ async fn enhance_propose(
                 }
                 None => DeviceClues::default(),
             };
-            let fetch = parallax_core::enhance::fetcher(&lib)?;
+            let fetch = parallax_core::enhance::fetcher(&lib).map_err(err)?;
             let mut options = parallax_core::enhance::options(&lib, &books);
             if let Some(issue) = metron_issue {
                 options.select_metron_issue(ids[0], issue);
@@ -1186,7 +1187,7 @@ async fn tune_up_start(state: State<'_, AppState>) -> CmdResult<parallax_core::t
         let mut lib = library
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        parallax_core::tune_up::start(&mut lib, &repairable)
+        parallax_core::tune_up::start(&mut lib, &repairable).map_err(err)
     })
     .await
     .map_err(err)?

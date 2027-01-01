@@ -233,7 +233,11 @@ fn kepub_needs_a_converter() {
         |_, _| {},
     )
     .unwrap_err();
-    assert!(error.contains("KEPUB"));
+    assert!(matches!(
+        error,
+        parallax_core::export::Error::NoKepubConverter
+    ));
+    assert_eq!(error.to_string(), "KEPUB conversion isn't available");
 }
 
 /// Two books with the same title, from slightly different files.
@@ -270,7 +274,10 @@ fn exports_books_into_folders_without_overwriting() {
         |_, _| {},
     )
     .unwrap();
-    let paths: Vec<String> = exported.iter().map(|e| e.result.clone().unwrap()).collect();
+    let paths: Vec<String> = exported
+        .iter()
+        .map(|e| e.result.as_ref().unwrap().clone())
+        .collect();
     assert_ne!(paths[0], paths[1], "same title, so the second is numbered");
     assert!(paths[1].ends_with(" (2).epub"), "{}", paths[1]);
     for path in &paths {
@@ -340,7 +347,10 @@ fn kepub_books_convert_side_by_side_without_taking_each_others_names() {
         |_, _| {},
     )
     .unwrap();
-    let mut paths: Vec<String> = exported.iter().map(|e| e.result.clone().unwrap()).collect();
+    let mut paths: Vec<String> = exported
+        .iter()
+        .map(|e| e.result.as_ref().unwrap().clone())
+        .collect();
     paths.sort();
     assert_eq!(paths.len(), 2);
     assert_ne!(paths[0], paths[1]);

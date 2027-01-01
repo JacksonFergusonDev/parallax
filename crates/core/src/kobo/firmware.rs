@@ -4,7 +4,7 @@
 //! current version only; a placeholder stands in for the serial number.
 
 use parallax_device_kobo::{FirmwareVersion, MAX_WRITE_FIRMWARE_MAJOR, VersionInfo};
-use parallax_metadata::Fetch;
+use parallax_metadata::{Fetch, FetchError, HttpFetcher};
 use serde::Serialize;
 use serde_json::Value;
 
@@ -53,20 +53,20 @@ pub fn parse(body: &str, current: &FirmwareVersion) -> Option<FirmwareUpdate> {
 
 /// Asks Kobo whether there's newer software for this Kobo. Tolino readers
 /// update through Tolino, so they're never asked about.
-pub fn check(fetch: &dyn Fetch, version: &VersionInfo) -> Result<Option<FirmwareUpdate>, String> {
+pub fn check(
+    fetch: &dyn Fetch,
+    version: &VersionInfo,
+) -> Result<Option<FirmwareUpdate>, FetchError> {
     if version.is_tolino() || version.model_id.is_empty() {
         return Ok(None);
     }
-    let body = fetch
-        .get(&check_url(version), &[])
-        .map_err(|e| e.to_string())?;
+    let body = fetch.get(&check_url(version), &[])?;
     Ok(parse(&body, &version.firmware))
 }
 
 /// [`check`] over the internet.
-pub fn check_online(version: &VersionInfo) -> Result<Option<FirmwareUpdate>, String> {
-    let fetcher = parallax_metadata::HttpFetcher::new().map_err(|e| e.to_string())?;
-    check(&fetcher, version)
+pub fn check_online(version: &VersionInfo) -> Result<Option<FirmwareUpdate>, FetchError> {
+    check(&HttpFetcher::new()?, version)
 }
 
 #[cfg(test)]

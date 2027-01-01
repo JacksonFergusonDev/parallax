@@ -24,6 +24,8 @@ use rusqlite::limits::Limit;
 use rusqlite::{Connection, OpenFlags};
 use serde::Serialize;
 
+use crate::ingest;
+
 /// Tables Parallax reads from calibre's `metadata.db`. Every one must be a
 /// real base table, never a view or virtual table.
 const REQUIRED_TABLES: &[&str] = &[
@@ -521,11 +523,12 @@ pub enum CalibreImport {
     },
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Serialize)]
 pub struct CalibreImportOutcome {
     pub calibre_id: i64,
     pub title: String,
-    pub result: Result<CalibreImport, String>,
+    #[serde(serialize_with = "crate::wire::result")]
+    pub result: Result<CalibreImport, ingest::Error>,
 }
 
 /// Imports `books` into `library`, using `amazon` to turn books that only have
@@ -560,11 +563,9 @@ fn import_one(
     library: &mut Library,
     amazon: &dyn Converter,
     book: &CalibreBook,
-) -> Result<CalibreImport, String> {
+) -> Result<CalibreImport, ingest::Error> {
     let link = |library: &Library, book_id: i64| match &book.uuid {
-        Some(uuid) => library
-            .record_calibre_link(uuid, book_id)
-            .map_err(|e| e.to_string()),
+        Some(uuid) => library.record_calibre_link(uuid, book_id),
         None => Ok(()),
     };
     let Some((source, kind)) = book.source() else {
@@ -584,10 +585,10 @@ fn import_one(
     let drm = || CalibreImport::Skipped {
         reason: "DRM-protected".to_owned(),
     };
-    if kind != Source::Amazon && has_drm(source).map_err(|e| e.to_string())? {
+    if kind != Source::Amazon && has_drm(source)? {
         return Ok(drm());
     }
-    let workdir = tempfile::tempdir().map_err(|e| e.to_string())?;
+    let workdir = tempfile::tempdir()?;
     let stem = source
         .file_stem()
         .map_or_else(|| "book".into(), |s| s.to_string_lossy());
@@ -595,23 +596,23 @@ fn import_one(
     let file = match kind {
         Source::Epub => source,
         Source::Kepub => {
-            strip_kobo_markup(source, &clean).map_err(|e| e.to_string())?;
+            strip_kobo_markup(source, &clean)?;
             &clean
         }
         Source::Amazon => match amazon.convert(source, &clean) {
             Ok(()) => &clean,
             Err(parallax_convert::Error::DrmProtected(_)) => return Ok(drm()),
-            Err(e) => return Err(e.to_string()),
+            Err(e) => return Err(e.into()),
         },
     };
     // Fail early with a clear message rather than inside the library.
-    Epub::open(file).map_err(|e| e.to_string())?;
+    Epub::open(file)?;
     let imported = if kind == Source::Amazon {
         library.import_converted(file, source)
     } else {
         library.import(file)
     };
-    let added = match imported.map_err(|e| e.to_string())? {
+    let added = match imported? {
         ImportOutcome::Added { book: added, .. } => added,
         ImportOutcome::AlreadyInLibrary { book: same } => {
             link(library, same.id)?;
@@ -626,18 +627,14 @@ fn import_one(
     edit.series.clone_from(&book.series);
     edit.series_index.clone_from(&book.series_index);
     edit.tags.clone_from(&book.tags);
-    library
-        .update_from_import(added.id, &edit)
-        .map_err(|e| e.to_string())?;
-    library
-        .fill_details(
-            added.id,
-            &identifiers(book),
-            book.publisher.as_deref(),
-            book.description.as_deref(),
-            book.language.as_deref(),
-        )
-        .map_err(|e| e.to_string())?;
+    library.update_from_import(added.id, &edit)?;
+    library.fill_details(
+        added.id,
+        &identifiers(book),
+        book.publisher.as_deref(),
+        book.description.as_deref(),
+        book.language.as_deref(),
+    )?;
     if let Some(cover) = &book.cover {
         // calibre's cover is the one its user chose; a broken one keeps the
         // EPUB's own.
@@ -654,6 +651,27 @@ mod tests {
     use std::ffi::OsString;
 
     use super::*;
+
+    #[test]
+    fn outcomes_serialize_failures_as_their_message() {
+        let outcome = |result| CalibreImportOutcome {
+            calibre_id: 3,
+            title: "Dune".into(),
+            result,
+        };
+        assert_eq!(
+            serde_json::to_string(&outcome(Err(parallax_epub::Error::Invalid(
+                "no spine".into()
+            )
+            .into())))
+            .unwrap(),
+            r#"{"calibre_id":3,"title":"Dune","result":{"Err":"not a valid EPUB: no spine"}}"#
+        );
+        assert_eq!(
+            serde_json::to_string(&outcome(Ok(CalibreImport::Matched { book_id: 1 }))).unwrap(),
+            r#"{"calibre_id":3,"title":"Dune","result":{"Ok":{"kind":"matched","book_id":1}}}"#
+        );
+    }
 
     fn touch_library(dir: &Path) {
         std::fs::create_dir_all(dir).unwrap();

@@ -25,7 +25,7 @@ use parallax_metadata::comics::{Catalog, CatalogRecord, IssueChoice, MatchError}
 use parallax_metadata::genres;
 
 use crate::genres::folder_genre;
-use parallax_metadata::{CachedFetcher, Confidence, Fetch, HttpFetcher, Lookup, Query};
+use parallax_metadata::{CachedFetcher, Confidence, Fetch, FetchError, HttpFetcher, Lookup, Query};
 use serde::{Deserialize, Serialize};
 
 use crate::settings::{self, GOOGLE_BOOKS_KEY, METRON_TOKEN};
@@ -209,11 +209,23 @@ fn genre_key(tag: &str) -> String {
     genres::from_label(tag).map_or_else(|| tag.to_lowercase(), |g| g.name.to_lowercase())
 }
 
+/// Why lookups can't start.
+#[derive(Debug, thiserror::Error)]
+pub enum FetcherError {
+    #[error(transparent)]
+    Http(#[from] FetchError),
+    /// The cache of earlier responses couldn't be opened.
+    #[error(transparent)]
+    Cache(#[from] rusqlite::Error),
+}
+
 /// The online fetcher, caching responses beside the library for 30 days.
-pub fn fetcher(library: &Library) -> Result<CachedFetcher<HttpFetcher>, String> {
-    let http = HttpFetcher::new().map_err(|e| e.to_string())?;
-    CachedFetcher::open(http, &library.root().join("metadata-cache.sqlite"))
-        .map_err(|e| e.to_string())
+pub fn fetcher(library: &Library) -> Result<CachedFetcher<HttpFetcher>, FetcherError> {
+    let http = HttpFetcher::new()?;
+    Ok(CachedFetcher::open(
+        http,
+        &library.root().join("metadata-cache.sqlite"),
+    )?)
 }
 
 /// Builds the proposal for one book from local clues and a lookup.

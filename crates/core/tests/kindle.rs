@@ -8,7 +8,8 @@ use std::sync::Arc;
 use parallax_convert::amazon::{EpubToAzw3, InProcess};
 use parallax_core::device_books::DeviceImport;
 use parallax_core::kindle::{self, SendOptions};
-use parallax_device::Transport;
+use parallax_core::transfer::SendError;
+use parallax_device::{DeviceKind, Transport};
 use parallax_device_kindle::storage::DriveStorage;
 use parallax_device_kindle::{KindleDevice, MetaCache};
 use parallax_library::{ImportOutcome, Library};
@@ -201,7 +202,12 @@ fn send_update_sync_and_remove() {
             .result
             .as_ref()
             .unwrap_err()
+            .to_string()
             .contains("already on the Kindle")
+    );
+    assert!(
+        matches!(&again[0].result, Err(SendError::AlreadySent { device: DeviceKind::Kindle, path }) if *path == sent.device_path),
+        "{again:?}"
     );
 
     let mut cache = MetaCache::new();
@@ -268,6 +274,15 @@ fn send_update_sync_and_remove() {
     assert_eq!(removed[0].book_id, Some(id));
     assert!(!file.exists());
     assert!(library.device_copies(device.serial()).unwrap().is_empty());
+
+    // With the copy gone there's nothing to update.
+    let updated = kindle::update_on_device(&library, &device, &options, &[id], |_| {});
+    assert!(matches!(
+        updated[0].result,
+        Err(SendError::NotOnDevice(DeviceKind::Kindle))
+    ));
+    let sent = kindle::send_files(&device, &["x.cbz".into()], false, |_| {});
+    assert!(matches!(&sent[0].result, Err(SendError::UnsupportedFile(ext)) if ext == "cbz"));
 }
 
 #[test]
@@ -388,8 +403,9 @@ fn adds_sideloaded_books_and_skips_store_books() {
             .find(|o| o.content_id.ends_with(p))
             .unwrap()
             .result
-            .clone()
+            .as_ref()
             .unwrap()
+            .clone()
     };
     let DeviceImport::Added { book_id } = by_path("Sideloaded.azw3") else {
         panic!("not added: {:?}", by_path("Sideloaded.azw3"));

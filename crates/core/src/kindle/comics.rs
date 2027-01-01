@@ -6,6 +6,7 @@ use parallax_device_kindle::KindleDevice;
 use parallax_library::{Book, Library};
 
 use crate::comics::ComicTarget;
+use crate::transfer::SendError;
 
 /// How comics are prepared for this Kindle's screen: the same page
 /// preparation as for a Kobo, with every page as JPEG for the AZW3.
@@ -27,7 +28,7 @@ pub(crate) fn prepare_azw3(
     book: &Book,
     converter: &dyn Converter,
     progress: impl FnMut(usize, usize),
-) -> Result<Prepared, String> {
+) -> Result<Prepared, SendError> {
     let options = target.options(book);
     let layout = parallax_device_kindle::mobi::FixedLayout {
         width: target.profile.width,

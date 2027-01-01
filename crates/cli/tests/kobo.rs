@@ -220,3 +220,20 @@ fn a_failure_to_file_books_still_says_what_was_sent() {
         "{error}"
     );
 }
+
+/// The message names its cause, so the cause isn't printed again below it.
+#[test]
+fn a_kobo_that_cannot_be_read_is_reported_once() {
+    let setup = Setup::new();
+    fs::write(
+        setup.mount.join(".kobo/KoboReader.sqlite"),
+        "not a database",
+    )
+    .unwrap();
+    let mount = setup.mount.to_str().unwrap();
+    let out = setup.refused(&["genres", "--mount", mount]);
+    assert_eq!(
+        String::from_utf8(out.stderr).unwrap(),
+        "Error: Kobo database error: file is not a database\n"
+    );
+}

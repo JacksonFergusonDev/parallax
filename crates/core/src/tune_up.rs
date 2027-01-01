@@ -64,28 +64,27 @@ pub struct Started {
 
 /// Saves a snapshot, then repairs the `repairable` books and tidies genres
 /// that are only spelled differently.
-pub fn start(library: &mut Library, repairable: &[BookRepairs]) -> Result<Started, String> {
-    let plan = genres::plan(library, None)?;
-    let renames: HashMap<&str, &str> = plan
-        .tags
+pub fn start(
+    library: &mut Library,
+    repairable: &[BookRepairs],
+) -> parallax_library::Result<Started> {
+    let tags = genres::plan_tags(library)?;
+    let renames: HashMap<&str, &str> = tags
         .iter()
         .filter(|t| t.exact)
         .map(|t| (t.from.as_str(), t.to.as_str()))
         .collect();
-    let run = |library: &mut Library| {
-        if repairable.is_empty() && renames.is_empty() {
-            return Ok(Started::default());
-        }
-        library.snapshot("tune_up", None)?;
-        for book in repairable {
-            library.set_repaired(book.book_id, true)?;
-        }
-        Ok(Started {
-            repaired: repairable.len(),
-            retagged: genres::rename_tags(library, &renames)?,
-        })
-    };
-    run(library).map_err(|e: parallax_library::Error| e.to_string())
+    if repairable.is_empty() && renames.is_empty() {
+        return Ok(Started::default());
+    }
+    library.snapshot("tune_up", None)?;
+    for book in repairable {
+        library.set_repaired(book.book_id, true)?;
+    }
+    Ok(Started {
+        repaired: repairable.len(),
+        retagged: genres::rename_tags(library, &renames)?,
+    })
 }
 
 /// Saves metadata found while tuning up. Pass `snapshot = true` when

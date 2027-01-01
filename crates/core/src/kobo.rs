@@ -17,3 +17,12 @@ pub mod rules;
 pub mod send;
 pub mod stats;
 pub mod upkeep;
+
+/// Why something that needs both the Kobo and the library failed.
+#[derive(Debug, thiserror::Error)]
+pub enum Error {
+    #[error(transparent)]
+    Device(#[from] parallax_device_kobo::Error),
+    #[error(transparent)]
+    Library(#[from] parallax_library::Error),
+}

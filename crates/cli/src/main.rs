@@ -2101,7 +2101,7 @@ fn print_sent(outcomes: &[SendOutcome], json: bool) -> Result<()> {
                         sent.skipped_pages.join(", ")
                     ),
                 ),
-                Err(error) => (warning("failed"), error.clone()),
+                Err(error) => (warning("failed"), error.to_string()),
             };
             rows.add_row([status, outcome.source.clone(), detail]);
         }

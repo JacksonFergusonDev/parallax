@@ -192,8 +192,9 @@ fn imports_calibre_metadata_once_and_skips_what_it_cannot_read() {
             .find(|o| o.calibre_id == id)
             .unwrap()
             .result
-            .clone()
+            .as_ref()
             .unwrap()
+            .clone()
     };
     let CalibreImport::Added { book_id } = result(1) else {
         panic!("{:?}", result(1));

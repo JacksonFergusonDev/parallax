@@ -2,8 +2,11 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use parallax_convert::Kepubify;
-use parallax_core::kobo::send::{device_path_for_book, send_books, send_library_books};
-use parallax_core::transfer::Progress;
+use parallax_core::kobo::send::{
+    device_path_for_book, send_books, send_library_books, update_on_device,
+};
+use parallax_core::transfer::{Progress, SendError};
+use parallax_device::DeviceKind;
 use parallax_device_kobo::KoboDevice;
 use parallax_epub::{Epub, MetadataEdit};
 use parallax_library::{ImportOutcome, Library};
@@ -69,8 +72,84 @@ fn converts_and_sends_each_book_independently() {
             .result
             .as_ref()
             .unwrap_err()
+            .to_string()
             .contains("already on the device")
     );
+    assert!(matches!(
+        again[0].result,
+        Err(SendError::PathTaken {
+            device: DeviceKind::Kobo,
+            ..
+        })
+    ));
+}
+
+/// A converter that runs but fails.
+struct Broken;
+
+impl parallax_convert::Converter for Broken {
+    fn convert(&self, input: &Path, _: &Path) -> parallax_convert::Result<()> {
+        Err(parallax_convert::Error::Failed {
+            input: input.to_owned(),
+            message: "broken".into(),
+        })
+    }
+}
+
+#[test]
+fn a_failed_send_says_why() {
+    let dir = tempfile::tempdir().unwrap();
+    let mount = dir.path().join("KOBOeReader");
+    fs::create_dir_all(mount.join(".kobo")).unwrap();
+    fs::write(mount.join(".kobo/version"), VERSION).unwrap();
+    empty_database(&mount);
+    let kobo = KoboDevice::open(&mount).unwrap();
+    let mut library = Library::open(dir.path().join("lib")).unwrap();
+    let ImportOutcome::Added { book, .. } = library.import(&fixture("minimal.epub")).unwrap()
+    else {
+        panic!("fixture already imported");
+    };
+    let converter = Kepubify::locate().unwrap();
+
+    // The event, the outcome and its JSON all carry the same message.
+    let missing = book.id + 1;
+    let mut events = Vec::new();
+    let outcomes = send_library_books(&library, &kobo, &converter, &[missing], |p| events.push(p));
+    assert!(matches!(
+        outcomes[0].result,
+        Err(SendError::Library(parallax_library::Error::NotFound(id))) if id == missing
+    ));
+    let text = format!("no book with id {missing}");
+    assert!(matches!(events.last(), Some(Progress::Failed { error, .. }) if *error == text));
+    assert_eq!(
+        serde_json::to_value(&outcomes).unwrap()[0],
+        serde_json::json!({
+            "source": format!("Book {missing}"),
+            "book_id": missing,
+            "result": { "Err": text },
+        })
+    );
+
+    let outcomes = update_on_device(
+        &library,
+        &kobo,
+        &converter,
+        &dir.path().join("backups"),
+        &[book.id],
+        |_| {},
+    )
+    .unwrap();
+    assert!(matches!(
+        outcomes[0].result,
+        Err(SendError::NotOnDevice(DeviceKind::Kobo))
+    ));
+
+    // A failed conversion is told apart from a problem with the Kobo.
+    let outcomes = send_library_books(&library, &kobo, &Broken, &[book.id], |_| {});
+    assert!(matches!(
+        outcomes[0].result,
+        Err(SendError::Convert(parallax_convert::Error::Failed { .. }))
+    ));
 }
 
 #[test]
@@ -136,7 +215,12 @@ fn sends_library_books_with_edited_metadata() {
             .result
             .as_ref()
             .unwrap_err()
+            .to_string()
             .contains("already on the device")
+    );
+    assert!(
+        matches!(&again[0].result, Err(SendError::AlreadySent { device: DeviceKind::Kobo, path }) if path == "KEpub/Edited_ Title - Ann Author.kepub.epub"),
+        "{again:?}"
     );
 
     let copies = library.device_copies("N000000000001").unwrap();
@@ -160,7 +244,6 @@ fn updates_and_removes_books_on_device() {
     use parallax_core::kobo::catalog::{
         books_on_device, device_catalog, remove_from_device_with_progress,
     };
-    use parallax_core::kobo::send::update_on_device;
     use rusqlite::Connection;
 
     let dir = tempfile::tempdir().unwrap();
@@ -614,7 +697,6 @@ fn comic_device_paths_do_not_change() {
 fn send_update_comic_on(mount: &Path, root: &Path) {
     use parallax_core::kobo::catalog::books_on_device;
     use parallax_core::kobo::collections::reconcile_series;
-    use parallax_core::kobo::send::update_on_device;
     use parallax_core::settings::COMIC_SPREADS;
     use rusqlite::Connection;
 
@@ -728,7 +810,6 @@ fn sends_and_updates_a_comic_on_fat32() {
 #[test]
 fn comics_added_from_the_kobo_get_their_details_updated_in_place() {
     use parallax_core::kobo::catalog::books_on_device;
-    use parallax_core::kobo::send::update_on_device;
     use parallax_core::settings::COMIC_SPREADS;
     use rusqlite::Connection;
 
@@ -770,7 +851,14 @@ fn comics_added_from_the_kobo_get_their_details_updated_in_place() {
     assert!(copy(&library).stale);
     let outcome =
         update_on_device(&library, &kobo, &converter, &backups, &[book.id], |_| {}).unwrap();
-    assert!(outcome[0].result.as_ref().unwrap_err().contains("Eject"));
+    assert!(
+        outcome[0]
+            .result
+            .as_ref()
+            .unwrap_err()
+            .to_string()
+            .contains("Eject")
+    );
 
     Connection::open(kobo.db_path())
         .unwrap()
@@ -1080,7 +1168,6 @@ fn sync_a_place_between_the_kobo_and_reader(use_v4_device_copy: bool) {
 #[test]
 fn leaves_kepubify_v4_copy_in_place_when_v5_moves_a_span() {
     use parallax_convert::Converter;
-    use parallax_core::kobo::send::update_on_device;
     use parallax_epub::positions::kobo_span_text;
     use rusqlite::Connection;
 
@@ -1140,6 +1227,7 @@ fn leaves_kepubify_v4_copy_in_place_when_v5_moves_a_span() {
             .result
             .as_ref()
             .unwrap_err()
+            .to_string()
             .contains("kept your existing Kobo copy")
     );
     assert_eq!(fs::read(&installed).unwrap(), fs::read(&legacy).unwrap());

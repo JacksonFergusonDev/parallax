@@ -7,8 +7,10 @@
 //! 50 MB per email, so each book goes in its own email. The SMTP password is
 //! kept in the system keychain, never in the library.
 
+use lettre::address::AddressError;
 use lettre::message::header::ContentType;
 use lettre::message::{Attachment, Mailbox, MultiPart, SinglePart};
+use lettre::transport::smtp;
 use lettre::transport::smtp::authentication::Credentials;
 use lettre::{Message, SmtpTransport, Transport};
 use parallax_library::{Book, Format, Library};
@@ -17,13 +19,86 @@ use serde::{Deserialize, Serialize};
 use crate::settings::{
     self, KINDLE_EMAIL_TO, SMTP_FROM, SMTP_HOST, SMTP_PORT, SMTP_SECURITY, SMTP_USER,
 };
-use crate::transfer::{Progress, SendOutcome, SentInfo, run_batch};
+use crate::transfer::{Progress, SendOutcome, SentInfo, library_books, run_batch};
 
 /// Where the system keychain holds the SMTP password.
 pub const KEYCHAIN_SERVICE: &str = "Parallax SMTP";
 
 /// Amazon's limit for one email, attachments included.
 pub const MAX_EMAIL_BYTES: u64 = 50 * 1024 * 1024;
+
+/// What's missing before an email can be sent, in words for the user. All of
+/// it is put right in Settings.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+pub enum SetupProblem {
+    #[error("Add your Kindle's email address (it ends in @kindle.com) in Settings › Kindle.")]
+    KindleAddress,
+    #[error("Add your email account's outgoing mail server and user name in Settings › Kindle.")]
+    Server,
+    #[error("The sending address in Settings › Kindle isn't a valid email address.")]
+    SendingAddress,
+    #[error("Add your email account's password in Settings › Kindle.")]
+    Password,
+}
+
+/// The system keychain couldn't be read or changed.
+#[derive(Debug, thiserror::Error)]
+#[error("{}", format_keyring_error(.0))]
+pub struct KeychainError(#[source] keyring::Error);
+
+impl From<keyring::Error> for KeychainError {
+    /// Drops the bytes read from the keychain, which are the password, so
+    /// that nothing printing or logging this error can show them.
+    fn from(error: keyring::Error) -> Self {
+        Self(match error {
+            keyring::Error::BadEncoding(_) => keyring::Error::BadEncoding(Vec::new()),
+            keyring::Error::BadDataFormat(_, cause) => {
+                keyring::Error::BadDataFormat(Vec::new(), cause)
+            }
+            error => error,
+        })
+    }
+}
+
+/// Why no email could be sent.
+#[derive(Debug, thiserror::Error)]
+pub enum Error {
+    #[error(transparent)]
+    Setup(#[from] SetupProblem),
+    #[error(transparent)]
+    Keychain(#[from] KeychainError),
+    /// The mail server's name can't be used for a secure connection.
+    #[error(transparent)]
+    Server(#[from] smtp::Error),
+}
+
+/// Why one book wasn't emailed.
+#[derive(Debug, thiserror::Error)]
+pub enum BookError {
+    #[error("Send to Kindle doesn't take comics (CBZ)")]
+    Comic,
+    #[error("too large to email ({} MB; Amazon takes up to 50 MB)", .bytes / 1_000_000)]
+    TooLarge { bytes: u64 },
+    #[error(transparent)]
+    Message(#[from] MessageError),
+    #[error("couldn't send the email: {0}")]
+    Send(#[source] smtp::Error),
+    #[error(transparent)]
+    Library(#[from] parallax_library::Error),
+    #[error(transparent)]
+    Io(#[from] std::io::Error),
+}
+
+/// Why an email couldn't be put together for a book.
+#[derive(Debug, thiserror::Error)]
+pub enum MessageError {
+    #[error("sending address: {0}")]
+    SendingAddress(#[source] AddressError),
+    #[error("Kindle address: {0}")]
+    KindleAddress(#[source] AddressError),
+    #[error(transparent)]
+    Build(#[from] lettre::error::Error),
+}
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct EmailSettings {
@@ -72,26 +147,18 @@ impl EmailSettings {
         }
     }
 
-    /// What's missing before an email can be sent, in words for the user.
-    pub fn problem(&self) -> Option<String> {
+    /// What's missing before an email can be sent, apart from the password.
+    pub fn problem(&self) -> Option<SetupProblem> {
         if !self.to.trim().to_lowercase().ends_with("@kindle.com")
             && !self.to.trim().to_lowercase().ends_with("@free.kindle.com")
         {
-            return Some(
-                "Add your Kindle's email address (it ends in @kindle.com) in Settings › Kindle."
-                    .into(),
-            );
+            return Some(SetupProblem::KindleAddress);
         }
         if self.host.trim().is_empty() || self.user.trim().is_empty() {
-            return Some(
-                "Add your email account's outgoing mail server and user name in Settings › Kindle."
-                    .into(),
-            );
+            return Some(SetupProblem::Server);
         }
         if self.sender().parse::<Mailbox>().is_err() {
-            return Some(
-                "The sending address in Settings › Kindle isn't a valid email address.".into(),
-            );
+            return Some(SetupProblem::SendingAddress);
         }
         None
     }
@@ -107,9 +174,7 @@ fn format_keyring_error(err: &keyring::Error) -> String {
 
 fn format_keyring_error_for_platform(err: &keyring::Error, is_linux: bool) -> String {
     match err {
-        keyring::Error::NoEntry => {
-            "Add your email account's password in Settings › Kindle.".to_owned()
-        }
+        keyring::Error::NoEntry => SetupProblem::Password.to_string(),
         keyring::Error::NoDefaultStore => {
             if is_linux {
                 "Parallax couldn't reach your system keyring. Make sure a Secret Service provider (such as GNOME Keyring or KWallet) is installed and running.".to_owned()
@@ -135,17 +200,15 @@ fn format_keyring_error_for_platform(err: &keyring::Error, is_linux: bool) -> St
 }
 
 /// Stores the SMTP password in the keychain, or removes it when empty.
-pub fn set_password(user: &str, password: &str) -> Result<(), String> {
-    let entry = keychain(user).map_err(|e| format_keyring_error(&e))?;
+pub fn set_password(user: &str, password: &str) -> Result<(), KeychainError> {
+    let entry = keychain(user)?;
     if password.is_empty() {
         match entry.delete_credential() {
             Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
-            Err(e) => Err(format_keyring_error(&e)),
+            Err(e) => Err(e.into()),
         }
     } else {
-        entry
-            .set_password(password)
-            .map_err(|e| format_keyring_error(&e))
+        Ok(entry.set_password(password)?)
     }
 }
 
@@ -157,14 +220,13 @@ pub fn has_password(user: &str) -> bool {
             .is_ok()
 }
 
-fn transport(settings: &EmailSettings, password: String) -> Result<SmtpTransport, String> {
+fn transport(settings: &EmailSettings, password: String) -> Result<SmtpTransport, smtp::Error> {
     let host = settings.host.trim();
     let builder = if settings.tls {
         SmtpTransport::relay(host)
     } else {
         SmtpTransport::starttls_relay(host)
-    }
-    .map_err(|e| e.to_string())?;
+    }?;
     let builder = match settings.port {
         Some(port) => builder.port(port),
         None => builder,
@@ -175,18 +237,22 @@ fn transport(settings: &EmailSettings, password: String) -> Result<SmtpTransport
 }
 
 /// The email for one book.
-pub fn message(settings: &EmailSettings, book: &Book, epub: Vec<u8>) -> Result<Message, String> {
+pub fn message(
+    settings: &EmailSettings,
+    book: &Book,
+    epub: Vec<u8>,
+) -> Result<Message, MessageError> {
     let from: Mailbox = settings
         .sender()
         .parse()
-        .map_err(|e| format!("sending address: {e}"))?;
+        .map_err(MessageError::SendingAddress)?;
     let to: Mailbox = settings
         .to
         .trim()
         .parse()
-        .map_err(|e| format!("Kindle address: {e}"))?;
+        .map_err(MessageError::KindleAddress)?;
     let name = attachment_name(book);
-    Message::builder()
+    Ok(Message::builder()
         .from(from)
         .to(to)
         .subject(book.title.clone())
@@ -195,10 +261,9 @@ pub fn message(settings: &EmailSettings, book: &Book, epub: Vec<u8>) -> Result<M
                 .singlepart(SinglePart::plain(String::from("Sent from Parallax.")))
                 .singlepart(Attachment::new(name).body(
                     epub,
-                    ContentType::parse("application/epub+zip").map_err(|e| e.to_string())?,
+                    ContentType::parse("application/epub+zip").expect("a valid media type"),
                 )),
-        )
-        .map_err(|e| e.to_string())
+        )?)
 }
 
 /// `Title - Author.epub`, safe as an attachment name.
@@ -213,43 +278,32 @@ pub fn send_books(
     settings: &EmailSettings,
     ids: &[i64],
     on_progress: impl FnMut(Progress),
-) -> Result<Vec<SendOutcome>, String> {
+) -> Result<Vec<SendOutcome<BookError>>, Error> {
     if let Some(problem) = settings.problem() {
-        return Err(problem);
+        return Err(problem.into());
     }
     let password = keychain(settings.user.trim())
         .and_then(|entry| entry.get_password())
-        .map_err(|e| format_keyring_error(&e))?;
+        .map_err(|e| match e {
+            keyring::Error::NoEntry => Error::Setup(SetupProblem::Password),
+            e => Error::Keychain(e.into()),
+        })?;
     let mailer = transport(settings, password)?;
-    let books: Vec<Result<Book, String>> = ids
-        .iter()
-        .map(|&id| library.book(id).map_err(|e| e.to_string()))
-        .collect();
-    let labels: Vec<String> = books
-        .iter()
-        .zip(ids)
-        .map(|(b, id)| {
-            b.as_ref()
-                .map_or_else(|_| format!("Book {id}"), |b| b.title.clone())
-        })
-        .collect();
-    Ok(run_batch(&labels, on_progress, |i, stage| {
-        let result = books[i].clone().and_then(|book| {
+    let batch = library_books(library, ids);
+    Ok(run_batch(batch, on_progress, |label, (id, book), stage| {
+        let result = book.map_err(BookError::from).and_then(|book| {
             if book.format == Format::Cbz {
-                return Err("Send to Kindle doesn't take comics (CBZ)".to_owned());
+                return Err(BookError::Comic);
             }
             stage(&|index, total, file| Progress::Preparing { index, total, file });
-            let work = tempfile::tempdir().map_err(|e| e.to_string())?;
+            let work = tempfile::tempdir()?;
             let epub = work.path().join("book.epub");
-            library.export(book.id, &epub).map_err(|e| e.to_string())?;
-            let data = std::fs::read(&epub).map_err(|e| e.to_string())?;
+            library.export(book.id, &epub)?;
+            let data = std::fs::read(&epub)?;
             let bytes = data.len() as u64;
             // Base64 makes attachments a third larger.
             if bytes * 4 / 3 > MAX_EMAIL_BYTES {
-                return Err(format!(
-                    "too large to email ({} MB; Amazon takes up to 50 MB)",
-                    bytes / 1_000_000
-                ));
+                return Err(BookError::TooLarge { bytes });
             }
             stage(&|index, total, file| Progress::Copying {
                 index,
@@ -259,9 +313,7 @@ pub fn send_books(
                 total_bytes: bytes,
             });
             let email = message(settings, &book, data)?;
-            mailer
-                .send(&email)
-                .map_err(|e| format!("couldn't send the email: {e}"))?;
+            mailer.send(&email).map_err(BookError::Send)?;
             Ok(SentInfo {
                 device_path: settings.to.trim().to_owned(),
                 content_id: String::new(),
@@ -271,8 +323,8 @@ pub fn send_books(
             })
         });
         SendOutcome {
-            source: labels[i].clone(),
-            book_id: Some(ids[i]),
+            source: label.to_owned(),
+            book_id: Some(id),
             result,
         }
     }))
@@ -298,15 +350,32 @@ mod tests {
         assert_eq!(settings().problem(), None);
         let mut s = settings();
         s.to = "me@gmail.com".into();
-        assert!(s.problem().unwrap().contains("@kindle.com"));
+        assert!(s.problem().unwrap().to_string().contains("@kindle.com"));
         let mut s = settings();
         s.host.clear();
-        assert!(s.problem().unwrap().contains("server"));
+        assert!(s.problem().unwrap().to_string().contains("server"));
         let mut s = settings();
         s.user = "not an address".into();
-        assert!(s.problem().unwrap().contains("valid"));
+        assert!(s.problem().unwrap().to_string().contains("valid"));
         s.from = "me@example.com".into();
         assert_eq!(s.problem(), None);
+    }
+
+    #[test]
+    fn one_books_failures_in_words() {
+        assert_eq!(
+            BookError::TooLarge { bytes: 61_500_000 }.to_string(),
+            "too large to email (61 MB; Amazon takes up to 50 MB)"
+        );
+        let mut s = settings();
+        s.to = "nobody".into();
+        let error = message(&s, &test_book(), Vec::new()).unwrap_err();
+        assert!(matches!(error, MessageError::KindleAddress(_)));
+        assert!(
+            BookError::from(error)
+                .to_string()
+                .starts_with("Kindle address: ")
+        );
     }
 
     #[test]
@@ -351,6 +420,46 @@ mod tests {
             "{other_failure}"
         );
         assert!(other_failure.contains("locked"), "{other_failure}");
+    }
+
+    #[test]
+    fn keychain_errors_never_hold_the_password() {
+        use std::error::Error as _;
+
+        let password = b"secret".to_vec();
+        let bytes = format!("{password:?}");
+        let cause = || Box::new(std::io::Error::other("not base64"));
+        for error in [
+            keyring::Error::BadEncoding(password.clone()),
+            keyring::Error::BadDataFormat(password.clone(), cause()),
+        ] {
+            assert!(format!("{error:?}").contains(&bytes));
+            let text = format_keyring_error(&error);
+            let error = Error::from(KeychainError::from(error));
+            assert_eq!(error.to_string(), text);
+            let mut next: Option<&dyn std::error::Error> = Some(&error);
+            while let Some(error) = next {
+                let shown = format!("{error:?} {error:#?} {error}");
+                assert!(!shown.contains("115"), "{shown}");
+                assert!(!shown.contains("secret"), "{shown}");
+                next = error.source();
+            }
+            // The keyring's own error is still there to match on.
+            assert!(error.source().is_some());
+        }
+    }
+
+    #[test]
+    fn outcomes_serialize_failures_as_their_message() {
+        let outcome = SendOutcome {
+            source: "Dune".into(),
+            book_id: Some(1),
+            result: Err(BookError::Comic),
+        };
+        assert_eq!(
+            serde_json::to_string(&outcome).unwrap(),
+            r#"{"source":"Dune","book_id":1,"result":{"Err":"Send to Kindle doesn't take comics (CBZ)"}}"#
+        );
     }
 
     fn test_book() -> Book {

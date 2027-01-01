@@ -1,6 +1,7 @@
 //! `parallax-cli kindle …`: Kindles on a drive or over MTP, and Send to
 //! Kindle by email.
 
+use std::fmt::Display;
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, anyhow, bail};
@@ -149,7 +150,7 @@ fn open_library(path: Option<PathBuf>) -> Result<Library> {
     Library::open(&root).with_context(|| format!("opening the library at {}", root.display()))
 }
 
-fn print_outcomes(outcomes: &[SendOutcome], json: bool) -> Result<()> {
+fn print_outcomes<E: Display>(outcomes: &[SendOutcome<E>], json: bool) -> Result<()> {
     let failed = outcomes.iter().filter(|o| o.result.is_err()).count();
     if json {
         print_json(&outcomes)?;
@@ -158,7 +159,7 @@ fn print_outcomes(outcomes: &[SendOutcome], json: bool) -> Result<()> {
         for o in outcomes {
             let (status, detail) = match &o.result {
                 Ok(sent) => (success("sent"), sent.device_path.clone()),
-                Err(e) => (warning("failed"), e.clone()),
+                Err(e) => (warning("failed"), e.to_string()),
             };
             rows.add_row([status, o.source.clone(), detail]);
         }
@@ -294,7 +295,7 @@ pub fn run(command: KindleCommand, json: bool) -> Result<()> {
             let settings = EmailSettings::load(&lib);
             let progress = Reporter::new(json);
             let outcomes = email::send_books(&lib, &settings, &ids, |p| progress.send(p))
-                .map_err(|e| anyhow!(e))?;
+                .map_err(anyhow::Error::msg)?;
             drop(progress);
             print_outcomes(&outcomes, json)?;
         }

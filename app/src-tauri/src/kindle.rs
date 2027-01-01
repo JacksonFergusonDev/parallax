@@ -278,7 +278,7 @@ pub async fn kindle_email_settings_set(
         update.settings.save(&lib).map_err(err)?;
         let user = update.settings.user.trim().to_owned();
         if let Some(password) = update.password {
-            email::set_password(&user, &password)?;
+            email::set_password(&user, &password).map_err(err)?;
         }
         // The password belongs to the old account name; don't leave it behind.
         if !old_user.trim().is_empty() && old_user.trim() != user {
@@ -297,7 +297,7 @@ pub async fn kindle_email_send(
     progress: Option<JavaScriptChannelId>,
     state: State<'_, AppState>,
     ids: Vec<i64>,
-) -> CmdResult<Vec<SendOutcome>> {
+) -> CmdResult<Vec<SendOutcome<email::BookError>>> {
     let progress: Option<Channel<Progress>> = progress.map(|id| id.channel_on(webview));
     let library = state.library.clone();
     tauri::async_runtime::spawn_blocking(move || {
@@ -308,6 +308,7 @@ pub async fn kindle_email_send(
                 let _ = channel.send(event);
             }
         })
+        .map_err(err)
     })
     .await
     .map_err(err)?

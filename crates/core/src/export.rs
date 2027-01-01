@@ -106,12 +106,64 @@ pub struct ExportOptions {
     pub settings: Option<BTreeMap<String, String>>,
 }
 
-#[derive(Debug, Clone, Serialize)]
+/// Why nothing was exported.
+#[derive(Debug, thiserror::Error)]
+pub enum Error {
+    #[error(transparent)]
+    Template(#[from] TemplateError),
+    /// KEPUBs were asked for without a converter.
+    #[error("KEPUB conversion isn't available")]
+    NoKepubConverter,
+    /// The destination or the temporary folder couldn't be made.
+    #[error(transparent)]
+    Io(#[from] io::Error),
+    #[error("couldn't finish the archive: {0}")]
+    Unfinished(#[source] ArchiveError),
+}
+
+/// Why one book wasn't exported.
+#[derive(Debug, thiserror::Error)]
+pub enum BookError {
+    #[error(transparent)]
+    Library(#[from] parallax_library::Error),
+    #[error(transparent)]
+    Convert(#[from] parallax_convert::Error),
+    /// Its folder couldn't be made.
+    #[error(transparent)]
+    Io(#[from] io::Error),
+    #[error(transparent)]
+    Archive(#[from] ArchiveError),
+}
+
+/// Writing to the archive failed.
+#[derive(Debug, thiserror::Error)]
+pub enum ArchiveError {
+    #[error(transparent)]
+    Io(#[from] io::Error),
+    #[error(transparent)]
+    Zip(#[from] zip::result::ZipError),
+    #[error(transparent)]
+    Manifest(#[from] serde_json::Error),
+}
+
+/// What's wrong with a naming template.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum TemplateError {
+    #[error("a {{ has no closing }}")]
+    Unclosed,
+    #[error("{{{0}}} isn't a field you can use")]
+    UnknownField(String),
+    #[error("use at least one field, such as {{title}}")]
+    NoField,
+}
+
+#[derive(Debug, Serialize)]
 pub struct Exported {
     pub book_id: i64,
     pub title: String,
     /// Where it went: a file path, or its name inside the archive.
-    pub result: Result<String, String>,
+    #[serde(serialize_with = "crate::wire::result")]
+    pub result: Result<String, BookError>,
 }
 
 /// What an exported archive says about itself and its books.
@@ -181,17 +233,15 @@ impl ManifestBook {
 }
 
 /// A template with no fields, or with an unknown one, can't be used.
-pub fn check_template(template: &str) -> Result<(), String> {
+pub fn check_template(template: &str) -> Result<(), TemplateError> {
     let mut rest = template;
     let mut any = false;
     while let Some(start) = rest.find('{') {
         let after = &rest[start + 1..];
-        let end = after
-            .find('}')
-            .ok_or_else(|| "a { has no closing }".to_owned())?;
+        let end = after.find('}').ok_or(TemplateError::Unclosed)?;
         let field = &after[..end];
         if !FIELDS.contains(&field) {
-            return Err(format!("{{{field}}} isn't a field you can use"));
+            return Err(TemplateError::UnknownField(field.to_owned()));
         }
         any = true;
         rest = &after[end + 1..];
@@ -199,7 +249,7 @@ pub fn check_template(template: &str) -> Result<(), String> {
     if any {
         Ok(())
     } else {
-        Err("use at least one field, such as {title}".to_owned())
+        Err(TemplateError::NoField)
     }
 }
 
@@ -360,7 +410,7 @@ fn unique(stem: &Path, ext: &str, taken: impl Fn(&Path) -> bool) -> PathBuf {
 struct Conversion {
     epub: PathBuf,
     out: PathBuf,
-    result: Result<(), String>,
+    result: Result<(), parallax_convert::Error>,
 }
 
 /// One book on its way out: where it's going, and how that went so far.
@@ -370,7 +420,7 @@ struct Job {
     out: PathBuf,
     /// Its name inside an archive.
     name: PathBuf,
-    result: Result<(), String>,
+    result: Result<(), BookError>,
     conversion: Option<Conversion>,
 }
 
@@ -390,26 +440,26 @@ pub fn export_books(
     destination: &Destination,
     converter: Option<&(dyn Converter + Sync)>,
     mut on_progress: impl FnMut(usize, &str),
-) -> Result<Vec<Exported>, String> {
+) -> Result<Vec<Exported>, Error> {
     check_template(&options.template)?;
     if options.format == BookFormat::Kepub && converter.is_none() {
-        return Err("KEPUB conversion isn't available".to_owned());
+        return Err(Error::NoKepubConverter);
     }
-    let work = tempfile::tempdir().map_err(|e| e.to_string())?;
+    let work = tempfile::tempdir()?;
     let mut outcomes = Vec::new();
     // Names given out so far: books in a batch claim theirs before any is
     // written, so two can't take the same one.
     let mut claimed = HashSet::from([PathBuf::from(MANIFEST)]);
     let mut archive = match destination {
         Destination::Folder(root) => {
-            fs::create_dir_all(root).map_err(|e| e.to_string())?;
+            fs::create_dir_all(root)?;
             None
         }
         Destination::Archive(path) => {
             // Written beside the destination and moved into place, so a
             // failed export never leaves half an archive under its name.
             let partial = path.with_extension("zip.partial");
-            let file = File::create(&partial).map_err(|e| e.to_string())?;
+            let file = File::create(&partial)?;
             let zip = zip::ZipWriter::new(BufWriter::with_capacity(COPY_BUFFER, file));
             let manifest = Manifest {
                 parallax: MANIFEST_VERSION,
@@ -428,7 +478,7 @@ pub fn export_books(
             let book = match library.book(id) {
                 Ok(book) => book,
                 Err(e) => {
-                    outcomes.push(failed(id, &e));
+                    outcomes.push(failed(id, e));
                     continue;
                 }
             };
@@ -459,7 +509,7 @@ pub fn export_books(
                 .out
                 .parent()
                 .map_or(Ok(()), fs::create_dir_all)
-                .map_err(|e| e.to_string());
+                .map_err(Into::into);
             if job.result.is_ok() {
                 let convert = options.format == BookFormat::Kepub && job.book.format != Format::Cbz;
                 let target = if convert {
@@ -467,10 +517,7 @@ pub fn export_books(
                 } else {
                     job.out.clone()
                 };
-                job.result = library
-                    .export(id, &target)
-                    .map(drop)
-                    .map_err(|e| e.to_string());
+                job.result = library.export(id, &target).map(drop).map_err(Into::into);
                 if convert && job.result.is_ok() {
                     job.conversion = Some(Conversion {
                         epub: target,
@@ -488,29 +535,21 @@ pub fn export_books(
             jobs.par_iter_mut()
                 .filter_map(|job| job.conversion.as_mut())
                 .for_each(|c| {
-                    c.result = converter
-                        .convert(&c.epub, &c.out)
-                        .map_err(|e| e.to_string());
+                    c.result = converter.convert(&c.epub, &c.out);
                     let _ = fs::remove_file(&c.epub);
                 });
         }
 
         for mut job in jobs {
             if let Some(conversion) = job.conversion.take() {
-                job.result = conversion.result;
+                job.result = conversion.result.map_err(Into::into);
             }
             let result = match &mut archive {
                 None => job.result.map(|()| job.out.display().to_string()),
                 Some((_, zip, manifest)) => {
                     let result = job.result.and_then(|()| {
                         let entry = job.name.to_string_lossy().replace('\\', "/");
-                        zip.start_file(entry.as_str(), book_options())
-                            .map_err(|e| e.to_string())?;
-                        copy_in_large_chunks(
-                            &mut File::open(&job.out).map_err(|e| e.to_string())?,
-                            zip,
-                        )
-                        .map_err(|e| e.to_string())?;
+                        add_to_archive(zip, &entry, &job.out)?;
                         Ok(entry)
                     });
                     let _ = fs::remove_file(&job.out);
@@ -533,15 +572,25 @@ pub fn export_books(
     if let (Some((partial, mut zip, manifest)), Destination::Archive(path)) = (archive, destination)
     {
         let finish = write_manifest(&mut zip, &manifest)
-            .and_then(|()| zip.finish().map_err(|e| e.to_string()))
-            .and_then(|mut w| w.flush().map_err(|e| e.to_string()))
-            .and_then(|()| fs::rename(&partial, path).map_err(|e| e.to_string()));
+            .and_then(|()| Ok(zip.finish()?))
+            .and_then(|mut w| Ok(w.flush()?))
+            .and_then(|()| Ok(fs::rename(&partial, path)?));
         if let Err(e) = finish {
             let _ = fs::remove_file(&partial);
-            return Err(format!("couldn't finish the archive: {e}"));
+            return Err(Error::Unfinished(e));
         }
     }
     Ok(outcomes)
+}
+
+fn add_to_archive(
+    zip: &mut zip::ZipWriter<BufWriter<File>>,
+    entry: &str,
+    file: &Path,
+) -> Result<(), ArchiveError> {
+    zip.start_file(entry, book_options())?;
+    copy_in_large_chunks(&mut File::open(file)?, zip)?;
+    Ok(())
 }
 
 /// How much of a book is read and written at a time. Each write into the
@@ -583,10 +632,9 @@ fn manifest_options() -> SimpleFileOptions {
 fn write_manifest(
     zip: &mut zip::ZipWriter<BufWriter<File>>,
     manifest: &Manifest,
-) -> Result<(), String> {
-    zip.start_file(MANIFEST, manifest_options())
-        .map_err(|e| e.to_string())?;
-    serde_json::to_writer_pretty(&mut *zip, manifest).map_err(|e| e.to_string())
+) -> Result<(), ArchiveError> {
+    zip.start_file(MANIFEST, manifest_options())?;
+    Ok(serde_json::to_writer_pretty(&mut *zip, manifest)?)
 }
 
 /// The manifest of an archive Parallax exported, if `path` is a ZIP with a
@@ -630,17 +678,35 @@ pub fn restore_details(
     Ok(())
 }
 
-fn failed(id: i64, e: &impl ToString) -> Exported {
+fn failed(id: i64, e: parallax_library::Error) -> Exported {
     Exported {
         book_id: id,
         title: format!("Book {id}"),
-        result: Err(e.to_string()),
+        result: Err(e.into()),
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn outcomes_serialize_failures_as_their_message() {
+        let exported = |result| Exported {
+            book_id: 7,
+            title: "Dune".into(),
+            result,
+        };
+        assert_eq!(
+            serde_json::to_string(&exported(Err(parallax_library::Error::NotFound(7).into())))
+                .unwrap(),
+            r#"{"book_id":7,"title":"Dune","result":{"Err":"no book with id 7"}}"#
+        );
+        assert_eq!(
+            serde_json::to_string(&exported(Ok("Dune.epub".into()))).unwrap(),
+            r#"{"book_id":7,"title":"Dune","result":{"Ok":"Dune.epub"}}"#
+        );
+    }
 
     fn book() -> Book {
         let dir = tempfile::tempdir().unwrap();
@@ -728,9 +794,22 @@ mod tests {
     fn checks_templates() {
         assert!(check_template(DEFAULT_TEMPLATE).is_ok());
         assert!(check_template("{genre}/{title}").is_ok());
-        assert!(check_template("books").is_err());
-        assert!(check_template("{name}").is_err());
-        assert!(check_template("{title").is_err());
+        for (template, error, text) in [
+            (
+                "books",
+                TemplateError::NoField,
+                "use at least one field, such as {title}",
+            ),
+            (
+                "{name}",
+                TemplateError::UnknownField("name".into()),
+                "{name} isn't a field you can use",
+            ),
+            ("{title", TemplateError::Unclosed, "a { has no closing }"),
+        ] {
+            assert_eq!(check_template(template), Err(error.clone()));
+            assert_eq!(error.to_string(), text);
+        }
     }
 
     #[test]

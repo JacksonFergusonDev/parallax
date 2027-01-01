@@ -15,6 +15,7 @@ use parallax_library::Library;
 use parallax_metadata::genres;
 use serde::{Deserialize, Serialize};
 
+use crate::kobo;
 use crate::kobo::collections::{CollectionChange, apply};
 
 /// The genre a book's folder names, by its standard name:
@@ -65,10 +66,10 @@ pub struct TidyPlan {
     pub collections: Vec<CollectionTidy>,
 }
 
-/// What would change. Only reads.
-pub fn plan(library: &Library, device: Option<&KoboDevice>) -> Result<TidyPlan, String> {
+/// The library's tags to rename. Only reads.
+pub fn plan_tags(library: &Library) -> parallax_library::Result<Vec<TagChange>> {
     let mut by_tag: BTreeMap<String, Vec<i64>> = BTreeMap::new();
-    for book in library.books().map_err(|e| e.to_string())? {
+    for book in library.books()? {
         for tag in &book.tags {
             by_tag.entry(tag.clone()).or_default().push(book.id);
         }
@@ -94,11 +95,16 @@ pub fn plan(library: &Library, device: Option<&KoboDevice>) -> Result<TidyPlan, 
             .then_with(|| a.to.cmp(&b.to))
             .then_with(|| a.from.to_lowercase().cmp(&b.from.to_lowercase()))
     });
+    Ok(tags)
+}
 
+/// What would change. Only reads.
+pub fn plan(library: &Library, device: Option<&KoboDevice>) -> Result<TidyPlan, kobo::Error> {
+    let tags = plan_tags(library)?;
     let mut collections = Vec::new();
     if let Some(device) = device {
-        let db = device.open_db().map_err(|e| e.to_string())?;
-        let existing = db.collections().map_err(|e| e.to_string())?;
+        let db = device.open_db()?;
+        let existing = db.collections()?;
         let names: HashSet<&str> = existing.iter().map(|c| c.name.as_str()).collect();
         // Two variants of one genre: the first is renamed, the second merges.
         let mut claimed: HashSet<&'static str> = HashSet::new();
@@ -169,7 +175,7 @@ pub fn apply_tidy(
     device: Option<&KoboDevice>,
     backup_root: &Path,
     choice: &TidyChoice,
-) -> Result<TidyResult, String> {
+) -> Result<TidyResult, kobo::Error> {
     let mut result = TidyResult::default();
     let renames: HashMap<&str, &str> = choice
         .tags
@@ -177,20 +183,15 @@ pub fn apply_tidy(
         .map(|(from, to)| (from.as_str(), to.as_str()))
         .collect();
     if !renames.is_empty() {
-        library.snapshot("tidy", None).map_err(|e| e.to_string())?;
-        result.books = rename_tags(library, &renames).map_err(|e| e.to_string())?;
+        library.snapshot("tidy", None)?;
+        result.books = rename_tags(library, &renames)?;
     }
 
     if let Some(device) = device.filter(|_| !choice.collections.is_empty()) {
-        let db = device.open_db().map_err(|e| e.to_string())?;
-        let existing: HashSet<String> = db
-            .collections()
-            .map_err(|e| e.to_string())?
-            .into_iter()
-            .map(|c| c.name)
-            .collect();
+        let db = device.open_db()?;
+        let existing: HashSet<String> = db.collections()?.into_iter().map(|c| c.name).collect();
         let mut members: HashMap<String, Vec<String>> = HashMap::new();
-        for (content_id, shelves) in db.memberships().map_err(|e| e.to_string())? {
+        for (content_id, shelves) in db.memberships()? {
             for shelf in shelves {
                 members.entry(shelf).or_default().push(content_id.clone());
             }
@@ -218,7 +219,7 @@ pub fn apply_tidy(
             result.collections += 1;
         }
         if !changes.is_empty() {
-            apply(device, backup_root, &changes).map_err(|e| e.to_string())?;
+            apply(device, backup_root, &changes)?;
         }
     }
     Ok(result)
