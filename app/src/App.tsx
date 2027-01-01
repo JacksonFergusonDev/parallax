@@ -60,7 +60,7 @@ export default function App() {
   const toolsButton = useRef<HTMLButtonElement>(null);
   const [notice, notify] = useState<Notice | null>(null);
   const [working, setWorking] = useState<Work | null>(null);
-  const [bookOperation, runBookOperation] = useBookProgress();
+  const [bookOperation, runBookOperation, runInTurn] = useBookProgress();
   const dialogs = useDialogs();
   const { show, close } = dialogs;
 
@@ -127,9 +127,10 @@ export default function App() {
 
   const reviews = useReviewQueue(writable, notify);
   const { importing, dragging, chooseFiles, chooseComicFolder } = useImports({
-    runBookOperation,
+    runInTurn,
     refresh,
     review: reviews.add,
+    notice,
     notify,
   });
   const busy = working ?? (importing ? "importing" : null);
@@ -175,7 +176,8 @@ export default function App() {
       const removal = await prepareRemoval([...selected]);
       if (!removal) return;
       notify(null);
-      await runBookOperation("Removing", removal.run, removal.starting);
+      // Dropped files may have started while you were being asked.
+      await runInTurn("Removing", removal.run, removal.starting);
     } catch (e) {
       notify({ kind: "error", text: String(e) });
     } finally {

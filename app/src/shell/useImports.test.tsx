@@ -1,0 +1,150 @@
+// @vitest-environment jsdom
+import { act, useState } from "react";
+import { beforeEach, expect, it, vi } from "vitest";
+import type { ImportResult } from "../api/bindings";
+import {
+  importBooks,
+  onWatchFolderFound,
+  watchFolderAdded,
+} from "../api/imports";
+import { useBookProgress } from "../bookProgress";
+import type { Notice } from "./notice";
+import { book, later, renderHook } from "./testing";
+import { useImports } from "./useImports";
+
+type Drop = (event: { payload: { type: "drop"; paths: string[] } }) => void;
+const window_ = vi.hoisted(() => ({ drop: null as Drop | null }));
+
+vi.mock("@tauri-apps/api/webview", () => ({
+  getCurrentWebview: () => ({
+    onDragDropEvent: async (handler: Drop) => {
+      window_.drop = handler;
+      return () => {};
+    },
+  }),
+}));
+vi.mock("../api/imports");
+vi.mock("../api/exports", () => ({ archiveSettings: async () => 0 }));
+
+const added = (path: string, id: number) =>
+  ({
+    path,
+    outcome: {
+      Ok: { kind: "added", book: book(id), possible_duplicate_of: null },
+    },
+  }) as unknown as ImportResult;
+const failed = (path: string): ImportResult => ({
+  path,
+  outcome: { Err: "Damaged" },
+});
+
+let found: (paths: string[]) => void;
+
+beforeEach(() => {
+  vi.mocked(importBooks).mockReset();
+  vi.mocked(watchFolderAdded).mockReset().mockResolvedValue(undefined);
+  vi.mocked(onWatchFolderFound).mockImplementation(async (handler) => {
+    found = handler;
+    return () => {};
+  });
+});
+
+async function imports() {
+  const review = vi.fn(async () => {});
+  const refresh = vi.fn(async () => {});
+  const { result } = await renderHook(() => {
+    const [notice, notify] = useState<Notice | null>(null);
+    const [operation, run, runInTurn] = useBookProgress();
+    return {
+      ...useImports({ runInTurn, refresh, review, notice, notify }),
+      operation,
+      run,
+      notice,
+      notify,
+    };
+  }, null);
+  return { result, review };
+}
+const drop = (...paths: string[]) =>
+  act(async () => window_.drop!({ payload: { type: "drop", paths } }));
+const pathsAdded = () => vi.mocked(importBooks).mock.calls.map(([p]) => p);
+/** Holds each import until it's given what came of it. */
+function holdImports() {
+  const held: ReturnType<typeof later<ImportResult[]>>[] = [];
+  vi.mocked(importBooks).mockImplementation(() => {
+    held.push(later());
+    return held.at(-1)!.promise;
+  });
+  return (i: number, ...results: ImportResult[]) =>
+    act(async () => held[i].resolve(results));
+}
+
+it("adds what's dropped or found during an import once it ends", async () => {
+  const { result, review } = await imports();
+  const finish = holdImports();
+  await drop("a.epub");
+  await drop("b.epub");
+  await drop("c.epub", "notes.txt");
+  await act(async () => found(["watched.epub"]));
+  expect(pathsAdded()).toEqual([["a.epub"]]);
+
+  await finish(0, failed("a.epub"));
+  // One batch for what was dropped; the watched folder's is its own.
+  expect(pathsAdded()).toEqual([["a.epub"], ["b.epub", "c.epub"]]);
+  expect(result.current.importing).toBe(true);
+  await finish(1, added("b.epub", 2), added("c.epub", 3));
+  expect(watchFolderAdded).not.toHaveBeenCalled();
+  await finish(2, added("watched.epub", 4));
+  expect(watchFolderAdded).toHaveBeenCalledWith(["watched.epub"]);
+  expect(result.current.importing).toBe(false);
+  expect(result.current.notice).toEqual({
+    kind: "info",
+    text: "Added 3 books · couldn't read a.epub",
+  });
+  expect(review).toHaveBeenCalledTimes(3);
+});
+
+it("waits for books being removed or exported", async () => {
+  const { result } = await imports();
+  const finish = holdImports();
+  const other = later<void>();
+  let exporting!: Promise<void>;
+  await act(async () => {
+    exporting = result.current.run("Exporting", () => other.promise);
+  });
+  await drop("a.epub");
+  expect(importBooks).not.toHaveBeenCalled();
+  expect(result.current.operation?.label).toBe("Exporting");
+  await act(async () => {
+    other.resolve();
+    await exporting;
+    result.current.notify({ kind: "error", text: "Exported 1 of 2." });
+  });
+  expect(result.current.operation?.label).toBe("Adding");
+  await finish(0, added("a.epub", 1));
+  // The progress bar hid what went wrong, so it's said again.
+  expect(result.current.notice).toEqual({
+    kind: "error",
+    text: "Exported 1 of 2. Added 1 book",
+  });
+});
+
+it("says what it couldn't add along with what it did", async () => {
+  const { result } = await imports();
+  const finish = holdImports();
+  await drop("a.epub");
+  await drop("notes.txt");
+  await finish(0, added("a.epub", 1));
+  const choose = "Choose an EPUB, Kindle book, comic, or ZIP or 7z archive.";
+  expect(result.current.notice).toEqual({
+    kind: "error",
+    text: `${choose} Added 1 book`,
+  });
+  // The next drop starts afresh.
+  await drop("notes.txt");
+  expect(result.current.notice).toEqual({ kind: "error", text: choose });
+  vi.mocked(importBooks).mockRejectedValueOnce("Library unavailable");
+  await drop("b.epub");
+  expect(result.current.notice?.text).toBe("Library unavailable");
+  expect(result.current.importing).toBe(false);
+});
