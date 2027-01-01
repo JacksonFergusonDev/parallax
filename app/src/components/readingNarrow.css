@@ -1,9 +1,0 @@
-@media (max-width: 640px) {
-  .stat-row {
-    grid-template-columns: minmax(0, 1fr) 40px 64px;
-  }
-  .stat-row .progress,
-  .stat-row .stat-num:last-child {
-    display: none;
-  }
-}

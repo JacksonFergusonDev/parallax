@@ -39,11 +39,6 @@ button > .lucide {
   height: var(--icon-size);
 }
 
-.sort-note {
-  font-size: var(--text-small);
-  white-space: nowrap;
-}
-
 button {
   transition:
     background-color var(--duration-fast),
@@ -85,4 +80,22 @@ button.icon {
   padding: 0 var(--space-1);
   font-size: var(--text-heading);
   line-height: 1;
+}
+
+button.link {
+  border: none;
+  background: none;
+  padding: 0;
+  color: var(--accent);
+  font-size: var(--text-small);
+}
+
+button.link.danger {
+  color: var(--danger);
+}
+
+button.danger-fill {
+  background: var(--danger);
+  border-color: var(--danger);
+  color: var(--status-fg);
 }

@@ -27,7 +27,7 @@ function buildMaps() {
 
 /** Defines `#book-warp`, which rolls a flat cover's art around the spine
  * and shades it. One filter serves images and generated covers alike; covers
- * pick it up in bookGrid.css. Without a canvas, covers simply stay flat. */
+ * pick it up in bookGrid.css and detailsPanel.css. Without a canvas, covers simply stay flat. */
 export function BookWarpFilter() {
   const [maps] = useState(buildMaps);
   if (!maps) return null;

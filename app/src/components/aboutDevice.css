@@ -13,9 +13,6 @@
 .about-facts {
   margin: 0;
 }
-.facts dd.wrap {
-  white-space: normal;
-}
 .about-heading {
   font-size: var(--text-small);
   margin: var(--space-1) 0 0;

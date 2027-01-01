@@ -21,10 +21,6 @@
   font-size: var(--text-small);
 }
 
-.insight-more {
-  margin-top: var(--space-3);
-}
-
 .gr-table {
   width: 100%;
   table-layout: fixed;

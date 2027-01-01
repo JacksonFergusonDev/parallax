@@ -34,18 +34,6 @@
   }
 }
 
-.actions > button,
-.actions > .menu-root {
-  flex-shrink: 0;
-}
-.actions .notice {
-  flex: 1;
-  min-width: 160px;
-}
-/* Takes its own line when there isn't much room beside the buttons. */
-.actions .notice-error {
-  flex-basis: 360px;
-}
 @media (max-width: 900px) {
   .actions {
     gap: var(--space-2);
@@ -55,9 +43,4 @@
     flex-wrap: wrap;
     align-items: flex-start;
   }
-}
-
-.filter-bar .segmented {
-  flex-wrap: wrap;
-  max-width: 100%;
 }

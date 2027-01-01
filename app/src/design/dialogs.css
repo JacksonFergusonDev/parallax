@@ -37,3 +37,13 @@
   padding: 48px 0;
   text-align: center;
 }
+
+.modal.small {
+  width: min(420px, calc(100vw - 48px));
+  gap: var(--space-3);
+}
+
+.modal.small h2 {
+  font-size: var(--text-body);
+  margin: 0;
+}

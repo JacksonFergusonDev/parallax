@@ -1,16 +1,3 @@
-.collection-select {
-  font: inherit;
-  color: var(--fg);
-  background: var(--surface);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-small);
-  padding: var(--space-2) var(--space-2);
-}
-
-.new-collection {
-  width: 160px;
-}
-
 .sort-select {
   font: inherit;
   color: var(--fg);

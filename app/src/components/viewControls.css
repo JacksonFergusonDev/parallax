@@ -1,4 +1,5 @@
-/* Kobo view */
+/* The toolbars above the library and a device's books, and their sort
+   controls. */
 
 .device-toolbar,
 .view-toolbar {
@@ -16,4 +17,9 @@
 }
 .sort-dir {
   min-width: var(--control-compact);
+}
+
+.sort-note {
+  font-size: var(--text-small);
+  white-space: nowrap;
 }

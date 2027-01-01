@@ -10,13 +10,6 @@
   gap: 22px var(--space-4);
 }
 
-/* The blank space standing in for rows off screen takes its height at once.
-   Reduced motion gives everything a momentary transition, which would leave the
-   old height to be measured and move the books on screen. */
-[data-window-space] {
-  transition-property: none !important;
-}
-
 .card {
   /* Keep cards laid out: skipped subtrees can flash blank during fast scrolling
      in WKWebView. */
@@ -85,11 +78,6 @@
 
 .card:hover > .cover,
 .card.selected > .cover {
-  transform: translateY(-7px);
-  box-shadow: var(--shadow-book-lift);
-}
-
-.picker-item:hover img {
   transform: translateY(-7px);
   box-shadow: var(--shadow-book-lift);
 }

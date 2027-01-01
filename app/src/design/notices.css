@@ -16,3 +16,7 @@
 .notice-info {
   color: var(--muted);
 }
+
+.notice.wrap {
+  white-space: normal;
+}

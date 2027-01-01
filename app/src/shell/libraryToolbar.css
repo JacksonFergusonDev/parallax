@@ -107,3 +107,13 @@
 .chips {
   color: var(--accent);
 }
+
+.filter-bar .segmented {
+  flex-wrap: wrap;
+  max-width: 100%;
+}
+
+.group-series[aria-pressed="true"] {
+  color: var(--accent);
+  border-color: var(--accent);
+}

@@ -56,3 +56,8 @@
   bottom: auto;
   top: 6px;
 }
+
+.picker-item:hover img {
+  transform: translateY(-7px);
+  box-shadow: var(--shadow-book-lift);
+}

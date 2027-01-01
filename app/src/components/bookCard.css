@@ -117,3 +117,39 @@
   color: var(--muted);
   font-size: var(--text-small);
 }
+
+.on-device.stale,
+.on-device.pending_import,
+.on-device.updated {
+  background: var(--warn);
+  color: var(--status-fg);
+}
+
+.on-device.removed {
+  background: var(--surface);
+  color: var(--fg);
+}
+
+.read-badge {
+  position: absolute;
+  right: 6px;
+  top: 6px;
+  font-size: var(--text-small);
+  font-weight: 600;
+  padding: var(--space-1) var(--space-2);
+  border-radius: 999px;
+  color: #fff;
+  backdrop-filter: blur(4px);
+  background: var(--warn);
+  color: var(--status-fg);
+}
+
+.read-badge {
+  z-index: 1;
+  box-shadow: 0 1px 3px rgb(0 0 0 / 25%);
+}
+
+.read-badge.finished {
+  background: var(--ok);
+  color: var(--status-fg);
+}
