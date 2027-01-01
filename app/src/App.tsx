@@ -164,6 +164,7 @@ export default function App() {
   });
   const prepareRemoval = libraryRemoval({
     writable,
+    working,
     contents,
     changes,
     onRemoved: deselect,

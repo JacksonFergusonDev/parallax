@@ -1,17 +1,47 @@
 // Removing books from the library, and from the connected device if you say so.
 import { ask, message } from "@tauri-apps/plugin-dialog";
-import type { DeviceInfo } from "../api/bindings";
+import type { DeviceInfo, OnDevice } from "../api/bindings";
 import { booksOnDevice } from "../api/devices";
 import { removeBooks } from "../api/library";
 import type { PrepareRemoval } from "../bookProgress";
 import { brand, isKindle } from "../device";
 import type { DeviceChanges } from "./deviceChanges";
 import type { DeviceContents } from "./useDeviceContents";
+import type { Work } from "./work";
+
+/** How long the question waits to hear which books the device has, in ms. The
+ * device does one thing at a time, and some of them take minutes. */
+export const PATIENCE = 2000;
+
+const usesDevice = (work: Work | null) =>
+  work !== null && work !== "exporting" && work !== "emailing";
+
+/** The device's copies, or null while it's busy with something else. */
+async function copiesOn(
+  device: DeviceInfo,
+  working: Work | null,
+): Promise<OnDevice[] | null> {
+  if (usesDevice(working)) return null;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const busy = new Promise<null>((resolve) => {
+    timer = setTimeout(() => resolve(null), PATIENCE);
+  });
+  try {
+    return await Promise.race([
+      booksOnDevice(device.mount).catch(() => []),
+      busy,
+    ]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
 
 /** Asks which copies to remove. The library's are only removed once the
- * device's are gone. */
+ * device's are gone. While the device is busy it can't say which books it has,
+ * so the question is about the library alone, and says why. */
 export function libraryRemoval({
   writable,
+  working,
   contents,
   changes,
   onRemoved,
@@ -19,6 +49,7 @@ export function libraryRemoval({
 }: {
   /** The connected device, if its books can be changed. */
   writable: DeviceInfo | null;
+  working: Work | null;
   contents: DeviceContents;
   changes: DeviceChanges;
   onRemoved: () => void;
@@ -27,11 +58,9 @@ export function libraryRemoval({
   return async (ids) => {
     const target = writable;
     const selectedIds = new Set(ids);
-    const copies = target
-      ? await booksOnDevice(target.mount).catch(() => [])
-      : [];
+    const copies = target ? await copiesOn(target, working) : [];
     const contentIds =
-      target && contents.isConnected(target)
+      target && copies && contents.isConnected(target)
         ? [
             ...new Set(
               copies
@@ -43,6 +72,9 @@ export function libraryRemoval({
     const count = contentIds.length;
     const question = `Remove ${ids.length} ${ids.length === 1 ? "book" : "books"} from your library?`;
     const options = { title: "Remove from library", kind: "warning" } as const;
+
+    const device = brand(target);
+    const unchecked = `Parallax is still using your ${device}, so it can't check for copies there, and any it has will stay. To remove those too, cancel and try again once your ${device} isn't busy.`;
 
     let koboCount = 0;
     if (count) {
@@ -58,7 +90,7 @@ export function libraryRemoval({
       if (answer === both) koboCount = count;
       else if (answer !== libraryOnly) return null;
     } else if (
-      !(await ask(question, {
+      !(await ask(copies ? question : `${question} ${unchecked}`, {
         ...options,
         okLabel: "Remove",
         cancelLabel: "Cancel",
