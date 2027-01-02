@@ -880,6 +880,77 @@ fn a_copy_records_the_state_of_the_book_it_was_made_from() {
     assert!(!out_of_date(&lib, id));
 }
 
+/// Sets a saved time as though it was written before the clock was set back, or
+/// in the very millisecond that is now.
+fn set_time(dir: &Path, sql: &str, time: &str) {
+    let db = rusqlite::Connection::open(dir.join("lib/library.sqlite")).unwrap();
+    assert_eq!(db.execute(sql, [time]).unwrap(), 1);
+}
+
+fn send(lib: &mut Library, id: BookId) {
+    let source = lib.source(id).unwrap();
+    let copy = (&"KOBO".into(), &"a".into(), &"a".into());
+    assert!(
+        lib.record_sent(&source.version(), copy.0, copy.1, copy.2, None)
+            .unwrap()
+    );
+}
+
+#[test]
+fn every_edit_is_stamped_later_than_the_one_it_replaces() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut lib, id) = with_a_book(dir.path());
+    set_time(
+        dir.path(),
+        "UPDATE books SET modified_at = ?1",
+        "2999-01-01T00:00:00.000Z",
+    );
+    let modified = |lib: &Library| lib.book(id).unwrap().modified_at;
+
+    retitle(&mut lib, id, "Dune Messiah");
+    assert_eq!(modified(&lib), "2999-01-01T00:00:00.001Z");
+    lib.set_repaired(id, true).unwrap();
+    assert_eq!(modified(&lib), "2999-01-01T00:00:00.002Z");
+    lib.set_cover(id, &png(30, 40)).unwrap();
+    assert_eq!(modified(&lib), "2999-01-01T00:00:00.003Z");
+    lib.reset_cover(id).unwrap();
+    assert_eq!(modified(&lib), "2999-01-01T00:00:00.004Z");
+
+    // A time from an older version, to the second, stands for all of it.
+    set_time(
+        dir.path(),
+        "UPDATE books SET modified_at = ?1",
+        "2999-01-01T00:00:00Z",
+    );
+    retitle(&mut lib, id, "Dune");
+    assert_eq!(modified(&lib), "2999-01-01T00:00:01.000Z");
+}
+
+#[test]
+fn an_edit_after_a_send_leaves_the_copy_out_of_date_whatever_the_clock_says() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut lib, id) = with_a_book(dir.path());
+    send(&mut lib, id);
+    set_time(
+        dir.path(),
+        "UPDATE device_copies SET sent_at = ?1",
+        "2999-01-01T00:00:00.000Z",
+    );
+    retitle(&mut lib, id, "Dune Messiah");
+    assert!(out_of_date(&lib, id));
+
+    // Sent again before the clock has caught up, it's up to date.
+    send(&mut lib, id);
+    assert!(!out_of_date(&lib, id));
+    lib.record_device_copy(id, &"KOBO".into(), &"a".into(), &"a".into())
+        .unwrap();
+    assert!(!out_of_date(&lib, id));
+
+    // And an edit made then counts again.
+    retitle(&mut lib, id, "Children of Dune");
+    assert!(out_of_date(&lib, id));
+}
+
 #[test]
 fn a_copy_sent_before_going_back_to_a_snapshot_is_out_of_date() {
     let dir = tempfile::tempdir().unwrap();

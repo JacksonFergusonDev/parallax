@@ -11,7 +11,7 @@ use rusqlite::{OptionalExtension, params};
 
 use crate::error::io_err;
 use crate::holds::FileHold;
-use crate::time::{now_millis, stamp};
+use crate::time::{sent_stamp, stamp};
 use crate::{Book, Error, Format, Library, Result, comics};
 
 /// Gives a replacement for a cover being exported, or `None` to keep it;
@@ -159,7 +159,7 @@ impl Library {
                 id,
                 hash,
                 modified_at: book.modified_at.clone(),
-                read_at: now_millis(),
+                read_at: sent_stamp(Some(&book.modified_at)),
             },
             file: self.book_file(id),
             custom_cover_file,

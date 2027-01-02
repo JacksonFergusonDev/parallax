@@ -7,7 +7,7 @@ use parallax_types::{BookId, ContentId, DevicePath, DeviceSerial};
 use rusqlite::params;
 use serde::Serialize;
 
-use crate::time::now_millis;
+use crate::time::{modified_at, sent_stamp};
 use crate::{Library, Result};
 
 /// Where a book has been sent.
@@ -40,7 +40,7 @@ impl Library {
                 device_serial,
                 device_path,
                 content_id,
-                now_millis()
+                sent_stamp(modified_at(&self.conn, book_id)?.as_deref())
             ],
         )?;
         Ok(())

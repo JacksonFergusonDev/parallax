@@ -5,7 +5,7 @@ use parallax_types::{BookId, MarcRole};
 use rusqlite::params;
 
 use crate::book::json;
-use crate::time::now_millis;
+use crate::time::edit_stamp;
 use crate::{Book, Error, Library, MetadataField, MetadataOrigin, MetadataSources, Result};
 
 impl Library {
@@ -101,7 +101,7 @@ impl Library {
                 opt(&edit.series),
                 opt(&edit.series).and(opt(&edit.series_index)),
                 json(&clean(&edit.tags)),
-                now_millis(),
+                edit_stamp(&self.conn, id)?,
                 id
             ],
         )?;
@@ -199,7 +199,7 @@ impl Library {
     pub fn set_repaired(&mut self, id: BookId, repaired: bool) -> Result<Book> {
         self.conn.execute(
             "UPDATE books SET repaired = ?1, modified_at = ?2 WHERE id = ?3 AND repaired != ?1",
-            params![repaired, now_millis(), id],
+            params![repaired, edit_stamp(&self.conn, id)?, id],
         )?;
         self.book(id)
     }
