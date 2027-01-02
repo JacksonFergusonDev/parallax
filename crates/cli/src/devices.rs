@@ -6,16 +6,16 @@ use anyhow::Result;
 use parallax_device_kobo::KoboDevice;
 
 use crate::kindle;
-use crate::output::{print_json, table};
+use crate::output::{Output, print_json, table};
 
-pub fn run(volumes: Option<&Path>, json: bool) -> Result<()> {
+pub fn run(volumes: Option<&Path>, output: Output) -> Result<()> {
     let kobos = match volumes {
         Some(dir) => KoboDevice::detect(dir),
         None => KoboDevice::detect_mounted(),
     };
     let mut infos: Vec<_> = kobos.iter().map(KoboDevice::info).collect();
     infos.extend(kindle::infos(volumes));
-    if json {
+    if output.is_json() {
         return print_json(&infos);
     }
     if infos.is_empty() {

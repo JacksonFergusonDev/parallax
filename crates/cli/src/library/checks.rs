@@ -7,11 +7,11 @@ use parallax_core::{review, tune_up};
 use parallax_library::{BookId, Library};
 
 use super::ids_or_all;
-use crate::output::{print_json, reasons_label, table};
+use crate::output::{Output, print_json, reasons_label, table};
 
-pub fn check(lib: &mut Library, json: bool) -> Result<()> {
+pub fn check(lib: &mut Library, output: Output) -> Result<()> {
     let findings = check_library(lib, |_, _| {})?;
-    if json {
+    if output.is_json() {
         return print_json(&findings);
     }
     let mut rows = table(&["Check", "Book", "Detail"]);
@@ -29,7 +29,7 @@ pub fn check(lib: &mut Library, json: bool) -> Result<()> {
     Ok(())
 }
 
-pub fn repair(lib: &mut Library, ids: Vec<BookId>, apply: bool, json: bool) -> Result<()> {
+pub fn repair(lib: &mut Library, ids: Vec<BookId>, apply: bool, output: Output) -> Result<()> {
     for &id in &ids {
         lib.book(id)?;
     }
@@ -39,7 +39,7 @@ pub fn repair(lib: &mut Library, ids: Vec<BookId>, apply: bool, json: bool) -> R
         let ids: Vec<BookId> = found.iter().map(|f| f.book_id).collect();
         tune_up::repair(lib, &ids)?;
     }
-    if json {
+    if output.is_json() {
         return print_json(&found);
     }
     let mut rows = table(&["Book", "Cover pages", "Links corrected", "Links removed"]);
@@ -60,12 +60,12 @@ pub fn repair(lib: &mut Library, ids: Vec<BookId>, apply: bool, json: bool) -> R
     Ok(())
 }
 
-pub fn review(lib: &mut Library, ids: &[BookId], json: bool) -> Result<()> {
+pub fn review(lib: &mut Library, ids: &[BookId], output: Output) -> Result<()> {
     for &id in ids {
         lib.book(id)?;
     }
     let review = review::review(lib, ids)?;
-    if json {
+    if output.is_json() {
         return print_json(&review);
     }
     let mut rows = table(&["Issue", "Book", "Detail"]);
@@ -82,9 +82,9 @@ pub fn review(lib: &mut Library, ids: &[BookId], json: bool) -> Result<()> {
     Ok(())
 }
 
-pub fn duplicates(lib: &mut Library, json: bool) -> Result<()> {
+pub fn duplicates(lib: &mut Library, output: Output) -> Result<()> {
     let groups = library_duplicates(lib)?;
-    if json {
+    if output.is_json() {
         return print_json(&groups);
     }
     for g in &groups {

@@ -8,7 +8,7 @@ use parallax_core::goodreads::{self, MissingPick, Pick};
 use parallax_core::goodreads_insights::{self, Insights};
 use parallax_library::Library;
 
-use crate::output::{print_json, table};
+use crate::output::{Output, print_json, table};
 use crate::paths::library_root;
 
 #[derive(Clone, Copy, clap::ValueEnum)]
@@ -67,22 +67,22 @@ pub struct ImportArgs {
     missing: MissingChoice,
 }
 
-pub fn run(library: Option<PathBuf>, command: GoodreadsCommand, json: bool) -> Result<()> {
+pub fn run(library: Option<PathBuf>, command: GoodreadsCommand, output: Output) -> Result<()> {
     match command {
-        GoodreadsCommand::Show { file, shelf } => show(&file, shelf.as_deref(), json),
-        GoodreadsCommand::Import(args) => import(library, &args, json),
-        GoodreadsCommand::Saved { shelf } => saved(library, shelf.as_deref(), json),
-        GoodreadsCommand::Stats { file } => stats(library, file.as_deref(), json),
+        GoodreadsCommand::Show { file, shelf } => show(&file, shelf.as_deref(), output),
+        GoodreadsCommand::Import(args) => import(library, &args, output),
+        GoodreadsCommand::Saved { shelf } => saved(library, shelf.as_deref(), output),
+        GoodreadsCommand::Stats { file } => stats(library, file.as_deref(), output),
     }
 }
 
-fn show(file: &Path, shelf: Option<&str>, json: bool) -> Result<()> {
+fn show(file: &Path, shelf: Option<&str>, output: Output) -> Result<()> {
     let books =
         goodreads::read_file(file).with_context(|| format!("reading {}", file.display()))?;
-    print_books(&books, shelf, json)
+    print_books(&books, shelf, output)
 }
 
-fn import(library: Option<PathBuf>, args: &ImportArgs, json: bool) -> Result<()> {
+fn import(library: Option<PathBuf>, args: &ImportArgs, output: Output) -> Result<()> {
     let file = &args.file;
     let root = library_root(library)?;
     let mut lib = Library::open(&root)?;
@@ -90,7 +90,7 @@ fn import(library: Option<PathBuf>, args: &ImportArgs, json: bool) -> Result<()>
         goodreads::read_file(file).with_context(|| format!("reading {}", file.display()))?;
     if args.dry_run {
         let plan = goodreads::plan(&lib, &books)?;
-        if json {
+        if output.is_json() {
             return print_json(&plan);
         }
         print_plan(&plan);
@@ -112,7 +112,7 @@ fn import(library: Option<PathBuf>, args: &ImportArgs, json: bool) -> Result<()>
         missing,
     )
     .with_context(|| format!("importing {}", file.display()))?;
-    if json {
+    if output.is_json() {
         return print_json(&report);
     }
     println!(
@@ -152,14 +152,14 @@ fn print_plan(plan: &goodreads::ImportPlan) {
     }
 }
 
-fn saved(library: Option<PathBuf>, shelf: Option<&str>, json: bool) -> Result<()> {
+fn saved(library: Option<PathBuf>, shelf: Option<&str>, output: Output) -> Result<()> {
     let root = library_root(library)?;
     let lib = Library::open(&root)?;
     let books = goodreads::saved(&lib)?;
-    print_books(&books, shelf, json)
+    print_books(&books, shelf, output)
 }
 
-fn stats(library: Option<PathBuf>, file: Option<&Path>, json: bool) -> Result<()> {
+fn stats(library: Option<PathBuf>, file: Option<&Path>, output: Output) -> Result<()> {
     let today = goodreads_insights::today();
     let insights = if let Some(file) = file {
         let books =
@@ -174,7 +174,7 @@ fn stats(library: Option<PathBuf>, file: Option<&Path>, json: bool) -> Result<()
         let root = library_root(library)?;
         goodreads_insights::insights(&Library::open(&root)?, today)?
     };
-    if json {
+    if output.is_json() {
         print_json(&insights)?;
     } else {
         print_insights(&insights);
@@ -183,10 +183,10 @@ fn stats(library: Option<PathBuf>, file: Option<&Path>, json: bool) -> Result<()
 }
 
 /// Shelf counts, or the books on one shelf.
-fn print_books(books: &[goodreads::Book], shelf: Option<&str>, json: bool) -> Result<()> {
+fn print_books(books: &[goodreads::Book], shelf: Option<&str>, output: Output) -> Result<()> {
     let Some(shelf) = shelf else {
         let counts = goodreads::shelf_counts(books);
-        if json {
+        if output.is_json() {
             return print_json(&counts);
         }
         let mut rows = table(&["Shelf", "Books"]);
@@ -210,7 +210,7 @@ fn print_books(books: &[goodreads::Book], shelf: Option<&str>, json: bool) -> Re
             .and_then(|s| s.position)
             .unwrap_or(u32::MAX)
     });
-    if json {
+    if output.is_json() {
         return print_json(&on_shelf);
     }
     let mut rows = table(&["Title", "Author", "Series", "Rating", "Read"]);

@@ -7,7 +7,7 @@ use console::style;
 use parallax_library::{BookId, Library};
 use parallax_search::{Info, Options, Results, SETTING, Search, Synced, setting_value};
 
-use crate::output::{Reporter, print_json, warning};
+use crate::output::{Output, Reporter, print_json, warning};
 
 #[derive(Args)]
 pub struct SearchArgs {
@@ -41,13 +41,13 @@ pub struct SearchArgs {
     no_index: bool,
 }
 
-pub fn run(library: &Library, args: &SearchArgs, json: bool) -> Result<()> {
+pub fn run(library: &Library, args: &SearchArgs, output: Output) -> Result<()> {
     let root = library.root();
     let mut search = Search::new(root);
     if args.disable {
         library.set_setting(SETTING, setting_value(false))?;
         search.delete()?;
-        return report(search.info()?, json);
+        return report(search.info()?, output);
     }
     if args.enable {
         library.set_setting(SETTING, setting_value(true))?;
@@ -68,7 +68,7 @@ pub fn run(library: &Library, args: &SearchArgs, json: bool) -> Result<()> {
         );
     }
     if !args.no_index {
-        let progress = Reporter::new(json);
+        let progress = Reporter::new(output);
         let synced = search.sync(|done, total| {
             progress.update(done, total, "reading books");
             true
@@ -77,7 +77,7 @@ pub fn run(library: &Library, args: &SearchArgs, json: bool) -> Result<()> {
         explain(synced);
     }
     if args.query.is_empty() {
-        return report(search.info()?, json);
+        return report(search.info()?, output);
     }
     let results = search.search(
         &args.query.join(" "),
@@ -89,7 +89,7 @@ pub fn run(library: &Library, args: &SearchArgs, json: bool) -> Result<()> {
         },
     )?;
     drop(temporary);
-    if json {
+    if output.is_json() {
         return print_json(&results);
     }
     show(&results);
@@ -120,8 +120,8 @@ fn explain(synced: Synced) {
     }
 }
 
-fn report(info: Info, json: bool) -> Result<()> {
-    if json {
+fn report(info: Info, output: Output) -> Result<()> {
+    if output.is_json() {
         return print_json(&info);
     }
     if info.enabled {

@@ -8,22 +8,22 @@ use parallax_core::kobo::upkeep::{self, History};
 use parallax_device_kobo::{onboard_path, remove_orphaned_images, tidy_apple_double};
 
 use super::find_kobo;
-use crate::output::{print_json, success, warning};
+use crate::output::{Output, print_json, success, warning};
 
-pub fn tidy(mount: Option<&Path>, json: bool) -> Result<()> {
+pub fn tidy(mount: Option<&Path>, output: Output) -> Result<()> {
     let kobo = find_kobo(mount)?;
     let removed = tidy_apple_double(&kobo);
-    if json {
+    if output.is_json() {
         return print_json(&serde_json::json!({ "removed": removed }));
     }
     println!("removed {removed} macOS ._ files");
     Ok(())
 }
 
-pub fn check(mount: Option<&Path>, json: bool) -> Result<()> {
+pub fn check(mount: Option<&Path>, output: Output) -> Result<()> {
     let kobo = find_kobo(mount)?;
     let h = upkeep::health(&kobo)?;
-    if json {
+    if output.is_json() {
         return print_json(&h);
     }
     // Green when there's nothing to do, yellow when there is.
@@ -64,9 +64,9 @@ pub fn check(mount: Option<&Path>, json: bool) -> Result<()> {
     Ok(())
 }
 
-pub fn clean_images(mount: Option<&Path>, json: bool) -> Result<()> {
+pub fn clean_images(mount: Option<&Path>, output: Output) -> Result<()> {
     let (files, bytes) = remove_orphaned_images(&find_kobo(mount)?)?;
-    if json {
+    if output.is_json() {
         return print_json(&serde_json::json!({ "files": files, "bytes": bytes }));
     }
     println!(
@@ -76,14 +76,14 @@ pub fn clean_images(mount: Option<&Path>, json: bool) -> Result<()> {
     Ok(())
 }
 
-pub fn history(mount: Option<&Path>, limit: usize, json: bool) -> Result<()> {
+pub fn history(mount: Option<&Path>, limit: usize, output: Output) -> Result<()> {
     let kobo = find_kobo(mount)?;
     let History {
         state,
         changed,
         missing,
     } = upkeep::history(&kobo, limit);
-    if json {
+    if output.is_json() {
         return print_json(&state);
     }
     match &state.device {
@@ -126,11 +126,11 @@ pub fn history(mount: Option<&Path>, limit: usize, json: bool) -> Result<()> {
     Ok(())
 }
 
-pub fn firmware(mount: Option<&Path>, json: bool) -> Result<()> {
+pub fn firmware(mount: Option<&Path>, output: Output) -> Result<()> {
     let kobo = find_kobo(mount)?;
     let update =
         parallax_core::kobo::firmware::check_online(kobo.version()).map_err(anyhow::Error::msg)?;
-    if json {
+    if output.is_json() {
         return print_json(&update);
     }
     match update {
@@ -152,14 +152,14 @@ pub fn firmware(mount: Option<&Path>, json: bool) -> Result<()> {
     Ok(())
 }
 
-pub fn report(mount: Option<&Path>, out: Option<&Path>, json: bool) -> Result<()> {
+pub fn report(mount: Option<&Path>, out: Option<&Path>, output: Output) -> Result<()> {
     let report = find_kobo(mount)?.report();
     let text = serde_json::to_string_pretty(&report)?;
     match out {
         Some(path) => {
             std::fs::write(path, text + "\n")
                 .with_context(|| format!("could not write {}", path.display()))?;
-            if json {
+            if output.is_json() {
                 return print_json(&serde_json::json!({ "path": path }));
             }
             eprintln!(

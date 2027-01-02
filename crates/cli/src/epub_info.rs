@@ -4,15 +4,15 @@ use std::path::Path;
 
 use anyhow::Result;
 
-use crate::output::print_json;
+use crate::output::{Output, print_json};
 
-pub fn run(file: &Path, json: bool) -> Result<()> {
+pub fn run(file: &Path, output: Output) -> Result<()> {
     let epub = parallax_epub::Epub::open(file)?;
     let metadata = epub.metadata();
     let cover = epub
         .cover()?
         .map(|c| format!("{} ({} bytes)", c.media_type, c.data.len()));
-    if json {
+    if output.is_json() {
         return print_json(&serde_json::json!({ "metadata": metadata, "cover": cover }));
     }
     println!("{metadata:#?}");

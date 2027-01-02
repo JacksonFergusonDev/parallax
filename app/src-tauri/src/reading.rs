@@ -1,6 +1,7 @@
 //! Reading statistics, and how books on a Kobo are marked and laid out.
 
 use parallax_device::{ContentId, DeviceAddress, DeviceSerial};
+use parallax_device_kobo::Resets;
 use parallax_library::Timestamp;
 use serde::Serialize;
 use tauri::State;
@@ -70,6 +71,10 @@ pub async fn set_reading_status(
     let mut library = state.library.clone();
     let backups = state.backup_root.clone();
     let devices = state.devices.clone();
+    let resets = Resets {
+        position: reset_position,
+        time: reset_time,
+    };
     blocking(move || {
         devices.with_kobo(&mount, |kobo| {
             parallax_core::kobo::reading::change_reading_status(
@@ -78,8 +83,7 @@ pub async fn set_reading_status(
                 &backups,
                 &content_ids,
                 status,
-                reset_position,
-                reset_time,
+                resets,
             )
             .map_err(err)
         })

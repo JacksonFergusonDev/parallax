@@ -8,7 +8,7 @@ use parallax_core::kobo::genres;
 use parallax_library::Library;
 
 use crate::kobo::find_kobo;
-use crate::output::{print_json, success};
+use crate::output::{Output, print_json, success};
 use crate::paths::backup_root;
 
 #[derive(Args)]
@@ -25,7 +25,7 @@ pub struct GenresArgs {
     apply: bool,
 }
 
-pub fn run(lib: &mut Library, args: &GenresArgs, json: bool) -> Result<()> {
+pub fn run(lib: &mut Library, args: &GenresArgs, output: Output) -> Result<()> {
     let GenresArgs {
         ref mount,
         library_only,
@@ -40,12 +40,12 @@ pub fn run(lib: &mut Library, args: &GenresArgs, json: bool) -> Result<()> {
         find_kobo(None).ok()
     };
     let plan = genres::plan(lib, kobo.as_ref()).map_err(anyhow::Error::msg)?;
-    if json && !apply {
+    if output.is_json() && !apply {
         return print_json(&plan);
     }
     let tags: Vec<_> = plan.tags.iter().filter(|t| t.exact || loose).collect();
     // --apply --json prints only what was changed.
-    for t in plan.tags.iter().filter(|_| !json) {
+    for t in plan.tags.iter().filter(|_| !output.is_json()) {
         let chosen = t.exact || loose;
         println!(
             "{} tag “{}” → “{}” ({} {}){}",
@@ -65,7 +65,7 @@ pub fn run(lib: &mut Library, args: &GenresArgs, json: bool) -> Result<()> {
             }
         );
     }
-    for c in plan.collections.iter().filter(|_| !json) {
+    for c in plan.collections.iter().filter(|_| !output.is_json()) {
         println!(
             "{} Kobo collection “{}” → “{}” ({} books)",
             if c.merge { " merge" } else { "rename" },
@@ -75,7 +75,7 @@ pub fn run(lib: &mut Library, args: &GenresArgs, json: bool) -> Result<()> {
         );
     }
     if tags.is_empty() && plan.collections.is_empty() {
-        if json {
+        if output.is_json() {
             return print_json(&genres::TidyResult::default());
         }
         println!("Genres already use standard names.");
@@ -98,7 +98,7 @@ pub fn run(lib: &mut Library, args: &GenresArgs, json: bool) -> Result<()> {
     };
     let result = genres::apply_tidy(lib, kobo.as_ref(), &backup_root()?, &choice)
         .map_err(anyhow::Error::msg)?;
-    if json {
+    if output.is_json() {
         return print_json(&result);
     }
     println!(

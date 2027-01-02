@@ -733,7 +733,9 @@ pub fn run(app: &AppHandle, id: &str) {
         }
         ("updates.check", _) => {
             let app = app.clone();
-            tauri::async_runtime::spawn(async move { updates::check(&app, true).await });
+            tauri::async_runtime::spawn(async move {
+                updates::check(&app, updates::Check::Manual).await;
+            });
         }
         ("settings", _) => {
             let _ = settings::open_window(app);

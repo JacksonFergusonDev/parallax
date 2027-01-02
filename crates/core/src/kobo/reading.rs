@@ -8,7 +8,7 @@ use std::collections::HashMap;
 use std::path::Path;
 
 use parallax_device::{DeviceBook, ReadStatus};
-use parallax_device_kobo::{KoboDevice, Position, set_read_status};
+use parallax_device_kobo::{KoboDevice, Position, Resets, set_read_status};
 use parallax_library::{Format, Library, LibraryHandle, NewReading};
 use parallax_types::{ContentId, DeviceSerial, Timestamp};
 use serde::Serialize;
@@ -309,11 +309,10 @@ pub fn change_reading_status(
     backup_root: &Path,
     content_ids: &[ContentId],
     status: ReadStatus,
-    reset_position: bool,
-    reset_time: bool,
+    resets: Resets,
 ) -> parallax_device_kobo::Result<usize> {
     let mut writer = device.open_writer(backup_root)?;
-    let changed = set_read_status(&mut writer, content_ids, status, reset_position, reset_time);
+    let changed = set_read_status(&mut writer, content_ids, status, resets);
     writer.close()?;
     if let Some(library) = library {
         sync_reading(library, device)?;

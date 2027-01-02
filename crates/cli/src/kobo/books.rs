@@ -8,10 +8,11 @@ use parallax_core::duplicates::device_duplicates;
 use parallax_core::kobo::catalog::remove_from_device;
 use parallax_core::kobo::reading::change_reading_status;
 use parallax_device::{ContentId, DeviceBook, DevicePath, ReadStatus};
+use parallax_device_kobo::Resets;
 use parallax_library::Library;
 
 use super::{Source, app_library, content_ids, find_kobo};
-use crate::output::{failure, print_json, reasons_label, table};
+use crate::output::{Output, failure, print_json, reasons_label, table};
 use crate::paths::{backup_root, library_root};
 
 #[derive(Args)]
@@ -38,9 +39,9 @@ enum StatusArg {
     Finished,
 }
 
-pub fn ls(source: &Source, json: bool) -> Result<()> {
+pub fn ls(source: &Source, output: Output) -> Result<()> {
     let books = source.open()?.books()?;
-    if json {
+    if output.is_json() {
         return print_json(&books);
     }
     if !books.is_empty() {
@@ -60,13 +61,13 @@ pub fn ls(source: &Source, json: bool) -> Result<()> {
     Ok(())
 }
 
-pub fn rm(books: &[String], mount: Option<&Path>, json: bool) -> Result<()> {
+pub fn rm(books: &[String], mount: Option<&Path>, output: Output) -> Result<()> {
     let kobo = find_kobo(mount)?;
     let ids = content_ids(books);
     let mut library = app_library()?;
     let outcomes = remove_from_device(library.as_mut(), &kobo, &backup_root()?, &ids)?;
     let failed = outcomes.iter().filter(|o| o.result.is_err()).count();
-    if json {
+    if output.is_json() {
         print_json(&outcomes)?;
     } else {
         for o in &outcomes {
@@ -82,7 +83,7 @@ pub fn rm(books: &[String], mount: Option<&Path>, json: bool) -> Result<()> {
     Ok(())
 }
 
-pub fn status(args: &StatusArgs, json: bool) -> Result<()> {
+pub fn status(args: &StatusArgs, output: Output) -> Result<()> {
     let kobo = find_kobo(args.mount.as_deref())?;
     let ids = content_ids(&args.books);
     let mut library = app_library()?;
@@ -97,21 +98,23 @@ pub fn status(args: &StatusArgs, json: bool) -> Result<()> {
         &backup_root()?,
         &ids,
         status,
-        args.reset_position,
-        args.reset_time,
+        Resets {
+            position: args.reset_position,
+            time: args.reset_time,
+        },
     )?;
-    if json {
+    if output.is_json() {
         return print_json(&serde_json::json!({ "updated": n }));
     }
     println!("updated {n} books; eject to see the change");
     Ok(())
 }
 
-pub fn duplicates(mount: Option<&Path>, library: Option<PathBuf>, json: bool) -> Result<()> {
+pub fn duplicates(mount: Option<&Path>, library: Option<PathBuf>, output: Output) -> Result<()> {
     let kobo = find_kobo(mount)?;
     let mut lib = Library::open(library_root(library)?)?;
     let groups = device_duplicates(&mut lib, &kobo)?;
-    if json {
+    if output.is_json() {
         return print_json(&groups);
     }
     let titles: std::collections::HashMap<ContentId, DeviceBook> = kobo

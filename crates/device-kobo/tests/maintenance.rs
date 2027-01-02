@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 use parallax_device::ReadStatus;
 use parallax_device_kobo::DeviceOp;
 use parallax_device_kobo::{
-    KoboDevice, duplicate_collections, files_not_in_database, image_id_for,
+    KoboDevice, Resets, duplicate_collections, files_not_in_database, image_id_for,
     merge_duplicate_collections, missing_files, onboard_content_id, orphaned_images, qhash,
     remove_orphaned_images, set_read_status,
 };
@@ -70,7 +70,13 @@ fn reading_status_follows_kobo_utilities() {
     // Finished: status only; where the reader was is kept.
     let mut w = kobo.open_writer(&backups).unwrap();
     assert_eq!(
-        set_read_status(&mut w, &[cid(READING)], ReadStatus::Finished, false, false).unwrap(),
+        set_read_status(
+            &mut w,
+            &[cid(READING)],
+            ReadStatus::Finished,
+            Resets::default()
+        )
+        .unwrap(),
         1
     );
     w.close().unwrap();
@@ -80,7 +86,16 @@ fn reading_status_follows_kobo_utilities() {
 
     // Unread, starting over, reading time cleared.
     let mut w = kobo.open_writer(&backups).unwrap();
-    set_read_status(&mut w, &[cid(READING)], ReadStatus::Unread, true, true).unwrap();
+    set_read_status(
+        &mut w,
+        &[cid(READING)],
+        ReadStatus::Unread,
+        Resets {
+            position: true,
+            time: true,
+        },
+    )
+    .unwrap();
     w.close().unwrap();
     assert_eq!(row(&db), (0, 0, None, None, "true".into(), 0));
 
@@ -234,7 +249,7 @@ fn real_database_copy_survives_maintenance() {
     assert!(!reading.is_empty());
 
     let mut w = kobo.open_writer(&dir.path().join("backups")).unwrap();
-    set_read_status(&mut w, &reading, ReadStatus::Finished, false, false).unwrap();
+    set_read_status(&mut w, &reading, ReadStatus::Finished, Resets::default()).unwrap();
     w.transaction(merge_duplicate_collections).unwrap();
     // close() runs integrity_check and would restore the backup on failure.
     w.close().unwrap();

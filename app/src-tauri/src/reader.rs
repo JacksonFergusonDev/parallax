@@ -201,27 +201,40 @@ fn book_id(label: &str) -> CmdResult<BookId> {
         .ok_or_else(|| "not a reader window".to_owned())
 }
 
+/// Which build a reader window is in, as it changes its pages' addresses.
+#[derive(Clone, Copy)]
+struct Build {
+    windows: bool,
+    dev: bool,
+}
+
 /// The reader's own page and the frames it makes. Everything else is a book
 /// trying to take a frame somewhere else.
-fn may_navigate_for(url: &Url, is_windows: bool, is_dev: bool) -> bool {
+fn may_navigate_for(url: &Url, build: Build) -> bool {
     match url.scheme() {
         "tauri" => url.host_str() == Some("localhost"),
         "blob" => {
-            is_dev
+            build.dev
                 || url.path().starts_with("tauri://localhost/")
-                || (is_windows && url.path().starts_with("http://tauri.localhost/"))
+                || (build.windows && url.path().starts_with("http://tauri.localhost/"))
         }
         "about" => matches!(url.path(), "blank" | "srcdoc"),
         "http" => {
-            (is_dev && url.host_str() == Some("localhost"))
-                || (is_windows && url.host_str() == Some("tauri.localhost") && url.port().is_none())
+            (build.dev && url.host_str() == Some("localhost"))
+                || (build.windows
+                    && url.host_str() == Some("tauri.localhost")
+                    && url.port().is_none())
         }
         _ => false,
     }
 }
 
 fn may_navigate(url: &Url) -> bool {
-    may_navigate_for(url, cfg!(windows), tauri::is_dev())
+    let build = Build {
+        windows: cfg!(windows),
+        dev: tauri::is_dev(),
+    };
+    may_navigate_for(url, build)
 }
 
 /// Opens `id` in its own window, or brings that window forward, and with
@@ -637,7 +650,11 @@ mod tests {
     #[test]
     fn frames_stay_inside_the_reader() {
         let check = |url: &str, is_windows: bool, is_dev: bool| {
-            may_navigate_for(&url.parse().unwrap(), is_windows, is_dev)
+            let build = Build {
+                windows: is_windows,
+                dev: is_dev,
+            };
+            may_navigate_for(&url.parse().unwrap(), build)
         };
 
         // macOS / Linux release

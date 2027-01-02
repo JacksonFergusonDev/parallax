@@ -3,8 +3,8 @@ use std::path::{Path, PathBuf};
 
 use parallax_device::ReadStatus;
 use parallax_device_kobo::{
-    DeviceReport, Error, KoboDevice, add_to_collection, create_collection, remove_orphaned_images,
-    set_read_status, set_series,
+    DeviceReport, Error, KoboDevice, Resets, add_to_collection, create_collection,
+    remove_orphaned_images, set_read_status, set_series,
 };
 use rusqlite::{Connection, params};
 
@@ -91,8 +91,10 @@ fn exercise_writes(kobo: &KoboDevice, backups: &Path) {
         &mut writer,
         &[BOOK.to_owned().into()],
         ReadStatus::Unread,
-        true,
-        true,
+        Resets {
+            position: true,
+            time: true,
+        },
     )
     .unwrap();
     writer.close().unwrap();

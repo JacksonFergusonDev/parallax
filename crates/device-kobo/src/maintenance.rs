@@ -18,16 +18,23 @@ use crate::error::Result;
 use crate::state::{DeviceOp, LogEntry, Record};
 use crate::writer::DeviceWriter;
 
+/// What else [`set_read_status`] clears.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Resets {
+    /// Where the book was open and its percentage, as Nickel's own "Mark as
+    /// unread" does.
+    pub position: bool,
+    /// The reading time Nickel shows.
+    pub time: bool,
+}
+
 /// Sets books' reading status (features/metadata.py `do_update_metadata`).
-/// `reset_position` also clears where the book was open and its percentage,
-/// as Nickel's own "Mark as unread" does; `reset_time` clears the reading
-/// time Nickel shows. Returns how many books changed.
+/// Returns how many books changed.
 pub fn set_read_status(
     writer: &mut DeviceWriter,
     content_ids: &[ContentId],
     status: ReadStatus,
-    reset_position: bool,
-    reset_time: bool,
+    resets: Resets,
 ) -> Result<usize> {
     let code = status_code(status);
     let changed = writer.transaction(|tx| {
@@ -60,7 +67,7 @@ pub fn set_read_status(
                 "UPDATE content SET ReadStatus = ?2 WHERE ContentID = ?1 AND BookID IS NULL",
                 params![id, code],
             )?;
-            for (wanted, set) in [(reset_position, &position), (reset_time, &time)] {
+            for (wanted, set) in [(resets.position, &position), (resets.time, &time)] {
                 if wanted && !set.is_empty() {
                     tx.execute(
                         &format!(
@@ -75,10 +82,10 @@ pub fn set_read_status(
         Ok(n)
     })?;
     let mut detail = format!("marked {status}");
-    if reset_position {
+    if resets.position {
         detail.push_str(", position reset");
     }
-    if reset_time {
+    if resets.time {
         detail.push_str(", reading time reset");
     }
     writer.log(

@@ -6,13 +6,13 @@ use anyhow::Result;
 use parallax_core::kobo::stats::{KoReaderStats, reading_stats};
 
 use super::{app_library, find_kobo};
-use crate::output::{print_json, table};
+use crate::output::{Output, print_json, table};
 
-pub fn run(mount: Option<&Path>, json: bool) -> Result<()> {
+pub fn run(mount: Option<&Path>, output: Output) -> Result<()> {
     let kobo = find_kobo(mount)?;
     let mut library = app_library()?;
     let stats = reading_stats(&kobo, library.as_mut())?;
-    if json {
+    if output.is_json() {
         return print_json(&stats);
     }
     let hours = |secs: u64| format!("{:.1} h", secs as f64 / 3600.0);

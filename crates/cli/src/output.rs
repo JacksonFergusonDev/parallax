@@ -44,6 +44,20 @@ pub fn failure(label: &str) -> String {
     style(label).for_stderr().red().bold().to_string()
 }
 
+/// How a command prints what it did: for a person, or the JSON `--json` asks
+/// for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Output {
+    Text,
+    Json,
+}
+
+impl Output {
+    pub fn is_json(self) -> bool {
+        self == Self::Json
+    }
+}
+
 /// Prints what `--json` asks for.
 pub fn print_json<T: Serialize>(value: &T) -> Result<()> {
     println!("{}", serde_json::to_string_pretty(value)?);
@@ -71,8 +85,8 @@ pub struct Reporter {
 }
 
 impl Reporter {
-    pub fn new(json: bool) -> Self {
-        let bar = (!json && io::stderr().is_terminal()).then(|| {
+    pub fn new(output: Output) -> Self {
+        let bar = (!output.is_json() && io::stderr().is_terminal()).then(|| {
             let bar = ProgressBar::with_draw_target(None, ProgressDrawTarget::stderr());
             bar.set_style(
                 ProgressStyle::with_template(
@@ -84,7 +98,10 @@ impl Reporter {
             bar.enable_steady_tick(Duration::from_millis(100));
             bar
         });
-        Self { bar, quiet: json }
+        Self {
+            bar,
+            quiet: output.is_json(),
+        }
     }
 
     pub fn update(&self, done: usize, total: usize, message: &str) {
