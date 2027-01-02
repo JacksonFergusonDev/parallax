@@ -2,6 +2,7 @@
 
 use parallax_core::kindle::email::{self, EmailSettings};
 use parallax_core::transfer::{Progress, SendOutcome};
+use parallax_library::BookId;
 use serde::{Deserialize, Serialize};
 use tauri::{State, Webview};
 
@@ -75,7 +76,7 @@ pub async fn kindle_email_send(
     webview: Webview,
     progress: ReportTo<Progress>,
     state: State<'_, AppState>,
-    ids: Vec<i64>,
+    ids: Vec<BookId>,
 ) -> CmdResult<Vec<SendOutcome<email::BookError>>> {
     let progress = progress.open(webview);
     let mut library = state.library.clone();

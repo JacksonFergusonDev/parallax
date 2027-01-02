@@ -29,10 +29,10 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use parallax_device::{
-    Capabilities, DeviceAddress, DeviceInfo, DeviceKind, DeviceSerial, Transport,
+    Capabilities, DeviceAddress, DeviceInfo, DeviceKind, DevicePath, DeviceSerial, Transport,
 };
 
-pub use books::{KindleBook, MetaCache};
+pub use books::{KindleBook, MetaCache, content_id, path_of};
 pub use clippings::Clipping;
 pub use detect::{Connections, Unavailable};
 pub use storage::Storage;
@@ -168,7 +168,7 @@ impl KindleDevice {
 
     /// Entries in `documents/My Clippings.txt`.
     pub fn clippings(&self) -> Result<Vec<Clipping>> {
-        match self.storage.read(CLIPPINGS_FILE) {
+        match self.storage.read(&CLIPPINGS_FILE.into()) {
             Ok(data) => Ok(clippings::parse(&String::from_utf8_lossy(&data))),
             Err(Error::NotFound(_)) => Ok(Vec::new()),
             Err(Error::Io { source, .. }) if source.kind() == std::io::ErrorKind::NotFound => {
@@ -201,13 +201,13 @@ impl KindleDevice {
         transfer::send(self.storage(), book, progress)
     }
 
-    pub fn remove(&self, path: &str) -> Result<()> {
+    pub fn remove(&self, path: &DevicePath) -> Result<()> {
         self.check_connected()?;
         transfer::remove(self.storage(), path)
     }
 
     /// Reads a whole file, such as a book to add to the library.
-    pub fn read(&self, path: &str) -> Result<Vec<u8>> {
+    pub fn read(&self, path: &DevicePath) -> Result<Vec<u8>> {
         self.storage.read(path)
     }
 

@@ -1,4 +1,5 @@
 // Adding books: from files, calibre and the watched folder.
+import type { BookId } from "./bindings";
 import { write } from "./cached";
 import { call, on, progressArgs, type ReportBookProgress } from "./ipc";
 
@@ -13,7 +14,7 @@ export const importBooks = (
     ["library", "plans"],
   );
 
-export const reviewBooks = (ids: number[]) => call("library_review", { ids });
+export const reviewBooks = (ids: BookId[]) => call("library_review", { ids });
 export const calibreDefaultLibrary = () => call("calibre_default_library");
 export const calibrePreview = (path: string) =>
   call("calibre_preview", { path });

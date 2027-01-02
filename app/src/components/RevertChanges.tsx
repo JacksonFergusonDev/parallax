@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { ask } from "@tauri-apps/plugin-dialog";
 import type {
   BackupInfo,
+  ContentId,
   DeviceInfo,
   DeviceOp,
   LogEntry,
@@ -42,7 +43,7 @@ const when = (iso: string) =>
   });
 
 /** "KEpub/Dune - Frank Herbert.kepub.epub" → "Dune - Frank Herbert". */
-const bookName = (contentId: string) =>
+const bookName = (contentId: ContentId) =>
   (contentId.split("/").pop() ?? contentId).replace(/(\.kepub)?\.epub$/i, "");
 
 const KOBO_OPS: Record<Exclude<DeviceOp, "restore">, string> = {

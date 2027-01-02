@@ -8,6 +8,7 @@ use std::time::Duration;
 
 use parallax_comic::{Cbz, Manga};
 use parallax_epub::{Contributor, Epub, Identifier};
+use parallax_types::{BookId, FileHash};
 use rusqlite::params;
 use serde::Serialize;
 use tempfile::TempDir;
@@ -35,7 +36,7 @@ pub enum ImportOutcome {
     Added {
         book: Book,
         /// Another book with the same ISBN or title and first author.
-        possible_duplicate_of: Option<i64>,
+        possible_duplicate_of: Option<BookId>,
     },
     /// The exact same file is already in the library.
     AlreadyInLibrary { book: Book },
@@ -47,8 +48,8 @@ pub struct StagedBook(Staged);
 enum Staged {
     /// The exact same file was already there, as this book.
     InLibrary {
-        hash: String,
-        id: i64,
+        hash: FileHash,
+        id: BookId,
     },
     New(Box<NewBook>),
 }
@@ -58,7 +59,7 @@ struct NewBook {
     /// Holds `folder` until it's in place, and is deleted if it never is.
     _work: TempDir,
     folder: PathBuf,
-    hash: String,
+    hash: FileHash,
     file_size: u64,
     original_name: String,
     has_cover: bool,
@@ -117,7 +118,7 @@ pub fn stage_converted(
     library: &mut impl LibraryHandle,
     epub: &Path,
     original: &Path,
-    hash: String,
+    hash: FileHash,
 ) -> Result<StagedBook> {
     stage_new(library, hash, |staging, hash| {
         Work::new(staging)?.epub(epub, original, hash)
@@ -126,8 +127,8 @@ pub fn stage_converted(
 
 fn stage_new(
     library: &mut impl LibraryHandle,
-    hash: String,
-    read: impl FnOnce(&Path, String) -> Result<NewBook>,
+    hash: FileHash,
+    read: impl FnOnce(&Path, FileHash) -> Result<NewBook>,
 ) -> Result<StagedBook> {
     if let Some(known) = StagedBook::in_library(library, &hash)? {
         return Ok(known);
@@ -140,11 +141,11 @@ fn stage_new(
 impl StagedBook {
     /// The book already made from the file with this hash, if any, for looking
     /// before converting the file.
-    pub fn in_library(library: &mut impl LibraryHandle, hash: &str) -> Result<Option<Self>> {
+    pub fn in_library(library: &mut impl LibraryHandle, hash: &FileHash) -> Result<Option<Self>> {
         let known = library.with(|library| library.book_with_hash(hash))?;
         Ok(known.map(|book| {
             Self(Staged::InLibrary {
-                hash: hash.to_owned(),
+                hash: hash.clone(),
                 id: book.id,
             })
         }))
@@ -192,7 +193,7 @@ impl Work {
         Ok(())
     }
 
-    fn epub(self, epub: &Path, original: &Path, hash: String) -> Result<NewBook> {
+    fn epub(self, epub: &Path, original: &Path, hash: FileHash) -> Result<NewBook> {
         self.copy(epub, Format::Epub)?;
         let book = Epub::open(self.file(Format::Epub))?;
         let meta = book.metadata();
@@ -227,7 +228,7 @@ impl Work {
 
     /// Finishes a comic whose CBZ is in place, with metadata from its
     /// ComicInfo.xml or the name of `original`, the file it was made from.
-    fn comic(self, original: &Path, hash: String) -> Result<NewBook> {
+    fn comic(self, original: &Path, hash: FileHash) -> Result<NewBook> {
         let mut comic = Cbz::open(&self.file(Format::Cbz))?;
         let meta = comics::comic_meta(comic.comic_info(), &file_name(original));
         let cover = comic.read_page(comic.cover_index()).ok();
@@ -255,7 +256,7 @@ impl Work {
     fn finish(
         self,
         original: &Path,
-        hash: String,
+        hash: FileHash,
         cover: Option<&[u8]>,
         details: Details,
     ) -> Result<NewBook> {
@@ -338,10 +339,10 @@ impl Library {
                 HIGHEST_ID,
             ],
         )?;
-        let id = tx.last_insert_rowid();
+        let id = BookId::new(tx.last_insert_rowid());
         self.note_highest_id()?;
         // A folder no book claims would otherwise mix its files with this one's.
-        self.hold_book_dir(id, "", "")?;
+        self.hold_book_dir(id, None)?;
         let dir = book_dir(&self.root, id);
         let added = move_folder(&new.folder, &dir)
             .map_err(|e| io_err(&dir, e))

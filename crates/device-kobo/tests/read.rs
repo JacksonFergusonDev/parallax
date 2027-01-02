@@ -120,7 +120,7 @@ fn lists_books_like_calibre() {
         .find(|b| b.title.starts_with("The Lies"))
         .unwrap();
     assert_eq!(lies.author.as_deref(), Some("Scott Lynch"));
-    assert_eq!(lies.path.as_deref(), Some("KEpub/Fantasy/Lies.kepub.epub"));
+    assert_eq!(lies.path, Some("KEpub/Fantasy/Lies.kepub.epub".into()));
     assert!(lies.sideloaded);
     assert_eq!(lies.read_status, ReadStatus::Reading);
     assert_eq!(lies.percent_read, 42);

@@ -1,6 +1,6 @@
 // Changes to books on the connected device, noting what each did so that the
 // library shows it. Used by the library, the device's own view and the reviews.
-import type { DeviceInfo, Progress } from "../api/bindings";
+import type { BookId, ContentId, DeviceInfo, Progress } from "../api/bindings";
 import { ejectDevice, removeFromDevice } from "../api/devices";
 import type { ReportBookProgress } from "../api/ipc";
 import { updateBooks } from "../api/transfers";
@@ -27,7 +27,7 @@ export function deviceChanges({
 }) {
   const update = async (
     target: DeviceInfo,
-    ids: number[],
+    ids: BookId[],
     report?: (p: Progress) => void,
   ) => {
     const outcomes = await updateBooks(target.mount, ids, report);
@@ -42,7 +42,7 @@ export function deviceChanges({
 
   const remove = async (
     target: DeviceInfo,
-    contentIds: string[],
+    contentIds: ContentId[],
     report?: ReportBookProgress,
   ) => {
     try {

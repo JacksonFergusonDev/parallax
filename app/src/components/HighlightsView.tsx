@@ -309,7 +309,11 @@ export function HighlightsView({ active, library }: Props) {
           aria-label="Book"
           value={filters.book ?? ""}
           onChange={(e) =>
-            change({ book: e.target.value ? Number(e.target.value) : null })
+            change({
+              book:
+                options.books.find((b) => String(b.id) === e.target.value)
+                  ?.id ?? null,
+            })
           }
         >
           <option value="">All books</option>

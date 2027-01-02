@@ -1,9 +1,10 @@
 // Your library: listing, editing and removing books, and its snapshots.
 import type {
+  BookDetail,
+  BookId,
   BookSummary,
   GoodreadsMatch,
   LibraryBook,
-  BookDetail,
   MetadataEdit,
 } from "./bindings";
 import { coverSearchTag, peek, put, read, readCurrent, write } from "./cached";
@@ -24,14 +25,14 @@ export interface Book
 }
 
 export const listBooks = () => readCurrent("library_list", {}, ["library"]);
-export const bookDetail = (id: number) =>
+export const bookDetail = (id: BookId) =>
   readCurrent("library_book_detail", { id }, ["library"]);
-export const peekBookDetail = (id: number) =>
+export const peekBookDetail = (id: BookId) =>
   peek("library_book_detail", { id });
-export const putBookDetail = (id: number, detail: BookDetail) =>
+export const putBookDetail = (id: BookId, detail: BookDetail) =>
   put("library_book_detail", { id }, detail, ["library"]);
 export const setComicKind = (
-  id: number,
+  id: BookId,
   kind: Book["kind"],
   direction: Book["direction"],
 ) =>
@@ -39,15 +40,15 @@ export const setComicKind = (
     "library",
     "plans",
   ]);
-export const comicSpreads = (id: number) =>
+export const comicSpreads = (id: BookId) =>
   read("library_comic_spreads", { id }, ["library"]);
-export const updateBook = (id: number, edit: MetadataEdit) =>
+export const updateBook = (id: BookId, edit: MetadataEdit) =>
   write("library_update", { id, edit }, [
     "library",
     "plans",
     coverSearchTag(id),
   ]);
-export const removeBooks = (ids: number[], report?: ReportBookProgress) =>
+export const removeBooks = (ids: BookId[], report?: ReportBookProgress) =>
   write("library_remove", { ids, ...progressArgs(report) }, [
     "library",
     "plans",

@@ -1,11 +1,12 @@
 // Reads the main window keeps for a while, and the changes that make it read
 // them again. Each read names the tags it depends on; each write names the
 // tags it changes.
+import type { BookId, DeviceAddress } from "./bindings";
 import { call, type Answer, type Args, type Command } from "./ipc";
 import { readCache } from "../readCache";
 
-export const deviceTag = (mount: string) => `device:${mount}`;
-export const coverSearchTag = (id: number) => `cover-search:${id}`;
+export const deviceTag = (mount: DeviceAddress) => `device:${mount}`;
+export const coverSearchTag = (id: BookId) => `cover-search:${id}`;
 
 export const read = <C extends Command>(
   command: C,

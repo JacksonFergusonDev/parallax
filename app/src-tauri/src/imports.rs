@@ -5,7 +5,7 @@ use std::path::PathBuf;
 use parallax_convert::amazon::ChildProcess;
 use parallax_core::ingest::import_path;
 use parallax_core::review::{Review, review};
-use parallax_library::{ImportOutcome, LibraryHandle};
+use parallax_library::{BookId, ImportOutcome, LibraryHandle};
 use serde::Serialize;
 use tauri::{State, Webview};
 
@@ -60,7 +60,7 @@ pub async fn library_import(
 
 /// What's worth raising about books just added.
 #[tauri::command]
-pub async fn library_review(state: State<'_, AppState>, ids: Vec<i64>) -> CmdResult<Review> {
+pub async fn library_review(state: State<'_, AppState>, ids: Vec<BookId>) -> CmdResult<Review> {
     let mut library = state.library.clone();
     blocking(move || review(&mut library, &ids).map_err(err)).await
 }

@@ -1,14 +1,15 @@
 import { describe, expect, it } from "vitest";
 import { describeRepairs, groupFindings } from "./checks";
+import { bookIds } from "./dev/ids";
 
 describe("groupFindings", () => {
   it("puts problems before notes in a fixed order", () => {
     const groups = groupFindings([
-      { check: "embedded_fonts", book_ids: [1], detail: "" },
-      { check: "small_cover", book_ids: [2], detail: "500×750" },
-      { check: "series_gap", book_ids: [3, 4], detail: "X: #2 missing" },
-      { check: "drm", book_ids: [5], detail: "" },
-      { check: "small_cover", book_ids: [6], detail: "600×900" },
+      { check: "embedded_fonts", book_ids: bookIds(1), detail: "" },
+      { check: "small_cover", book_ids: bookIds(2), detail: "500×750" },
+      { check: "series_gap", book_ids: bookIds(3, 4), detail: "X: #2 missing" },
+      { check: "drm", book_ids: bookIds(5), detail: "" },
+      { check: "small_cover", book_ids: bookIds(6), detail: "600×900" },
     ]);
     expect(groups.map((g) => [g.kind, g.findings.length])).toEqual([
       ["drm", 1],

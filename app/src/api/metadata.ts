@@ -1,12 +1,17 @@
 // Looking up book details.
-import type { Accepted, ImportProgress } from "./bindings";
+import type {
+  Accepted,
+  BookId,
+  DeviceAddress,
+  ImportProgress,
+} from "./bindings";
 import { write } from "./cached";
 import { call, on } from "./ipc";
 
 /** Looks up book metadata; `mount` adds a connected Kobo's clues. */
 export const enhancePropose = (
-  ids: number[],
-  mount: string | null,
+  ids: BookId[],
+  mount: DeviceAddress | null,
   metronIssue?: number,
 ) => call("enhance_propose", { ids, mount, metronIssue });
 export const enhanceApply = (accepted: Accepted[]) =>

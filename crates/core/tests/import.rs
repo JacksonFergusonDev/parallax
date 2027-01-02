@@ -9,7 +9,7 @@ use parallax_core::kobo::catalog::books_on_device;
 use parallax_core::kobo::import::import_from_device;
 use parallax_core::kobo::reading::sync_reading;
 use parallax_device_kobo::KoboDevice;
-use parallax_library::Library;
+use parallax_library::{BookId, Library};
 use parallax_types::AnnotationKind;
 use rusqlite::Connection;
 use zip::ZipArchive;
@@ -53,7 +53,7 @@ type Row<'a> = (
     &'a str,
     Option<&'a str>,
     Option<&'a str>,
-    i64,
+    BookId,
 );
 
 /// A Kobo with a kepubified sideload (series set by calibre), a DRM-protected
@@ -87,7 +87,7 @@ fn fake_kobo(root: &Path) -> KoboDevice {
             "Parallax Test Book",
             Some("Test Saga"),
             Some("3"),
-            -1,
+            BookId::new(-1),
         ),
         (
             cid(DRM),
@@ -96,7 +96,7 @@ fn fake_kobo(root: &Path) -> KoboDevice {
             "Locked",
             None,
             None,
-            -1,
+            BookId::new(-1),
         ),
         (
             cid(PDF),
@@ -105,7 +105,7 @@ fn fake_kobo(root: &Path) -> KoboDevice {
             "Strip",
             None,
             None,
-            -1,
+            BookId::new(-1),
         ),
         (
             STORE.to_owned(),
@@ -114,7 +114,7 @@ fn fake_kobo(root: &Path) -> KoboDevice {
             "Store Book",
             None,
             None,
-            1,
+            BookId::new(1),
         ),
     ];
     for (id, mime, user, title, series, number, access) in rows {
@@ -259,7 +259,7 @@ fn a_book_is_only_linked_by_id_if_it_is_the_same_one() {
         book.id
     };
     let id = import(&mut library).id;
-    kobo.send_file_for(&fixture("minimal-v4.kepub.epub"), KEPUB, Some(id))
+    kobo.send_file_for(&fixture("minimal-v4.kepub.epub"), &KEPUB.into(), Some(id))
         .unwrap();
 
     // The id is another book's by now: the one on the Kobo is added.
@@ -267,7 +267,7 @@ fn a_book_is_only_linked_by_id_if_it_is_the_same_one() {
     let only = [cid(KEPUB).into()];
     let run = |library: &mut Library| {
         let outcomes = import_from_device(library, &kobo, Some(&only), |_, _, _| {}).unwrap();
-        outcome_for(&outcomes, &only[0]).clone()
+        outcome_for(&outcomes, only[0].as_str()).clone()
     };
     let DeviceImport::Added { book_id } = run(&mut library) else {
         panic!("linked to another book");

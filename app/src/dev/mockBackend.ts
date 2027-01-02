@@ -6,13 +6,15 @@ import type { Channel } from "@tauri-apps/api/core";
 import { mockIPC, mockWindows } from "@tauri-apps/api/mocks";
 import type {
   BackupPolicy,
+  BookId,
+  ContentId,
   DeviceBook,
-  DeviceInfo,
   DeviceImportOutcome,
+  DeviceInfo,
   EmailSettings,
   Finding,
-  Issue,
   GoodreadsMatch,
+  Issue,
   LibraryBook,
   LibraryDuplicateGroup,
   ListedBookSummary,
@@ -30,6 +32,18 @@ import { emptyInsights, goodreadsBook, mockInsights } from "./goodreadsMock";
 import { mockHighlights } from "./highlightsMock";
 import { mockSearch } from "./mockSearch";
 import { syntheticBooks } from "./syntheticLibrary";
+import {
+  bookId,
+  bookIds,
+  calibreId,
+  contentId,
+  deviceAddress,
+  devicePath,
+  deviceSerial,
+  fileHash,
+  highlightId,
+  ruleId,
+} from "./ids";
 
 const PALETTE = [
   "#2f6f5e",
@@ -79,7 +93,7 @@ const SAMPLE: [string, string, string | null, string | null, string[]][] = [
 
 let books: LibraryBook[] = SAMPLE.map(
   ([title, author, series, index, tags], i) => ({
-    id: i + 1,
+    id: bookId(i + 1),
     title,
     authors: [author],
     series,
@@ -113,7 +127,7 @@ let books: LibraryBook[] = SAMPLE.map(
     reading:
       i === 2
         ? {
-            device_serial: "N000000000001",
+            device_serial: deviceSerial("N000000000001"),
             status: "reading" as const,
             percent: 42,
             last_read: "2026-10-29T20:00:00Z",
@@ -122,7 +136,7 @@ let books: LibraryBook[] = SAMPLE.map(
           }
         : i === 4
           ? {
-              device_serial: "N000000000001",
+              device_serial: deviceSerial("N000000000001"),
               status: "finished" as const,
               percent: 100,
               last_read: "2026-09-01T20:00:00Z",
@@ -136,7 +150,7 @@ let books: LibraryBook[] = SAMPLE.map(
 // A second copy of Dune, for duplicate review.
 books.push({
   ...books.find((b) => b.title === "Dune")!,
-  id: books.length + 1,
+  id: bookId(books.length + 1),
   title: "Dune: Deluxe Edition",
   series: null,
   series_index: null,
@@ -156,7 +170,7 @@ for (const [series, volume, kind] of [
   const title = `${series} Vol. ${volume}`;
   books.push({
     ...books[0],
-    id,
+    id: bookId(id),
     title,
     series,
     series_index: volume,
@@ -184,7 +198,7 @@ for (const [title, series, volume] of [
   const id = books.length + 1;
   books.push({
     ...books.find((b) => b.series === "The Glass Harbor")!,
-    id,
+    id: bookId(id),
     title,
     series,
     series_index: volume,
@@ -228,7 +242,7 @@ const showcase = (window as { __PARALLAX_SHOWCASE__?: ShowcaseBook[] })
 if (showcase) {
   books = showcase.map((b, i) => ({
     ...bookTemplate,
-    id: i + 1,
+    id: bookId(i + 1),
     title: b.title,
     authors: b.authors,
     series: b.series ?? null,
@@ -250,7 +264,7 @@ if (showcase) {
       b.reading === undefined
         ? null
         : {
-            device_serial: "N000000000001",
+            device_serial: deviceSerial("N000000000001"),
             status: b.reading === "finished" ? "finished" : "reading",
             percent: b.reading === "finished" ? 100 : b.reading,
             last_read: "2026-11-08T20:00:00Z",
@@ -280,8 +294,10 @@ const kindleDevice: DeviceInfo = {
   kind: "kindle",
   model: "Kindle Paperwhite 6",
   firmware: kindleMode === "drive" ? "" : "5.18.1",
-  serial: "G0033W0000000000",
-  mount: kindleMode === "drive" ? "/Volumes/Kindle" : "mtp:G0033W0000000000",
+  serial: deviceSerial("G0033W0000000000"),
+  mount: deviceAddress(
+    kindleMode === "drive" ? "/Volumes/Kindle" : "mtp:G0033W0000000000",
+  ),
   transport: kindleMode === "drive" ? "drive" : "mtp",
   capabilities: {
     native_collections: false,
@@ -315,8 +331,8 @@ const koboDevice: DeviceInfo = {
       ? "Kobo Clara BW"
       : "Kobo Libra 2",
   firmware: "4.38.23697",
-  serial: "N000000000001",
-  mount: "/Volumes/KOBOeReader",
+  serial: deviceSerial("N000000000001"),
+  mount: deviceAddress("/Volumes/KOBOeReader"),
   capabilities: {
     native_collections: true,
     series: true,
@@ -337,14 +353,14 @@ const dismissed = new Set<string>();
 const settings = new Map<string, string>();
 const health = { missing: true, duplicates: true, images: 23 };
 /** A few library books on Goodreads shelves, by library id. */
-const goodreadsMatches = new Map<number, GoodreadsMatch>(
+const goodreadsMatches = new Map<BookId, GoodreadsMatch>(
   [
     [0, "read", 5, ["favorites"]],
     [1, "read", 4, []],
     [3, "currently_reading", null, []],
     [6, "to_read", null, ["sci-fi"]],
   ].map(([i, shelf, rating, shelves]) => [
-    books[i as number]?.id ?? (i as number),
+    books[i as number]?.id ?? bookId(i as number),
     {
       goodreads_id: `gr${i}`,
       shelf: shelf as GoodreadsMatch["shelf"],
@@ -355,9 +371,9 @@ const goodreadsMatches = new Map<number, GoodreadsMatch>(
   ]),
 );
 
-const onDevice = new Map<number, string>([
-  [3, "2026-10-01T00:00:00Z"],
-  [5, "2026-10-01T00:00:00Z"],
+const onDevice = new Map<BookId, string>([
+  [bookId(3), "2026-10-01T00:00:00Z"],
+  [bookId(5), "2026-10-01T00:00:00Z"],
 ]);
 // A comic that was on the Kobo as its original CBZ before it was added to
 // the library, so updating it changes only its details.
@@ -365,9 +381,9 @@ const onDevice = new Map<number, string>([
 const originalComic = books.find((b) => b.title === "Signal Fires Vol. 1")?.id;
 if (originalComic !== undefined)
   onDevice.set(originalComic, "2026-10-01T00:00:00Z");
-const pendingImport = new Set<number>();
-const deviceOnlyBooks = new Map<number, LibraryBook>();
-const shelves = new Map<string, Set<string>>([["Favourites", new Set()]]);
+const pendingImport = new Set<BookId>();
+const deviceOnlyBooks = new Map<BookId, LibraryBook>();
+const shelves = new Map<string, Set<ContentId>>([["Favourites", new Set()]]);
 // `?shelves=N` adds N collections, some with long names, to check the sidebar.
 for (
   let i = 1;
@@ -380,10 +396,10 @@ for (
       : `27 of 1987 Locus Award for All-Time Best Fantasy Novel ${i}`,
     new Set(),
   );
-const shelvesOf = (id: string) =>
+const shelvesOf = (id: ContentId) =>
   [...shelves].filter(([, ids]) => ids.has(id)).map(([n]) => n);
 let rules: Rule[] = [
-  { id: 1, kind: "series", enabled: true, min_books: 2, prefix: "" },
+  { id: ruleId(1), kind: "series", enabled: true, min_books: 2, prefix: "" },
 ];
 let nextRuleId = 2;
 /** Books on the mock device with what rules look at. */
@@ -391,7 +407,7 @@ const ruleItems = () => [
   ...books
     .filter((b) => onDevice.has(b.id))
     .map((b) => ({
-      id: contentId(b.id),
+      id: koboContentId(b.id),
       title: b.title,
       series: b.series,
       authors: b.authors,
@@ -406,7 +422,7 @@ const ruleItems = () => [
   })),
 ];
 function mockPlan() {
-  const groups = new Map<string, { ids: string[]; titles: string[] }>();
+  const groups = new Map<string, { ids: ContentId[]; titles: string[] }>();
   for (const r of rules.filter((x) => x.enabled)) {
     const byKey = new Map<string, typeof items>();
     const items = ruleItems();
@@ -442,19 +458,20 @@ function mockPlan() {
       titles: g.titles,
     }));
 }
-const contentId = (id: number) =>
-  `file:///mnt/onboard/KEpub/book-${id}.kepub.epub`;
+const koboContentId = (id: BookId) =>
+  contentId(`file:///mnt/onboard/KEpub/book-${id}.kepub.epub`);
 // `?onkobo=N` puts the first N books on the mock device. Some await import and
 // are in a collection, which makes their list rows taller than the rest.
 for (
-  let id = 1;
-  id <= Number(new URLSearchParams(location.search).get("onkobo"));
-  id++
+  let n = 1;
+  n <= Number(new URLSearchParams(location.search).get("onkobo"));
+  n++
 ) {
+  const id = bookId(n);
   onDevice.set(id, "2026-10-01T00:00:00Z");
   if (id % 150 === 0) {
     pendingImport.add(id);
-    shelves.get("Favourites")!.add(contentId(id));
+    shelves.get("Favourites")!.add(koboContentId(id));
   }
 }
 let storeBooks: DeviceBook[] = [
@@ -469,10 +486,10 @@ let storeBooks: DeviceBook[] = [
   ],
   ["Underland", "Robert Macfarlane", "unread", 0, null],
 ].map(([title, author, status, pct, last], i) => ({
-  id: `file:///mnt/onboard/KEpub/Nonfiction/${title}.kepub.epub`,
+  id: contentId(`file:///mnt/onboard/KEpub/Nonfiction/${title}.kepub.epub`),
   title: title as string,
   author: author as string,
-  path: `KEpub/Nonfiction/${title}.kepub.epub`,
+  path: devicePath(`KEpub/Nonfiction/${title}.kepub.epub`),
   sideloaded: true,
   series: i === 2 ? "Bobiverse" : null,
   series_number: i === 2 ? "1" : null,
@@ -487,7 +504,7 @@ let storeBooks: DeviceBook[] = [
   collections: [],
 }));
 /** A book as the app answers with it. */
-const answer = (id: number): LibraryBook => {
+const answer = (id: BookId): LibraryBook => {
   const book = books.find((b) => b.id === id);
   if (!book) throw `no book with id ${id}`;
   return book;
@@ -605,11 +622,12 @@ export function installMockBackend(label = "main") {
           ? [
               {
                 book_id: book.id,
-                device_path:
+                device_path: devicePath(
                   book.id === originalComic
                     ? `Comics/${book.title}.cbz`
                     : `KEpub/book-${book.id}.kepub.epub`,
-                content_id: contentId(book.id),
+                ),
+                content_id: koboContentId(book.id),
                 sent_at: sentAt,
                 stale: book.modified_at > sentAt,
                 original_comic: book.id === originalComic,
@@ -627,12 +645,14 @@ export function installMockBackend(label = "main") {
           .map((b): DeviceBook => ({
             cover: null,
             pending_import: pendingImport.has(b.id),
-            id: contentId(b.id),
+            id: koboContentId(b.id),
             title: b.title,
             author: b.authors.join(", "),
-            path: kindle
-              ? `documents/book-${b.id}.azw3`
-              : `KEpub/book-${b.id}.kepub.epub`,
+            path: devicePath(
+              kindle
+                ? `documents/book-${b.id}.azw3`
+                : `KEpub/book-${b.id}.kepub.epub`,
+            ),
             sideloaded: true,
             series: kindle ? null : b.series,
             series_number: kindle ? null : b.series_index,
@@ -673,7 +693,7 @@ export function installMockBackend(label = "main") {
       if (ids.some((id) => id.includes("Old Book"))) health.missing = false;
       storeBooks = storeBooks.filter((b) => !ids.includes(b.id));
       const copies = new Map(
-        [...onDevice.keys()].map((id) => [contentId(id), id]),
+        [...onDevice.keys()].map((id) => [koboContentId(id), id]),
       );
       for (const content of ids) {
         const id = copies.get(content);
@@ -686,7 +706,8 @@ export function installMockBackend(label = "main") {
       return ids.map((content_id) => ({
         content_id,
         book_id:
-          books.find((book) => contentId(book.id) === content_id)?.id ?? null,
+          books.find((book) => koboContentId(book.id) === content_id)?.id ??
+          null,
         result: { Ok: null },
       }));
     },
@@ -701,7 +722,7 @@ export function installMockBackend(label = "main") {
     async folder_groups() {
       return [
         { folder: "Nonfiction", content_ids: storeBooks.map((b) => b.id) },
-        { folder: "Classics", content_ids: [contentId(5)] },
+        { folder: "Classics", content_ids: [koboContentId(bookId(5))] },
       ];
     },
 
@@ -749,7 +770,7 @@ export function installMockBackend(label = "main") {
         a.progress?.onmessage({
           stage: "done",
           ...base,
-          device_path: kindleEmail.to,
+          device_path: devicePath(kindleEmail.to),
         });
       }
       return ids.map((id) => ({
@@ -757,8 +778,8 @@ export function installMockBackend(label = "main") {
         book_id: id,
         result: {
           Ok: {
-            device_path: kindleEmail.to,
-            content_id: "",
+            device_path: devicePath(kindleEmail.to),
+            content_id: contentId(""),
             bytes: 1_000_000,
             skipped_pages: [],
             details_only: false,
@@ -796,7 +817,7 @@ export function installMockBackend(label = "main") {
     },
 
     async rules_save(a) {
-      const rule = { ...a.rule, id: a.id ?? nextRuleId++ };
+      const rule = { ...a.rule, id: a.id ?? ruleId(nextRuleId++) };
       rules = [...rules.filter((r) => r.id !== rule.id), rule].sort(
         (x, y) => x.id - y.id,
       );
@@ -815,7 +836,7 @@ export function installMockBackend(label = "main") {
     async rules_apply() {
       const plan = mockPlan();
       for (const p of plan) {
-        const set = shelves.get(p.name) ?? new Set<string>();
+        const set = shelves.get(p.name) ?? new Set<ContentId>();
         p.content_ids.forEach((id) => set.add(id));
         shelves.set(p.name, set);
       }
@@ -847,10 +868,10 @@ export function installMockBackend(label = "main") {
     },
 
     async device_history() {
-      const written = (content_id: string, path: string): ManagedBook => ({
+      const written = (content_id: ContentId, path: string): ManagedBook => ({
         content_id,
-        path,
-        sha256: "",
+        path: devicePath(path),
+        sha256: fileHash(""),
         size: 1_000_000,
         first_written: "2026-10-31T09:12:00Z",
         last_written: "2026-10-31T09:12:00Z",
@@ -867,20 +888,20 @@ export function installMockBackend(label = "main") {
         device: {
           format: 1,
           device_id: "6f1c2b9e-3a1d-4c52-9a8e-2d1f0c7b5e44",
-          serial: "N418xxxxxxxx",
+          serial: deviceSerial("N418xxxxxxxx"),
           first_write: stamp("2026-10-31T09:12:00Z", "0.1.0"),
           last_write: stamp("2026-10-31T14:02:00Z", "0.1.0"),
         },
         books: [
-          written(contentId(1), "KEpub/Dune.kepub.epub"),
-          written(contentId(5), "KEpub/Pride.kepub.epub"),
+          written(koboContentId(bookId(1)), "KEpub/Dune.kepub.epub"),
+          written(koboContentId(bookId(5)), "KEpub/Pride.kepub.epub"),
         ],
         log: [
           {
             at: "2026-10-31T14:02:00Z",
             parallax_version: "0.1.0",
             op: "collection",
-            content_ids: [contentId(1)],
+            content_ids: [koboContentId(bookId(1))],
             detail: "add to “Favourites”",
             backup: "KoboReader-20261031-140200.000.sqlite",
           },
@@ -888,7 +909,7 @@ export function installMockBackend(label = "main") {
             at: "2026-10-31T13:40:00Z",
             parallax_version: "0.1.0",
             op: "replace",
-            content_ids: [contentId(5)],
+            content_ids: [koboContentId(bookId(5))],
             detail: "Pride and Prejudice",
             error: "the Kobo database is busy",
           },
@@ -896,11 +917,11 @@ export function installMockBackend(label = "main") {
             at: "2026-10-31T09:12:00Z",
             parallax_version: "0.1.0",
             op: "send",
-            content_ids: [contentId(1)],
+            content_ids: [koboContentId(bookId(1))],
           },
         ],
         problems: [],
-        changed: [contentId(5)],
+        changed: [koboContentId(bookId(5))],
         missing: [],
       };
     },
@@ -913,7 +934,7 @@ export function installMockBackend(label = "main") {
         a.progress?.onmessage({
           stage: "done",
           ...base,
-          device_path: "KEpub/x.kepub.epub",
+          device_path: devicePath("KEpub/x.kepub.epub"),
         });
         onDevice.set(id, new Date().toISOString());
       }
@@ -922,8 +943,8 @@ export function installMockBackend(label = "main") {
         book_id: id,
         result: {
           Ok: {
-            device_path: "KEpub/x.kepub.epub",
-            content_id: contentId(id),
+            device_path: devicePath("KEpub/x.kepub.epub"),
+            content_id: koboContentId(id),
             bytes: id === originalComic ? 0 : 1_000_000,
             skipped_pages: [],
             details_only: id === originalComic,
@@ -1007,7 +1028,7 @@ export function installMockBackend(label = "main") {
               at: "2026-11-05T12:00:01Z",
               parallax_version: "0.1.0",
               op: "remove",
-              content_ids: [contentId(1), contentId(5)],
+              content_ids: [koboContentId(bookId(1)), koboContentId(bookId(5))],
             },
           ],
           removed_files: 2,
@@ -1022,7 +1043,7 @@ export function installMockBackend(label = "main") {
               at: "2026-10-31T14:02:00Z",
               parallax_version: "0.1.0",
               op: "collection",
-              content_ids: [contentId(1)],
+              content_ids: [koboContentId(bookId(1))],
             },
           ],
           removed_files: 0,
@@ -1143,7 +1164,7 @@ export function installMockBackend(label = "main") {
             path,
             outcome: { Err: "not a valid EPUB: no container.xml" },
           };
-        const id = Math.max(...books.map((b) => b.id)) + 1;
+        const id = bookId(Math.max(...books.map((b) => b.id)) + 1);
         const book = {
           ...books[0],
           id,
@@ -1216,7 +1237,7 @@ export function installMockBackend(label = "main") {
         a.progress?.onmessage({
           stage: "done",
           ...base,
-          device_path: "KEpub/x.kepub.epub",
+          device_path: devicePath("KEpub/x.kepub.epub"),
         });
         onDevice.set(id, new Date().toISOString());
         pendingImport.add(id);
@@ -1231,8 +1252,8 @@ export function installMockBackend(label = "main") {
           book_id: id,
           result: {
             Ok: {
-              device_path: "KEpub/x.kepub.epub",
-              content_id: contentId(id),
+              device_path: devicePath("KEpub/x.kepub.epub"),
+              content_id: koboContentId(id),
               bytes: 1_000_000,
               skipped_pages: [],
               details_only: false,
@@ -1248,19 +1269,19 @@ export function installMockBackend(label = "main") {
           {
             from: "Sci-Fi",
             to: "Science Fiction",
-            book_ids: [1, 2, 3],
+            book_ids: bookIds(1, 2, 3),
             exact: true,
           },
           {
             from: "Non-Fiction",
             to: "Nonfiction",
-            book_ids: [4],
+            book_ids: bookIds(4),
             exact: true,
           },
           {
             from: "Space Opera",
             to: "Science Fiction",
-            book_ids: [2],
+            book_ids: bookIds(2),
             exact: false,
           },
         ],
@@ -1298,7 +1319,7 @@ export function installMockBackend(label = "main") {
         author: string,
         extra: Record<string, unknown>,
       ) => ({
-        content_id: title,
+        content_id: contentId(title),
         title,
         author,
         percent: 0,
@@ -1352,7 +1373,7 @@ export function installMockBackend(label = "main") {
         }),
       ];
       return {
-        device_serial: "N000",
+        device_serial: deviceSerial("N000"),
         taken_at: "2026-11-04T22:00:00Z",
         stats: {
           device_model: "Kobo Libra 2",
@@ -1398,13 +1419,13 @@ export function installMockBackend(label = "main") {
         await sleep(200);
       }
       return titles.map((title, i) => ({
-        calibre_id: i + 1,
+        calibre_id: calibreId(i + 1),
         title,
         result:
           i < 4
-            ? { Ok: { kind: "added", book_id: 100 + i } }
+            ? { Ok: { kind: "added", book_id: bookId(100 + i) } }
             : i === 4
-              ? { Ok: { kind: "matched", book_id: 1 } }
+              ? { Ok: { kind: "matched", book_id: bookId(1) } }
               : {
                   Ok: {
                     kind: "skipped",
@@ -1419,7 +1440,7 @@ export function installMockBackend(label = "main") {
       const all = [
         ...books
           .filter((b) => onDevice.has(b.id))
-          .map((b) => ({ id: contentId(b.id), title: b.title })),
+          .map((b) => ({ id: koboContentId(b.id), title: b.title })),
         ...storeBooks,
       ].filter((b) => !wanted || wanted.includes(b.id));
       const outcomes: DeviceImportOutcome[] = [];
@@ -1441,7 +1462,7 @@ export function installMockBackend(label = "main") {
           });
           continue;
         }
-        const id = Math.max(0, ...books.map((x) => x.id)) + 1;
+        const id = bookId(Math.max(0, ...books.map((x) => x.id)) + 1);
         const now = new Date().toISOString();
         books = [
           ...books,
@@ -1501,8 +1522,8 @@ export function installMockBackend(label = "main") {
         await sleep(40);
       }
       const findings: Finding[] = [
-        { check: "small_cover", book_ids: [2], detail: "521×850" },
-        { check: "small_cover", book_ids: [4], detail: "655×1000" },
+        { check: "small_cover", book_ids: bookIds(2), detail: "521×850" },
+        { check: "small_cover", book_ids: bookIds(4), detail: "655×1000" },
         ...books
           .filter((b) => !b.has_cover)
           .map((b): Finding => ({
@@ -1531,17 +1552,17 @@ export function installMockBackend(label = "main") {
           })),
         {
           check: "series_gap",
-          book_ids: [6, 7],
+          book_ids: bookIds(6, 7),
           detail: "Gentleman Bastard: #3 missing",
         },
         {
           check: "embedded_fonts",
-          book_ids: [1],
+          book_ids: bookIds(1),
           detail: "OEBPS/Fonts/Serif.otf",
         },
         {
           check: "clutter",
-          book_ids: [5],
+          book_ids: bookIds(5),
           detail: "__MACOSX/OEBPS/._c1.xhtml",
         },
       ];
@@ -1553,7 +1574,7 @@ export function installMockBackend(label = "main") {
         ? [
             {
               id: "a1",
-              device_serial: "N000000000001",
+              device_serial: deviceSerial("N000000000001"),
               source: "kobo",
               kind: "highlight",
               text: "I must not fear. Fear is the mind-killer.",
@@ -1566,7 +1587,7 @@ export function installMockBackend(label = "main") {
             },
             {
               id: "a2",
-              device_serial: "N000000000001",
+              device_serial: deviceSerial("N000000000001"),
               source: "kobo",
               kind: "note",
               text: "The spice must flow.",
@@ -1579,7 +1600,7 @@ export function installMockBackend(label = "main") {
             },
             {
               id: "a3",
-              device_serial: "N000000000001",
+              device_serial: deviceSerial("N000000000001"),
               source: "kobo",
               kind: "highlight",
               text: "He who controls the spice controls the universe.",
@@ -1592,7 +1613,7 @@ export function installMockBackend(label = "main") {
             },
             {
               id: "a4",
-              device_serial: "N000000000001",
+              device_serial: deviceSerial("N000000000001"),
               source: "kobo",
               kind: "bookmark",
               text: null,
@@ -1643,7 +1664,7 @@ export function installMockBackend(label = "main") {
       return mockHighlights(location.search)
         .filter((h) => h.book_id === a.id && h.sources[0] === "parallax")
         .map((h, id) => ({
-          id,
+          id: highlightId(id),
           cfi: h.place?.cfi ?? "",
           href: h.place?.href ?? "",
           fraction: h.place?.fraction ?? 0,
@@ -1666,16 +1687,20 @@ export function installMockBackend(label = "main") {
         missing_files: health.missing
           ? [
               {
-                path: "KEpub/Old Book.kepub.epub",
-                content_id: "file:///mnt/onboard/KEpub/Old Book.kepub.epub",
+                path: devicePath("KEpub/Old Book.kepub.epub"),
+                content_id: contentId(
+                  "file:///mnt/onboard/KEpub/Old Book.kepub.epub",
+                ),
                 title: "Old Book",
               },
             ]
           : [],
         not_imported: [
           {
-            path: "KEpub/Sent Today.kepub.epub",
-            content_id: "file:///mnt/onboard/KEpub/Sent Today.kepub.epub",
+            path: devicePath("KEpub/Sent Today.kepub.epub"),
+            content_id: contentId(
+              "file:///mnt/onboard/KEpub/Sent Today.kepub.epub",
+            ),
             title: "Sent Today.kepub.epub",
           },
         ],

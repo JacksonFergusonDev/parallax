@@ -1,6 +1,6 @@
 import { memo } from "react";
 import { GeneratedCover } from "./GeneratedCover";
-import type { DeviceBook } from "../api/bindings";
+import type { ContentId, DeviceBook } from "../api/bindings";
 import { statusLabel } from "../device";
 import { deviceStateLabel } from "../library";
 
@@ -10,7 +10,7 @@ interface Props {
   cover: string | null;
   pending?: "pending_import" | "updated";
   selected: boolean;
-  onSelect: (id: string, event: React.MouseEvent) => void;
+  onSelect: (id: ContentId, event: React.MouseEvent) => void;
 }
 
 export const DeviceCard = memo(function DeviceCard({

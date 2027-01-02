@@ -4,6 +4,7 @@ import { createRoot } from "react-dom/client";
 import { onTestFinished, vi } from "vitest";
 import type { DeviceInfo, OnDevice } from "../api/bindings";
 import type { Book } from "../api/library";
+import { bookId, contentId, deviceAddress, deviceSerial } from "../dev/ids";
 
 /** What `use` returns, as of its latest render. */
 export async function renderHook<P, R>(use: (props: P) => R, props: P) {
@@ -43,8 +44,8 @@ export function later<T>() {
 
 export const kobo = (serial = "one"): DeviceInfo => ({
   kind: "kobo",
-  mount: "/kobo",
-  serial,
+  mount: deviceAddress("/kobo"),
+  serial: deviceSerial(serial),
   model: "Kobo Clara",
   firmware: "4.38.23697",
   capabilities: {
@@ -62,7 +63,7 @@ export const kobo = (serial = "one"): DeviceInfo => ({
 
 export const book = (id: number): Book =>
   ({
-    id,
+    id: bookId(id),
     title: `Book ${id}`,
     authors: [],
     tags: [],
@@ -71,7 +72,7 @@ export const book = (id: number): Book =>
 
 export const copyOf = (id: number, stale = false): OnDevice =>
   ({
-    book_id: id,
-    content_id: `file:${id}`,
+    book_id: bookId(id),
+    content_id: contentId(`file:${id}`),
     stale,
   }) as Partial<OnDevice> as OnDevice;

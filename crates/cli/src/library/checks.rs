@@ -4,7 +4,7 @@ use anyhow::Result;
 use parallax_core::duplicates::library_duplicates;
 use parallax_core::health::check_library;
 use parallax_core::{review, tune_up};
-use parallax_library::Library;
+use parallax_library::{BookId, Library};
 
 use super::ids_or_all;
 use crate::output::{print_json, reasons_label, table};
@@ -29,14 +29,14 @@ pub fn check(lib: &mut Library, json: bool) -> Result<()> {
     Ok(())
 }
 
-pub fn repair(lib: &mut Library, ids: Vec<i64>, apply: bool, json: bool) -> Result<()> {
+pub fn repair(lib: &mut Library, ids: Vec<BookId>, apply: bool, json: bool) -> Result<()> {
     for &id in &ids {
         lib.book(id)?;
     }
     let ids = ids_or_all(lib, ids)?;
     let found = tune_up::repairable(lib, &ids)?;
     if apply {
-        let ids: Vec<i64> = found.iter().map(|f| f.book_id).collect();
+        let ids: Vec<BookId> = found.iter().map(|f| f.book_id).collect();
         tune_up::repair(lib, &ids)?;
     }
     if json {
@@ -60,7 +60,7 @@ pub fn repair(lib: &mut Library, ids: Vec<i64>, apply: bool, json: bool) -> Resu
     Ok(())
 }
 
-pub fn review(lib: &mut Library, ids: &[i64], json: bool) -> Result<()> {
+pub fn review(lib: &mut Library, ids: &[BookId], json: bool) -> Result<()> {
     for &id in ids {
         lib.book(id)?;
     }

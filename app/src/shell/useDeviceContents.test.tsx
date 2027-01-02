@@ -6,6 +6,7 @@ import { listCollections } from "../api/collections";
 import { booksOnDevice, deviceBooks } from "../api/devices";
 import { book, copyOf, kobo, later, renderHook } from "./testing";
 import { useDeviceContents } from "./useDeviceContents";
+import { bookIds } from "../dev/ids";
 
 vi.mock("../api/collections");
 vi.mock("../api/devices");
@@ -66,14 +67,14 @@ it("forgets what changed once the device goes", async () => {
   vi.mocked(booksOnDevice).mockResolvedValue([copyOf(1), copyOf(2)]);
   const { result, render } = await contentsOf(device);
   await act(async () => {
-    result.current.markUpdated(device, [1]);
-    result.current.markRemoved(device, [2]);
+    result.current.markUpdated(device, bookIds(1));
+    result.current.markRemoved(device, bookIds(2));
   });
   expect(books.map(result.current.stateOf)).toEqual(["updated", "removed"]);
   expect(result.current.ejectShowsChanges).toBe(true);
   await render({ device: null });
   // A batch that ends after the cable is pulled.
-  await act(async () => result.current.markUpdated(device, [1]));
+  await act(async () => result.current.markUpdated(device, bookIds(1)));
   expect(books.map(result.current.stateOf)).toEqual([undefined, undefined]);
   expect(result.current.ejectShowsChanges).toBe(false);
 });

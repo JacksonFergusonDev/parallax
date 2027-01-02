@@ -2,7 +2,12 @@ import { ActionMenu } from "./ActionMenu";
 import { GeneratedCover } from "./GeneratedCover";
 import { Fragment, useEffect, useState } from "react";
 import { open } from "@tauri-apps/plugin-dialog";
-import type { CoverInfo, MetadataEdit, MetadataField } from "../api/bindings";
+import type {
+  BookId,
+  CoverInfo,
+  MetadataEdit,
+  MetadataField,
+} from "../api/bindings";
 import {
   coverSrc,
   resetCover,
@@ -37,11 +42,11 @@ interface Props {
   cover: CoverInfo | null;
   /** Whether this build has the upscaling model. */
   canUpscale: boolean;
-  onSave: (id: number, edit: MetadataEdit) => Promise<void>;
+  onSave: (id: BookId, edit: MetadataEdit) => Promise<void>;
   /** Called with the updated book after a cover change. */
   onChanged: (book: Book) => void;
   /** Look up this book's metadata online. */
-  onEnhance: (id: number) => void;
+  onEnhance: (id: BookId) => void;
   /** Called after the Goodreads status, rating or shelves changed. */
   onGoodreadsChanged: () => void;
   onClose: () => void;

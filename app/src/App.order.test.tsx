@@ -10,6 +10,7 @@ import { goodreadsMatches } from "./api/goodreads";
 import { listBooks, updateBook } from "./api/library";
 import { readCache } from "./readCache";
 import type { Book } from "./api/library";
+import { bookId } from "./dev/ids";
 
 let drop: (event: unknown) => void;
 vi.mock("@tauri-apps/api/core", () => ({
@@ -129,10 +130,10 @@ describe("replies out of order", () => {
     const olderMatches = goodreadsMatches();
     await Promise.resolve();
     hold = false;
-    await updateBook(1, { title: "New title" } as never);
+    await updateBook(bookId(1), { title: "New title" } as never);
     await release();
     expect((await older)[0].title).toBe("New title");
-    expect((await olderMatches)[1].goodreads_id).toBe("New title");
+    expect((await olderMatches)[bookId(1)]?.goodreads_id).toBe("New title");
   });
 
   it("gives an older request the newer list when that arrives first", async () => {
@@ -140,7 +141,7 @@ describe("replies out of order", () => {
     const older = listBooks();
     await Promise.resolve();
     hold = false;
-    await updateBook(1, { title: "New title" } as never);
+    await updateBook(bookId(1), { title: "New title" } as never);
     hold = true;
     const newer = listBooks();
     await Promise.resolve();

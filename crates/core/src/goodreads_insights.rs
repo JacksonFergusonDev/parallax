@@ -14,6 +14,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use chrono::{Datelike, NaiveDate};
 use parallax_library::{GoodreadsImport, Library};
+use parallax_types::BookId;
 use serde::Serialize;
 
 use crate::goodreads::{self, Book, GoodreadsError, Shelf};
@@ -208,7 +209,7 @@ pub struct InsightBook {
     #[serde(flatten)]
     pub book: Book,
     /// Library books it matches.
-    pub library: Vec<i64>,
+    pub library: Vec<BookId>,
 }
 
 /// Today's date where you are, the day insights are worked out as of.
@@ -229,7 +230,7 @@ pub fn insights(lib: &Library, today: NaiveDate) -> Result<Insights, GoodreadsEr
 
 /// Insights from these books against this library, as of `today`.
 pub fn compute(books: &[Book], library: &[parallax_library::Book], today: NaiveDate) -> Insights {
-    let mut matches: HashMap<&str, Vec<i64>> = HashMap::new();
+    let mut matches: HashMap<&str, Vec<BookId>> = HashMap::new();
     let found = goodreads::library_matches(books, library);
     for (&library_id, m) in &found {
         matches

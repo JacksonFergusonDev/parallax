@@ -9,7 +9,7 @@ use std::path::Path;
 
 use chrono::{DateTime, NaiveDateTime, Utc};
 use parallax_device::{Collection, DeviceBook, ReadStatus};
-use parallax_types::{ContentId, DevicePath};
+use parallax_types::{ContentId, DevicePath, ImageId};
 use rusqlite::{Connection, OpenFlags, Row};
 
 use crate::error::{Error, Result};
@@ -21,8 +21,21 @@ pub const MIN_SUPPORTED_DB_VERSION: u32 = 53;
 pub const MAX_TESTED_DB_VERSION: u32 = 222;
 
 /// `ContentID` prefix of books in the device's internal storage.
-pub const ONBOARD_PREFIX: &str = "file:///mnt/onboard/";
+const ONBOARD_PREFIX: &str = "file:///mnt/onboard/";
 const SD_PREFIX: &str = "file:///mnt/sd/";
+
+/// The `ContentID` Nickel gives a book at `path` in the internal storage.
+pub fn onboard_content_id(path: &DevicePath) -> ContentId {
+    ContentId::new(format!("{ONBOARD_PREFIX}{path}"))
+}
+
+/// Where a book in the internal storage is, or `None` for one that isn't a
+/// file there, such as one from the Kobo store.
+pub fn onboard_path(id: &ContentId) -> Option<DevicePath> {
+    id.as_str()
+        .strip_prefix(ONBOARD_PREFIX)
+        .map(DevicePath::from)
+}
 
 pub struct KoboDb {
     conn: Connection,
@@ -106,7 +119,7 @@ impl KoboDb {
     }
 
     /// Nickel's cover cache identifiers, which can differ from the ContentID.
-    pub fn image_ids(&self) -> Result<HashMap<ContentId, String>> {
+    pub fn image_ids(&self) -> Result<HashMap<ContentId, ImageId>> {
         let mut stmt = self.conn.prepare(
             "SELECT ContentID, ImageId FROM content WHERE BookID IS NULL AND ImageId IS NOT NULL AND ImageId != ''",
         )?;
@@ -209,7 +222,7 @@ fn book_from_row(
     shelves: &HashMap<ContentId, Vec<String>>,
 ) -> rusqlite::Result<DeviceBook> {
     let id: ContentId = row.get("ContentID")?;
-    let path = id.strip_prefix(ONBOARD_PREFIX).map(DevicePath::from);
+    let path = onboard_path(&id);
     let percent: Option<i64> = row.get("___PercentRead")?;
     Ok(DeviceBook {
         title: row.get::<_, Option<String>>("Title")?.unwrap_or_default(),
@@ -258,6 +271,24 @@ pub fn parse_kobo_date(s: Option<String>) -> Option<DateTime<Utc>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_path_and_its_content_id_lead_to_each_other() {
+        let path = DevicePath::from("KEpub/50% _off_ – Ünïcode.kepub.epub");
+        let id = onboard_content_id(&path);
+        assert_eq!(
+            id,
+            "file:///mnt/onboard/KEpub/50% _off_ – Ünïcode.kepub.epub"
+        );
+        assert_eq!(onboard_path(&id), Some(path));
+        for elsewhere in [
+            "file:///mnt/sd/Dune.epub",
+            "4aa1b8d5-9f0c-4f3e-8a9e-0f0000000000",
+            "KEpub/Dune.epub",
+        ] {
+            assert_eq!(onboard_path(&elsewhere.into()), None);
+        }
+    }
 
     #[test]
     fn parses_nickel_dates() {

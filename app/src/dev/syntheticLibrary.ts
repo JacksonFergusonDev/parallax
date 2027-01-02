@@ -2,6 +2,7 @@
 // the Rust generator in crates/core/examples/large_library.rs closely enough
 // to time the interface; `?onkobo=N` puts N of them on the mock device.
 import type { LibraryBook } from "../api/bindings";
+import { bookId, deviceSerial } from "./ids";
 
 const ADJECTIVES =
   "Silent Crimson Lost Winter Hidden Broken Golden Last Pale Northern Burning Quiet Hollow Distant Iron Glass Salt Amber Forgotten Second".split(
@@ -85,7 +86,7 @@ export function syntheticBooks(
     const added = `20${20 + (id % 6)}-${String(1 + (id % 12)).padStart(2, "0")}-${String(1 + (id % 28)).padStart(2, "0")}T10:00:00Z`;
     return {
       ...template,
-      id,
+      id: bookId(id),
       title,
       authors: [author],
       series,
@@ -104,7 +105,7 @@ export function syntheticBooks(
       reading:
         state < 3
           ? {
-              device_serial: "N000000000001",
+              device_serial: deviceSerial("N000000000001"),
               status: state === 0 ? "finished" : "reading",
               percent: state === 0 ? 100 : 1 + next(98),
               last_read: added,

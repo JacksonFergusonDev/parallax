@@ -25,6 +25,7 @@ use parallax_library::{
 };
 use parallax_metadata::comics::{Catalog, CatalogRecord, IssueChoice, MatchError};
 use parallax_metadata::genres;
+use parallax_types::{BookId, ContentId};
 
 use crate::genres::folder_genre;
 use parallax_metadata::{CachedFetcher, Confidence, Fetch, FetchError, HttpFetcher, Lookup, Query};
@@ -67,7 +68,7 @@ pub struct ProposedAuthors {
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[cfg_attr(feature = "bindings", derive(specta::Type))]
 pub struct Proposal {
-    pub book_id: i64,
+    pub book_id: BookId,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub authors: Option<ProposedAuthors>,
     pub series: Option<ProposedSeries>,
@@ -149,10 +150,10 @@ pub struct ProposedDetails {
 }
 
 /// What the user accepted for one book.
-#[derive(Debug, Clone, Default, Deserialize)]
+#[derive(Debug, Clone, Deserialize)]
 #[cfg_attr(feature = "bindings", derive(specta::Type))]
 pub struct Accepted {
-    pub book_id: i64,
+    pub book_id: BookId,
     #[serde(default)]
     pub authors: Vec<String>,
     #[serde(default)]
@@ -171,13 +172,31 @@ pub struct Accepted {
     pub details_source: Option<String>,
 }
 
+impl Accepted {
+    /// Nothing for the book yet.
+    pub fn none(book_id: BookId) -> Self {
+        Self {
+            book_id,
+            authors: Vec::new(),
+            author_sources: Vec::new(),
+            series: None,
+            genres: Vec::new(),
+            details: None,
+            record: None,
+            series_source: None,
+            genre_sources: HashMap::new(),
+            details_source: None,
+        }
+    }
+}
+
 /// What a connected Kobo knows about library books, by library id.
 #[derive(Debug, Default)]
 pub struct DeviceClues {
     /// (series, number) Nickel shows.
-    series: HashMap<i64, (String, Option<String>)>,
+    series: HashMap<BookId, (String, Option<String>)>,
     /// The genre the book's folder names, by its standard name.
-    folder: HashMap<i64, &'static str>,
+    folder: HashMap<BookId, &'static str>,
 }
 
 impl DeviceClues {
@@ -189,18 +208,16 @@ impl DeviceClues {
         let copies = library
             .with(|library| library.device_copies(&device.version().serial))
             .unwrap_or_default();
-        let by_content: HashMap<&str, i64> = copies
-            .iter()
-            .map(|c| (c.content_id.as_str(), c.book_id))
-            .collect();
+        let by_content: HashMap<&ContentId, BookId> =
+            copies.iter().map(|c| (&c.content_id, c.book_id)).collect();
         Ok(Self::from_books(&books, &by_content))
     }
 
-    fn from_books(books: &[DeviceBook], library_ids: &HashMap<&str, i64>) -> Self {
+    fn from_books(books: &[DeviceBook], library_ids: &HashMap<&ContentId, BookId>) -> Self {
         let mut clues = Self::default();
         for book in books {
-            let folder = book.path.as_deref().and_then(folder_genre);
-            let Some(&id) = library_ids.get(book.id.as_str()) else {
+            let folder = book.path.as_ref().and_then(folder_genre);
+            let Some(&id) = library_ids.get(&book.id) else {
                 continue;
             };
             if let Some(series) = &book.series {
@@ -459,13 +476,13 @@ fn needs_lookup(book: &Book) -> bool {
 pub struct Options {
     general: parallax_metadata::Options,
     metron_token: Option<String>,
-    comic_files: HashMap<i64, PathBuf>,
-    selected_issue: Option<(i64, u64)>,
+    comic_files: HashMap<BookId, PathBuf>,
+    selected_issue: Option<(BookId, u64)>,
     authors_by_series: HashMap<String, Vec<String>>,
 }
 
 impl Options {
-    pub fn select_metron_issue(&mut self, book_id: i64, issue_id: u64) {
+    pub fn select_metron_issue(&mut self, book_id: BookId, issue_id: u64) {
         self.selected_issue = Some((book_id, issue_id));
     }
 }
@@ -810,7 +827,7 @@ mod tests {
 
     use super::*;
 
-    fn book(id: i64, series: Option<&str>, index: Option<&str>, tags: &[&str]) -> Book {
+    fn book(id: BookId, series: Option<&str>, index: Option<&str>, tags: &[&str]) -> Book {
         Book {
             id,
             title: "T".into(),
@@ -890,11 +907,15 @@ mod tests {
             device_book("b", "KEpub/Fantasy/b.kepub.epub", None),
             device_book("c", "KEpub/To read/c.kepub.epub", None),
         ];
-        let ids: HashMap<&str, i64> = [("a", 1), ("b", 2), ("c", 3)].into();
+        let ids: HashMap<&ContentId, BookId> = devices
+            .iter()
+            .zip(1..)
+            .map(|(book, id)| (&book.id, BookId::new(id)))
+            .collect();
         let clues = DeviceClues::from_books(&devices, &ids);
 
         let p = proposal(
-            &book(1, None, None, &[]),
+            &book(BookId::new(1), None, None, &[]),
             &clues,
             Some(&lookup(
                 Some(("Other", "9")),
@@ -917,7 +938,7 @@ mod tests {
 
         // A non-genre folder ("To read") isn't proposed.
         let p = proposal(
-            &book(3, None, None, &[]),
+            &book(BookId::new(3), None, None, &[]),
             &clues,
             Some(&lookup(None, &[("Fantasy", Confidence::Low)])),
         );
@@ -941,7 +962,7 @@ mod tests {
             confident,
         };
         let mut p = Proposal {
-            book_id: 1,
+            book_id: BookId::new(1),
             authors: Some(ProposedAuthors {
                 names: vec!["Ann".into()],
                 sources: vec![label.into()],
@@ -987,16 +1008,24 @@ mod tests {
         );
         // Already has a series, a genre tag under another name and a
         // description.
-        let mut full = book(1, Some("Dune"), Some("2"), &["sci-fi"]);
+        let mut full = book(BookId::new(1), Some("Dune"), Some("2"), &["sci-fi"]);
         assert!(needs_lookup(&full), "a missing description is a gap");
         full.description = Some("<p>Spice.</p>".into());
         assert!(!needs_lookup(&full));
         assert!(proposal(&full, &clues, Some(&found)).is_empty());
         // Same series without a number: only the number is proposed.
-        let p = proposal(&book(2, Some("dune"), None, &[]), &clues, Some(&found));
+        let p = proposal(
+            &book(BookId::new(2), Some("dune"), None, &[]),
+            &clues,
+            Some(&found),
+        );
         assert_eq!(p.series.unwrap().index.as_deref(), Some("2"));
         // A different series is never proposed over an existing one.
-        let p = proposal(&book(3, Some("Other"), None, &[]), &clues, Some(&found));
+        let p = proposal(
+            &book(BookId::new(3), Some("Other"), None, &[]),
+            &clues,
+            Some(&found),
+        );
         assert_eq!(p.series, None);
     }
 }

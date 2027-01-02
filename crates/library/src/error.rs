@@ -3,6 +3,10 @@
 use std::io;
 use std::path::{Path, PathBuf};
 
+use parallax_types::BookId;
+
+use crate::{HighlightId, RuleId};
+
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
     #[error("{path}: {source}")]
@@ -14,15 +18,15 @@ pub enum Error {
     #[error(transparent)]
     Comic(#[from] parallax_comic::Error),
     #[error("{0} isn't a comic, so it has no reading direction")]
-    NotAComic(i64),
+    NotAComic(BookId),
     #[error("no book with id {0}")]
-    NotFound(i64),
+    NotFound(BookId),
     #[error("no highlight with id {0} in this book")]
-    HighlightNotFound(i64),
+    HighlightNotFound(HighlightId),
     #[error("no grouping rule with id {0}")]
-    RuleNotFound(i64),
+    RuleNotFound(RuleId),
     #[error("metadata for book {0} changed while the lookup was being applied")]
-    MetadataChanged(i64),
+    MetadataChanged(BookId),
     #[error("title can't be empty")]
     EmptyTitle,
     #[error("not a supported image: {0}")]

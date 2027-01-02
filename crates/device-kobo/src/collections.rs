@@ -88,7 +88,7 @@ pub fn add_to_collection(tx: &Transaction, name: &str, content_ids: &[ContentId]
         let existing: Option<String> = tx
             .query_row(
                 "SELECT _IsDeleted FROM ShelfContent WHERE ShelfName = ?1 AND ContentId = ?2",
-                [name, id],
+                params![name, id],
                 |r| r.get(0),
             )
             .optional()?;
@@ -127,7 +127,7 @@ pub fn remove_from_collection(
     for id in content_ids {
         removed += tx.execute(
             "DELETE FROM ShelfContent WHERE ShelfName = ?1 AND ContentId = ?2",
-            [name, id],
+            params![name, id],
         )?;
     }
     if removed > 0 {

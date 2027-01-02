@@ -9,6 +9,7 @@ use std::path::{Path, PathBuf};
 use chrono::{DateTime, Utc};
 use md5::{Digest, Md5};
 use parallax_library::DeviceCopy;
+use parallax_types::{BookId, int_id};
 use rusqlite::{Connection, OpenFlags};
 use serde::Serialize;
 
@@ -26,16 +27,21 @@ pub enum KoReaderStats {
     Unavailable,
 }
 
+int_id! {
+    /// A book in KOReader's own statistics, which isn't its id in the library.
+    KoReaderBookId
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[cfg_attr(feature = "bindings", derive(specta::Type))]
 pub struct KoReaderBook {
-    pub id: i64,
+    pub id: KoReaderBookId,
     pub title: String,
     pub authors: Option<String>,
     pub time_secs: u64,
     pub last_open: Option<DateTime<Utc>>,
     /// Set only when the hash matches one linked library book on this Kobo.
-    pub library_book_id: Option<i64>,
+    pub library_book_id: Option<BookId>,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -88,7 +94,7 @@ fn load(mount: &Path, copies: &[DeviceCopy]) -> Result<Option<KoReaderStats>, Re
         let library_book_id = hash.and_then(|hash| {
             links
                 .get_or_insert_with(|| links_by_hash(&mount, copies))
-                .get(&hash.to_ascii_lowercase())
+                .get(&PartialMd5::recorded(&hash))
                 .copied()
                 .flatten()
         });
@@ -130,7 +136,19 @@ fn copy_file(source: &Path, destination: &Path) -> io::Result<()> {
     Ok(())
 }
 
-fn links_by_hash(mount: &Path, copies: &[DeviceCopy]) -> HashMap<String, Option<i64>> {
+/// What KOReader knows a file by: the MD5 of parts of it, in lowercase hex. It
+/// says nothing of the [`FileHash`](parallax_types::FileHash) in the library.
+#[derive(Debug, PartialEq, Eq, Hash)]
+struct PartialMd5(String);
+
+impl PartialMd5 {
+    /// The one KOReader recorded, which may be in capitals.
+    fn recorded(text: &str) -> Self {
+        Self(text.to_ascii_lowercase())
+    }
+}
+
+fn links_by_hash(mount: &Path, copies: &[DeviceCopy]) -> HashMap<PartialMd5, Option<BookId>> {
     let mut links = HashMap::new();
     for copy in copies {
         let Ok(Some(path)) = device_file(mount, &mount.join(&copy.device_path)) else {
@@ -155,7 +173,7 @@ fn links_by_hash(mount: &Path, copies: &[DeviceCopy]) -> HashMap<String, Option<
 /// successive powers of four, up to 1 GiB. The checksum identifies a device
 /// copy for this format and is never used as a security control.
 /// Format and CC0 vectors: <https://github.com/pid1/kosync-conformance/blob/main/vectors/vectors.json>.
-fn partial_md5(path: &Path) -> io::Result<String> {
+fn partial_md5(path: &Path) -> io::Result<PartialMd5> {
     let mut file = File::open(path)?;
     let file_len = file.metadata()?.len();
     let mut buffer = [0u8; 1024];
@@ -169,11 +187,12 @@ fn partial_md5(path: &Path) -> io::Result<String> {
         file.read_exact(&mut buffer[..length])?;
         digest.update(&buffer[..length]);
     }
-    Ok(digest
+    let hex = digest
         .finalize()
         .iter()
         .map(|byte| format!("{byte:02x}"))
-        .collect())
+        .collect();
+    Ok(PartialMd5(hex))
 }
 
 #[cfg(test)]
@@ -184,7 +203,7 @@ mod tests {
 
     const DIGEST: &str = "170a888db01c00d8fc3e5d8d84de5838";
 
-    fn linked_copy(book_id: i64, path: &str) -> DeviceCopy {
+    fn linked_copy(book_id: BookId, path: &str) -> DeviceCopy {
         DeviceCopy {
             book_id,
             device_path: path.to_owned().into(),
@@ -217,7 +236,7 @@ mod tests {
             .map(|i| u8::try_from((i * 31 + (i >> 8)) % 256).unwrap())
             .collect();
         fs::write(&book_path, &bytes).unwrap();
-        assert_eq!(partial_md5(&book_path).unwrap(), DIGEST);
+        assert_eq!(partial_md5(&book_path).unwrap().0, DIGEST);
         source
             .execute(
                 "INSERT INTO book VALUES (1, 'History', 'Author', 600, 1764133258, ?1),
@@ -231,14 +250,17 @@ mod tests {
         let initial_db = fs::read(&db).unwrap();
         let initial_wal = fs::read(&wal).unwrap();
         let before_entries = fs::read_dir(&settings).unwrap().count();
-        let copies = [linked_copy(8, book_name), linked_copy(9, "Missing.epub")];
+        let copies = [
+            linked_copy(BookId::new(8), book_name),
+            linked_copy(BookId::new(9), "Missing.epub"),
+        ];
         let Some(KoReaderStats::Available { books, total_secs }) = read(mount.path(), &copies)
         else {
             panic!("expected KOReader stats");
         };
         assert_eq!(total_secs, 660);
         assert_eq!(books.len(), 2);
-        assert_eq!(books[0].library_book_id, Some(8));
+        assert_eq!(books[0].library_book_id, Some(BookId::new(8)));
         assert_eq!(books[0].last_open.unwrap().timestamp(), 1_764_133_258);
         assert_eq!(books[1].title, "Gone from the device");
         assert_eq!(books[1].library_book_id, None);
@@ -248,7 +270,10 @@ mod tests {
         assert_eq!(fs::read(&wal).unwrap(), initial_wal);
         assert_eq!(fs::read_dir(&settings).unwrap().count(), before_entries);
 
-        let copies = [linked_copy(8, book_name), linked_copy(9, book_name)];
+        let copies = [
+            linked_copy(BookId::new(8), book_name),
+            linked_copy(BookId::new(9), book_name),
+        ];
         let Some(KoReaderStats::Available { books, .. }) = read(mount.path(), &copies) else {
             panic!("expected KOReader stats");
         };

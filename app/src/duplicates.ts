@@ -1,12 +1,18 @@
 // Turns duplicate groups from the backend into what the review shows.
 import type {
+  BookId,
+  ContentId,
   DeviceBook,
   DeviceDuplicateGroup,
   LibraryDuplicateGroup,
 } from "./api/bindings";
 import type { Book } from "./api/library";
 import { shortDate, statusLabel } from "./device";
-import type { ReviewGroup, ReviewMember } from "./components/DuplicateReview";
+import type {
+  ReviewGroup,
+  ReviewId,
+  ReviewMember,
+} from "./components/DuplicateReview";
 
 export function formatSize(bytes: number | null): string | null {
   if (bytes === null) return null;
@@ -18,20 +24,21 @@ const seriesLine = (series: string | null, index: string | null) =>
   series ? `${series}${index ? ` #${index}` : ""}` : null;
 
 /** Groups with fewer than two known books (stale data) are dropped. */
-const complete = (g: ReviewGroup | null): g is ReviewGroup =>
-  g !== null && g.members.length > 1;
+const complete = <Id extends ReviewId>(
+  g: ReviewGroup<Id> | null,
+): g is ReviewGroup<Id> => g !== null && g.members.length > 1;
 
 export function libraryReviewGroups(
   groups: LibraryDuplicateGroup[],
-  books: Map<number, Book>,
-  onKobo: (id: number) => boolean,
+  books: Map<BookId, Book>,
+  onKobo: (id: BookId) => boolean,
   cover: (b: Book) => string | null,
-): ReviewGroup[] {
+): ReviewGroup<BookId>[] {
   return groups
     .map((g) => ({
       key: g.key,
       reasons: g.reasons,
-      members: g.members.flatMap((m): ReviewMember[] => {
+      members: g.members.flatMap((m): ReviewMember<BookId>[] => {
         const b = books.get(m.book_id);
         if (!b) return [];
         const facts = [
@@ -48,7 +55,7 @@ export function libraryReviewGroups(
         ].filter((f): f is string => !!f);
         return [
           {
-            id: String(b.id),
+            id: b.id,
             title: b.title,
             subtitle: b.authors.join(", ") || "Unknown author",
             cover: cover(b),
@@ -63,14 +70,14 @@ export function libraryReviewGroups(
 
 export function deviceReviewGroups(
   groups: DeviceDuplicateGroup[],
-  books: Map<string, DeviceBook>,
+  books: Map<ContentId, DeviceBook>,
   cover: (b: DeviceBook) => string | null,
-): ReviewGroup[] {
+): ReviewGroup<ContentId>[] {
   return groups
     .map((g) => ({
       key: g.key,
       reasons: g.reasons,
-      members: g.members.flatMap((m): ReviewMember[] => {
+      members: g.members.flatMap((m): ReviewMember<ContentId>[] => {
         const b = books.get(m.content_id);
         if (!b) return [];
         const facts = [

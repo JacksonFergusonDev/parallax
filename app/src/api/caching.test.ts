@@ -23,6 +23,7 @@ import { importBooks } from "./imports";
 import { listBooks, updateBook } from "./library";
 import { allSettings, setSetting } from "./settings";
 import { sendBooks, updateBooks } from "./transfers";
+import { bookId, bookIds, contentIds, deviceAddress } from "../dev/ids";
 
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
 
@@ -34,10 +35,10 @@ describe("API read caching", () => {
 
   it("deduplicates library reads and invalidates metadata and cover searches after edits", async () => {
     await Promise.all([listBooks(), listBooks()]);
-    await searchCovers(1);
-    await updateBook(1, {} as MetadataEdit);
+    await searchCovers(bookId(1));
+    await updateBook(bookId(1), {} as MetadataEdit);
     await listBooks();
-    await searchCovers(1);
+    await searchCovers(bookId(1));
     expect(vi.mocked(invoke).mock.calls.map(([command]) => command)).toEqual([
       "library_list",
       "cover_search",
@@ -48,23 +49,23 @@ describe("API read caching", () => {
   });
 
   it.each([
-    ["send", () => sendBooks("a", [1])],
-    ["update", () => updateBooks("a", [1])],
-    ["remove", () => removeFromDevice("a", ["id"])],
-    ["collections", () => changeCollections("a", [])],
-    ["rules", () => rulesApply("a")],
-    ["tidy", () => tidyDevice("a")],
-    ["eject", () => ejectDevice("a")],
+    ["send", () => sendBooks(deviceAddress("a"), bookIds(1))],
+    ["update", () => updateBooks(deviceAddress("a"), bookIds(1))],
+    ["remove", () => removeFromDevice(deviceAddress("a"), contentIds("id"))],
+    ["collections", () => changeCollections(deviceAddress("a"), [])],
+    ["rules", () => rulesApply(deviceAddress("a"))],
+    ["tidy", () => tidyDevice(deviceAddress("a"))],
+    ["eject", () => ejectDevice(deviceAddress("a"))],
   ])("invalidates all related device reads after %s", async (_name, mutate) => {
-    await deviceBooks("a");
-    await deviceBooks("b");
-    await listCollections("a");
-    await deviceHistory("a");
+    await deviceBooks(deviceAddress("a"));
+    await deviceBooks(deviceAddress("b"));
+    await listCollections(deviceAddress("a"));
+    await deviceHistory(deviceAddress("a"));
     await mutate();
-    await deviceBooks("a");
-    await deviceBooks("b");
-    await listCollections("a");
-    await deviceHistory("a");
+    await deviceBooks(deviceAddress("a"));
+    await deviceBooks(deviceAddress("b"));
+    await listCollections(deviceAddress("a"));
+    await deviceHistory(deviceAddress("a"));
     const calls = vi.mocked(invoke).mock.calls;
     expect(
       calls.filter(
@@ -115,10 +116,12 @@ describe("API read caching", () => {
   });
 
   it("invalidates even when a write fails partway", async () => {
-    await deviceBooks("a");
+    await deviceBooks(deviceAddress("a"));
     vi.mocked(invoke).mockRejectedValueOnce(new Error("partial failure"));
-    await expect(sendBooks("a", [1])).rejects.toThrow("partial failure");
-    await deviceBooks("a");
+    await expect(sendBooks(deviceAddress("a"), bookIds(1))).rejects.toThrow(
+      "partial failure",
+    );
+    await deviceBooks(deviceAddress("a"));
     expect(
       vi
         .mocked(invoke)
@@ -132,9 +135,9 @@ describe("API read caching", () => {
       command === "list_devices" ? connected : [],
     );
     await listDevices();
-    await deviceBooks("a");
+    await deviceBooks(deviceAddress("a"));
     await listDevices();
-    await deviceBooks("a");
+    await deviceBooks(deviceAddress("a"));
     expect(
       vi
         .mocked(invoke)
@@ -144,10 +147,10 @@ describe("API read caching", () => {
     await listDevices();
     connected = [{ mount: "a", serial: "first" }] as DeviceInfo[];
     await listDevices();
-    await deviceBooks("a");
+    await deviceBooks(deviceAddress("a"));
     connected = [{ mount: "a", serial: "second" }] as DeviceInfo[];
     await listDevices();
-    await deviceBooks("a");
+    await deviceBooks(deviceAddress("a"));
     expect(
       vi
         .mocked(invoke)
@@ -158,10 +161,10 @@ describe("API read caching", () => {
   it("discards device data when detection fails", async () => {
     vi.mocked(invoke).mockResolvedValueOnce([{ mount: "a", serial: "first" }]);
     await listDevices();
-    await deviceBooks("a");
+    await deviceBooks(deviceAddress("a"));
     vi.mocked(invoke).mockRejectedValueOnce(new Error("detection failed"));
     await expect(listDevices()).rejects.toThrow("detection failed");
-    await deviceBooks("a");
+    await deviceBooks(deviceAddress("a"));
     expect(
       vi
         .mocked(invoke)
@@ -171,12 +174,12 @@ describe("API read caching", () => {
 
   it("invalidates rule previews after library and rule changes", async () => {
     await rulesList();
-    await rulesPreview("a");
+    await rulesPreview(deviceAddress("a"));
     await rulesSave(null, {} as RuleDraft);
     await rulesList();
-    await rulesPreview("a");
+    await rulesPreview(deviceAddress("a"));
     await importBooks(["book.epub"]);
-    await rulesPreview("a");
+    await rulesPreview(deviceAddress("a"));
     const calls = vi.mocked(invoke).mock.calls;
     expect(calls.filter(([command]) => command === "rules_list")).toHaveLength(
       2,

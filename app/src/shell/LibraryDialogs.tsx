@@ -1,6 +1,6 @@
 // The windows the library opens over itself, but for the ones that go through
 // books one by one (BookReviews).
-import type { DeviceInfo, ExportRequest } from "../api/bindings";
+import type { BookId, DeviceInfo, ExportRequest } from "../api/bindings";
 import { CalibreImport } from "../components/CalibreImport";
 import { ExportLibrary } from "../components/ExportLibrary";
 import { GoodreadsImport } from "../components/GoodreadsImport";
@@ -28,10 +28,10 @@ interface Props {
   /** How many selected books a new collection would start with. */
   collecting: number;
   onNewCollection: (name: string) => Promise<void>;
-  onExport: (ids: number[], request: ExportRequest) => void;
+  onExport: (ids: BookId[], request: ExportRequest) => void;
   /** Books were added, to be looked over. */
   onAdded: ReviewQueue["add"];
-  onShowBook: (id: number) => void;
+  onShowBook: (id: BookId) => void;
   onReverted: () => void;
   /** Books were fixed: everything showing them should catch up. */
   onFixed: () => void;

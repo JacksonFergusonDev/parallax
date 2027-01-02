@@ -1,6 +1,6 @@
 // Removing books from the library, and from the connected device if you say so.
 import { ask, message } from "@tauri-apps/plugin-dialog";
-import type { DeviceInfo, OnDevice } from "../api/bindings";
+import type { BookId, DeviceInfo, OnDevice } from "../api/bindings";
 import { booksOnDevice, knownBooksOnDevice } from "../api/devices";
 import { removeBooks } from "../api/library";
 import type { PrepareRemoval } from "../bookProgress";
@@ -68,7 +68,7 @@ export function libraryRemoval({
   changes: DeviceChanges;
   onRemoved: () => void;
   refresh: () => Promise<void>;
-}): PrepareRemoval<number> {
+}): PrepareRemoval<BookId> {
   return async (ids) => {
     const target = writable;
     // Books on their way to the device hold it until they're all there, so this
@@ -86,7 +86,7 @@ export function libraryRemoval({
       : [];
     const selected = new Set(ids);
     const copied = new Set(copies.map((copy) => copy.book_id));
-    const mayHaveLanded = (id: number) => {
+    const mayHaveLanded = (id: BookId) => {
       const status = transfers.statuses[id];
       return status !== undefined && status.stage !== "failed";
     };

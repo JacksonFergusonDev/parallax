@@ -10,6 +10,7 @@ import {
   type InsightBook,
 } from "./goodreadsInsights";
 import { emptyInsights } from "./dev/goodreadsMock";
+import { bookIds } from "./dev/ids";
 
 const book = (over: Partial<InsightBook>): InsightBook => ({
   goodreads_id: "1",
@@ -169,7 +170,7 @@ describe("tableRows", () => {
   it("keeps to books in your library when asked", () => {
     const owned = [
       ...rows,
-      book({ goodreads_id: "4", title: "Delta", library: [7] }),
+      book({ goodreads_id: "4", title: "Delta", library: bookIds(7) }),
     ];
     expect(
       ids(

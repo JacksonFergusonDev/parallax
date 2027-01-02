@@ -1,3 +1,4 @@
+import type { DeviceAddress } from "../api/bindings";
 import { useState } from "react";
 import type { Book } from "../api/library";
 import { GoodreadsView } from "./GoodreadsView";
@@ -32,7 +33,7 @@ interface Props {
   source: ReadingSource;
   onSource: (source: ReadingSource) => void;
   /** The connected Kobo; null shows the last saved stats. */
-  mount: string | null;
+  mount: DeviceAddress | null;
   library: Book[];
   /** Changes when the saved Goodreads books may have. */
   goodreadsStamp: unknown;

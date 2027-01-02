@@ -7,9 +7,9 @@ use parallax_core::kobo::send::{
 };
 use parallax_core::transfer::{Progress, SendError};
 use parallax_device::DeviceKind;
-use parallax_device_kobo::KoboDevice;
+use parallax_device_kobo::{KoboDevice, onboard_path};
 use parallax_epub::{Epub, MetadataEdit};
-use parallax_library::{ImportOutcome, Library};
+use parallax_library::{BookId, ImportOutcome, Library};
 
 const VERSION: &str =
     "N000000000001,4.1.15,4.38.23697,4.1.15,4.1.15,00000000-0000-0000-0000-000000000388";
@@ -112,7 +112,7 @@ fn a_failed_send_says_why() {
     let converter = Kepubify::locate().unwrap();
 
     // The event, the outcome and its JSON all carry the same message.
-    let missing = book.id + 1;
+    let missing = BookId::new(book.id.get() + 1);
     let mut events = Vec::new();
     let outcomes = send_library_books(&mut library, &kobo, &converter, &[missing], |p| {
         events.push(p);
@@ -734,7 +734,7 @@ fn send_update_comic_on(mount: &Path, root: &Path) {
     assert!(estimate.bytes > 0 && estimate.free > estimate.bytes);
     let sent = send_library_books(&mut library, &kobo, &converter, &[book.id], |_| {});
     let sent = sent[0].result.as_ref().unwrap();
-    assert!(sent.device_path.starts_with("KEpub/Storm_ v02 - "));
+    assert!(sent.device_path.as_str().starts_with("KEpub/Storm_ v02 - "));
     let db = kobo.db_path();
     Connection::open(&db).unwrap().execute(
         "INSERT INTO content (ContentID, ContentType, MimeType, ___UserID, Title, Accessibility, IsDownloaded, ___PercentRead)
@@ -1068,7 +1068,7 @@ fn puts_back_the_place_in_a_book_sent_again() {
 
     // Read part of the way, and the library hears about it.
     let id = send(&mut library);
-    import(&id);
+    import(id.as_str());
     Connection::open(&db)
         .unwrap()
         .execute(
@@ -1085,14 +1085,14 @@ fn puts_back_the_place_in_a_book_sent_again() {
         .unwrap()
         .execute("DELETE FROM content WHERE ContentID = ?1", [&id])
         .unwrap();
-    fs::remove_file(mount.join(id.trim_start_matches("file:///mnt/onboard/"))).unwrap();
+    fs::remove_file(mount.join(onboard_path(&id).unwrap().as_str())).unwrap();
     std::thread::sleep(std::time::Duration::from_millis(1100));
     let id = send(&mut library);
     assert_eq!(restore_positions(&mut library, &kobo, &backups).unwrap(), 0);
-    import(&id);
+    import(id.as_str());
     assert_eq!(restore_positions(&mut library, &kobo, &backups).unwrap(), 1);
     assert_eq!(
-        place(&id),
+        place(id.as_str()),
         (1, 42, Some("OEBPS/ch2.xhtml#kobo.3.1".to_owned()))
     );
 
@@ -1141,7 +1141,7 @@ fn sync_a_place_between_the_kobo_and_reader(use_v4_device_copy: bool) {
         .content_id
         .clone();
     if use_v4_device_copy {
-        let device_path = id.strip_prefix("file:///mnt/onboard/").unwrap();
+        let device_path = onboard_path(&id).unwrap();
         fs::copy(fixture("minimal-v4.kepub.epub"), mount.join(device_path)).unwrap();
     }
     let sql = |q: &str| Connection::open(&db).unwrap().execute(q, [&id]).unwrap();

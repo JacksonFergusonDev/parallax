@@ -1,31 +1,31 @@
 // Finding, choosing, upscaling and showing covers.
 import { convertFileSrc } from "@tauri-apps/api/core";
-import type { DeviceBook, UpscaleProgress } from "./bindings";
+import type { BookId, DeviceBook, UpscaleProgress } from "./bindings";
 import { coverSearchTag, read, write } from "./cached";
 import { call, on } from "./ipc";
 import type { Book } from "./library";
 
-export const searchCovers = (id: number) =>
+export const searchCovers = (id: BookId) =>
   read("cover_search", { id }, [coverSearchTag(id)], 10 * 60_000);
-export const setCoverFromUrl = (id: number, url: string) =>
+export const setCoverFromUrl = (id: BookId, url: string) =>
   write("cover_set_url", { id, url }, ["library"]);
-export const setCoverFromFile = (id: number, path: string) =>
+export const setCoverFromFile = (id: BookId, path: string) =>
   write("cover_set_file", { id, path }, ["library"]);
-export const resetCover = (id: number) =>
+export const resetCover = (id: BookId) =>
   write("cover_reset", { id }, ["library"]);
 
 /** The size and rating of the cover sent to devices; null if there is none. */
-export const coverInfo = (id: number) => call("cover_info", { id });
+export const coverInfo = (id: BookId) => call("cover_info", { id });
 /** Whether this build has the upscaling model. */
 export const upscaleAvailable = () => read("cover_upscale_available", {}, []);
 /** Tiles the upscaler will run for these books, for estimating time left. */
-export const upscaleTiles = (ids: number[]) =>
+export const upscaleTiles = (ids: BookId[]) =>
   call("cover_upscale_tiles", { ids });
 /** Upscales without touching the book; null if already full size. `detailed`
  * picks the slower model. */
-export const previewUpscale = (id: number, detailed = false) =>
+export const previewUpscale = (id: BookId, detailed = false) =>
   call("cover_upscale_preview", { id, detailed });
-export const applyUpscale = (id: number, run: number) =>
+export const applyUpscale = (id: BookId, run: number) =>
   write("cover_upscale_apply", { id, run }, ["library"]);
 /** Stops the running job and discards undecided previews. */
 export const cancelUpscale = () => call("cover_upscale_cancel");

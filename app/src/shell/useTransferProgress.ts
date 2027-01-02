@@ -1,6 +1,6 @@
 // How far books being sent, updated or emailed have got, one batch at a time.
 import { useCallback, useState } from "react";
-import type { Progress, SendOutcome, Sent } from "../api/bindings";
+import type { BookId, Progress, SendOutcome, Sent } from "../api/bindings";
 import { applyProgress, type SendStatus } from "../library";
 import {
   TransferEstimate,
@@ -15,12 +15,12 @@ export const unfiled = (outcomes: SendOutcome[]): Sent => ({
 
 export function useTransferProgress() {
   /** By library id. Kept after the batch, to say what was sent and why not. */
-  const [statuses, setStatuses] = useState<Record<number, SendStatus>>({});
+  const [statuses, setStatuses] = useState<Record<BookId, SendStatus>>({});
   const [batch, setBatch] = useState<BatchTransferProgress | null>(null);
 
   const run = useCallback(
     async (
-      ids: number[],
+      ids: BookId[],
       action: (report: (p: Progress) => void) => Promise<Sent>,
     ) => {
       const estimate = new TransferEstimate(ids.length);
@@ -68,7 +68,7 @@ export function useTransferProgress() {
 
   /** Their copies are gone, so how sending them went no longer matters. */
   const forget = useCallback(
-    (ids: number[]) =>
+    (ids: BookId[]) =>
       setStatuses((previous) => {
         const next = { ...previous };
         for (const id of ids) delete next[id];

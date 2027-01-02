@@ -5,13 +5,13 @@ use std::path::PathBuf;
 use anyhow::{Context, Result, bail};
 use clap::Args;
 use parallax_core::annotations::AnnotationFormat as Format;
-use parallax_library::Library;
+use parallax_library::{BookId, Library};
 
 use crate::output::{print_json, success};
 
 #[derive(Args)]
 pub struct AnnotationsArgs {
-    id: i64,
+    id: BookId,
     /// Markdown (default, unless printing with --json) or JSON.
     #[arg(long, value_enum)]
     format: Option<FormatArg>,

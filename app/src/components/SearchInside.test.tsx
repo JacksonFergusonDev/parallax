@@ -6,6 +6,7 @@ import { invoke } from "@tauri-apps/api/core";
 import type { SearchResults } from "../api/bindings";
 import type { IndexActivity } from "../api/bindings";
 import { SearchInside } from "./SearchInside";
+import { bookId } from "../dev/ids";
 
 vi.mock("@tauri-apps/api/core", () => ({
   invoke: vi.fn(),
@@ -33,7 +34,7 @@ const passage = (text: string) => ({
 const results: SearchResults = {
   books: [
     {
-      book_id: 7,
+      book_id: bookId(7),
       title: "Tides",
       authors: ["A Writer"],
       matches: 3,

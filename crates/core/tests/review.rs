@@ -5,7 +5,7 @@ use std::io::Write;
 use std::path::Path;
 
 use parallax_core::review::{AUTO_REVIEW_LIMIT, Issue, Review, review};
-use parallax_library::{ImportOutcome, Library};
+use parallax_library::{BookId, ImportOutcome, Library};
 use zip::ZipWriter;
 use zip::write::SimpleFileOptions;
 
@@ -46,18 +46,18 @@ fn epub(path: &Path, title: &str, creator: &str, subject: &str, manifest: &str) 
 const AUTHOR: &str = "<dc:creator>An Author</dc:creator>";
 const GENRE: &str = "<dc:subject>Fantasy</dc:subject>";
 
-fn add(library: &mut Library, path: &Path) -> i64 {
+fn add(library: &mut Library, path: &Path) -> BookId {
     match library.import(path).unwrap() {
         ImportOutcome::Added { book, .. } => book.id,
         other @ ImportOutcome::AlreadyInLibrary { .. } => panic!("not imported: {other:?}"),
     }
 }
 
-fn run(library: &mut Library, ids: &[i64]) -> Review {
+fn run(library: &mut Library, ids: &[BookId]) -> Review {
     review(library, ids).unwrap()
 }
 
-fn issues(review: &Review, id: i64) -> Vec<Issue> {
+fn issues(review: &Review, id: BookId) -> Vec<Issue> {
     review
         .findings
         .iter()
@@ -125,7 +125,7 @@ fn only_duplicates_involving_these_books_are_raised() {
     }
     let found = run(&mut library, &ids[1..2]);
     assert_eq!(found.duplicates.len(), 1);
-    let members: Vec<i64> = found.duplicates[0]
+    let members: Vec<BookId> = found.duplicates[0]
         .members
         .iter()
         .map(|m| m.book_id)
@@ -137,7 +137,7 @@ fn only_duplicates_involving_these_books_are_raised() {
 fn more_books_than_the_limit_are_bulk() {
     let dir = tempfile::tempdir().unwrap();
     let mut library = Library::open(dir.path().join("library")).unwrap();
-    let ids: Vec<i64> = (0..=AUTO_REVIEW_LIMIT)
+    let ids: Vec<BookId> = (0..=AUTO_REVIEW_LIMIT)
         .map(|i| {
             let path = dir.path().join(format!("{i}.epub"));
             epub(&path, &format!("Book {i}"), AUTHOR, GENRE, "");

@@ -1,7 +1,7 @@
 //! A book's details, and reading them from the database.
 
 use parallax_epub::{Contributor, Identifier, MetadataEdit};
-use parallax_types::{BookCode, Isbn};
+use parallax_types::{BookCode, BookId, Isbn};
 use rusqlite::{OptionalExtension, Row};
 use serde::Serialize;
 
@@ -12,7 +12,7 @@ use crate::{
 #[derive(Debug, Clone, Serialize, PartialEq)]
 #[cfg_attr(feature = "bindings", derive(specta::Type))]
 pub struct Book {
-    pub id: i64,
+    pub id: BookId,
     pub title: String,
     pub authors: Vec<String>,
     /// `None` when not read from the EPUB yet; exports then leave the EPUB's
@@ -136,7 +136,7 @@ impl Library {
         Ok(books)
     }
 
-    pub fn book(&self, id: i64) -> Result<Book> {
+    pub fn book(&self, id: BookId) -> Result<Book> {
         self.conn
             .query_row("SELECT * FROM books WHERE id = ?1", [id], book_from_row)
             .optional()?
@@ -193,7 +193,7 @@ mod tests {
 
     fn with_ids(ids: &[(Option<&str>, &str)]) -> Book {
         Book {
-            id: 1,
+            id: BookId::new(1),
             title: "T".into(),
             authors: vec![],
             contributors: None,

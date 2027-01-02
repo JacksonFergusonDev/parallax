@@ -15,7 +15,7 @@ use parallax_device_kobo::{
 };
 use parallax_epub::positions::{KoboSpanPoint, kobo_locations_match};
 use parallax_library::{Book, BookSource, Format, Library, LibraryHandle};
-use parallax_types::ContentId;
+use parallax_types::{BookId, ContentId, DevicePath};
 
 use crate::comics::ComicTarget;
 use crate::kobo::collections::{self, CollectionChange};
@@ -46,8 +46,12 @@ pub fn kepub_options(library: &Library) -> KepubOptions {
 
 const KEPUB_EXT: &str = ".kepub.epub";
 
+fn kepub_named(name: &str) -> DevicePath {
+    DevicePath::new(format!("{BOOKS_DIR}/{name}{KEPUB_EXT}"))
+}
+
 /// Where a loose file goes on the device: `KEpub/<file stem>.kepub.epub`.
-pub fn device_path_for(source: &Path) -> String {
+pub fn device_path_for(source: &Path) -> DevicePath {
     let name = source.file_name().unwrap_or_default().to_string_lossy();
     let lower = name.to_lowercase();
     let stem = [
@@ -56,11 +60,11 @@ pub fn device_path_for(source: &Path) -> String {
     .iter()
     .find(|ext| lower.ends_with(*ext))
     .map_or(&name[..], |ext| &name[..name.len() - ext.len()]);
-    format!("{BOOKS_DIR}/{}{KEPUB_EXT}", device_file_name(stem))
+    kepub_named(&device_file_name(stem))
 }
 
 /// Where a library book goes on the device: `KEpub/<Title> - <Author>.kepub.epub`.
-pub fn device_path_for_book(book: &Book) -> String {
+pub fn device_path_for_book(book: &Book) -> DevicePath {
     if book.format == Format::Cbz {
         let name = match (&book.series, &book.series_index) {
             (Some(series), Some(index)) => {
@@ -73,13 +77,13 @@ pub fn device_path_for_book(book: &Book) -> String {
             _ => book.title.clone(),
         };
         let name = device_file_name(&safe_kobo_component(&name));
-        return format!("{BOOKS_DIR}/{name}{KEPUB_EXT}");
+        return kepub_named(&name);
     }
     let name = match book.authors.first() {
         Some(author) => format!("{} - {author}", book.title),
         None => book.title.clone(),
     };
-    format!("{BOOKS_DIR}/{}{KEPUB_EXT}", device_file_name(&name))
+    kepub_named(&device_file_name(&name))
 }
 
 /// Converts (unless already a KEPUB) and copies each of `sources` to `device`.
@@ -146,7 +150,7 @@ pub fn send_library_books(
             {
                 return Err(SendError::AlreadySent {
                     device: DeviceKind::Kobo,
-                    path: copy.device_path.to_string(),
+                    path: copy.device_path.clone(),
                 });
             }
             let dest = device_path_for_book(&source.book);
@@ -520,15 +524,15 @@ fn deliver(
     converter: &dyn Converter,
     epub: &Path,
     convert: bool,
-    dest: &str,
-    library_book: Option<i64>,
+    dest: &DevicePath,
+    library_book: Option<BookId>,
     stage: &mut dyn FnMut(Stage<'_>),
 ) -> Result<SentInfo, SendError> {
     device.check_connected()?;
     if device.mount().join(dest).exists() {
         return Err(SendError::PathTaken {
             device: DeviceKind::Kobo,
-            path: dest.to_owned(),
+            path: dest.clone(),
         });
     }
     let workdir = tempfile::tempdir()?;

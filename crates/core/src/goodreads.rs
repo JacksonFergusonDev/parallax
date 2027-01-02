@@ -21,6 +21,7 @@ use std::path::Path;
 use chrono::{DateTime, NaiveDate, Utc};
 use csv::StringRecord;
 use parallax_library::{GoodreadsImportRecord, GoodreadsWrite, Library, LibraryHandle};
+use parallax_types::BookId;
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, thiserror::Error)]
@@ -951,7 +952,7 @@ pub struct LibraryMatch {
 pub fn library_matches(
     saved: &[Book],
     books: &[parallax_library::Book],
-) -> std::collections::HashMap<i64, LibraryMatch> {
+) -> std::collections::HashMap<BookId, LibraryMatch> {
     use crate::duplicates::title_author_key;
     use parallax_types::Isbn;
     use std::collections::HashMap;
@@ -1103,7 +1104,7 @@ mod tests {
     use super::*;
 
     fn library_book(
-        id: i64,
+        id: BookId,
         title: &str,
         author: &str,
         isbn: Option<&str>,
@@ -1153,21 +1154,21 @@ mod tests {
         ]);
         let library = [
             library_book(
-                10,
+                BookId::new(10),
                 "Colour of Magic",
                 "T. Pratchett",
                 Some("urn:isbn:978-0-06-102065-0"),
             ),
-            library_book(11, "Emma", "Jane Austen", None),
-            library_book(12, "Something Else", "Nobody", None),
+            library_book(BookId::new(11), "Emma", "Jane Austen", None),
+            library_book(BookId::new(12), "Something Else", "Nobody", None),
         ];
         let found = library_matches(&books, &library);
         assert_eq!(found.len(), 2);
-        assert_eq!(found[&10].goodreads_id, "1");
-        assert_eq!(found[&10].shelf, Shelf::Read);
-        assert_eq!(found[&10].rating, Some(5));
-        assert_eq!(found[&11].shelf, Shelf::ToRead);
-        assert!(!found.contains_key(&12));
+        assert_eq!(found[&BookId::new(10)].goodreads_id, "1");
+        assert_eq!(found[&BookId::new(10)].shelf, Shelf::Read);
+        assert_eq!(found[&BookId::new(10)].rating, Some(5));
+        assert_eq!(found[&BookId::new(11)].shelf, Shelf::ToRead);
+        assert!(!found.contains_key(&BookId::new(12)));
     }
 
     #[test]

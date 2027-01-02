@@ -7,7 +7,9 @@ use std::path::{Path, PathBuf};
 
 use parallax_epub::{Metadata, MetadataEdit};
 use parallax_library::HighlightColor;
-use parallax_library::{Annotation, HighlightDraft, ImportOutcome, Library, Reading, SnapshotOp};
+use parallax_library::{
+    Annotation, BookId, HighlightDraft, ImportOutcome, Library, Reading, SnapshotOp,
+};
 use parallax_types::{AnnotationKind, DeviceKind, ReadStatus};
 use zip::ZipWriter;
 use zip::write::SimpleFileOptions;
@@ -27,7 +29,7 @@ fn epub(dir: &Path, title: &str, author: &str, isbn: &str) -> PathBuf {
     path
 }
 
-fn add(lib: &mut Library, dir: &Path, title: &str, isbn: &str) -> (i64, Option<i64>) {
+fn add(lib: &mut Library, dir: &Path, title: &str, isbn: &str) -> (BookId, Option<BookId>) {
     match lib.import(&epub(dir, title, "Ann Author", isbn)).unwrap() {
         ImportOutcome::Added {
             book,
@@ -37,7 +39,7 @@ fn add(lib: &mut Library, dir: &Path, title: &str, isbn: &str) -> (i64, Option<i
     }
 }
 
-fn similar(lib: &Library, title: &str, isbn: Option<&str>) -> Option<i64> {
+fn similar(lib: &Library, title: &str, isbn: Option<&str>) -> Option<BookId> {
     let mut meta = Metadata {
         title: Some(title.to_owned()),
         authors: vec!["Ann Author".to_owned()],
@@ -134,7 +136,7 @@ fn matching_sees_another_connections_changes() {
 fn a_list_carries_what_each_book_would_show_alone() {
     let dir = tempfile::tempdir().unwrap();
     let mut lib = Library::open(dir.path().join("lib")).unwrap();
-    let ids: Vec<i64> = ["A", "B", "C"]
+    let ids: Vec<BookId> = ["A", "B", "C"]
         .iter()
         .enumerate()
         .map(|(i, title)| add(&mut lib, dir.path(), title, &i.to_string()).0)

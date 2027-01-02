@@ -2,6 +2,7 @@
 
 use std::path::PathBuf;
 
+use parallax_library::BookId;
 use tauri::State;
 
 use crate::blocking::blocking;
@@ -38,7 +39,7 @@ pub async fn goodreads_import(
 #[tauri::command]
 pub async fn goodreads_matches(
     state: State<'_, AppState>,
-) -> CmdResult<std::collections::HashMap<i64, parallax_core::goodreads::LibraryMatch>> {
+) -> CmdResult<std::collections::HashMap<BookId, parallax_core::goodreads::LibraryMatch>> {
     let library = state.library.clone();
     blocking(move || {
         let (saved, books) = {

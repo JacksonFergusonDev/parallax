@@ -3,7 +3,7 @@ use std::fs;
 use std::path::Path;
 use std::process::{Command, Output};
 
-use parallax_library::Library;
+use parallax_library::{BookId, Library};
 use tempfile::TempDir;
 
 fn run(root: &Path, args: &[&str], force_color: bool) -> Output {
@@ -28,7 +28,7 @@ fn run(root: &Path, args: &[&str], force_color: bool) -> Output {
     output
 }
 
-fn library() -> (TempDir, i64, String) {
+fn library() -> (TempDir, BookId, String) {
     let dir = tempfile::tempdir().unwrap();
     let mut lib = Library::open(dir.path()).unwrap();
     let fixture =
@@ -76,7 +76,7 @@ fn library_and_backups_survive_the_name_change() {
         let output = command.args(["library", "ls", "--json"]).output().unwrap();
         assert!(output.status.success(), "{:?}", output.stderr);
         let books: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
-        assert_eq!(books[0]["id"], id);
+        assert_eq!(books[0]["id"], id.get());
         assert_eq!(books[0]["title"], title);
     };
     list();
@@ -102,7 +102,7 @@ fn data_dir_env_overrides_default_library_location() {
         .unwrap();
     assert!(output.status.success(), "{:?}", output.stderr);
     let books: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
-    assert_eq!(books[0]["id"], id);
+    assert_eq!(books[0]["id"], id.get());
     assert_eq!(books[0]["title"], title);
 }
 
@@ -124,7 +124,7 @@ fn json_is_unstyled_and_has_no_table_or_progress_even_when_color_is_forced() {
     let (dir, id, title) = library();
     let output = run(dir.path(), &["ls", "--json"], true);
     let books: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
-    assert_eq!(books[0]["id"], id);
+    assert_eq!(books[0]["id"], id.get());
     assert_eq!(books[0]["title"], title);
     assert!(!output.stdout.contains(&0x1b));
     assert!(output.stderr.is_empty());

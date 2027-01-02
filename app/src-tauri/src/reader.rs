@@ -8,8 +8,8 @@ use parallax_comic::Cbz;
 use parallax_core::settings::{self, AppTheme, READER_WINDOWS, ReaderSettings};
 use parallax_epub::{BookFile, Entry, SectionExtent, has_drm};
 use parallax_library::{
-    Book, DeviceReaderHighlight, Direction, Format, HighlightColor, HighlightDraft,
-    ReaderHighlight, ReaderPosition,
+    Book, BookId, DeviceReaderHighlight, Direction, Format, HighlightColor, HighlightDraft,
+    HighlightId, ReaderHighlight, ReaderPosition,
 };
 use serde::{Deserialize, Serialize};
 use tauri::ipc::Response;
@@ -45,14 +45,14 @@ type ReaderSlot = Arc<Mutex<ReaderFile>>;
 /// One slot per reader window, by book id. A closed slot cannot be reopened,
 /// even by requests that cloned it before the window closed.
 #[derive(Default)]
-pub struct OpenBooks(Mutex<HashMap<i64, ReaderSlot>>, Places);
+pub struct OpenBooks(Mutex<HashMap<BookId, ReaderSlot>>, Places);
 
 impl OpenBooks {
-    fn lock(&self) -> MutexGuard<'_, HashMap<i64, ReaderSlot>> {
+    fn lock(&self) -> MutexGuard<'_, HashMap<BookId, ReaderSlot>> {
         self.0.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    fn is_current(&self, id: i64, slot: &ReaderSlot) -> bool {
+    fn is_current(&self, id: BookId, slot: &ReaderSlot) -> bool {
         self.lock()
             .get(&id)
             .is_some_and(|current| Arc::ptr_eq(current, slot))
@@ -62,7 +62,7 @@ impl OpenBooks {
         *slot.lock().unwrap_or_else(PoisonError::into_inner) = ReaderFile::Closed;
     }
 
-    fn window_closed(&self, id: i64, slot: &ReaderSlot) {
+    fn window_closed(&self, id: BookId, slot: &ReaderSlot) {
         let mut readers = self.lock();
         Self::close_slot(slot);
         if readers
@@ -77,7 +77,7 @@ impl OpenBooks {
     /// Waits for active file reads. Call with the library from
     /// [`lock_unread`](crate::shared_library::SharedLibrary::lock_unread) before
     /// moving the files, so a reader can't be about to open one.
-    pub fn release(&self, ids: Option<&[i64]>) {
+    pub fn release(&self, ids: Option<&[BookId]>) {
         self.lock().retain(|id, slot| {
             if ids.is_some_and(|ids| !ids.contains(id)) {
                 return true;
@@ -91,7 +91,7 @@ impl OpenBooks {
 
 /// Requests closure of matching reader windows. File handles are released
 /// separately while the library is locked for the mutation.
-pub fn close_windows(app: &AppHandle, ids: Option<&[i64]>) {
+pub fn close_windows(app: &AppHandle, ids: Option<&[BookId]>) {
     for (label, window) in app.webview_windows() {
         if let Ok(id) = book_id(&label)
             && ids.is_none_or(|ids| ids.contains(&id))
@@ -194,7 +194,7 @@ fn validate_comic_page(book: &Book, reference: &str) -> CmdResult<()> {
     comic_page_index(reference, count).map(|_| ())
 }
 
-fn book_id(label: &str) -> CmdResult<i64> {
+fn book_id(label: &str) -> CmdResult<BookId> {
     label
         .strip_prefix(READER_PREFIX)
         .and_then(|id| id.parse().ok())
@@ -230,7 +230,7 @@ fn may_navigate(url: &Url) -> bool {
 pub async fn reader_open(
     app: AppHandle,
     state: State<'_, AppState>,
-    id: i64,
+    id: BookId,
     place: Option<ReaderPlace>,
 ) -> CmdResult<()> {
     if let Some(place) = &place {
@@ -315,7 +315,7 @@ pub async fn reader_open(
 }
 
 /// Sends `place` to the window that has `id`, now or once it starts.
-fn show_place(app: &AppHandle, id: i64, place: Option<ReaderPlace>) {
+fn show_place(app: &AppHandle, id: BookId, place: Option<ReaderPlace>) {
     let Some(place) = place else { return };
     if let Some(place) = app.state::<OpenBooks>().1.deliver(id, place)
         && let Some(window) = app.get_webview_window(&format!("{READER_PREFIX}{id}"))
@@ -531,7 +531,7 @@ pub async fn reader_highlights(
 pub async fn reader_save_highlight(
     webview: Webview,
     state: State<'_, AppState>,
-    id: Option<i64>,
+    id: Option<HighlightId>,
     highlight: HighlightInput,
 ) -> CmdResult<ReaderHighlight> {
     let book = book_id(webview.label())?;
@@ -560,7 +560,7 @@ pub async fn reader_save_highlight(
 pub async fn reader_delete_highlight(
     webview: Webview,
     state: State<'_, AppState>,
-    id: i64,
+    id: HighlightId,
 ) -> CmdResult<()> {
     let book = book_id(webview.label())?;
     let deleted = state
@@ -601,7 +601,7 @@ mod tests {
 
     #[test]
     fn a_window_only_reaches_the_book_in_its_label() {
-        assert_eq!(book_id("reader-42"), Ok(42));
+        assert_eq!(book_id("reader-42"), Ok(BookId::new(42)));
         assert!(book_id("main").is_err());
         assert!(book_id("reader-").is_err());
         assert!(book_id("reader-1-2").is_err());

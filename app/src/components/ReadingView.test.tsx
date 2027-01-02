@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ReadingStats } from "../api/bindings";
 import { peekSavedReadingStats } from "../api/reading";
 import { ReadingView } from "./ReadingView";
+import { deviceSerial, koReaderBookId } from "../dev/ids";
 
 vi.mock("../api/covers", () => ({ coverSrc: vi.fn() }));
 vi.mock("../api/reading", () => ({
@@ -28,7 +29,7 @@ describe("ReadingView", () => {
 
   function renderStats(koreader?: ReadingStats["koreader"]) {
     vi.mocked(peekSavedReadingStats).mockReturnValue({
-      device_serial: "test",
+      device_serial: deviceSerial("test"),
       taken_at: "2026-11-01T00:00:00Z",
       stats: {
         device_model: "Kobo Libra 2",
@@ -55,7 +56,7 @@ describe("ReadingView", () => {
       total_secs: 7200,
       books: [
         {
-          id: 1,
+          id: koReaderBookId(1),
           title: "Gone from the device",
           authors: null,
           time_secs: 7200,

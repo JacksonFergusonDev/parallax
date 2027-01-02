@@ -21,7 +21,7 @@ What a crate may depend on among the workspace's own, leaving out dev-dependenci
 | --- | --- | --- |
 | `parallax-paths` | SQLite file URIs and file names that are safe on Windows | None |
 | `parallax-testkit` | Feeds damaged files to parsers in tests | None |
-| `parallax-types` | The vocabulary the library and the devices share: serials, paths and content ids, ISBNs, reading status, and annotation and device kinds | None |
+| `parallax-types` | The vocabulary the library and the devices share: book ids, file hashes, serials, paths and content ids, ISBNs, reading status, and annotation and device kinds | None |
 | `parallax-device` | Types both kinds of device share, and finding mounted volumes | `parallax-types` |
 | `parallax-dictionary` | The reader's offline dictionary | None |
 | `parallax-epub` | Reading EPUBs and making small edits to them | None |
@@ -98,7 +98,7 @@ The types come from the Rust. `app/src/api/bindings.ts` lists each command with 
 | Something for Kindles | `parallax-device-kindle` for files and formats, `core::kindle` for the workflow |
 | Something every device needs when sending | `core::transfer` or `core::comics` |
 | A column or query on the library | `parallax-library`, in the module for that feature |
-| An identifier, status or kind that both the library and a device crate use | `parallax-types`. Give an identifier its own type, and make a fixed set of names an enum with `text_enum!`, whose stored text never changes |
+| An identifier, status or kind that both the library and a device crate use | `parallax-types`. Give an identifier its own type, with `int_id!` if it's a row's number, and make a fixed set of names an enum with `text_enum!`, whose stored text never changes |
 | A setting | One entry in `SETTINGS` in `core::settings`, `just bindings`, then its control in `app/src/settings/` |
 | A command for a window | The feature's module in `app/src-tauri/src/`, the lists in `lib.rs` and `build.rs`, the window's file in `capabilities/`, `just bindings`, then a function in `app/src/api/` |
 | A dialog or view | `app/src/components/`, with its stylesheet beside it |

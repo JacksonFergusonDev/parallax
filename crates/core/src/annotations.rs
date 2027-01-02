@@ -97,7 +97,7 @@ fn json(book: &Book, items: &[Annotation], own: &[ReaderHighlight]) -> String {
 
 #[cfg(test)]
 mod tests {
-    use parallax_library::HighlightColor;
+    use parallax_library::{BookId, HighlightColor, HighlightId};
     use parallax_types::{AnnotationKind, DeviceKind};
 
     use super::*;
@@ -131,7 +131,7 @@ mod tests {
     #[test]
     fn markdown_groups_by_chapter() {
         let book = Book {
-            id: 1,
+            id: BookId::new(1),
             title: "Dune".into(),
             authors: vec!["Frank Herbert".into()],
             contributors: None,
@@ -183,7 +183,7 @@ mod tests {
         assert!(!json(&book, &items, &[]).contains("parallax_highlights"));
 
         let own = [ReaderHighlight {
-            id: 7,
+            id: HighlightId::new(7),
             cfi: "epubcfi(/6/4)".into(),
             href: "c1.xhtml".into(),
             fraction: 0.5,

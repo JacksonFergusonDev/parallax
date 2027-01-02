@@ -1,6 +1,6 @@
 // Highlights and notes, from devices and Parallax.
 import { readCache } from "../readCache";
-import type { HighlightFormat } from "./bindings";
+import type { BookId, HighlightFormat } from "./bindings";
 import { peek, read } from "./cached";
 import { call, on } from "./ipc";
 
@@ -25,12 +25,12 @@ export const onHighlightsChanged = (handler: () => void) =>
     readCache.invalidate("library", "highlights");
     handler();
   });
-export const bookHighlights = (id: number) => call("book_highlights", { id });
-export const annotationsList = (id: number) =>
+export const bookHighlights = (id: BookId) => call("book_highlights", { id });
+export const annotationsList = (id: BookId) =>
   read("annotations_list", { id }, ["library"]);
 /** Writes Markdown or JSON to `path`; returns how many annotations. */
 export const annotationsExport = (
-  id: number,
+  id: BookId,
   format: "markdown" | "json",
   path: string,
 ) => call("annotations_export", { id, format, path });

@@ -1,6 +1,7 @@
 // Pure helpers for the library view, kept out of components so they're testable.
 import { splitGenres } from "./genres";
 import type {
+  BookId,
   Contributor,
   ImportResult,
   MetadataEdit,
@@ -64,10 +65,10 @@ export function filterBooks(books: Book[], query: string): Book[] {
 
 /** Applies a progress event; `batch` is the id list passed to send. */
 export function applyProgress(
-  statuses: Record<number, SendStatus>,
-  batch: number[],
+  statuses: Record<BookId, SendStatus>,
+  batch: BookId[],
   p: Progress,
-): Record<number, SendStatus> {
+): Record<BookId, SendStatus> {
   const id = batch[p.index - 1];
   if (id === undefined) return statuses;
   const next: SendStatus =

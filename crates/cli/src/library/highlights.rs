@@ -7,7 +7,7 @@ use std::path::PathBuf;
 use anyhow::{Context, Result, bail};
 use parallax_core::highlights::{Exported, Format, prepare, sources_label};
 use parallax_library::{
-    Book, Highlight, HighlightColor, HighlightFilter, HighlightSort, Library, Source,
+    Book, BookId, Highlight, HighlightColor, HighlightFilter, HighlightSort, Library, Source,
     select_highlights,
 };
 use serde::Serialize;
@@ -20,7 +20,7 @@ pub struct Args {
     search: Vec<String>,
     /// Only this library book.
     #[arg(long)]
-    book: Option<i64>,
+    book: Option<BookId>,
     /// Only highlights made here.
     #[arg(long, value_enum)]
     source: Option<SourceArg>,
@@ -138,7 +138,7 @@ pub fn run(library: &Library, args: Args, json: bool) -> Result<()> {
         return Ok(());
     }
 
-    let books: HashMap<i64, &Book> = books.iter().map(|b| (b.id, b)).collect();
+    let books: HashMap<BookId, &Book> = books.iter().map(|b| (b.id, b)).collect();
     let listed: Vec<Listed> = items
         .iter()
         .filter_map(|highlight| {

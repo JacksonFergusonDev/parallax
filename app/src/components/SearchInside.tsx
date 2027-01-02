@@ -4,6 +4,7 @@ import type { Book } from "../api/library";
 import { openReader } from "../api/windows";
 import type {
   BookHit,
+  BookId,
   IndexActivity,
   Passage,
   SearchInfo,
@@ -155,7 +156,7 @@ export function SearchInside({ initial, books, onClose }: Props) {
       .finally(() => setTurning(false));
   };
 
-  const open = (book: number, passage: Passage) => {
+  const open = (book: BookId, passage: Passage) => {
     setOpenError(null);
     const { href, quote, fraction } = passage;
     openReader(book, { href, quote, fraction }).catch((e) =>

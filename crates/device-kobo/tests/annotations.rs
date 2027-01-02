@@ -107,7 +107,11 @@ fn reads_highlights_in_reading_order_with_chapter_titles() {
     drop(conn);
 
     let kobo = KoboDevice::open(&mount).unwrap();
-    let found = kobo.open_db().unwrap().annotations(Some(BOOK)).unwrap();
+    let found = kobo
+        .open_db()
+        .unwrap()
+        .annotations(Some(&BOOK.into()))
+        .unwrap();
     let summary: Vec<(&str, AnnotationKind, Option<&str>, Option<&str>)> = found
         .iter()
         .map(|a| {

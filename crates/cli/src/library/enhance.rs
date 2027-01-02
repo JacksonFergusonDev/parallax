@@ -6,7 +6,7 @@ use anyhow::Result;
 use clap::Args;
 use parallax_core::enhance;
 use parallax_device_kobo::KoboDevice;
-use parallax_library::Library;
+use parallax_library::{BookId, Library};
 
 use super::ids_or_all;
 use crate::output::{Reporter, print_json};
@@ -14,7 +14,7 @@ use crate::output::{Reporter, print_json};
 #[derive(Args)]
 pub struct EnhanceArgs {
     /// Library book ids; all books if none.
-    ids: Vec<i64>,
+    ids: Vec<BookId>,
     /// Also use the Kobo's series and folders.
     #[arg(long)]
     mount: Option<PathBuf>,

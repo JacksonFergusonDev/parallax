@@ -14,7 +14,7 @@ use parallax_core::transfer::SendOutcome;
 use parallax_device::{ContentId, DeviceAddress, DeviceInfo};
 use parallax_device_kindle::detect::{self, Unavailable};
 use parallax_device_kindle::{Connections, KindleDevice, MetaCache};
-use parallax_library::Library;
+use parallax_library::{BookId, Library};
 
 use crate::output::{Reporter, print_json, success, table, warning};
 use crate::paths::library_root;
@@ -30,7 +30,7 @@ pub enum KindleCommand {
     Send {
         /// Library book ids.
         #[arg(required = true)]
-        ids: Vec<i64>,
+        ids: Vec<BookId>,
         /// Send again over copies already there, keeping the Kindle's place.
         #[arg(long)]
         update: bool,
@@ -76,7 +76,7 @@ pub enum KindleCommand {
     /// Email library books to your Kindle address (set in the app's Settings).
     Email {
         #[arg(required = true)]
-        ids: Vec<i64>,
+        ids: Vec<BookId>,
         #[arg(long)]
         library: Option<PathBuf>,
     },
@@ -129,6 +129,14 @@ pub fn infos(volumes: Option<&Path>) -> Vec<DeviceInfo> {
     }
     infos.sort_by(|a, b| a.mount.cmp(&b.mount));
     infos
+}
+
+/// The ids of the files at `paths` on the Kindle.
+fn content_ids(paths: Vec<String>) -> Vec<ContentId> {
+    paths
+        .into_iter()
+        .map(|path| parallax_device_kindle::content_id(&path.into()))
+        .collect()
 }
 
 fn find(connections: &Connections, key: Option<&str>) -> Result<KindleDevice> {
@@ -228,7 +236,7 @@ pub fn run(command: KindleCommand, json: bool) -> Result<()> {
         } => {
             let kindle = find(&connections, device.as_deref())?;
             let mut lib = open_library(library).ok();
-            let ids: Vec<ContentId> = paths.into_iter().map(Into::into).collect();
+            let ids: Vec<ContentId> = content_ids(paths);
             let outcomes = kindle::remove_from_device(lib.as_mut(), &kindle, &ids, |_, _| {});
             if json {
                 return print_json(&outcomes);
@@ -250,7 +258,7 @@ pub fn run(command: KindleCommand, json: bool) -> Result<()> {
             let books = kindle.books(&mut MetaCache::new())?;
             let converter = parallax_convert::amazon::ChildProcess::current()?;
             let progress = Reporter::new(json);
-            let ids: Vec<ContentId> = paths.into_iter().map(Into::into).collect();
+            let ids: Vec<ContentId> = content_ids(paths);
             let chosen = (!ids.is_empty()).then_some(ids.as_slice());
             let outcomes = kindle::import_from_device(
                 &mut lib,

@@ -6,6 +6,11 @@ import type { Channel } from "@tauri-apps/api/core";
 /** A Rust result inside an answer. A command's own failure rejects instead. */
 export type Result<T, E> = { Ok: T } | { Err: E };
 
+declare const brand: unique symbol;
+
+/** Tells apart types that are the same text or number underneath. */
+export type Brand<Name extends string> = { readonly [brand]: Name };
+
 /** Each command's arguments and answer. */
 export interface Commands {
 	show_window: { args: Record<string, never>; result: void };
@@ -14,61 +19,61 @@ export interface Commands {
 	list_devices: { args: Record<string, never>; result: DeviceInfo[] };
 	kindle_email_settings: { args: Record<string, never>; result: EmailSettingsView };
 	kindle_email_settings_set: { args: { update: EmailSettingsUpdate }; result: void };
-	kindle_email_send: { args: { progress?: Channel<Progress> | null; ids: number[] }; result: SendOutcome[] };
+	kindle_email_send: { args: { progress?: Channel<Progress> | null; ids: BookId[] }; result: SendOutcome[] };
 	library_list: { args: Record<string, never>; result: ListedBookSummary[] };
-	library_book_detail: { args: { id: number }; result: BookDetail };
+	library_book_detail: { args: { id: BookId }; result: BookDetail };
 	library_import: { args: { progress?: Channel<BookProgress> | null; paths: string[]; comicFolder?: boolean | null }; result: ImportResult[] };
-	library_review: { args: { ids: number[] }; result: Review };
-	library_update: { args: { id: number; edit: MetadataEdit }; result: LibraryBook };
-	library_set_comic_kind: { args: { id: number; kind: BookKind; direction: PageDirection }; result: LibraryBook };
-	library_comic_spreads: { args: { id: number }; result: number };
-	library_remove: { args: { ids: number[]; progress?: Channel<BookProgress> | null }; result: void };
+	library_review: { args: { ids: BookId[] }; result: Review };
+	library_update: { args: { id: BookId; edit: MetadataEdit }; result: LibraryBook };
+	library_set_comic_kind: { args: { id: BookId; kind: BookKind; direction: PageDirection }; result: LibraryBook };
+	library_comic_spreads: { args: { id: BookId }; result: number };
+	library_remove: { args: { ids: BookId[]; progress?: Channel<BookProgress> | null }; result: void };
 	goodreads_plan: { args: { path: string }; result: GoodreadsPlan };
 	goodreads_import: { args: { path: string; resolutions: GoodreadsResolutions }; result: GoodreadsReport };
-	goodreads_matches: { args: Record<string, never>; result: { [key in number]: GoodreadsMatch } };
+	goodreads_matches: { args: Record<string, never>; result: Partial<{ [key in BookId]: GoodreadsMatch }> };
 	goodreads_edit: { args: { goodreadsId: string; edit: GoodreadsEdit }; result: GoodreadsBook };
 	goodreads_insights: { args: Record<string, never>; result: GoodreadsInsights };
 	library_snapshots: { args: Record<string, never>; result: Snapshot[] };
 	library_restore: { args: { file: string }; result: SnapshotRestore };
-	device_backups: { args: { mount: string }; result: BackupInfo[] };
-	device_restore: { args: { mount: string; file: string }; result: RestoreOutcome };
-	books_on_device: { args: { mount: string }; result: OnDevice[] };
-	device_books: { args: { mount: string }; result: DeviceBook[] };
-	remove_from_device: { args: { progress?: Channel<BookProgress> | null; mount: string; contentIds: ContentId[]; expectedSerial?: DeviceSerial | null }; result: RemoveOutcome[] };
-	update_books: { args: { progress?: Channel<Progress> | null; mount: string; ids: number[] }; result: SendOutcome[] };
-	tidy_device: { args: { mount: string }; result: number };
-	device_history: { args: { mount: string }; result: DeviceHistory };
-	send_books: { args: { progress?: Channel<Progress> | null; mount: string; ids: number[]; collection?: string | null }; result: Sent };
-	comic_transfer_estimate: { args: { mount: string; ids: number[] }; result: TransferEstimate | null };
-	import_from_device: { args: { progress?: Channel<BookProgress> | null; mount: string; contentIds?: ContentId[] | null }; result: DeviceImportOutcome[] };
+	device_backups: { args: { mount: DeviceAddress }; result: BackupInfo[] };
+	device_restore: { args: { mount: DeviceAddress; file: string }; result: RestoreOutcome };
+	books_on_device: { args: { mount: DeviceAddress }; result: OnDevice[] };
+	device_books: { args: { mount: DeviceAddress }; result: DeviceBook[] };
+	remove_from_device: { args: { progress?: Channel<BookProgress> | null; mount: DeviceAddress; contentIds: ContentId[]; expectedSerial?: DeviceSerial | null }; result: RemoveOutcome[] };
+	update_books: { args: { progress?: Channel<Progress> | null; mount: DeviceAddress; ids: BookId[] }; result: SendOutcome[] };
+	tidy_device: { args: { mount: DeviceAddress }; result: number };
+	device_history: { args: { mount: DeviceAddress }; result: DeviceHistory };
+	send_books: { args: { progress?: Channel<Progress> | null; mount: DeviceAddress; ids: BookId[]; collection?: string | null }; result: Sent };
+	comic_transfer_estimate: { args: { mount: DeviceAddress; ids: BookId[] }; result: TransferEstimate | null };
+	import_from_device: { args: { progress?: Channel<BookProgress> | null; mount: DeviceAddress; contentIds?: ContentId[] | null }; result: DeviceImportOutcome[] };
 	calibre_default_library: { args: Record<string, never>; result: string | null };
-	reading_stats: { args: { mount?: string | null }; result: SavedStats | null };
-	genres_plan: { args: { mount?: string | null }; result: TidyPlan };
-	genres_apply: { args: { mount?: string | null; choice: TidyChoice }; result: TidyResult };
+	reading_stats: { args: { mount?: DeviceAddress | null }; result: SavedStats | null };
+	genres_plan: { args: { mount?: DeviceAddress | null }; result: TidyPlan };
+	genres_apply: { args: { mount?: DeviceAddress | null; choice: TidyChoice }; result: TidyResult };
 	calibre_preview: { args: { path: string }; result: CalibrePreview };
 	calibre_import: { args: { progress?: Channel<BookProgress> | null; path: string }; result: CalibreImportOutcome[] };
 	library_duplicates: { args: Record<string, never>; result: LibraryDuplicateGroup[] };
-	enhance_propose: { args: { ids: number[]; mount?: string | null; metronIssue?: number | null }; result: Proposal[] };
+	enhance_propose: { args: { ids: BookId[]; mount?: DeviceAddress | null; metronIssue?: number | null }; result: Proposal[] };
 	open_metadata_source: { args: { url: string }; result: void };
-	kobo_health: { args: { mount: string }; result: KoboHealth };
+	kobo_health: { args: { mount: DeviceAddress }; result: KoboHealth };
 	library_check: { args: Record<string, never>; result: Finding[] };
-	library_repair: { args: { ids: number[] }; result: LibraryBook[] };
+	library_repair: { args: { ids: BookId[] }; result: LibraryBook[] };
 	tune_up_start: { args: Record<string, never>; result: Started };
 	tune_up_save: { args: { accepted: Accepted[]; snapshot?: boolean | null }; result: LibraryBook[] };
-	annotations_list: { args: { id: number }; result: Annotation[] };
-	annotations_export: { args: { id: number; format: AnnotationFormat; path: string }; result: number };
+	annotations_list: { args: { id: BookId }; result: Annotation[] };
+	annotations_export: { args: { id: BookId; format: AnnotationFormat; path: string }; result: number };
 	highlights_list: { args: Record<string, never>; result: Highlight[] };
 	highlights_export: { args: { format: HighlightFormat; path: string; keys?: string[] | null }; result: HighlightsExported };
-	book_highlights: { args: { id: number }; result: ReaderHighlight[] };
-	device_report: { args: { mount: string; path: string }; result: void };
-	clean_images: { args: { mount: string }; result: [number, number] };
-	merge_collections: { args: { mount: string }; result: number };
-	set_reading_status: { args: { mount: string; contentIds: ContentId[]; status: ReadStatus; resetPosition: boolean; resetTime: boolean }; result: number };
-	set_reading_layout: { args: { mount: string; contentIds: ContentId[] }; result: number };
-	library_export: { args: { progress?: Channel<BookProgress> | null; ids: number[]; destination: string; request: ExportRequest }; result: Exported[] };
+	book_highlights: { args: { id: BookId }; result: ReaderHighlight[] };
+	device_report: { args: { mount: DeviceAddress; path: string }; result: void };
+	clean_images: { args: { mount: DeviceAddress }; result: [number, number] };
+	merge_collections: { args: { mount: DeviceAddress }; result: number };
+	set_reading_status: { args: { mount: DeviceAddress; contentIds: ContentId[]; status: ReadStatus; resetPosition: boolean; resetTime: boolean }; result: number };
+	set_reading_layout: { args: { mount: DeviceAddress; contentIds: ContentId[] }; result: number };
+	library_export: { args: { progress?: Channel<BookProgress> | null; ids: BookId[]; destination: string; request: ExportRequest }; result: Exported[] };
 	archive_settings: { args: { path: string }; result: number };
 	archive_use_settings: { args: { path: string }; result: number };
-	kobo_firmware_check: { args: { mount: string }; result: FirmwareUpdate | null };
+	kobo_firmware_check: { args: { mount: DeviceAddress }; result: FirmwareUpdate | null };
 	watch_folder_added: { args: { paths: string[] }; result: void };
 	enhance_apply: { args: { accepted: Accepted[] }; result: LibraryBook[] };
 	setting_get: { args: { key: string }; result: string | null };
@@ -86,38 +91,38 @@ export interface Commands {
 	update_install: { args: Record<string, never>; result: void };
 	update_skip: { args: { version: string }; result: void };
 	open_help: { args: { page: string }; result: void };
-	device_duplicates: { args: { mount: string }; result: DeviceDuplicateGroup[] };
-	dismiss_duplicates: { args: { key: string; mount?: string | null }; result: void };
-	list_collections: { args: { mount: string }; result: Collection[] };
-	change_collections: { args: { mount: string; changes: CollectionChange[] }; result: void };
-	folder_groups: { args: { mount: string }; result: FolderGroup[] };
-	reconcile_device: { args: { mount: string }; result: Reconciled };
+	device_duplicates: { args: { mount: DeviceAddress }; result: DeviceDuplicateGroup[] };
+	dismiss_duplicates: { args: { key: string; mount?: DeviceAddress | null }; result: void };
+	list_collections: { args: { mount: DeviceAddress }; result: Collection[] };
+	change_collections: { args: { mount: DeviceAddress; changes: CollectionChange[] }; result: void };
+	folder_groups: { args: { mount: DeviceAddress }; result: FolderGroup[] };
+	reconcile_device: { args: { mount: DeviceAddress }; result: Reconciled };
 	rules_list: { args: Record<string, never>; result: Rule[] };
-	rules_save: { args: { id?: number | null; rule: RuleDraft }; result: Rule };
-	rules_delete: { args: { id: number }; result: void };
-	rules_preview: { args: { mount: string }; result: PlannedCollection[] };
-	rules_apply: { args: { mount: string }; result: number };
-	eject_device: { args: { mount: string }; result: void };
-	cover_search: { args: { id: number }; result: CoverCandidate[] };
-	cover_set_url: { args: { id: number; url: string }; result: LibraryBook };
-	cover_set_file: { args: { id: number; path: string }; result: LibraryBook };
-	cover_reset: { args: { id: number }; result: LibraryBook };
-	cover_info: { args: { id: number }; result: CoverInfo | null };
+	rules_save: { args: { id?: RuleId | null; rule: RuleDraft }; result: Rule };
+	rules_delete: { args: { id: RuleId }; result: void };
+	rules_preview: { args: { mount: DeviceAddress }; result: PlannedCollection[] };
+	rules_apply: { args: { mount: DeviceAddress }; result: number };
+	eject_device: { args: { mount: DeviceAddress }; result: void };
+	cover_search: { args: { id: BookId }; result: CoverCandidate[] };
+	cover_set_url: { args: { id: BookId; url: string }; result: LibraryBook };
+	cover_set_file: { args: { id: BookId; path: string }; result: LibraryBook };
+	cover_reset: { args: { id: BookId }; result: LibraryBook };
+	cover_info: { args: { id: BookId }; result: CoverInfo | null };
 	cover_upscale_available: { args: Record<string, never>; result: boolean };
-	cover_upscale_tiles: { args: { ids: number[] }; result: number };
-	cover_upscale_preview: { args: { id: number; detailed: boolean }; result: UpscalePreview | null };
-	cover_upscale_apply: { args: { id: number; run: number }; result: LibraryBook };
+	cover_upscale_tiles: { args: { ids: BookId[] }; result: number };
+	cover_upscale_preview: { args: { id: BookId; detailed: boolean }; result: UpscalePreview | null };
+	cover_upscale_apply: { args: { id: BookId; run: number }; result: LibraryBook };
 	cover_upscale_cancel: { args: Record<string, never>; result: void };
 	cover_upscale_cancel_detailed: { args: Record<string, never>; result: void };
 	cover_colors: { args: { paths: string[] }; result: ([number, number, number] | null)[] };
-	reader_open: { args: { id: number; place?: ReaderPlaceInput | null }; result: void };
+	reader_open: { args: { id: BookId; place?: ReaderPlaceInput | null }; result: void };
 	reader_book: { args: { speechAvailable: boolean }; result: ReaderBook };
 	reader_entry: { args: { name: string }; result: ArrayBuffer };
 	reader_save_position: { args: { position: ReaderPositionInput }; result: void };
 	reader_save_settings: { args: { settings: ReaderSettingsInput }; result: void };
 	reader_highlights: { args: Record<string, never>; result: StoredHighlight[] };
-	reader_save_highlight: { args: { id?: number | null; highlight: HighlightDraft }; result: ReaderHighlight };
-	reader_delete_highlight: { args: { id: number }; result: void };
+	reader_save_highlight: { args: { id?: HighlightId | null; highlight: HighlightDraft }; result: ReaderHighlight };
+	reader_delete_highlight: { args: { id: HighlightId }; result: void };
 	reader_define: { args: { query: string }; result: DictionaryLookup | null };
 	search_books: { args: { query: string; options?: SearchOptions | null }; result: SearchResults };
 	search_activity: { args: Record<string, never>; result: IndexActivity };
@@ -203,7 +208,7 @@ export type AboutInfo = {
 
 /** What the user accepted for one book. */
 export type Accepted = {
-	book_id: number,
+	book_id: BookId,
 	authors?: string[],
 	author_sources?: string[],
 	series?: [string, string | null] | null,
@@ -339,13 +344,16 @@ export type BookFormat =
 "kepub";
 
 export type BookHit = {
-	book_id: number,
+	book_id: BookId,
 	title: string,
 	authors: string[],
 	/** Passages that match, of which `passages` shows some. */
 	matches: number,
 	passages: Passage[],
 };
+
+/** A book in the library. */
+export type BookId = number & Brand<"BookId">;
 
 /** What the user thinks of it as, for filtering and defaults. */
 export type BookKind = "book" | "comic" | "manga";
@@ -365,7 +373,7 @@ export type BookProgress = {
  * bulk `library_list` payload until a book is selected.
  */
 export type BookSummary = {
-	id: number,
+	id: BookId,
 	title: string,
 	authors: string[],
 	series: string | null,
@@ -387,12 +395,15 @@ export type BookSummary = {
 	modified_at: string,
 };
 
-export type CalibreImport = { kind: "added"; book_id: number } |
+/** A book in calibre's library, which isn't its id in this one. */
+export type CalibreId = number & Brand<"CalibreId">;
+
+export type CalibreImport = { kind: "added"; book_id: BookId } |
 /** Already in this library; left as it is. */
-{ kind: "matched"; book_id: number } | { kind: "skipped"; reason: string };
+{ kind: "matched"; book_id: BookId } | { kind: "skipped"; reason: string };
 
 export type CalibreImportOutcome = {
-	calibre_id: number,
+	calibre_id: CalibreId,
 	title: string,
 	result: Result<CalibreImport, string>,
 };
@@ -496,7 +507,7 @@ export type ComicPage = {
 };
 
 /** What a device calls a book: a Kobo's `ContentID`, or a Kindle file's path. */
-export type ContentId = string;
+export type ContentId = string & Brand<"ContentId">;
 
 /**
  * Someone other than an author, with their MARC relator role ("trl"
@@ -537,6 +548,12 @@ export type DecadeCount = {
 	read: number,
 	to_read: number,
 };
+
+/**
+ * Where to reach a connected device: its mount point, or `mtp:` and
+ * its serial number.
+ */
+export type DeviceAddress = string & Brand<"DeviceAddress">;
 
 /** A book on a device, with its cover cached on this computer. */
 export type DeviceBook = {
@@ -583,9 +600,9 @@ export type DeviceHistory = {
 
 export type DeviceImport =
 /** Added as a new library book. */
-{ kind: "added"; book_id: number } |
+{ kind: "added"; book_id: BookId } |
 /** The library already had this book; the device copy is now linked. */
-{ kind: "linked"; book_id: number } | { kind: "skipped"; reason: string };
+{ kind: "linked"; book_id: BookId } | { kind: "skipped"; reason: string };
 
 export type DeviceImportOutcome = {
 	content_id: ContentId,
@@ -599,7 +616,7 @@ export type DeviceInfo = {
 	model: string,
 	firmware: string,
 	serial: DeviceSerial,
-	mount: string,
+	mount: DeviceAddress,
 	transport: Transport,
 	capabilities: Capabilities,
 	/** The screen comics are prepared for, in portrait pixels. */
@@ -643,7 +660,7 @@ export type DeviceMember = {
 export type DeviceOp = "send" | "replace" | "update_details" | "remove" | "collection" | "series" | "tidy" | "restore" | "reading status" | "reading layout" | "restore positions" | "move positions" | "clean images";
 
 /** A file on a device, relative to its storage and with `/` between folders. */
-export type DevicePath = string;
+export type DevicePath = string & Brand<"DevicePath">;
 
 /** A device annotation whose range was verified against the reader's EPUB. */
 export type DeviceReaderHighlight = {
@@ -666,7 +683,7 @@ export type DeviceRecord = {
  * An e-reader's serial number, or what stands in for one on a Kindle
  * drive that doesn't say.
  */
-export type DeviceSerial = string;
+export type DeviceSerial = string & Brand<"DeviceSerial">;
 
 /**
  * What `/.parallax/` says, for display. Problems reading it are listed rather
@@ -772,15 +789,18 @@ export type ExportRequest = {
 };
 
 export type Exported = {
-	book_id: number,
+	book_id: BookId,
 	title: string,
 	/** Where it went: a file path, or its name inside the archive. */
 	result: Result<string, string>,
 };
 
+/** The SHA-256 of a whole book file, in lowercase hex. */
+export type FileHash = string & Brand<"FileHash">;
+
 export type Finding = {
 	check: CheckKind,
-	book_ids: number[],
+	book_ids: BookId[],
 	detail: string,
 	/** For broken links: what repairing the book would do. */
 	repairs?: RepairCounts,
@@ -1079,7 +1099,7 @@ export type HighlightDraft = {
 };
 
 export type HighlightFields = {
-	book_id: number,
+	book_id: BookId,
 	text: string | null,
 	note: string | null,
 	chapter: string | null,
@@ -1110,6 +1130,12 @@ export type HighlightFormat =
 /** A Markdown file for each book, in a folder. */
 "folder" | "markdown" | "json" | "csv";
 
+/**
+ * A highlight made in the in-app reader. A book has many, so its own id
+ * goes beside this one.
+ */
+export type HighlightId = number & Brand<"HighlightId">;
+
 /** Where to open the reader; the reader's `ReaderPlace`. */
 export type HighlightPlace = {
 	href: string,
@@ -1136,7 +1162,7 @@ export type Identifier = {
 
 export type ImportOutcome = { kind: "added"; book: StoredBook;
 /** Another book with the same ISBN or title and first author. */
-possible_duplicate_of: number | null } |
+possible_duplicate_of: BookId | null } |
 /** The exact same file is already in the library. */
 { kind: "already_in_library"; book: StoredBook };
 
@@ -1170,7 +1196,7 @@ export type IndexActivity = {
 
 export type InsightBook = {
 	/** Library books it matches. */
-	library: number[],
+	library: BookId[],
 } & GoodreadsBook;
 
 export type Issue =
@@ -1196,14 +1222,17 @@ export type Kept = {
 };
 
 export type KoReaderBook = {
-	id: number,
+	id: KoReaderBookId,
 	title: string,
 	authors: string | null,
 	time_secs: number,
 	last_open: string | null,
 	/** Set only when the hash matches one linked library book on this Kobo. */
-	library_book_id: number | null,
+	library_book_id: BookId | null,
 };
+
+/** A book in KOReader's own statistics, which isn't its id in the library. */
+export type KoReaderBookId = number & Brand<"KoReaderBookId">;
 
 export type KoReaderStats = { status: "available"; total_secs: number; books: KoReaderBook[] } | { status: "unavailable" };
 
@@ -1254,7 +1283,7 @@ export type LibraryDuplicateGroup = {
 };
 
 export type LibraryMember = {
-	book_id: number,
+	book_id: BookId,
 	/** Suggested for removal. */
 	remove: boolean,
 };
@@ -1285,10 +1314,10 @@ export type LogEntry = {
 export type ManagedBook = {
 	content_id: ContentId,
 	/** Relative to the mount point. */
-	path: string,
+	path: DevicePath,
 	/** The desktop library's id for the book, when it came from the library. */
-	library_book?: number,
-	sha256: string,
+	library_book?: BookId,
+	sha256: FileHash,
 	size: number,
 	first_written: string,
 	last_written: string,
@@ -1325,7 +1354,7 @@ export type MetadataOrigin = { kind: "manual" } | { kind: "lookup"; sources: str
 /** A database entry whose file is gone, or a file the database doesn't list. */
 export type Mismatch = {
 	/** Relative to the mount point. */
-	path: string,
+	path: DevicePath,
 	content_id: ContentId,
 	/** From the database, for entries; the file name for files. */
 	title: string,
@@ -1333,7 +1362,7 @@ export type Mismatch = {
 
 /** A library book whose copy is on the connected device. */
 export type OnDevice = {
-	book_id: number,
+	book_id: BookId,
 	device_path: DevicePath,
 	content_id: ContentId,
 	sent_at: string,
@@ -1391,7 +1420,7 @@ export type PlannedCollection = {
 export type Progress = { stage: "preparing"; index: number; total: number; file: string } | { stage: "converting"; index: number; total: number; file: string } | { stage: "processing_comic"; index: number; total: number; file: string; page: number; pages: number } | { stage: "copying"; index: number; total: number; file: string; bytes: number; total_bytes: number } | { stage: "done"; index: number; total: number; file: string; device_path: DevicePath } | { stage: "failed"; index: number; total: number; file: string; error: string };
 
 export type Proposal = {
-	book_id: number,
+	book_id: BookId,
 	authors?: ProposedAuthors,
 	series: ProposedSeries | null,
 	genres: ProposedGenre[],
@@ -1468,7 +1497,7 @@ export type ReaderBook = {
 
 /** A highlight, with an optional note, made in the in-app reader. */
 export type ReaderHighlight = {
-	id: number,
+	id: HighlightId,
 	cfi: string,
 	/** The section, as a path inside the EPUB. */
 	href: string,
@@ -1630,7 +1659,7 @@ export type Recorded<T> = T | string;
 
 export type RemoveOutcome = {
 	content_id: ContentId,
-	book_id: number | null,
+	book_id: BookId | null,
 	result: Result<null, string>,
 };
 
@@ -1664,12 +1693,12 @@ export type Review = {
 
 export type ReviewFinding = {
 	issue: Issue,
-	book_id: number,
+	book_id: BookId,
 	detail: string,
 };
 
 export type Rule = {
-	id: number,
+	id: RuleId,
 	kind: RuleKind,
 	enabled: boolean,
 	/** Only make a collection once at least this many books share the value. */
@@ -1686,6 +1715,9 @@ export type RuleDraft = {
 	min_books: number,
 	prefix: string,
 };
+
+/** A grouping rule. */
+export type RuleId = number & Brand<"RuleId">;
 
 export type RuleKind =
 /** One collection per series. */
@@ -1744,7 +1776,7 @@ export type SearchLowSpace = {
 
 export type SearchOptions = {
 	/** Only this book, paging through its passages rather than through books. */
-	book?: number | null,
+	book?: BookId | null,
 	offset?: number,
 	/** Books on a page. */
 	limit?: number,
@@ -1778,7 +1810,7 @@ export type SectionExtent = {
 export type SendOutcome = {
 	/** What was sent: a file path, or a library book's title. */
 	source: string,
-	book_id: number | null,
+	book_id: BookId | null,
 	result: Result<SentInfo, string>,
 };
 
@@ -1910,7 +1942,7 @@ export type Status = {
 };
 
 export type StoredBook = {
-	id: number,
+	id: BookId,
 	title: string,
 	authors: string[],
 	/**
@@ -1963,7 +1995,7 @@ export type StoredHighlight = DeviceReaderHighlight | ReaderHighlight;
 export type TagChange = {
 	from: string,
 	to: string,
-	book_ids: number[],
+	book_ids: BookId[],
 	/**
 	 * The tag is this genre written another way. When false it only
 	 * mentions it ("Space Opera"), so it isn't chosen by default.
@@ -2043,7 +2075,7 @@ export type UpdateProgress = {
 
 /** An upscaled cover waiting to be kept or discarded. */
 export type UpscalePreview = {
-	id: number,
+	id: BookId,
 	run: number,
 	before: string,
 	after: string,
@@ -2052,7 +2084,7 @@ export type UpscalePreview = {
 };
 
 export type UpscaleProgress = {
-	id: number,
+	id: BookId,
 	/** Whether the slower, detailed model is the one running. */
 	detailed: boolean,
 	done: number,

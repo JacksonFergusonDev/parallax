@@ -1,6 +1,6 @@
 // The windows that go through library books to decide something about each:
 // ones just added, details and covers found for them, and duplicates.
-import type { DeviceInfo, Sent } from "../api/bindings";
+import type { BookId, DeviceInfo, Sent } from "../api/bindings";
 import { dismissDuplicates } from "../api/upkeep";
 import type { PrepareRemoval } from "../bookProgress";
 import { DuplicateReview } from "../components/DuplicateReview";
@@ -24,8 +24,8 @@ interface Props {
   changes: DeviceChanges;
   transfers: Transfers;
   canUpscale: boolean;
-  prepareRemove: PrepareRemoval<number>;
-  onSend: (ids: number[]) => Promise<Sent | null>;
+  prepareRemove: PrepareRemoval<BookId>;
+  onSend: (ids: BookId[]) => Promise<Sent | null>;
   /** Books were fixed: everything showing them should catch up. */
   onFixed: () => void;
   /** Any open edit form should load again. */
@@ -111,7 +111,7 @@ export function BookReviews({
         <DuplicateReview
           place="library"
           groups={open.duplicates}
-          prepareRemove={(ids) => prepareRemove(ids.map(Number))}
+          prepareRemove={prepareRemove}
           dismiss={(key) => dismissDuplicates(key, null)}
           onChanged={refresh}
           onClose={() => close("duplicates")}

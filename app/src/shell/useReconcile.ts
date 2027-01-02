@@ -2,7 +2,12 @@
 // books it has imported since they were sent (Nickel ignores series in
 // sideloaded EPUBs), puts back places and reads progress, as Settings allows.
 import { useEffect, useRef } from "react";
-import type { DeviceInfo, FirmwareUpdate, Reconciled } from "../api/bindings";
+import type {
+  DeviceAddress,
+  DeviceInfo,
+  FirmwareUpdate,
+  Reconciled,
+} from "../api/bindings";
 import { checkKoboFirmware, reconcileDevice } from "../api/devices";
 import { brand, isKindle } from "../device";
 import type { Notify } from "./notice";
@@ -52,7 +57,7 @@ export function useReconcile(
   notify: Notify,
 ) {
   /** Kobos asked about new software this session, by mount. */
-  const firmwareAsked = useRef(new Set<string>());
+  const firmwareAsked = useRef(new Set<DeviceAddress>());
 
   useEffect(() => {
     if (!device || device.unavailable) return;

@@ -6,7 +6,7 @@ use std::io::{Cursor, Write};
 use std::path::{Path, PathBuf};
 
 use parallax_convert::amazon::InProcess;
-use parallax_core::calibre::{CalibreImport, import, preview, read_library};
+use parallax_core::calibre::{CalibreId, CalibreImport, import, preview, read_library};
 use parallax_epub::Epub;
 use parallax_library::{ImportOutcome, Library};
 use rusqlite::{Connection, params};
@@ -171,11 +171,19 @@ fn imports_calibre_metadata_once_and_skips_what_it_cannot_read() {
 
     let books = read_library(&cal.root).unwrap();
     assert_eq!(books.len(), 4);
-    let hyperion = books.iter().find(|b| b.id == 1).unwrap();
+    let hyperion = books.iter().find(|b| b.id == CalibreId::new(1)).unwrap();
     assert_eq!(hyperion.series.as_deref(), Some("Hyperion Cantos"));
     assert_eq!(hyperion.series_index.as_deref(), Some("2"));
     assert_eq!(hyperion.formats.len(), 2);
-    assert_eq!(books.iter().find(|b| b.id == 3).unwrap().formats.len(), 1);
+    assert_eq!(
+        books
+            .iter()
+            .find(|b| b.id == CalibreId::new(3))
+            .unwrap()
+            .formats
+            .len(),
+        1
+    );
 
     let plan = preview(&library, &books);
     assert_eq!((plan.total, plan.new, plan.already), (4, 2, 1));
@@ -186,7 +194,7 @@ fn imports_calibre_metadata_once_and_skips_what_it_cannot_read() {
         progress.push((i, n));
     });
     assert_eq!(progress.last(), Some(&(4, 4)));
-    let result = |id: i64| {
+    let result = |id: CalibreId| {
         outcomes
             .iter()
             .find(|o| o.calibre_id == id)
@@ -196,8 +204,8 @@ fn imports_calibre_metadata_once_and_skips_what_it_cannot_read() {
             .unwrap()
             .clone()
     };
-    let CalibreImport::Added { book_id } = result(1) else {
-        panic!("{:?}", result(1));
+    let CalibreImport::Added { book_id } = result(CalibreId::new(1)) else {
+        panic!("{:?}", result(CalibreId::new(1)));
     };
     let book = library.book(book_id).unwrap();
     assert_eq!(book.title, "Hyperion");
@@ -213,14 +221,19 @@ fn imports_calibre_metadata_once_and_skips_what_it_cannot_read() {
     assert!(book.custom_cover);
     assert_eq!(library.cover_size(book_id), Some((600, 900)));
 
-    let CalibreImport::Added { book_id: kepub } = result(2) else {
-        panic!("{:?}", result(2));
+    let CalibreImport::Added { book_id: kepub } = result(CalibreId::new(2)) else {
+        panic!("{:?}", result(CalibreId::new(2)));
     };
     let stored = fs::read(library.book_file(kepub)).unwrap();
     assert!(!String::from_utf8_lossy(&stored).contains("koboSpan"));
     assert_eq!(library.book(kepub).unwrap().title, "The Shadow of the Gods");
-    assert!(matches!(result(3), CalibreImport::Skipped { reason } if reason == "no EPUB (PDF)"));
-    assert_eq!(result(4), CalibreImport::Matched { book_id: mine.id });
+    assert!(
+        matches!(result(CalibreId::new(3)), CalibreImport::Skipped { reason } if reason == "no EPUB (PDF)")
+    );
+    assert_eq!(
+        result(CalibreId::new(4)),
+        CalibreImport::Matched { book_id: mine.id }
+    );
     assert_eq!(library.book(mine.id).unwrap().title, "Already Here");
 
     // Again, after editing an imported title: nothing new.

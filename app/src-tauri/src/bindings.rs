@@ -15,7 +15,8 @@ use std::io;
 use std::path::Path;
 
 use specta::datatype::{
-    DataType, Fields, Generic, NamedDataType, NamedReferenceType, Primitive, Reference,
+    DataType, Fields, Generic, NamedDataType, NamedReference, NamedReferenceType, Primitive,
+    Reference,
 };
 use specta::{FormatError, Type, Types};
 use specta_serde::{Phase, PhasesFormat, select_phase_datatype};
@@ -183,6 +184,7 @@ impl LanguageExt for Bindings<'_> {
             .map_err(io::Error::other)?;
         name_directions(&mut types, &config.commands, &events)?;
         rename(&mut types)?;
+        brand(&mut types);
         *self.0 = write(&types, &config.commands, &events)?;
         Ok(())
     }
@@ -334,6 +336,44 @@ fn rename(types: &mut Types) -> Result<(), Error> {
     }
 }
 
+/// Marks each type that's only text, a number or a flag by another name, as the ids
+/// are. To TypeScript an alias is the same as what it stands for, so without
+/// this a window could still pass one kind of id for another.
+fn brand(types: &mut Types) {
+    types.for_each_named_mut(|declared| {
+        let Some(DataType::Struct(body)) = &declared.ty else {
+            return;
+        };
+        let Fields::Unnamed(wrapped) = &body.fields else {
+            return;
+        };
+        let [only] = wrapped.fields.as_slice() else {
+            return;
+        };
+        let Some(DataType::Primitive(primitive)) = only.ty.as_ref().map(underneath) else {
+            return;
+        };
+        let plain = match primitive {
+            Primitive::str | Primitive::char => "string",
+            Primitive::bool => "boolean",
+            _ => "number",
+        };
+        let branded = format!("{plain} & Brand<\"{}\">", declared.name);
+        declared.ty = Some(define(branded).into());
+    });
+}
+
+/// What `dt` is written as: specta describes `String` as a reference to text.
+fn underneath(dt: &DataType) -> &DataType {
+    match dt {
+        DataType::Reference(Reference::Named(NamedReference {
+            inner: NamedReferenceType::Inline { dt, .. },
+            ..
+        })) => dt,
+        _ => dt,
+    }
+}
+
 fn write(
     types: &Types,
     commands: &[Command],
@@ -366,6 +406,9 @@ fn write_windows(
     let mut out = format!("import type {{ {CHANNEL} }} from \"@tauri-apps/api/core\";\n\n");
     out += "/** A Rust result inside an answer. A command's own failure rejects instead. */\n";
     out += "export type Result<T, E> = { Ok: T } | { Err: E };\n\n";
+    out += "declare const brand: unique symbol;\n\n";
+    out += "/** Tells apart types that are the same text or number underneath. */\n";
+    out += "export type Brand<Name extends string> = { readonly [brand]: Name };\n\n";
     out += "/** Each command's arguments and answer. */\nexport interface Commands {\n";
     for command in commands {
         let mut args = Vec::new();
@@ -414,6 +457,38 @@ fn answer<'a>(types: &'a Types, result: &'a DataType) -> &'a DataType {
     match named(types, result) {
         Some((declared, [(_, ok), _])) if declared.name == "Result" => ok,
         _ => result,
+    }
+}
+
+#[test]
+fn types_are_branded_as_what_they_hold() {
+    #[derive(Type)]
+    struct Text(#[expect(dead_code)] String);
+    #[derive(Type)]
+    struct Letter(#[expect(dead_code)] char);
+    #[derive(Type)]
+    struct Flag(#[expect(dead_code)] bool);
+    #[derive(Type)]
+    struct Whole(#[expect(dead_code)] u32);
+    #[derive(Type)]
+    struct Several(#[expect(dead_code)] Vec<u32>);
+
+    let mut types = Types::default()
+        .register::<Text>()
+        .register::<Letter>()
+        .register::<Flag>()
+        .register::<Whole>()
+        .register::<Several>();
+    brand(&mut types);
+    let written = primitives::export(&exporter(), &types, types.iter_sorted(), "").unwrap();
+    for declared in [
+        "type Text = string & Brand<\"Text\">",
+        "type Letter = string & Brand<\"Letter\">",
+        "type Flag = boolean & Brand<\"Flag\">",
+        "type Whole = number & Brand<\"Whole\">",
+        "type Several = number[]",
+    ] {
+        assert!(written.contains(declared), "no `{declared}` in:\n{written}");
     }
 }
 

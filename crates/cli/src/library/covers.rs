@@ -4,13 +4,13 @@ use std::path::PathBuf;
 
 use anyhow::{Context, Result, bail};
 use clap::Args;
-use parallax_library::Library;
+use parallax_library::{BookId, Library};
 
 use crate::output::{print_json, table};
 
 #[derive(Args)]
 pub struct UpscaleArgs {
-    id: i64,
+    id: BookId,
     out: PathBuf,
     /// Use the slower, more detailed model.
     #[arg(long)]
@@ -22,7 +22,7 @@ pub struct UpscaleArgs {
 
 #[derive(Args)]
 pub struct CoverArgs {
-    id: i64,
+    id: BookId,
     #[arg(long, conflicts_with_all = ["file", "reset"])]
     url: Option<String>,
     #[arg(long, conflicts_with = "reset")]
@@ -32,7 +32,7 @@ pub struct CoverArgs {
     reset: bool,
 }
 
-pub fn search(lib: &Library, id: i64, json: bool) -> Result<()> {
+pub fn search(lib: &Library, id: BookId, json: bool) -> Result<()> {
     let found = parallax_covers::search(&parallax_core::covers::query(&lib.book(id)?));
     if json {
         return print_json(&found);

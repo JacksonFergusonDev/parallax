@@ -9,6 +9,7 @@ import {
   setupOnLaunch,
   STEPS,
 } from "./setup";
+import { contentId, devicePath } from "../dev/ids";
 
 describe("when setup shows", () => {
   it("shows on a first launch and after an unfinished one", () => {
@@ -71,12 +72,20 @@ describe("Kobo health during setup", () => {
   };
 
   it("doesn't count books the Kobo has yet to import", () => {
-    const pending = { path: "a.kepub.epub", content_id: "a", title: "A" };
+    const pending = {
+      path: devicePath("a.kepub.epub"),
+      content_id: contentId("a"),
+      title: "A",
+    };
     expect(healthIssues({ ...healthy, not_imported: [pending] })).toBe(0);
   });
 
   it("counts each kind of tidying once per item, images as one", () => {
-    const missing = { path: "b.kepub.epub", content_id: "b", title: "B" };
+    const missing = {
+      path: devicePath("b.kepub.epub"),
+      content_id: contentId("b"),
+      title: "B",
+    };
     expect(
       healthIssues({
         ...healthy,

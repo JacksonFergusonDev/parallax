@@ -6,6 +6,7 @@
 use std::path::Path;
 
 use parallax_library::LibraryHandle;
+use parallax_types::BookId;
 use serde::Serialize;
 
 use crate::duplicates::{LibraryGroup, library_duplicates};
@@ -34,7 +35,7 @@ pub enum Issue {
 #[cfg_attr(feature = "bindings", derive(specta::Type))]
 pub struct ReviewFinding {
     pub issue: Issue,
-    pub book_id: i64,
+    pub book_id: BookId,
     pub detail: String,
 }
 
@@ -51,7 +52,10 @@ pub struct Review {
 
 /// Reviews books just added, leaving out any that have gone. The library is
 /// only needed between reading files.
-pub fn review(library: &mut impl LibraryHandle, ids: &[i64]) -> parallax_library::Result<Review> {
+pub fn review(
+    library: &mut impl LibraryHandle,
+    ids: &[BookId],
+) -> parallax_library::Result<Review> {
     let (books, findings) = check_books(library, ids, |_, _| {})?;
     let duplicates = library.with(|library| library_duplicates(library))?;
     let mut findings: Vec<ReviewFinding> = findings
@@ -88,7 +92,7 @@ pub fn review(library: &mut impl LibraryHandle, ids: &[i64]) -> parallax_library
         }
     }
     findings.sort_by_key(|f| (f.issue, f.book_id));
-    let ids: Vec<i64> = books.iter().map(|b| b.id).collect();
+    let ids: Vec<BookId> = books.iter().map(|b| b.id).collect();
     Ok(Review {
         findings,
         duplicates: duplicates

@@ -41,11 +41,13 @@ pub fn report(device: &KindleDevice, books: &[KindleBook]) -> KindleReport {
             .filter(|b| b.reading != krds::ReadingData::default())
             .count(),
         has_clippings: storage
-            .exists(parallax_device_kindle::CLIPPINGS_FILE)
+            .exists(&parallax_device_kindle::CLIPPINGS_FILE.into())
             .unwrap_or(false),
-        has_thumbnails_folder: storage.is_dir(thumbnails::THUMBNAILS_DIR).unwrap_or(false),
+        has_thumbnails_folder: storage
+            .is_dir(&thumbnails::THUMBNAILS_DIR.into())
+            .unwrap_or(false),
         has_collections_json: storage
-            .exists(collections::COLLECTIONS_FILE)
+            .exists(&collections::COLLECTIONS_FILE.into())
             .unwrap_or(false),
     }
 }

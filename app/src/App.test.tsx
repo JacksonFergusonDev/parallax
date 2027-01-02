@@ -17,6 +17,13 @@ import type {
   Sent,
 } from "./api/bindings";
 import type { Book } from "./api/library";
+import {
+  bookId,
+  contentId,
+  deviceAddress,
+  devicePath,
+  deviceSerial,
+} from "./dev/ids";
 
 vi.mock("@tauri-apps/api/core", () => ({
   Channel: class<T> {
@@ -41,8 +48,8 @@ vi.mock("@tauri-apps/plugin-dialog", () => ({
 
 const device: DeviceInfo = {
   kind: "kobo",
-  mount: "/kobo",
-  serial: "test",
+  mount: deviceAddress("/kobo"),
+  serial: deviceSerial("test"),
   model: "Kobo",
   firmware: "4.38.23697",
   capabilities: {
@@ -58,7 +65,7 @@ const device: DeviceInfo = {
   tested: true,
 };
 const localBook: Book = {
-  id: 1,
+  id: bookId(1),
   title: "Local book",
   authors: ["Author"],
   series: null,
@@ -85,10 +92,10 @@ const localBook: Book = {
   modified_at: "2026-10-31",
 };
 const koboBook: DeviceBook = {
-  id: "file:///mnt/onboard/book.epub",
+  id: contentId("file:///mnt/onboard/book.epub"),
   title: "Kobo book",
   author: "Author",
-  path: "book.epub",
+  path: devicePath("book.epub"),
   sideloaded: true,
   series: null,
   series_number: null,
@@ -290,7 +297,10 @@ describe("removing from the library", () => {
 
 describe("book operation progress", () => {
   it("fills the Kobo removal bar during each book after backup", async () => {
-    const other = { ...koboBook, id: "file:///mnt/onboard/second.epub" };
+    const other = {
+      ...koboBook,
+      id: contentId("file:///mnt/onboard/second.epub"),
+    };
     currentBooks = [koboBook, other];
     vi.mocked(ask).mockResolvedValueOnce(true);
     let finish!: (result: RemoveOutcome[]) => void;
@@ -412,7 +422,7 @@ describe("book operation progress", () => {
             book_id: localBook.id,
             result: {
               Ok: {
-                device_path: "KEpub/book.epub",
+                device_path: devicePath("KEpub/book.epub"),
                 content_id: koboBook.id,
                 bytes: 100,
                 skipped_pages: [],
@@ -1147,7 +1157,7 @@ describe("selection and collections", () => {
     setPlatformForTest("macos");
     currentBooks = [
       koboBook,
-      { ...koboBook, id: "file:///mnt/onboard/b.epub" },
+      { ...koboBook, id: contentId("file:///mnt/onboard/b.epub") },
     ];
     await render();
     const pressed = (name: string) =>
@@ -1182,7 +1192,7 @@ describe("selection and collections", () => {
       });
       currentBooks = [
         koboBook,
-        { ...koboBook, id: "file:///mnt/onboard/b.epub" },
+        { ...koboBook, id: contentId("file:///mnt/onboard/b.epub") },
       ];
       await render();
       expect(button("Library").title).toBe("Library (Ctrl+1)");

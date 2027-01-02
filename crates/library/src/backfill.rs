@@ -3,6 +3,7 @@
 use std::path::PathBuf;
 
 use parallax_epub::{Epub, Extent};
+use parallax_types::BookId;
 use rayon::prelude::*;
 use rusqlite::params;
 
@@ -19,7 +20,7 @@ impl Library {
         else {
             return;
         };
-        let ids: Vec<i64> = stmt
+        let ids: Vec<BookId> = stmt
             .query_map([], |r| r.get(0))
             .map_or_default(|rows| rows.flatten().collect());
         for id in ids {
@@ -42,13 +43,13 @@ impl Library {
         else {
             return;
         };
-        let books: Vec<(i64, PathBuf)> = stmt
+        let books: Vec<(BookId, PathBuf)> = stmt
             .query_map([], |r| r.get(0))
-            .map_or_default(|rows| rows.flatten().collect::<Vec<i64>>())
+            .map_or_default(|rows| rows.flatten().collect::<Vec<BookId>>())
             .into_iter()
             .map(|id| (id, self.book_file(id)))
             .collect();
-        let measured: Vec<(i64, Option<String>, Extent)> = books
+        let measured: Vec<(BookId, Option<String>, Extent)> = books
             .par_iter()
             .filter_map(|(id, file)| {
                 let epub = Epub::open(file).ok()?;

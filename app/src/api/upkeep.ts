@@ -1,12 +1,18 @@
 // Checking and tidying the library: repairs, duplicates and genres.
-import type { Accepted, ImportProgress, TidyChoice } from "./bindings";
+import type {
+  Accepted,
+  BookId,
+  DeviceAddress,
+  ImportProgress,
+  TidyChoice,
+} from "./bindings";
 import { deviceTag, read, write } from "./cached";
 import { call, on } from "./ipc";
 
 export const libraryCheck = () => read("library_check", {}, ["library"]);
 export const onCheckProgress = (handler: (p: ImportProgress) => void) =>
   on("check-progress", handler);
-export const repairBooks = (ids: number[]) =>
+export const repairBooks = (ids: BookId[]) =>
   write("library_repair", { ids }, ["library", "plans"]);
 /** Saves a snapshot, then makes the fixes that need no lookup. Gives the
  * number of books repaired, and whose genres were tidied. */
@@ -18,17 +24,17 @@ export const tuneUpSave = (accepted: Accepted[], snapshot = false) =>
   write("tune_up_save", { accepted, snapshot }, ["library", "plans"]);
 export const libraryDuplicates = () =>
   read("library_duplicates", {}, ["library"]);
-export const deviceDuplicates = (mount: string) =>
+export const deviceDuplicates = (mount: DeviceAddress) =>
   read("device_duplicates", { mount }, [deviceTag(mount)]);
 /** Hides a group from review; `mount` for groups on a device. */
-export const dismissDuplicates = (key: string, mount: string | null) =>
+export const dismissDuplicates = (key: string, mount: DeviceAddress | null) =>
   write("dismiss_duplicates", { key, mount }, [
     "library",
     ...(mount ? [deviceTag(mount)] : []),
   ]);
-export const genresPlan = (mount: string | null) =>
+export const genresPlan = (mount: DeviceAddress | null) =>
   call("genres_plan", { mount });
-export const genresApply = (mount: string | null, choice: TidyChoice) =>
+export const genresApply = (mount: DeviceAddress | null, choice: TidyChoice) =>
   write("genres_apply", { mount, choice }, [
     "library",
     "plans",

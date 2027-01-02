@@ -7,6 +7,7 @@ import type { Finding, Proposal } from "../api/bindings";
 import type { Book } from "../api/library";
 import { readCache } from "../readCache";
 import { LibraryCheck } from "./LibraryCheck";
+import { bookId, bookIds } from "../dev/ids";
 
 vi.mock("@tauri-apps/api/core", () => ({
   Channel: class {},
@@ -89,13 +90,13 @@ describe("LibraryCheck", () => {
     findings = [
       {
         check: "broken_links",
-        book_ids: [1],
+        book_ids: bookIds(1),
         detail: "a",
         repairs: { ...repairs, paths: 2 },
       },
       {
         check: "broken_links",
-        book_ids: [2],
+        book_ids: bookIds(2),
         detail: "b",
         repairs: { ...repairs, remaining: 1 },
       },
@@ -117,8 +118,8 @@ describe("LibraryCheck", () => {
 
   it("hands books without a good cover over together", async () => {
     findings = [
-      { check: "no_cover", book_ids: [1], detail: "" },
-      { check: "small_cover", book_ids: [2], detail: "500×750" },
+      { check: "no_cover", book_ids: bookIds(1), detail: "" },
+      { check: "small_cover", book_ids: bookIds(2), detail: "500×750" },
     ];
     await show(book(1, "One"), book(2, "Two"));
     await click("Covers to improve");
@@ -129,11 +130,11 @@ describe("LibraryCheck", () => {
   it("asks once for a series' author, and fills in only what's sure", async () => {
     findings = [1, 2, 3].map((id) => ({
       check: "no_author" as const,
-      book_ids: [id],
+      book_ids: bookIds(id),
       detail: "",
     }));
     const found = (book_id: number, name: string, confident: boolean) => ({
-      book_id,
+      book_id: bookId(book_id),
       series: null,
       genres: [],
       problems: [],
@@ -170,16 +171,16 @@ describe("LibraryCheck", () => {
     findings = [
       {
         check: "broken_links",
-        book_ids: [1],
+        book_ids: bookIds(1),
         detail: "missing.xhtml",
         repairs: { covers: 0, paths: 0, unlinked: 0, remaining: 0 },
       },
-      { check: "no_author", book_ids: [1], detail: "" },
-      { check: "no_author", book_ids: [2], detail: "" },
+      { check: "no_author", book_ids: bookIds(1), detail: "" },
+      { check: "no_author", book_ids: bookIds(2), detail: "" },
     ];
     proposals = [
       {
-        book_id: 1,
+        book_id: bookId(1),
         series: null,
         genres: [],
         problems: [],
@@ -190,7 +191,7 @@ describe("LibraryCheck", () => {
         },
       },
       {
-        book_id: 2,
+        book_id: bookId(2),
         series: null,
         genres: [],
         problems: [],

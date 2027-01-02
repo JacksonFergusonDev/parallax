@@ -6,6 +6,7 @@
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+use parallax_types::{BookId, FileHash};
 use rusqlite::{Connection, OpenFlags, OptionalExtension};
 
 use crate::files::book_dir;
@@ -14,9 +15,9 @@ use crate::{Result, format};
 /// One book, as far as background work needs to know it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CatalogueEntry {
-    pub id: i64,
+    pub id: BookId,
     /// Of the stored file, so an id an older version reused is told apart.
-    pub hash: String,
+    pub hash: FileHash,
     pub title: String,
     pub authors: Vec<String>,
     /// An EPUB, rather than a comic.

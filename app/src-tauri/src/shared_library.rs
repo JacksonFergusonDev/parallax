@@ -37,7 +37,7 @@
 
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
-use parallax_library::{FileHold, Library, LibraryHandle};
+use parallax_library::{BookId, FileHold, Library, LibraryHandle};
 
 use crate::blocking::blocking;
 use crate::error::CmdResult;
@@ -61,7 +61,7 @@ impl SharedLibrary {
     /// Like [`SharedLibrary::lock`], once nothing is reading the files of these
     /// books, or with `None` of any book. They stay unread until the guard is
     /// dropped, so they can be moved.
-    pub fn lock_unread(&self, ids: Option<&[i64]>) -> MutexGuard<'_, Library> {
+    pub fn lock_unread(&self, ids: Option<&[BookId]>) -> MutexGuard<'_, Library> {
         // The ids mustn't become other books' while this waits.
         let _hold = ids.map(|_| self.hold_ids());
         loop {

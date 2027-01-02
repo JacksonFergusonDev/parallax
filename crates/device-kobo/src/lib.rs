@@ -34,7 +34,8 @@ pub use collections::{
     rename_collection,
 };
 pub use db::{
-    KoboDb, MAX_TESTED_DB_VERSION, MIN_SUPPORTED_DB_VERSION, ONBOARD_PREFIX, parse_kobo_date,
+    KoboDb, MAX_TESTED_DB_VERSION, MIN_SUPPORTED_DB_VERSION, onboard_content_id, onboard_path,
+    parse_kobo_date,
 };
 pub use error::{Error, Result};
 pub use layout::{Alignment, FONT_SIZES, LINE_HEIGHTS, Layout, MARGINS, apply_layout};

@@ -11,7 +11,7 @@ use std::path::{Path, PathBuf};
 use anyhow::{Context, Result};
 use clap::{Args, Subcommand};
 use parallax_device::ContentId;
-use parallax_device_kobo::{KoboDb, KoboDevice, ONBOARD_PREFIX};
+use parallax_device_kobo::{KoboDb, KoboDevice, onboard_content_id};
 use parallax_library::Library;
 
 use crate::paths::library_root;
@@ -183,7 +183,7 @@ fn content_id_for(book: &str) -> ContentId {
     if book.starts_with("file://") {
         book.into()
     } else {
-        format!("{ONBOARD_PREFIX}{}", book.trim_start_matches('/')).into()
+        onboard_content_id(&book.trim_start_matches('/').into())
     }
 }
 

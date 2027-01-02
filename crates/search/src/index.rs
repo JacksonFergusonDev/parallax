@@ -29,7 +29,7 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use parallax_epub::TextSection;
-use parallax_library::setting_at;
+use parallax_library::{BookId, FileHash, setting_at};
 use rusqlite::{Connection, ErrorCode, OptionalExtension, TransactionBehavior, params};
 
 use crate::{Error, ON_BY_DEFAULT, Result, SETTING, words};
@@ -295,7 +295,7 @@ impl Store {
     }
 }
 
-fn delete_book(conn: &Connection, id: i64) -> Result<()> {
+fn delete_book(conn: &Connection, id: BookId) -> Result<()> {
     let rows: Option<(i64, i64)> = conn
         .query_row(
             "SELECT first_row, last_row FROM books
@@ -318,7 +318,7 @@ fn delete_book(conn: &Connection, id: i64) -> Result<()> {
     Ok(())
 }
 
-pub(crate) fn remove(conn: &mut Connection, ids: &[i64]) -> Result<()> {
+pub(crate) fn remove(conn: &mut Connection, ids: &[BookId]) -> Result<()> {
     let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
     for &id in ids {
         delete_book(&tx, id)?;
@@ -359,8 +359,8 @@ pub(crate) fn prepare(section: TextSection) -> Prepared {
 /// Stores a book in place of whatever is held for its id.
 pub(crate) fn add(
     conn: &mut Connection,
-    id: i64,
-    hash: &str,
+    id: BookId,
+    hash: &FileHash,
     state: i64,
     tries: i64,
     sections: &[Prepared],
@@ -467,7 +467,16 @@ mod tests {
                             words: vec!["sea".into(), "tide".into()],
                         }];
                         store
-                            .with(|conn| add(conn, writer * BOOKS + book, "", OK, 0, &sections))
+                            .with(|conn| {
+                                add(
+                                    conn,
+                                    BookId::new(writer * BOOKS + book),
+                                    &"".into(),
+                                    OK,
+                                    0,
+                                    &sections,
+                                )
+                            })
                             .unwrap();
                     }
                 });

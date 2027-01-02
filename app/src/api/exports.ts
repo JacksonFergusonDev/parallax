@@ -1,11 +1,11 @@
 // Exporting books, and the settings an archive carries.
-import type { ExportRequest } from "./bindings";
+import type { BookId, ExportRequest } from "./bindings";
 import { inTurn } from "./saves";
 import { call, progressArgs, type ReportBookProgress } from "./ipc";
 
 /** Exports books, with their edits and covers, to a ZIP archive or folder. */
 export const exportBooks = (
-  ids: number[],
+  ids: BookId[],
   destination: string,
   request: ExportRequest,
   report?: ReportBookProgress,

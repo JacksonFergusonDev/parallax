@@ -7,14 +7,14 @@ use clap::Args;
 use parallax_convert::Kepubify;
 use parallax_core::export::{BookFormat, Destination, ExportOptions, Organisation, export_books};
 use parallax_core::kobo::send::kepub_options;
-use parallax_library::Library;
+use parallax_library::{BookId, Library};
 
 use super::ids_or_all;
 use crate::output::{print_json, success};
 
 #[derive(Args)]
 pub struct SaveArgs {
-    ids: Vec<i64>,
+    ids: Vec<BookId>,
     /// The folder, or with --zip the archive file, to save to.
     #[arg(long)]
     to: PathBuf,
@@ -68,7 +68,7 @@ impl From<FormatArg> for BookFormat {
     }
 }
 
-pub fn one(lib: &mut Library, id: i64, out: &Path, json: bool) -> Result<()> {
+pub fn one(lib: &mut Library, id: BookId, out: &Path, json: bool) -> Result<()> {
     let book = lib.export(id, out)?;
     if json {
         return print_json(&serde_json::json!({ "book": book, "path": out }));

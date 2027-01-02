@@ -2,7 +2,7 @@
 
 use parallax_core::enhance::{Accepted, DeviceClues, Proposal};
 use parallax_device::DeviceAddress;
-use parallax_library::LibraryHandle;
+use parallax_library::{BookId, LibraryHandle};
 use tauri::{AppHandle, State};
 use tauri_plugin_opener::OpenerExt;
 
@@ -22,7 +22,7 @@ pub const ENHANCE_PROGRESS: Event<ImportProgress> = Event::new("enhance-progress
 pub async fn enhance_propose(
     app: AppHandle,
     state: State<'_, AppState>,
-    ids: Vec<i64>,
+    ids: Vec<BookId>,
     mount: Option<DeviceAddress>,
     metron_issue: Option<u64>,
 ) -> CmdResult<Vec<Proposal>> {

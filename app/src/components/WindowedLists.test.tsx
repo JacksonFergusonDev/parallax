@@ -6,7 +6,7 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { invoke } from "@tauri-apps/api/core";
-import type { Finding } from "../api/bindings";
+import type { BookId, Finding } from "../api/bindings";
 import type { Book } from "../api/library";
 import type { InsightBook } from "../goodreadsInsights";
 import { GoodreadsTable } from "./GoodreadsTable";
@@ -14,6 +14,7 @@ import { DuplicateReview, type ReviewGroup } from "./DuplicateReview";
 import { LibraryCheck } from "./LibraryCheck";
 import { readCache } from "../readCache";
 import { violations } from "../a11y/axe";
+import { bookId, bookIds } from "../dev/ids";
 
 vi.mock("@tauri-apps/api/core", () => ({
   Channel: class {},
@@ -136,11 +137,11 @@ describe("windowed lists at 1,000+ items", () => {
   });
 
   it("windows DuplicateReview when a group has 1,000 members", async () => {
-    const group: ReviewGroup = {
+    const group: ReviewGroup<BookId> = {
       key: "huge",
       reasons: ["same_title_and_author"],
       members: Array.from({ length: 1000 }, (_, i) => ({
-        id: String(i + 1),
+        id: bookId(i + 1),
         title: `Duplicate ${i + 1}`,
         subtitle: "Author",
         cover: null,
@@ -175,11 +176,11 @@ describe("windowed lists at 1,000+ items", () => {
 
   it("windows LibraryCheck fix lists, author fixes, and other findings at 1,000+ items", async () => {
     const count = 1100;
-    const books = new Map<number, Book>(
+    const books = new Map<BookId, Book>(
       Array.from({ length: count }, (_, i) => [
-        i + 1,
+        bookId(i + 1),
         {
-          id: i + 1,
+          id: bookId(i + 1),
           title: `Book ${i + 1}`,
           authors: [],
           tags: [],
@@ -191,17 +192,17 @@ describe("windowed lists at 1,000+ items", () => {
     const findings: Finding[] = [
       ...Array.from({ length: count }, (_, i) => ({
         check: "no_cover" as const,
-        book_ids: [i + 1],
+        book_ids: bookIds(i + 1),
         detail: "",
       })),
       ...Array.from({ length: count }, (_, i) => ({
         check: "no_author" as const,
-        book_ids: [i + 1],
+        book_ids: bookIds(i + 1),
         detail: "",
       })),
       ...Array.from({ length: count }, (_, i) => ({
         check: "missing_files" as const,
-        book_ids: [i + 1],
+        book_ids: bookIds(i + 1),
         detail: "Missing file",
       })),
     ];

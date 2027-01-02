@@ -1,5 +1,41 @@
 //! Types that mean the same to the library and to every device, so that
 //! neither side has to know about the other or pass plain text between them.
+//!
+//! The ids that are text are made from it and compared with it:
+//!
+//! ```
+//! use parallax_types::{ContentId, DevicePath};
+//! fn remove(_: &DevicePath) {}
+//! let path = DevicePath::from("Books/Dune.epub");
+//! remove(&path);
+//! assert!(path == "Books/Dune.epub");
+//! ```
+//!
+//! but one doesn't compile in another's place:
+//!
+//! ```compile_fail,E0308
+//! use parallax_types::{ContentId, DevicePath};
+//! fn remove(_: &DevicePath) {}
+//! let id = ContentId::from("Books/Dune.epub");
+//! remove(&id);
+//! ```
+//!
+//! nor do two kinds compare:
+//!
+//! ```compile_fail,E0277
+//! use parallax_types::{ContentId, DevicePath};
+//! let path = DevicePath::from("Books/Dune.epub");
+//! let id = ContentId::from("Books/Dune.epub");
+//! assert!(path == id);
+//! ```
+//!
+//! and none turns into plain text, which would let it pass for any other:
+//!
+//! ```compile_fail,E0308
+//! use parallax_types::DevicePath;
+//! let path = DevicePath::from("Books/Dune.epub");
+//! let text: &str = &path;
+//! ```
 
 mod ids;
 mod isbn;
@@ -8,11 +44,11 @@ mod text_enum;
 
 use serde::{Deserialize, Serialize};
 
-pub use ids::{ContentId, DevicePath, DeviceSerial};
+pub use ids::{BookId, ContentId, DevicePath, DeviceSerial, FileHash, ImageId};
 pub use isbn::{BookCode, Isbn};
 pub use recorded::Recorded;
 
-/// Used by [`text_enum!`], so crates that call it needn't depend on these.
+/// Used by [`text_enum!`] and [`int_id!`], so crates that call it needn't depend on these.
 #[doc(hidden)]
 #[cfg(feature = "sqlite")]
 pub use rusqlite;

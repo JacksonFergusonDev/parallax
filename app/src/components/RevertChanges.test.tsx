@@ -10,6 +10,7 @@ import {
   RevertChanges,
 } from "./RevertChanges";
 import type { DeviceInfo, LogEntry, Snapshot } from "../api/bindings";
+import { contentId } from "../dev/ids";
 
 vi.mock("@tauri-apps/api/core", () => ({
   invoke: vi.fn(),
@@ -22,7 +23,7 @@ const entry = (op: string, ids: string[], error?: string): LogEntry => ({
   at: "2026-11-05T12:00:00Z",
   parallax_version: "0.1.0",
   op,
-  content_ids: ids,
+  content_ids: ids.map(contentId),
   error,
 });
 const backups = [

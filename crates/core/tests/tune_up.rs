@@ -9,7 +9,7 @@ use parallax_core::health::{Check, check_library};
 use parallax_core::tune_up;
 use parallax_epub::inspect;
 use parallax_library::SnapshotOp;
-use parallax_library::{Book, ImportOutcome, Library, MetadataField, MetadataOrigin};
+use parallax_library::{Book, BookId, ImportOutcome, Library, MetadataField, MetadataOrigin};
 use parallax_metadata::{Fetch, FetchError};
 use zip::ZipWriter;
 use zip::write::SimpleFileOptions;
@@ -48,7 +48,7 @@ fn add(library: &mut Library, dir: &Path, file: &str, title: &str, body: &str) -
     }
 }
 
-fn broken(library: &mut Library) -> Vec<i64> {
+fn broken(library: &mut Library) -> Vec<BookId> {
     check_library(library, |_, _| {})
         .unwrap()
         .into_iter()
@@ -88,10 +88,9 @@ fn tuning_up_is_undone_by_one_snapshot() {
     tune_up::save_found(
         &mut library,
         &[Accepted {
-            book_id: fine.id,
             authors: vec!["Ann Author".into()],
             author_sources: vec!["Open Library".into()],
-            ..Accepted::default()
+            ..Accepted::none(fine.id)
         }],
         false,
     )

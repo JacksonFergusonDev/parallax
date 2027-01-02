@@ -19,7 +19,7 @@ use std::path::PathBuf;
 
 use anyhow::Result;
 use clap::Subcommand;
-use parallax_library::Library;
+use parallax_library::{BookId, Library};
 
 use crate::paths::library_root;
 
@@ -41,7 +41,7 @@ pub enum LibraryCommand {
     Edit(books::EditArgs),
     /// Remove a book from the library (not from devices). Can be undone with
     /// `restore`.
-    Rm { id: i64 },
+    Rm { id: BookId },
     /// List the points the library can go back to.
     Snapshots,
     /// Go back to a snapshot. How the library is now is saved as one first.
@@ -50,7 +50,7 @@ pub enum LibraryCommand {
         file: String,
     },
     /// Search online for covers for a book.
-    Covers { id: i64 },
+    Covers { id: BookId },
     /// Upscale a book's cover into an image file, leaving the book alone.
     Upscale(covers::UpscaleArgs),
     /// Replace a book's cover from a URL or image file, or reset it.
@@ -60,7 +60,7 @@ pub enum LibraryCommand {
     /// its title, author and series updated. Writes, with a backup.
     Update(kobo::UpdateArgs),
     /// Write a book with its edits applied (what a device receives, before KEPUB conversion).
-    Export { id: i64, out: PathBuf },
+    Export { id: BookId, out: PathBuf },
     /// Save books with their edits to a folder, or one ZIP archive that
     /// Parallax can import again (the app's Export Library). No ids saves
     /// every book.
@@ -80,7 +80,7 @@ pub enum LibraryCommand {
     /// never changed: repairs are made in the copies read, sent and exported.
     Repair {
         /// Library book ids; all books if none.
-        ids: Vec<i64>,
+        ids: Vec<BookId>,
         /// Repair the books found (the default only lists them).
         #[arg(long)]
         apply: bool,
@@ -89,7 +89,7 @@ pub enum LibraryCommand {
     /// structure (missing files, broken links, clutter, DRM).
     Check,
     /// What the app would raise about these books if they had just been added.
-    Review { ids: Vec<i64> },
+    Review { ids: Vec<BookId> },
     /// Look up missing metadata online, using clues from a connected Kobo
     /// when available. Shows proposals; --apply saves the confident ones.
     Enhance(enhance::EnhanceArgs),
@@ -173,7 +173,7 @@ pub fn run(library: Option<PathBuf>, command: LibraryCommand, json: bool) -> Res
 }
 
 /// The books asked for, or every book when none are.
-fn ids_or_all(lib: &Library, ids: Vec<i64>) -> Result<Vec<i64>> {
+fn ids_or_all(lib: &Library, ids: Vec<BookId>) -> Result<Vec<BookId>> {
     if ids.is_empty() {
         Ok(lib.books()?.iter().map(|b| b.id).collect())
     } else {

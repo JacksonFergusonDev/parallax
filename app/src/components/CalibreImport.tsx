@@ -1,6 +1,10 @@
 import { useEffect, useState } from "react";
 import { open } from "@tauri-apps/plugin-dialog";
-import type { CalibreImportOutcome, CalibrePreview } from "../api/bindings";
+import type {
+  BookId,
+  CalibreImportOutcome,
+  CalibrePreview,
+} from "../api/bindings";
 import {
   calibreDefaultLibrary,
   calibreImport,
@@ -13,7 +17,7 @@ import { Dialog } from "./Dialog";
 
 interface Props {
   /** Called with the books that are new to the library. */
-  onImported: (ids: number[]) => void;
+  onImported: (ids: BookId[]) => void;
   onClose: () => void;
 }
 

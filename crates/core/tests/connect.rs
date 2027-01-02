@@ -15,7 +15,9 @@ use parallax_core::settings::{
 };
 use parallax_core::transfer::SendOutcome;
 use parallax_device_kobo::KoboDevice;
-use parallax_library::{ImportOutcome, Library, ReaderPosition, Reading, RuleDraft, RuleKind};
+use parallax_library::{
+    BookId, ImportOutcome, Library, ReaderPosition, Reading, RuleDraft, RuleKind,
+};
 use parallax_types::ReadStatus;
 use rusqlite::Connection;
 
@@ -28,7 +30,7 @@ struct Setup {
     library: Library,
     kobo: KoboDevice,
     backups: PathBuf,
-    book: i64,
+    book: BookId,
 }
 
 impl Setup {
@@ -312,7 +314,7 @@ fn history_tells_changed_books_from_missing_ones() {
     assert_eq!(changed.state.log, all.state.log[..1]);
     let json = serde_json::to_value(&changed).unwrap();
     assert!(json["books"].is_array() && json["log"].is_array());
-    assert_eq!(json["changed"][0], *sent.content_id);
+    assert_eq!(json["changed"][0], sent.content_id.as_str());
 
     fs::remove_file(&file).unwrap();
     assert_eq!(

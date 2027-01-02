@@ -11,16 +11,12 @@
 
 use std::collections::{BTreeSet, HashMap};
 use std::fs;
-use std::io::Read;
-use std::path::Path;
 
 use parallax_device::{DeviceBook, ReadStatus};
 use parallax_device_kobo::KoboDevice;
 use parallax_library::{Book, Library, LibraryHandle, normalize_authors};
-use parallax_types::BookCode;
-use parallax_types::ContentId;
+use parallax_types::{BookCode, BookId, ContentId, DeviceSerial, FileHash};
 use serde::Serialize;
-use sha2::{Digest, Sha256};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize)]
 #[cfg_attr(feature = "bindings", derive(specta::Type))]
@@ -37,8 +33,8 @@ pub struct Candidate {
     pub title: String,
     pub authors: Vec<String>,
     pub code: Option<BookCode>,
-    /// SHA-256 of the file, when worth computing.
-    pub file_hash: Option<String>,
+    /// When worth computing.
+    pub file_hash: Option<FileHash>,
 }
 
 /// Indices into the candidates, with why they were grouped.
@@ -65,7 +61,10 @@ pub fn group(candidates: &[Candidate]) -> Vec<Group> {
     let mut links: Vec<(usize, usize, Reason)> = Vec::new();
     for (i, c) in candidates.iter().enumerate() {
         let keys = [
-            (Reason::SameFile, c.file_hash.clone()),
+            (
+                Reason::SameFile,
+                c.file_hash.as_ref().map(FileHash::to_string),
+            ),
             (Reason::SameIsbn, c.code.as_ref().map(BookCode::to_string)),
             (
                 Reason::SameTitleAndAuthor,
@@ -151,14 +150,14 @@ pub fn group_key<'a>(ids: impl IntoIterator<Item = &'a str>) -> String {
 
 /// Scope names for dismissed groups.
 pub const LIBRARY_SCOPE: &str = "library";
-pub fn device_scope(serial: &str) -> String {
+pub fn device_scope(serial: &DeviceSerial) -> String {
     format!("device:{serial}")
 }
 
 #[derive(Debug, Clone, Serialize)]
 #[cfg_attr(feature = "bindings", derive(specta::Type))]
 pub struct LibraryMember {
-    pub book_id: i64,
+    pub book_id: BookId,
     /// Suggested for removal.
     pub remove: bool,
 }
@@ -278,7 +277,10 @@ pub fn device_duplicates(
             code: None,
             file_hash: size
                 .filter(|s| seen.get(s).copied().unwrap_or(0) > 1)
-                .and_then(|_| hash(&device.mount().join(b.path.as_deref()?))),
+                .and_then(|_| {
+                    let path = device.mount().join(b.path.as_ref()?);
+                    FileHash::of_file(&path).ok().map(|(hash, _)| hash)
+                }),
         })
         .collect();
     Ok(group(&candidates)
@@ -328,35 +330,15 @@ fn progress(b: &DeviceBook) -> u8 {
     reason = "already lowercased"
 )]
 fn format_of(b: &DeviceBook) -> String {
-    let Some(path) = b.path.as_deref().filter(|_| b.sideloaded) else {
+    let Some(path) = b.path.as_ref().filter(|_| b.sideloaded) else {
         return "Kobo store".into();
     };
-    let lower = path.to_lowercase();
+    let lower = path.as_str().to_lowercase();
     if lower.ends_with(".kepub.epub") || lower.ends_with(".kepub") {
         "KEPUB".into()
     } else {
         lower.rsplit('.').next().unwrap_or_default().to_uppercase()
     }
-}
-
-fn hash(path: &Path) -> Option<String> {
-    let mut file = fs::File::open(path).ok()?;
-    let mut hasher = Sha256::new();
-    let mut buf = vec![0u8; 1 << 16];
-    loop {
-        let n = file.read(&mut buf).ok()?;
-        if n == 0 {
-            break;
-        }
-        hasher.update(&buf[..n]);
-    }
-    Some(
-        hasher
-            .finalize()
-            .iter()
-            .map(|b| format!("{b:02x}"))
-            .collect(),
-    )
 }
 
 #[cfg(test)]

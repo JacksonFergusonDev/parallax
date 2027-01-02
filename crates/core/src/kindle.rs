@@ -17,11 +17,13 @@ use parallax_convert::Converter;
 use parallax_device::{DeviceBook, DeviceKind, ReadStatus};
 use parallax_device_kindle::books::{self, KindleBook, MetaCache};
 use parallax_device_kindle::transfer::file_name;
-use parallax_device_kindle::{Clipping, KindleDevice, Outgoing, clippings, text};
+use parallax_device_kindle::{
+    Clipping, KindleDevice, Outgoing, clippings, content_id, path_of, storage, text,
+};
 use parallax_library::{
     BookSource, Format, ImportOutcome, Library, LibraryHandle, Reading, SnapshotOp,
 };
-use parallax_types::{AnnotationKind, ContentId, DeviceSerial};
+use parallax_types::{AnnotationKind, ContentId, DevicePath, DeviceSerial};
 
 use crate::device_books::{
     CatalogBook, DeviceImport, DeviceImportError, DeviceImportOutcome, OnDevice, RemoveOutcome,
@@ -36,7 +38,7 @@ use crate::transfer::{
 const FINISHED_PERCENT: u8 = 99;
 
 fn is_store_book(book: &KindleBook) -> bool {
-    book.meta.drm || book.path.contains("-asin_")
+    book.meta.drm || book.path.as_str().contains("-asin_")
 }
 
 /// How a Kindle book looks in the device view.
@@ -50,7 +52,7 @@ pub fn device_book(book: &KindleBook) -> DeviceBook {
         _ => ReadStatus::Unread,
     };
     DeviceBook {
-        id: book.path.clone().into(),
+        id: content_id(&book.path),
         title: book.title(),
         author: (!book.meta.authors.is_empty()).then(|| book.meta.authors.join(", ")),
         path: Some(book.path.clone()),
@@ -92,12 +94,12 @@ pub fn books_on_device(
     device: &KindleDevice,
     books: &[KindleBook],
 ) -> parallax_library::Result<Vec<OnDevice>> {
-    let present: std::collections::HashSet<&str> = books.iter().map(|b| b.path.as_str()).collect();
+    let present: std::collections::HashSet<&DevicePath> = books.iter().map(|b| &b.path).collect();
     library.with(|library| {
         Ok(library
             .device_copies(device.serial())?
             .into_iter()
-            .filter(|c| present.contains(c.device_path.as_str()))
+            .filter(|c| present.contains(&c.device_path))
             .filter_map(|c| {
                 let book = library.book(c.book_id).ok()?;
                 Some(OnDevice {
@@ -171,7 +173,7 @@ fn deliver(
         &mut progress,
     )?;
     Ok(SentInfo {
-        content_id: sent.path.clone().into(),
+        content_id: content_id(&sent.path),
         device_path: sent.path,
         bytes: data.len() as u64,
         skipped_pages,
@@ -206,11 +208,11 @@ pub fn send_library_books(
             {
                 return Err(SendError::AlreadySent {
                     device: DeviceKind::Kindle,
-                    path: copy.device_path.to_string(),
+                    path: copy.device_path.clone(),
                 });
             }
             let name = file_name(&source.book.title, &source.book.authors, "azw3");
-            let path = format!("{}/{name}", parallax_device_kindle::DOCUMENTS_DIR);
+            let path = storage::join(&[parallax_device_kindle::DOCUMENTS_DIR, &name]);
             if storage.size(&path)?.is_some() {
                 return Err(SendError::PathTaken {
                     device: DeviceKind::Kindle,
@@ -255,9 +257,9 @@ pub fn update_on_device(
                 .iter()
                 .find(|c| c.book_id == id)
                 .ok_or(SendError::NotOnDevice(DeviceKind::Kindle))?;
-            let (_, name) = parallax_device_kindle::storage::split(&copy.device_path);
-            if books::extension(name) != "azw3" {
-                return Err(SendError::NotReplaceable(copy.device_path.to_string()));
+            let (_, name) = storage::split(&copy.device_path);
+            if books::extension(&copy.device_path) != "azw3" {
+                return Err(SendError::NotReplaceable(copy.device_path.clone()));
             }
             let version = source.version();
             let sent = deliver(library, device, options, source, name, stage)?;
@@ -292,11 +294,12 @@ pub fn remove_from_device(
         .iter()
         .enumerate()
         .map(|(i, id)| {
+            let path = path_of(id);
             let book_id = copies
                 .iter()
-                .find(|c| c.device_path == id.as_str())
+                .find(|c| c.device_path == path)
                 .map(|c| c.book_id);
-            let result = device.remove(id).map_err(Into::into);
+            let result = device.remove(&path).map_err(Into::into);
             if result.is_ok()
                 && let (Some(library), Some(book)) = (library.as_mut(), book_id)
             {
@@ -330,7 +333,7 @@ pub fn import_from_device(
 ) -> Vec<DeviceImportOutcome> {
     let chosen: Vec<&KindleBook> = books
         .iter()
-        .filter(|b| content_ids.is_none_or(|ids| ids.iter().any(|id| *id == *b.path)))
+        .filter(|b| content_ids.is_none_or(|ids| ids.contains(&content_id(&b.path))))
         .collect();
     let total = chosen.len();
     if total > 0 {
@@ -344,7 +347,7 @@ pub fn import_from_device(
             let title = book.title();
             on_progress(i + 1, total, &title);
             DeviceImportOutcome {
-                content_id: book.path.clone().into(),
+                content_id: content_id(&book.path),
                 result: import_one(library, device, book, converter),
                 title,
             }
@@ -360,7 +363,8 @@ fn import_one(
 ) -> Result<DeviceImport, DeviceImportError> {
     let serial = device.serial();
     let copies = library.with(|library| library.device_copies(serial))?;
-    if copies.iter().any(|c| c.content_id == *book.path) {
+    let content_id = content_id(&book.path);
+    if copies.iter().any(|c| c.content_id == content_id) {
         return Ok(skip("already in your library"));
     }
     if is_store_book(book) {
@@ -375,7 +379,7 @@ fn import_one(
         )));
     }
     let work = tempfile::tempdir()?;
-    let (_, name) = parallax_device_kindle::storage::split(&book.path);
+    let (_, name) = storage::split(&book.path);
     let local = work.path().join(name);
     let data = device.read(&book.path)?;
     std::fs::write(&local, data)?;
@@ -385,7 +389,7 @@ fn import_one(
             ImportOutcome::Added { book: added, .. } => (added.id, true),
             ImportOutcome::AlreadyInLibrary { book: existing } => (existing.id, false),
         };
-        library.record_device_copy(book_id, serial, &book.path, &book.path.clone().into())?;
+        library.record_device_copy(book_id, serial, &book.path, &content_id)?;
         Ok::<_, parallax_library::Error>((book_id, added))
     })?;
     Ok(if added {
@@ -400,10 +404,10 @@ fn import_one(
 pub fn sync_reading(library: &Library, device: &KindleDevice, books: &[KindleBook]) -> usize {
     let serial = device.serial().clone();
     let copies = library.device_copies(&serial).unwrap_or_default();
-    let by_path: HashMap<&str, &KindleBook> = books.iter().map(|b| (b.path.as_str(), b)).collect();
+    let by_path: HashMap<&DevicePath, &KindleBook> = books.iter().map(|b| (&b.path, b)).collect();
     let mut changed = 0;
     for copy in &copies {
-        let Some(book) = by_path.get(copy.device_path.as_str()) else {
+        let Some(book) = by_path.get(&copy.device_path) else {
             continue;
         };
         let shown = device_book(book);
@@ -670,7 +674,7 @@ pub fn send_files(
                 &mut progress,
             )?;
             Ok(SentInfo {
-                content_id: sent.path.clone().into(),
+                content_id: content_id(&sent.path),
                 device_path: sent.path,
                 bytes: data.len() as u64,
                 skipped_pages: Vec::new(),

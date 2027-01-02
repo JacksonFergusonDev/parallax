@@ -6,7 +6,7 @@ use parallax_core::duplicates::{
 };
 use parallax_device_kobo::KoboDevice;
 use parallax_epub::Epub;
-use parallax_library::{ImportOutcome, Library};
+use parallax_library::{BookId, ImportOutcome, Library};
 use rusqlite::{Connection, params};
 
 const VERSION: &str =
@@ -18,7 +18,7 @@ fn fixture(name: &str) -> PathBuf {
         .join(name)
 }
 
-fn added(outcome: ImportOutcome) -> i64 {
+fn added(outcome: ImportOutcome) -> BookId {
     match outcome {
         ImportOutcome::Added { book, .. } => book.id,
         other @ ImportOutcome::AlreadyInLibrary { .. } => panic!("{other:?}"),
@@ -42,7 +42,7 @@ fn library_groups_suggest_keeping_the_richer_copy() {
     let groups = library_duplicates(&library).unwrap();
     assert_eq!(groups.len(), 1);
     assert_eq!(groups[0].reasons, [Reason::SameTitleAndAuthor]);
-    let remove: Vec<(i64, bool)> = groups[0]
+    let remove: Vec<(BookId, bool)> = groups[0]
         .members
         .iter()
         .map(|m| (m.book_id, m.remove))
@@ -162,7 +162,7 @@ fn device_groups_formats_and_protect_progress() {
         .iter()
         .map(|m| {
             (
-                m.content_id.rsplit('/').next().unwrap(),
+                m.content_id.as_str().rsplit('/').next().unwrap(),
                 m.format.as_str(),
                 m.removable,
                 m.remove,
@@ -185,7 +185,7 @@ fn device_groups_formats_and_protect_progress() {
     let emma = groups.iter().find(|g| g.members.len() == 2).unwrap();
     assert_eq!(emma.members.iter().filter(|m| m.remove).count(), 1);
     library
-        .dismiss_duplicates(&device_scope("N000000000001"), &emma.key)
+        .dismiss_duplicates(&device_scope(&"N000000000001".into()), &emma.key)
         .unwrap();
     assert_eq!(device_duplicates(&mut library, &kobo).unwrap().len(), 1);
 }

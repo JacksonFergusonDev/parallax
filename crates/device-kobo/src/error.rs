@@ -1,5 +1,7 @@
 use std::path::PathBuf;
 
+use parallax_types::DevicePath;
+
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
     #[error("{0} is not a Kobo (no .kobo/version)")]
@@ -19,7 +21,7 @@ pub enum Error {
     #[error("Kobo database version {0} is older than the oldest supported ({min})", min = crate::db::MIN_SUPPORTED_DB_VERSION)]
     UnsupportedDbVersion(u32),
     #[error("{0} is already on the device")]
-    AlreadyOnDevice(String),
+    AlreadyOnDevice(DevicePath),
     #[error("copy of {path} is incomplete ({written} of {expected} bytes)")]
     IncompleteCopy {
         path: PathBuf,

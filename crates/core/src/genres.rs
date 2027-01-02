@@ -11,13 +11,14 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 
 use parallax_library::Library;
 use parallax_metadata::genres;
+use parallax_types::{BookId, DevicePath};
 use serde::Serialize;
 
 /// The genre a book's folder names, by its standard name:
 /// `KEpub/Sci-Fi/x.kepub.epub` → "Science Fiction". `None` for other
 /// folders ("To read", "KEpub").
-pub fn folder_genre(path: &str) -> Option<&'static str> {
-    let mut parts: Vec<&str> = path.split('/').collect();
+pub fn folder_genre(path: &DevicePath) -> Option<&'static str> {
+    let mut parts: Vec<&str> = path.as_str().split('/').collect();
     parts.pop();
     let folder = *parts.last()?;
     genres::canonical(folder).or_else(|| genres::from_label(folder).map(|g| g.name))
@@ -39,7 +40,7 @@ pub fn normalize_tags(tags: &[String]) -> Vec<String> {
 pub struct TagChange {
     pub from: String,
     pub to: String,
-    pub book_ids: Vec<i64>,
+    pub book_ids: Vec<BookId>,
     /// The tag is this genre written another way. When false it only
     /// mentions it ("Space Opera"), so it isn't chosen by default.
     pub exact: bool,
@@ -47,7 +48,7 @@ pub struct TagChange {
 
 /// The library's tags to rename. Only reads.
 pub fn plan_tags(library: &Library) -> parallax_library::Result<Vec<TagChange>> {
-    let mut by_tag: BTreeMap<String, Vec<i64>> = BTreeMap::new();
+    let mut by_tag: BTreeMap<String, Vec<BookId>> = BTreeMap::new();
     for book in library.books()? {
         for tag in &book.tags {
             by_tag.entry(tag.clone()).or_default().push(book.id);
@@ -112,12 +113,15 @@ mod tests {
     #[test]
     fn folders_and_tags_use_standard_names() {
         assert_eq!(
-            folder_genre("KEpub/Sci-Fi/a.kepub.epub"),
+            folder_genre(&"KEpub/Sci-Fi/a.kepub.epub".into()),
             Some("Science Fiction")
         );
-        assert_eq!(folder_genre("Non-Fiction/a.epub"), Some("Nonfiction"));
-        assert_eq!(folder_genre("KEpub/a.kepub.epub"), None);
-        assert_eq!(folder_genre("a.epub"), None);
+        assert_eq!(
+            folder_genre(&"Non-Fiction/a.epub".into()),
+            Some("Nonfiction")
+        );
+        assert_eq!(folder_genre(&"KEpub/a.kepub.epub".into()), None);
+        assert_eq!(folder_genre(&"a.epub".into()), None);
         let tags: Vec<String> = [
             "sci-fi",
             "Science Fiction",

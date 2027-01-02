@@ -17,6 +17,7 @@ use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
 use parallax_library::{Book, Highlight, HighlightColor, Source, is_page};
+use parallax_types::{BookId, FileHash};
 use serde::Serialize;
 use sha2::{Digest, Sha256};
 use tempfile::NamedTempFile;
@@ -32,7 +33,7 @@ pub struct BookHighlights<'a> {
 /// `items` by book, books by title, each book's highlights by their position.
 /// Highlights of books not in `books` are left out.
 pub fn group<'a>(books: &'a [Book], items: &'a [Highlight]) -> Vec<BookHighlights<'a>> {
-    let mut by_book: HashMap<i64, Vec<&Highlight>> = HashMap::new();
+    let mut by_book: HashMap<BookId, Vec<&Highlight>> = HashMap::new();
     for item in items {
         by_book.entry(item.book_id).or_default().push(item);
     }
@@ -198,7 +199,7 @@ pub fn markdown(groups: &[BookHighlights]) -> String {
 
 #[derive(Serialize)]
 struct JsonBook<'a> {
-    id: i64,
+    id: BookId,
     title: &'a str,
     authors: &'a [String],
     series: Option<&'a str>,
@@ -671,7 +672,7 @@ fn so_far(report: &FolderReport) -> String {
 pub fn export_folder<S: std::hash::BuildHasher>(
     dir: &Path,
     groups: &[BookHighlights],
-    ids: &HashMap<i64, String, S>,
+    ids: &HashMap<BookId, FileHash, S>,
 ) -> Result<FolderReport, FolderError> {
     let mut report = FolderReport::default();
     let mut folder = Folder::open(dir).map_err(|source| FolderError {
@@ -682,7 +683,7 @@ pub fn export_folder<S: std::hash::BuildHasher>(
     for g in groups {
         let id = ids.get(&g.book.id).map_or_else(
             || format!("book-{}", g.book.id),
-            |h| h.chars().take(16).collect(),
+            |h| h.as_str().chars().take(16).collect(),
         );
         let stem = file_stem(g.book);
         if let Err(source) = folder.write(&stem, &id, &book_file(g, &id), &mut report) {
@@ -736,7 +737,7 @@ pub struct Job {
     format: Format,
     books: Vec<Book>,
     items: Vec<Highlight>,
-    ids: HashMap<i64, String>,
+    ids: HashMap<BookId, FileHash>,
 }
 
 /// Collects what to write. `items` are the highlights chosen: a file holds
@@ -749,7 +750,7 @@ pub fn prepare(
 ) -> Result<Job, Error> {
     let mut ids = HashMap::new();
     if format == Format::Folder {
-        let chosen: HashSet<i64> = items.iter().map(|h| h.book_id).collect();
+        let chosen: HashSet<BookId> = items.iter().map(|h| h.book_id).collect();
         items = library.highlights()?;
         items.retain(|h| chosen.contains(&h.book_id));
         ids = library.file_hashes()?;

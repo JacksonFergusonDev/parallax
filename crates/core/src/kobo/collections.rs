@@ -103,7 +103,7 @@ pub fn folder_groups(books: &[DeviceBook]) -> Vec<FolderGroup> {
     let mut groups: BTreeMap<String, Vec<ContentId>> = BTreeMap::new();
     for book in books {
         let Some(path) = &book.path else { continue };
-        let mut parts: Vec<&str> = path.split('/').collect();
+        let mut parts: Vec<&str> = path.as_str().split('/').collect();
         parts.pop(); // file name
         if parts.first() == Some(&BOOKS_DIR) {
             parts.remove(0);

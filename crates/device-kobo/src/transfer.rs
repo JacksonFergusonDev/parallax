@@ -6,10 +6,10 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use crate::KoboDevice;
-use crate::db::ONBOARD_PREFIX;
+use crate::db::onboard_content_id;
 use crate::error::{Error, Result};
 use crate::state::{BookChange, DeviceOp, LogEntry, Record};
-use parallax_types::{ContentId, DevicePath};
+use parallax_types::{BookId, ContentId, DevicePath};
 
 /// Folder sideloaded books go into, matching calibre's KoboTouch layout.
 pub const BOOKS_DIR: &str = "KEpub";
@@ -33,7 +33,7 @@ impl KoboDevice {
     /// temporary name first so an interrupted copy never leaves a half-written
     /// book where Nickel would import it, then removes the `._*` AppleDouble
     /// files macOS creates on FAT32 for every new file and folder.
-    pub fn send_file(&self, src: &Path, dest: &str) -> Result<SentBook> {
+    pub fn send_file(&self, src: &Path, dest: &DevicePath) -> Result<SentBook> {
         self.send_file_for(src, dest, None)
     }
 
@@ -42,8 +42,8 @@ impl KoboDevice {
     pub fn send_file_for(
         &self,
         src: &Path,
-        dest: &str,
-        library_book: Option<i64>,
+        dest: &DevicePath,
+        library_book: Option<BookId>,
     ) -> Result<SentBook> {
         self.send_file_with_progress(src, dest, library_book, |_, _| {})
     }
@@ -52,13 +52,13 @@ impl KoboDevice {
     pub fn send_file_with_progress(
         &self,
         src: &Path,
-        dest: &str,
-        library_book: Option<i64>,
+        dest: &DevicePath,
+        library_book: Option<BookId>,
         progress: impl FnMut(u64, u64),
     ) -> Result<SentBook> {
         self.check_writable()?;
         if self.mount().join(dest).exists() {
-            return Err(Error::AlreadyOnDevice(dest.to_owned()));
+            return Err(Error::AlreadyOnDevice(dest.clone()));
         }
         let sent = self.write_file_with_progress(src, dest, progress)?;
         self.record(Record {
@@ -78,7 +78,7 @@ impl KoboDevice {
     pub(crate) fn replace_file(
         &self,
         src: &Path,
-        dest: &str,
+        dest: &DevicePath,
         progress: impl FnMut(u64, u64),
     ) -> Result<SentBook> {
         let target = self.mount().join(dest);
@@ -94,14 +94,14 @@ impl KoboDevice {
         self.write_file_with_progress(src, dest, progress)
     }
 
-    pub(crate) fn write_file(&self, src: &Path, dest: &str) -> Result<SentBook> {
+    pub(crate) fn write_file(&self, src: &Path, dest: &DevicePath) -> Result<SentBook> {
         self.write_file_with_progress(src, dest, |_, _| {})
     }
 
     fn write_file_with_progress(
         &self,
         src: &Path,
-        dest: &str,
+        dest: &DevicePath,
         progress: impl FnMut(u64, u64),
     ) -> Result<SentBook> {
         self.check_connected()?;
@@ -138,8 +138,8 @@ impl KoboDevice {
         self.disable_indexing();
 
         Ok(SentBook {
-            content_id: format!("{ONBOARD_PREFIX}{dest}").into(),
-            path: dest.into(),
+            content_id: onboard_content_id(dest),
+            path: dest.clone(),
             bytes,
         })
     }

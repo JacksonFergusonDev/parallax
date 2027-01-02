@@ -4,8 +4,10 @@ use std::path::{Path, PathBuf};
 use parallax_device_kobo::{
     BACKUPS_KEPT, BackupPolicy, BookCheck, DeviceOp, DisplayMetadata, Error, Keep, KoboDevice,
     LOG_KEPT, LogEntry, PARALLAX_VERSION, Record, backups_size, delete_all_backups, image_id_for,
-    qhash, remove_book, remove_book_with_progress, replace_book, restore, tidy_apple_double,
+    onboard_content_id, qhash, remove_book, remove_book_with_progress, replace_book, restore,
+    tidy_apple_double,
 };
+use parallax_types::{BookId, ContentId, ImageId};
 use rusqlite::Connection;
 
 const SCHEMA: &str = include_str!("../../../tests/fixtures/kobo/schema-db174.sql");
@@ -14,8 +16,8 @@ const VERSION: &str =
 const BOOK: &str = "KEpub/Fantasy/Lies - Scott Lynch.kepub.epub";
 const OTHER: &str = "KEpub/Other - Someone.kepub.epub";
 
-fn cid(path: &str) -> String {
-    format!("file:///mnt/onboard/{path}")
+fn cid(path: &str) -> ContentId {
+    onboard_content_id(&path.into())
 }
 
 fn count(db: &Path, sql: &str) -> i64 {
@@ -25,8 +27,8 @@ fn count(db: &Path, sql: &str) -> i64 {
         .unwrap()
 }
 
-fn cache_dir(mount: &Path, image_id: &str) -> PathBuf {
-    let h = qhash(image_id);
+fn cache_dir(mount: &Path, image_id: &ImageId) -> PathBuf {
+    let h = qhash(image_id.as_str());
     mount
         .join(".kobo-images")
         .join((h & 0xFF).to_string())
@@ -167,7 +169,7 @@ fn replaces_book_keeping_progress() {
     replace_book(
         &mut writer,
         &src,
-        BOOK,
+        &BOOK.into(),
         &DisplayMetadata {
             title: "The Lies of Locke Lamora".into(),
             author: Some("Scott Lynch".into()),
@@ -763,7 +765,7 @@ fn removes_from_reference_db_copy() {
         .unwrap();
     let books_before = count(&db, "SELECT count(*) FROM content WHERE ContentType = 6");
     let mut writer = kobo.open_writer(&dir.path().join("backups")).unwrap();
-    remove_book(&mut writer, &victim).unwrap();
+    remove_book(&mut writer, &victim.into()).unwrap();
     writer.close().unwrap();
     assert_eq!(
         count(&db, "SELECT count(*) FROM content WHERE ContentType = 6"),
@@ -841,7 +843,7 @@ fn writes_cleanly_on_fat32() {
         replace_book(
             &mut writer,
             &src,
-            OTHER,
+            &OTHER.into(),
             &DisplayMetadata {
                 title: "New".into(),
                 ..Default::default()
@@ -908,7 +910,8 @@ fn records_what_parallax_did() {
     let src = dir.path().join("new.kepub.epub");
     fs::write(&src, b"new book bytes").unwrap();
     let new = "KEpub/New - Author.kepub.epub";
-    kobo.send_file_for(&src, new, Some(42)).unwrap();
+    kobo.send_file_for(&src, &new.into(), Some(BookId::new(42)))
+        .unwrap();
 
     // Replacing keeps the library link and counts the write.
     fs::write(&src, b"edited book bytes!").unwrap();
@@ -919,7 +922,7 @@ fn records_what_parallax_did() {
         .unwrap()
         .to_string_lossy()
         .into_owned();
-    replace_book(&mut writer, &src, new, &meta("New")).unwrap();
+    replace_book(&mut writer, &src, &new.into(), &meta("New")).unwrap();
     remove_book(&mut writer, &cid(BOOK)).unwrap();
     writer.close().unwrap();
 
@@ -934,10 +937,10 @@ fn records_what_parallax_did() {
     assert_eq!(state.books.len(), 1, "the removed book is forgotten");
     let book = &state.books[0];
     assert_eq!(book.content_id, cid(new));
-    assert_eq!(book.library_book, Some(42));
+    assert_eq!(book.library_book, Some(BookId::new(42)));
     assert_eq!(book.writes, 2);
     assert_eq!(book.size, 18);
-    assert_eq!(book.sha256.len(), 64);
+    assert_eq!(book.sha256.as_str().len(), 64);
 
     let ops: Vec<String> = state.log.iter().map(|e| e.op.to_string()).collect();
     assert_eq!(ops, ["remove", "replace", "send"], "newest first");
@@ -968,7 +971,7 @@ fn upgrades_device_records_on_write_and_reads_them_beforehand() {
     let (kobo, _db) = fake_kobo(dir.path());
     let src = dir.path().join("a.kepub.epub");
     fs::write(&src, b"abc").unwrap();
-    kobo.send_file_for(&src, "KEpub/A.kepub.epub", Some(42))
+    kobo.send_file_for(&src, &"KEpub/A.kepub.epub".into(), Some(BookId::new(42)))
         .unwrap();
     let current = kobo.mount().join(".parallax");
     let legacy = kobo.mount().join(".erc");
@@ -981,11 +984,14 @@ fn upgrades_device_records_on_write_and_reads_them_beforehand() {
 
     let before = kobo.parallax_state();
     assert!(before.problems.is_empty());
-    assert_eq!(kobo.managed_books().unwrap()[0].library_book, Some(42));
+    assert_eq!(
+        kobo.managed_books().unwrap()[0].library_book,
+        Some(BookId::new(42))
+    );
     assert_eq!(before.log[0].op, DeviceOp::Send);
     assert!(!current.exists(), "reading does not migrate the folder");
 
-    kobo.send_file(&src, "KEpub/B.kepub.epub").unwrap();
+    kobo.send_file(&src, &"KEpub/B.kepub.epub".into()).unwrap();
     let after = kobo.parallax_state();
     assert!(after.problems.is_empty());
     assert!(!legacy.exists());
@@ -1008,16 +1014,16 @@ fn spots_books_changed_or_removed_outside_parallax() {
     let (kobo, _db) = fake_kobo(dir.path());
     let src = dir.path().join("a.kepub.epub");
     fs::write(&src, b"abc").unwrap();
-    kobo.send_file(&src, "KEpub/A.kepub.epub").unwrap();
-    kobo.send_file(&src, "KEpub/B.kepub.epub").unwrap();
-    kobo.send_file(&src, "KEpub/C.kepub.epub").unwrap();
+    kobo.send_file(&src, &"KEpub/A.kepub.epub".into()).unwrap();
+    kobo.send_file(&src, &"KEpub/B.kepub.epub".into()).unwrap();
+    kobo.send_file(&src, &"KEpub/C.kepub.epub".into()).unwrap();
     fs::write(kobo.mount().join("KEpub/B.kepub.epub"), b"changed").unwrap();
     fs::remove_file(kobo.mount().join("KEpub/C.kepub.epub")).unwrap();
 
     let checks = kobo.parallax_state().check(kobo.mount());
     let by_name: Vec<(&str, BookCheck)> = checks
         .iter()
-        .map(|(id, c)| (id.rsplit('/').next().unwrap(), *c))
+        .map(|(id, c)| (id.as_str().rsplit('/').next().unwrap(), *c))
         .collect();
     assert_eq!(
         by_name,
@@ -1044,7 +1050,7 @@ fn unreadable_records_never_block_changes() {
 
     let src = dir.path().join("a.kepub.epub");
     fs::write(&src, b"abc").unwrap();
-    kobo.send_file(&src, "KEpub/A.kepub.epub").unwrap();
+    kobo.send_file(&src, &"KEpub/A.kepub.epub".into()).unwrap();
 
     let state = kobo.parallax_state();
     assert!(state.device.is_some());
@@ -1087,7 +1093,7 @@ fn refused_changes_are_not_logged() {
     // remove_book refuses store books before touching anything, so the
     // session has nothing to record.
     let mut writer = kobo.open_writer(&dir.path().join("backups")).unwrap();
-    assert!(remove_book(&mut writer, "store-book-id").is_err());
+    assert!(remove_book(&mut writer, &"store-book-id".into()).is_err());
     writer.close().unwrap();
     assert!(kobo.parallax_state().log.is_empty());
 }
@@ -1114,10 +1120,7 @@ fn sets_reading_layout_on_imported_books_only() {
     let mut writer = kobo.open_writer(&dir.path().join("backups")).unwrap();
     let changed = apply_layout(
         &mut writer,
-        &[
-            cid(BOOK).into(),
-            cid("KEpub/Not imported.kepub.epub").into(),
-        ],
+        &[cid(BOOK), cid("KEpub/Not imported.kepub.epub")],
         &layout,
     )
     .unwrap();
@@ -1136,7 +1139,7 @@ fn sets_reading_layout_on_imported_books_only() {
     assert_eq!(count(&db, "SELECT count(*) FROM content_settings"), 2);
     assert_eq!(
         kobo.open_db().unwrap().books_with_layout().unwrap(),
-        [cid(BOOK).into()].into_iter().collect()
+        [cid(BOOK)].into_iter().collect()
     );
 }
 
@@ -1151,17 +1154,14 @@ fn an_unsafe_line_height_never_reaches_the_kobo() {
             line_height: Some(height),
             ..Layout::default()
         };
-        assert_eq!(
-            apply_layout(&mut writer, &[cid(BOOK).into()], &only).unwrap(),
-            0
-        );
+        assert_eq!(apply_layout(&mut writer, &[cid(BOOK)], &only).unwrap(), 0);
         // The rest of the layout is still set.
         let with_size = Layout {
             font_size: Some(24),
             ..only
         };
         assert_eq!(
-            apply_layout(&mut writer, &[cid(BOOK).into()], &with_size).unwrap(),
+            apply_layout(&mut writer, &[cid(BOOK)], &with_size).unwrap(),
             1
         );
     }

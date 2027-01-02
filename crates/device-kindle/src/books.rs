@@ -7,7 +7,7 @@
 
 use std::collections::{HashMap, HashSet};
 
-use parallax_types::DevicePath;
+use parallax_types::{ContentId, DevicePath};
 use serde::{Deserialize, Serialize};
 
 use crate::collections;
@@ -37,7 +37,7 @@ pub struct BookMeta {
 }
 
 /// Book metadata by device path, checked against size and date.
-pub type MetaCache = HashMap<String, BookMeta>;
+pub type MetaCache = HashMap<DevicePath, BookMeta>;
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct KindleBook {
@@ -98,13 +98,24 @@ impl KindleBook {
     }
 }
 
+/// The content id of the file at `path`. A Kindle has none of its own for a
+/// file, so its path stands in for one.
+pub fn content_id(path: &DevicePath) -> ContentId {
+    path.as_str().into()
+}
+
+/// The file a [`content_id`] stands for.
+pub fn path_of(id: &ContentId) -> DevicePath {
+    id.as_str().into()
+}
+
 fn is_sdr(name: &str) -> bool {
     std::path::Path::new(name)
         .extension()
         .is_some_and(|e| e.eq_ignore_ascii_case("sdr"))
 }
 
-pub fn extension(path: &str) -> String {
+pub fn extension(path: &DevicePath) -> String {
     let (_, name) = split(path);
     name.rsplit_once('.')
         .map_or_default(|(_, ext)| ext.to_ascii_lowercase())
@@ -113,7 +124,7 @@ pub fn extension(path: &str) -> String {
 /// A title from the file name. Books delivered by Amazon are named
 /// `Title-asin_X-type_EBOK-v_N`, as calibre's `WIRELESS_FILE_NAME_PATTERN`
 /// expects.
-pub fn title_from_file_name(path: &str) -> String {
+pub fn title_from_file_name(path: &DevicePath) -> String {
     let (_, name) = split(path);
     let stem = name.rsplit_once('.').map_or(name, |(stem, _)| stem);
     match stem.find("-asin_") {
@@ -123,14 +134,14 @@ pub fn title_from_file_name(path: &str) -> String {
 }
 
 /// The sidecar folder for a book: `documents/Book.azw3` → `documents/Book.sdr`.
-pub fn sidecar_dir(book_path: &str) -> String {
+pub fn sidecar_dir(book_path: &DevicePath) -> DevicePath {
     let (dir, name) = split(book_path);
     let stem = name.rsplit_once('.').map_or(name, |(stem, _)| stem);
     join(&[dir, &format!("{stem}.sdr")])
 }
 
 /// Reads a book's headers from the start of the file.
-pub fn read_meta(storage: &dyn Storage, path: &str, entry: &Entry) -> BookMeta {
+pub fn read_meta(storage: &dyn Storage, path: &DevicePath, entry: &Entry) -> BookMeta {
     let mut meta = BookMeta {
         size: entry.size,
         modified: entry.modified,
@@ -161,11 +172,11 @@ pub fn read_meta(storage: &dyn Storage, path: &str, entry: &Entry) -> BookMeta {
 }
 
 /// Reads the KRDS sidecars of a book whose sidecar folder holds `files`.
-pub fn read_reading(storage: &dyn Storage, sdr: &str, files: &[Entry]) -> ReadingData {
+pub fn read_reading(storage: &dyn Storage, sdr: &DevicePath, files: &[Entry]) -> ReadingData {
     let data: Vec<Vec<u8>> = files
         .iter()
         .filter(|e| !e.is_dir && krds::is_sidecar(&e.name))
-        .filter_map(|e| storage.read(&join(&[sdr, &e.name])).ok())
+        .filter_map(|e| storage.read(&join(&[sdr.as_str(), &e.name])).ok())
         .collect();
     krds::reading_data(data.iter().map(Vec::as_slice))
 }
@@ -175,7 +186,7 @@ pub fn scan(storage: &dyn Storage, cache: &mut MetaCache) -> Result<Vec<KindleBo
     let collections = collections::read(storage);
     let mut books = Vec::new();
     let mut seen = Vec::new();
-    let mut dirs = vec![DOCUMENTS_DIR.to_owned()];
+    let mut dirs = vec![DevicePath::from(DOCUMENTS_DIR)];
     while let Some(dir) = dirs.pop() {
         let entries = storage.list(&dir)?;
         let sidecars: HashSet<&str> = entries
@@ -184,7 +195,7 @@ pub fn scan(storage: &dyn Storage, cache: &mut MetaCache) -> Result<Vec<KindleBo
             .map(|e| e.name.as_str())
             .collect();
         for entry in &entries {
-            let path = join(&[&dir, &entry.name]);
+            let path = join(&[dir.as_str(), &entry.name]);
             if entry.name.starts_with('.') {
                 continue;
             }
@@ -216,7 +227,7 @@ pub fn scan(storage: &dyn Storage, cache: &mut MetaCache) -> Result<Vec<KindleBo
             };
             books.push(KindleBook {
                 collections: collections::for_path(&collections, &path),
-                path: path.into(),
+                path,
                 meta,
                 reading,
             });
@@ -235,12 +246,21 @@ mod tests {
     #[test]
     fn names() {
         assert_eq!(
-            title_from_file_name("documents/The Book-asin_B00ABCDEFG-type_EBOK-v_0.azw"),
+            title_from_file_name(&"documents/The Book-asin_B00ABCDEFG-type_EBOK-v_0.azw".into()),
             "The Book"
         );
-        assert_eq!(title_from_file_name("documents/x/Notes.pdf"), "Notes");
-        assert_eq!(sidecar_dir("documents/x/Book.azw3"), "documents/x/Book.sdr");
-        assert_eq!(extension("documents/A.AZW3"), "azw3");
+        assert_eq!(
+            title_from_file_name(&"documents/x/Notes.pdf".into()),
+            "Notes"
+        );
+        assert_eq!(
+            sidecar_dir(&"documents/x/Book.azw3".into()),
+            "documents/x/Book.sdr"
+        );
+        assert_eq!(extension(&"documents/A.AZW3".into()), "azw3");
+        let path = DevicePath::from("documents/x/Book.azw3");
+        assert_eq!(content_id(&path), "documents/x/Book.azw3");
+        assert_eq!(path_of(&content_id(&path)), path);
     }
 
     #[test]
@@ -252,16 +272,16 @@ mod tests {
                 .join("../../tests/fixtures/amazon/book.azw3"),
         )
         .unwrap();
-        s.write("documents/Book.azw3", &azw3, &mut |_, _| {})
+        s.write(&"documents/Book.azw3".into(), &azw3, &mut |_, _| {})
             .unwrap();
-        s.write("documents/sub/Notes.pdf", b"%PDF", &mut |_, _| {})
+        s.write(&"documents/sub/Notes.pdf".into(), b"%PDF", &mut |_, _| {})
             .unwrap();
-        s.write("documents/My Clippings.txt", b"", &mut |_, _| {})
+        s.write(&"documents/My Clippings.txt".into(), b"", &mut |_, _| {})
             .unwrap();
-        s.write("documents/Book.sdr/Book.apnx", b"x", &mut |_, _| {})
+        s.write(&"documents/Book.sdr/Book.apnx".into(), b"x", &mut |_, _| {})
             .unwrap();
         let (f, _) = crate::krds::tests::sample();
-        s.write("documents/Book.sdr/Book.azw3f", &f, &mut |_, _| {})
+        s.write(&"documents/Book.sdr/Book.azw3f".into(), &f, &mut |_, _| {})
             .unwrap();
 
         let mut cache = MetaCache::new();
@@ -277,7 +297,7 @@ mod tests {
         assert_eq!(cache.len(), 2);
 
         // A second scan reuses the cache; removed books leave it.
-        s.remove("documents/sub/Notes.pdf").unwrap();
+        s.remove(&"documents/sub/Notes.pdf".into()).unwrap();
         assert_eq!(scan(&s, &mut cache).unwrap().len(), 1);
         assert_eq!(cache.len(), 1);
     }

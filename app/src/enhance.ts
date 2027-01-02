@@ -1,5 +1,5 @@
 // Selection state for reviewing series and genre proposals.
-import type { Accepted, Proposal } from "./api/bindings";
+import type { Accepted, BookId, DeviceAddress, Proposal } from "./api/bindings";
 import { enhancePropose } from "./api/metadata";
 
 /** What's ticked for one book. */
@@ -10,7 +10,7 @@ export interface Choice {
   details?: boolean;
 }
 
-export type Selection = Map<number, Choice>;
+export type Selection = Map<BookId, Choice>;
 
 /** Proposals worth showing: something to change. */
 export const withChanges = (proposals: Proposal[]) =>
@@ -24,9 +24,9 @@ export const withChanges = (proposals: Proposal[]) =>
   );
 
 export async function resolveIssue(
-  bookId: number,
+  bookId: BookId,
   issue: number,
-  mount: string | null,
+  mount: DeviceAddress | null,
 ) {
   const [result] = await enhancePropose([bookId], mount, issue);
   if (!result || result.problems.length) {
@@ -54,7 +54,7 @@ export function initialSelection(proposals: Proposal[]): Selection {
   );
 }
 
-export function toggleSeries(sel: Selection, id: number): Selection {
+export function toggleSeries(sel: Selection, id: BookId): Selection {
   const next = new Map(sel);
   const c = next.get(id) ?? { series: false, genres: new Set<string>() };
   next.set(id, { ...c, series: !c.series });
@@ -63,7 +63,7 @@ export function toggleSeries(sel: Selection, id: number): Selection {
 
 export function toggleGenre(
   sel: Selection,
-  id: number,
+  id: BookId,
   genre: string,
 ): Selection {
   const next = new Map(sel);
@@ -75,12 +75,12 @@ export function toggleGenre(
   return next;
 }
 
-export function toggleAuthors(sel: Selection, id: number): Selection {
+export function toggleAuthors(sel: Selection, id: BookId): Selection {
   const choice: Choice = sel.get(id) ?? { series: false, genres: new Set() };
   return new Map(sel).set(id, { ...choice, authors: !choice.authors });
 }
 
-export function toggleDetails(sel: Selection, id: number): Selection {
+export function toggleDetails(sel: Selection, id: BookId): Selection {
   const next = new Map(sel);
   const choice: Choice = next.get(id) ?? {
     series: false,

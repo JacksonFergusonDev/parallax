@@ -229,6 +229,15 @@ describe("frontend boundaries", () => {
     ).toEqual([]);
   });
 
+  it("keeps made-up ids out of the app", () => {
+    expect(
+      offenders(
+        (from, { to }) => to === "dev/ids.ts" && !from.startsWith("dev/"),
+      ),
+      "Ids come from the app, which says what each one names. Pass the one you have.",
+    ).toEqual([]);
+  });
+
   it("has no import cycles", () => {
     const done = new Set<string>();
     const cycles: string[] = [];

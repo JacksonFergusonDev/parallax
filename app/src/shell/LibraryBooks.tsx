@@ -1,4 +1,5 @@
 // The library's books as covers, series shelves or rows, or why there are none.
+import type { BookId } from "../api/bindings";
 import type { Book } from "../api/library";
 import { BookCard } from "../components/BookCard";
 import { BookGrid, BookRows, BookShelves } from "../components/BookWindow";
@@ -28,9 +29,9 @@ interface Props {
   deviceName: string;
   stateOf: (book: Book) => DeviceState;
   /** How sending each book is going, while there's a device. */
-  statuses: Record<number, SendStatus> | null;
-  selected: ReadonlySet<number>;
-  onSelect: (id: number, e: Modifiers) => void;
+  statuses: Record<BookId, SendStatus> | null;
+  selected: ReadonlySet<BookId>;
+  onSelect: (id: BookId, e: Modifiers) => void;
   onShiftSelect: (from: Book, to: Book) => void;
   onNavigate: () => void;
   onDeselect: () => void;
@@ -58,7 +59,7 @@ export function LibraryBooks({
 }: Props) {
   const { query, filter, visible, groups, layout } = listing;
   const { mode, sort, setSort, bySeries, columns } = layout;
-  const statusOf = (id: number) => {
+  const statusOf = (id: BookId) => {
     const status = statuses?.[id];
     return status?.stage === "sent" ? undefined : status;
   };

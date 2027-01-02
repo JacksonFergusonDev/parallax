@@ -1,6 +1,6 @@
 // Exporting books as the Export Library dialog chose.
 import { open, save } from "@tauri-apps/plugin-dialog";
-import type { ExportRequest } from "../api/bindings";
+import type { BookId, ExportRequest } from "../api/bindings";
 import { exportBooks } from "../api/exports";
 import type { RunBookOperation } from "../bookProgress";
 import type { Notify } from "./notice";
@@ -9,7 +9,7 @@ import type { SetWork } from "./work";
 /** Exports the selected books, or every book shown, as the Export Library
  * dialog chose: into one ZIP file or a folder. */
 export async function runExport(
-  ids: number[],
+  ids: BookId[],
   request: ExportRequest,
   {
     runBookOperation,

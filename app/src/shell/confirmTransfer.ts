@@ -1,6 +1,6 @@
 // What you're asked before comics go to a device.
 import { ask } from "@tauri-apps/plugin-dialog";
-import type { DeviceInfo, OnDevice } from "../api/bindings";
+import type { BookId, DeviceInfo, OnDevice } from "../api/bindings";
 import type { Book } from "../api/library";
 import { comicTransferEstimate } from "../api/transfers";
 import { formatSize } from "../duplicates";
@@ -9,7 +9,7 @@ import { formatSize } from "../duplicates";
 export async function confirmComicTransfer(
   books: Book[],
   target: DeviceInfo,
-  ids: number[],
+  ids: BookId[],
   updating = false,
 ) {
   const comics = books.filter(
@@ -50,8 +50,8 @@ Notes and bookmarks are unavailable on the Kobo for sideloaded fixed-layout book
  * Says what updating them will and won't do before it happens. */
 export function confirmOriginalComics(
   books: Book[],
-  onDevice: ReadonlyMap<number, OnDevice>,
-  ids: number[],
+  onDevice: ReadonlyMap<BookId, OnDevice>,
+  ids: BookId[],
 ) {
   const originals = books.filter(
     (b) => ids.includes(b.id) && onDevice.get(b.id)?.original_comic,

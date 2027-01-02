@@ -7,6 +7,7 @@ import type { DeviceInfo } from "../api/bindings";
 import { setPlatformForTest } from "../platform";
 import { DEFAULT_SETTINGS } from "../reader/backend";
 import { SetupFlow } from "./SetupFlow";
+import { deviceAddress, deviceSerial } from "../dev/ids";
 
 vi.mock("@tauri-apps/api/core", () => ({
   invoke: vi.fn(),
@@ -26,9 +27,9 @@ const kobo = (read_only: string | null = null, tested = true): DeviceInfo => ({
   kind: "kobo",
   model: "Kobo Libra 2",
   firmware: "4.38.23697",
-  serial: "N1",
+  serial: deviceSerial("N1"),
   // A fresh mount each time keeps cached reads from crossing tests.
-  mount: `/Volumes/KOBO${++mounts}`,
+  mount: deviceAddress(`/Volumes/KOBO${++mounts}`),
   capabilities: {
     native_collections: true,
     series: true,

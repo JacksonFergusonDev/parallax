@@ -3,7 +3,7 @@
 use parallax_core::duplicates::{DeviceGroup, LibraryGroup};
 use parallax_core::enhance::Accepted;
 use parallax_device::DeviceAddress;
-use parallax_library::LibraryHandle;
+use parallax_library::{BookId, LibraryHandle};
 use tauri::{AppHandle, State};
 
 use crate::blocking::blocking;
@@ -43,7 +43,7 @@ pub async fn library_check(
 #[tauri::command]
 pub async fn library_repair(
     state: State<'_, AppState>,
-    ids: Vec<i64>,
+    ids: Vec<BookId>,
 ) -> CmdResult<Vec<LibraryBook>> {
     state
         .library
@@ -64,7 +64,7 @@ pub async fn tune_up_start(
     blocking(move || {
         let _hold = library.hold_ids();
         let books = library.lock().books().map_err(err)?;
-        let ids: Vec<i64> = books.iter().map(|b| b.id).collect();
+        let ids: Vec<BookId> = books.iter().map(|b| b.id).collect();
         let repairable = parallax_core::tune_up::repairable(&mut library, &ids).map_err(err)?;
         library
             .with(|lib| parallax_core::tune_up::start(lib, &repairable))

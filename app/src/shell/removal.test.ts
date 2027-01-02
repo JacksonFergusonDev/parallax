@@ -10,6 +10,7 @@ import { copyOf, kobo, later } from "./testing";
 import type { DeviceContents } from "./useDeviceContents";
 import type { Transfers } from "./useTransferProgress";
 import type { Work } from "./work";
+import { bookIds } from "../dev/ids";
 
 vi.mock("@tauri-apps/plugin-dialog");
 vi.mock("../api/devices");
@@ -65,7 +66,7 @@ describe("during a send", () => {
 
   it("offers a known copy, and removes it before the library's", async () => {
     vi.mocked(message).mockResolvedValue("Library and Kobo");
-    const removal = await prepare("sending", { statuses })([1]);
+    const removal = await prepare("sending", { statuses })(bookIds(1));
     expect(choice()).toBe(
       `Remove 1 book from your library? One selected book has a copy on your Kobo. ${LOSES}`,
     );
@@ -84,32 +85,32 @@ describe("during a send", () => {
   });
 
   it("says when books being sent may already be there", async () => {
-    const removal = await prepare("sending", { statuses })([3]);
+    const removal = await prepare("sending", { statuses })(bookIds(3));
     expect(question()).toBe(
       "Remove 1 book from your library? Parallax couldn't check whether it has a copy on your Kobo. Any copy there will stay. To remove it too, cancel and try again later.",
     );
     await removal!.run(() => {});
     expect(remove).not.toHaveBeenCalled();
-    await prepare("sending", { statuses })([3, 4]);
+    await prepare("sending", { statuses })(bookIds(3, 4));
     expect(question()).toContain("check whether they have copies on");
-    await prepare("sending", { statuses })([3, 4, 6]);
+    await prepare("sending", { statuses })(bookIds(3, 4, 6));
     expect(question()).toContain("check whether 2 of them have copies on");
   });
 
   it("asks plainly about books the current list shows aren't there", async () => {
-    await prepare("sending", { statuses })([5, 6]);
+    await prepare("sending", { statuses })(bookIds(5, 6));
     expect(question()).toBe("Remove 2 books from your library?");
   });
 
   it("offers the known copies among others", async () => {
     vi.mocked(message).mockResolvedValue("Library Only");
-    const removal = await prepare("sending", { statuses })([1, 3, 6]);
+    const removal = await prepare("sending", { statuses })(bookIds(1, 3, 6));
     expect(choice()).toBe(
       `Remove 3 books from your library? One selected book has a copy on your Kobo. ${LOSES} Parallax couldn't check whether 1 other book has a copy there. If it does, that copy will stay.`,
     );
     await removal!.run(() => {});
     expect(remove).not.toHaveBeenCalled();
-    await prepare("sending", { statuses })([1, 2, 3, 4]);
+    await prepare("sending", { statuses })(bookIds(1, 2, 3, 4));
     expect(choice()).toContain(
       "check whether 2 other books have copies there. Any they have will stay.",
     );
@@ -119,9 +120,9 @@ describe("during a send", () => {
     vi.mocked(message).mockResolvedValue(undefined as never);
     // 5 couldn't be sent and 6 isn't part of it, but either may have come from
     // the Kobo since.
-    await prepare("sending", { statuses, current: false })([5, 6]);
+    await prepare("sending", { statuses, current: false })(bookIds(5, 6));
     expect(question()).toContain("check whether they have copies on your Kobo");
-    await prepare("sending", { statuses, current: false })([1, 6]);
+    await prepare("sending", { statuses, current: false })(bookIds(1, 6));
     expect(choice()).toContain("One selected book has a copy on your Kobo.");
     expect(choice()).toContain("check whether 1 other book has a copy there");
   });
@@ -130,7 +131,7 @@ describe("during a send", () => {
 it("stops waiting for a Kobo that's slow to answer", async () => {
   const copies = later<OnDevice[]>();
   vi.mocked(booksOnDevice).mockReturnValue(copies.promise);
-  const removal = prepare(null, { current: false })([6]);
+  const removal = prepare(null, { current: false })(bookIds(6));
   await vi.advanceTimersByTimeAsync(PATIENCE - 1);
   expect(ask).not.toHaveBeenCalled();
   await vi.advanceTimersByTimeAsync(1);
@@ -143,15 +144,15 @@ it("stops waiting for a Kobo that's slow to answer", async () => {
 
 it("says so when the Kobo can't be read", async () => {
   vi.mocked(booksOnDevice).mockRejectedValue("Damaged database");
-  await prepare(null, { current: false })([6]);
+  await prepare(null, { current: false })(bookIds(6));
   expect(question()).toContain("couldn't check whether it has a copy");
 });
 
 it("goes by what the Kobo answers, during a removal too", async () => {
   vi.mocked(booksOnDevice).mockResolvedValue([copyOf(1)]);
-  await prepare("removing")([1]);
+  await prepare("removing")(bookIds(1));
   expect(choice()).toContain("One selected book has a copy on your Kobo.");
   vi.mocked(booksOnDevice).mockResolvedValue([]);
-  await prepare("removing")([1]);
+  await prepare("removing")(bookIds(1));
   expect(question()).toBe("Remove 1 book from your library?");
 });

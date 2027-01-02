@@ -5,7 +5,7 @@ use std::collections::HashSet;
 use std::path::PathBuf;
 
 use parallax_core::highlights::{Exported, Format};
-use parallax_library::{Highlight, ReaderHighlight};
+use parallax_library::{BookId, Highlight, ReaderHighlight};
 use serde::Serialize;
 use tauri::State;
 
@@ -75,7 +75,7 @@ pub async fn highlights_export(
 #[tauri::command]
 pub async fn book_highlights(
     state: State<'_, AppState>,
-    id: i64,
+    id: BookId,
 ) -> CmdResult<Vec<ReaderHighlight>> {
     state
         .library
@@ -87,7 +87,7 @@ pub async fn book_highlights(
 #[tauri::command]
 pub async fn annotations_list(
     state: State<'_, AppState>,
-    id: i64,
+    id: BookId,
 ) -> CmdResult<Vec<parallax_library::Annotation>> {
     state
         .library
@@ -100,7 +100,7 @@ pub async fn annotations_list(
 #[tauri::command]
 pub async fn annotations_export(
     state: State<'_, AppState>,
-    id: i64,
+    id: BookId,
     format: parallax_core::annotations::AnnotationFormat,
     path: PathBuf,
 ) -> CmdResult<usize> {

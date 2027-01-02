@@ -6,6 +6,7 @@ use parallax_convert::Converter;
 use parallax_device::{DeviceKind, ScreenSource};
 use parallax_device_kobo::KoboDevice;
 use parallax_library::{Book, BookSource, Format, LibraryHandle};
+use parallax_types::{BookId, DevicePath};
 use serde::Serialize;
 use sha2::{Digest, Sha256};
 
@@ -74,7 +75,7 @@ pub struct TransferEstimate {
 pub fn estimate(
     library: &mut impl LibraryHandle,
     device: &KoboDevice,
-    ids: &[i64],
+    ids: &[BookId],
 ) -> Result<Option<TransferEstimate>, Error> {
     let books = library.with(|library| {
         ids.iter()
@@ -106,14 +107,17 @@ pub fn estimate(
 
 /// Whether a comic's copy on the Kobo is a KEPUB Parallax prepared, rather
 /// than the original archive (a comic added from the Kobo).
-fn is_prepared_copy(device_path: &str) -> bool {
-    device_path.to_ascii_lowercase().ends_with(".kepub.epub")
+fn is_prepared_copy(device_path: &DevicePath) -> bool {
+    device_path
+        .as_str()
+        .to_ascii_lowercase()
+        .ends_with(".kepub.epub")
 }
 
 /// Whether `book`'s copy at `device_path` is a comic on the Kobo as its
 /// original archive. Only its details can be updated in place: a prepared
 /// copy would need a new path, and Nickel would treat it as a new book.
-pub(crate) fn is_original_comic(book: &parallax_library::Book, device_path: &str) -> bool {
+pub(crate) fn is_original_comic(book: &parallax_library::Book, device_path: &DevicePath) -> bool {
     book.format == parallax_library::Format::Cbz && !is_prepared_copy(device_path)
 }
 

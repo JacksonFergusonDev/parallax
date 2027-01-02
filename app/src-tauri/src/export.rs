@@ -3,7 +3,7 @@
 use std::path::PathBuf;
 
 use parallax_convert::Kepubify;
-use parallax_library::LibraryHandle;
+use parallax_library::{BookId, LibraryHandle};
 use serde::Deserialize;
 use tauri::{AppHandle, State, Webview};
 
@@ -33,7 +33,7 @@ pub async fn library_export(
     webview: Webview,
     progress: ReportTo<BookProgress>,
     state: State<'_, AppState>,
-    ids: Vec<i64>,
+    ids: Vec<BookId>,
     destination: PathBuf,
     request: ExportRequest,
 ) -> CmdResult<Vec<parallax_core::export::Exported>> {

@@ -1,14 +1,14 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use parallax_device::ContentId;
 use parallax_device::ReadStatus;
 use parallax_device_kobo::DeviceOp;
 use parallax_device_kobo::{
     KoboDevice, duplicate_collections, files_not_in_database, image_id_for,
-    merge_duplicate_collections, missing_files, orphaned_images, qhash, remove_orphaned_images,
-    set_read_status,
+    merge_duplicate_collections, missing_files, onboard_content_id, orphaned_images, qhash,
+    remove_orphaned_images, set_read_status,
 };
+use parallax_types::{ContentId, DevicePath, ImageId};
 use rusqlite::{Connection, params};
 
 const SCHEMA: &str = include_str!("../../../tests/fixtures/kobo/schema-db174.sql");
@@ -17,8 +17,8 @@ const VERSION: &str =
 const READING: &str = "KEpub/Reading.kepub.epub";
 const GONE: &str = "KEpub/Gone.kepub.epub";
 
-fn cid(path: &str) -> String {
-    format!("file:///mnt/onboard/{path}")
+fn cid(path: &str) -> ContentId {
+    onboard_content_id(&path.into())
 }
 
 /// One book being read, one whose file was deleted outside the Kobo, and a
@@ -70,14 +70,7 @@ fn reading_status_follows_kobo_utilities() {
     // Finished: status only; where the reader was is kept.
     let mut w = kobo.open_writer(&backups).unwrap();
     assert_eq!(
-        set_read_status(
-            &mut w,
-            &[cid(READING).into()],
-            ReadStatus::Finished,
-            false,
-            false
-        )
-        .unwrap(),
+        set_read_status(&mut w, &[cid(READING)], ReadStatus::Finished, false, false).unwrap(),
         1
     );
     w.close().unwrap();
@@ -87,14 +80,7 @@ fn reading_status_follows_kobo_utilities() {
 
     // Unread, starting over, reading time cleared.
     let mut w = kobo.open_writer(&backups).unwrap();
-    set_read_status(
-        &mut w,
-        &[cid(READING).into()],
-        ReadStatus::Unread,
-        true,
-        true,
-    )
-    .unwrap();
+    set_read_status(&mut w, &[cid(READING)], ReadStatus::Unread, true, true).unwrap();
     w.close().unwrap();
     assert_eq!(row(&db), (0, 0, None, None, "true".into(), 0));
 
@@ -173,8 +159,8 @@ fn duplicate_collections_keep_the_oldest_copy() {
 fn only_covers_of_vanished_books_are_cleaned() {
     let dir = tempfile::tempdir().unwrap();
     let (kobo, _db) = fake_kobo(dir.path());
-    let cache = |id: &str| {
-        let h = qhash(id);
+    let cache = |id: &ImageId| {
+        let h = qhash(id.as_str());
         kobo.mount()
             .join(".kobo-images")
             .join((h & 0xFF).to_string())
@@ -217,12 +203,12 @@ fn database_and_files_disagreements() {
         (missing[0].path.as_str(), missing[0].title.as_str()),
         (GONE, "Gone")
     );
-    let unknown: Vec<String> = files_not_in_database(&kobo)
+    let unknown: Vec<DevicePath> = files_not_in_database(&kobo)
         .unwrap()
         .into_iter()
         .map(|m| m.path)
         .collect();
-    assert_eq!(unknown, ["KEpub/New.epub"]);
+    assert_eq!(unknown, [DevicePath::from("KEpub/New.epub")]);
 }
 
 #[test]

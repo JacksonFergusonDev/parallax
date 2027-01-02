@@ -7,6 +7,8 @@ use std::fs::{self, File};
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 
+use parallax_types::DevicePath;
+
 use crate::{Error, Result};
 
 /// One file or folder in a listing.
@@ -27,47 +29,48 @@ pub type Progress<'a> = &'a mut dyn FnMut(u64, u64);
 /// final name.
 pub trait Storage: Send + Sync {
     /// The folder's entries, or an empty list when it doesn't exist.
-    fn list(&self, dir: &str) -> Result<Vec<Entry>>;
+    fn list(&self, dir: &DevicePath) -> Result<Vec<Entry>>;
     /// The file's size, or `None` when it doesn't exist.
-    fn size(&self, path: &str) -> Result<Option<u64>>;
-    fn read(&self, path: &str) -> Result<Vec<u8>>;
+    fn size(&self, path: &DevicePath) -> Result<Option<u64>>;
+    fn read(&self, path: &DevicePath) -> Result<Vec<u8>>;
     /// Up to `len` bytes from the start of the file.
-    fn read_prefix(&self, path: &str, len: u64) -> Result<Vec<u8>>;
+    fn read_prefix(&self, path: &DevicePath, len: u64) -> Result<Vec<u8>>;
     /// Writes the file, creating its folders and replacing any file there.
-    fn write(&self, path: &str, data: &[u8], progress: Progress) -> Result<()>;
+    fn write(&self, path: &DevicePath, data: &[u8], progress: Progress) -> Result<()>;
     /// Removes a file, or a folder and everything in it. Missing is fine.
-    fn remove(&self, path: &str) -> Result<()>;
-    fn create_dir_all(&self, path: &str) -> Result<()>;
+    fn remove(&self, path: &DevicePath) -> Result<()>;
+    fn create_dir_all(&self, path: &DevicePath) -> Result<()>;
     /// Free bytes, when known.
     fn free_space(&self) -> Option<u64>;
 
-    fn exists(&self, path: &str) -> Result<bool> {
+    fn exists(&self, path: &DevicePath) -> Result<bool> {
         Ok(self.size(path)?.is_some() || self.is_dir(path)?)
     }
 
-    fn is_dir(&self, path: &str) -> Result<bool> {
+    fn is_dir(&self, path: &DevicePath) -> Result<bool> {
         let (parent, name) = split(path);
         Ok(self
-            .list(parent)?
+            .list(&parent.into())?
             .iter()
             .any(|e| e.is_dir && e.name == name))
     }
 }
 
 /// `"documents/a.azw3"` → `("documents", "a.azw3")`; `"a"` → `("", "a")`.
-pub fn split(path: &str) -> (&str, &str) {
-    let path = path.trim_matches('/');
+pub fn split(path: &DevicePath) -> (&str, &str) {
+    let path = path.as_str().trim_matches('/');
     path.rsplit_once('/').unwrap_or(("", path))
 }
 
 /// Joins path components with `/`, skipping empty ones.
-pub fn join(parts: &[&str]) -> String {
-    parts
+pub fn join(parts: &[&str]) -> DevicePath {
+    let path = parts
         .iter()
         .map(|p| p.trim_matches('/'))
         .filter(|p| !p.is_empty())
         .collect::<Vec<_>>()
-        .join("/")
+        .join("/");
+    path.into()
 }
 
 /// A Kindle mounted as a drive.
@@ -85,9 +88,13 @@ impl DriveStorage {
         &self.root
     }
 
-    fn path(&self, rel: &str) -> PathBuf {
+    fn path(&self, rel: &DevicePath) -> PathBuf {
         let mut path = self.root.clone();
-        for part in rel.split('/').filter(|p| !p.is_empty() && *p != ".") {
+        for part in rel
+            .as_str()
+            .split('/')
+            .filter(|p| !p.is_empty() && *p != ".")
+        {
             // Paths come from this crate, never from the device's own files,
             // but refuse to climb out of the device all the same.
             if part != ".." {
@@ -106,7 +113,7 @@ fn io(path: &Path) -> impl FnOnce(std::io::Error) -> Error + '_ {
 }
 
 impl Storage for DriveStorage {
-    fn list(&self, dir: &str) -> Result<Vec<Entry>> {
+    fn list(&self, dir: &DevicePath) -> Result<Vec<Entry>> {
         let path = self.path(dir);
         let entries = match fs::read_dir(&path) {
             Ok(entries) => entries,
@@ -136,7 +143,7 @@ impl Storage for DriveStorage {
         Ok(out)
     }
 
-    fn size(&self, path: &str) -> Result<Option<u64>> {
+    fn size(&self, path: &DevicePath) -> Result<Option<u64>> {
         let path = self.path(path);
         match fs::metadata(&path) {
             Ok(meta) if meta.is_file() => Ok(Some(meta.len())),
@@ -146,16 +153,16 @@ impl Storage for DriveStorage {
         }
     }
 
-    fn is_dir(&self, path: &str) -> Result<bool> {
+    fn is_dir(&self, path: &DevicePath) -> Result<bool> {
         Ok(self.path(path).is_dir())
     }
 
-    fn read(&self, path: &str) -> Result<Vec<u8>> {
+    fn read(&self, path: &DevicePath) -> Result<Vec<u8>> {
         let path = self.path(path);
         fs::read(&path).map_err(io(&path))
     }
 
-    fn read_prefix(&self, path: &str, len: u64) -> Result<Vec<u8>> {
+    fn read_prefix(&self, path: &DevicePath, len: u64) -> Result<Vec<u8>> {
         let path = self.path(path);
         let mut out = Vec::new();
         File::open(&path)
@@ -164,7 +171,7 @@ impl Storage for DriveStorage {
         Ok(out)
     }
 
-    fn write(&self, rel: &str, data: &[u8], progress: Progress) -> Result<()> {
+    fn write(&self, rel: &DevicePath, data: &[u8], progress: Progress) -> Result<()> {
         let path = self.path(rel);
         if let Some(parent) = path.parent() {
             fs::create_dir_all(parent).map_err(io(parent))?;
@@ -190,7 +197,7 @@ impl Storage for DriveStorage {
         result.map_err(io(&path))
     }
 
-    fn remove(&self, rel: &str) -> Result<()> {
+    fn remove(&self, rel: &DevicePath) -> Result<()> {
         let path = self.path(rel);
         let result = if path.is_dir() {
             fs::remove_dir_all(&path)
@@ -203,7 +210,7 @@ impl Storage for DriveStorage {
         }
     }
 
-    fn create_dir_all(&self, rel: &str) -> Result<()> {
+    fn create_dir_all(&self, rel: &DevicePath) -> Result<()> {
         let path = self.path(rel);
         fs::create_dir_all(&path).map_err(io(&path))
     }
@@ -219,8 +226,8 @@ mod tests {
 
     #[test]
     fn split_and_join() {
-        assert_eq!(split("documents/a.azw3"), ("documents", "a.azw3"));
-        assert_eq!(split("/a/"), ("", "a"));
+        assert_eq!(split(&"documents/a.azw3".into()), ("documents", "a.azw3"));
+        assert_eq!(split(&"/a/".into()), ("", "a"));
         assert_eq!(
             join(&["documents", "", "/b.sdr/", "b.apnx"]),
             "documents/b.sdr/b.apnx"
@@ -231,27 +238,30 @@ mod tests {
     fn drive_round_trip() {
         let dir = tempfile::tempdir().unwrap();
         let s = DriveStorage::new(dir.path());
-        assert!(s.list("documents").unwrap().is_empty());
+        assert!(s.list(&"documents".into()).unwrap().is_empty());
         let mut seen = 0;
-        s.write("documents/x/a.txt", b"hello", &mut |w, _| seen = w)
+        s.write(&"documents/x/a.txt".into(), b"hello", &mut |w, _| seen = w)
             .unwrap();
         assert_eq!(seen, 5);
-        assert_eq!(s.read("documents/x/a.txt").unwrap(), b"hello");
-        assert_eq!(s.read_prefix("documents/x/a.txt", 2).unwrap(), b"he");
-        assert_eq!(s.size("documents/x/a.txt").unwrap(), Some(5));
-        assert!(s.is_dir("documents/x").unwrap());
-        assert!(s.exists("documents/x").unwrap());
+        assert_eq!(s.read(&"documents/x/a.txt".into()).unwrap(), b"hello");
+        assert_eq!(
+            s.read_prefix(&"documents/x/a.txt".into(), 2).unwrap(),
+            b"he"
+        );
+        assert_eq!(s.size(&"documents/x/a.txt".into()).unwrap(), Some(5));
+        assert!(s.is_dir(&"documents/x".into()).unwrap());
+        assert!(s.exists(&"documents/x".into()).unwrap());
         let names: Vec<_> = s
-            .list("documents/x")
+            .list(&"documents/x".into())
             .unwrap()
             .into_iter()
             .map(|e| e.name)
             .collect();
         assert_eq!(names, ["a.txt"]);
-        s.remove("documents/x").unwrap();
-        assert!(!s.exists("documents/x").unwrap());
-        s.remove("documents/missing").unwrap();
+        s.remove(&"documents/x".into()).unwrap();
+        assert!(!s.exists(&"documents/x".into()).unwrap());
+        s.remove(&"documents/missing".into()).unwrap();
         // Can't escape the root.
-        assert_eq!(s.path("../../etc"), dir.path().join("etc"));
+        assert_eq!(s.path(&"../../etc".into()), dir.path().join("etc"));
     }
 }

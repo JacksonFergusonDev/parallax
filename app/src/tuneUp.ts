@@ -1,6 +1,6 @@
 // What "Tune up library" saves by itself and what it leaves for you. Pure, so
 // it's testable.
-import type { Accepted, Proposal } from "./api/bindings";
+import type { Accepted, BookId, Proposal } from "./api/bindings";
 import { initialSelection, toAccepted, withChanges } from "./enhance";
 import { plural } from "./importReview";
 
@@ -8,7 +8,7 @@ import { plural } from "./importReview";
  * through a large library keeps everything up to the last batch. */
 export const BATCH = 20;
 
-export const batches = (ids: number[], size = BATCH): number[][] =>
+export const batches = (ids: BookId[], size = BATCH): BookId[][] =>
   Array.from({ length: Math.ceil(ids.length / size) }, (_, i) =>
     ids.slice(i * size, (i + 1) * size),
   );
