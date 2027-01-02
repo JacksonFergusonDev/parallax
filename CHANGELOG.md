@@ -50,6 +50,7 @@ What changed in each release of Parallax, for people using it. The release workf
 - If you unplug a Kindle connected without a drive letter or folder, Parallax now says to plug it back in instead of saying it isn't a Kobo.
 - **Going back to a snapshot no longer puts the wrong file under a book.** This could happen after an older version of Parallax gave a removed book's number to another book with a file of the same size.
 - **Edits made after your computer's clock is set back still count.** Parallax now shows the copy on your e-reader as out of date, so you know to update it.
+- **Setting your computer's clock back no longer undoes what you did on your Kobo.** A book you marked unread there after sending it stays unread.
 
 ## 0.2.0 (2026-12-14)
 

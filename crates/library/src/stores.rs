@@ -11,7 +11,7 @@ use parallax_types::{
 use rusqlite::{OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 
-use crate::time::now;
+use crate::time::{now, seen_stamp};
 use crate::{Library, Result};
 
 /// A highlight, note or bookmark copied from a device.
@@ -369,8 +369,17 @@ impl Library {
         Ok(())
     }
 
-    /// Stores what a device says about a book's reading, as seen now.
+    /// Stores what a device says about a book's reading, as seen now, or no
+    /// earlier than the copy there was sent if that's dated ahead of the clock.
     pub fn record_reading(&self, book_id: BookId, reading: &NewReading) -> Result<()> {
+        let sent_at: Option<Timestamp> = self
+            .conn
+            .query_row(
+                "SELECT sent_at FROM device_copies WHERE book_id = ?1 AND device_serial = ?2",
+                params![book_id, reading.device_serial],
+                |r| r.get(0),
+            )
+            .optional()?;
         self.conn.execute(
             "INSERT OR REPLACE INTO reading
                  (book_id, device_serial, status, percent, last_read, time_spent, seen_at, chapter)
@@ -382,7 +391,7 @@ impl Library {
                 reading.percent,
                 reading.last_read,
                 reading.time_spent_secs,
-                now(),
+                seen_stamp(sent_at.as_ref()),
                 reading.chapter
             ],
         )?;

@@ -5,6 +5,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use parallax_convert::Kepubify;
+use parallax_core::kobo::catalog::remove_from_device;
 use parallax_core::kobo::collections::{CollectionChange, apply};
 use parallax_core::kobo::connect::{Done, Reconciled, reconcile};
 use parallax_core::kobo::reading::PlacesSynced;
@@ -18,7 +19,7 @@ use parallax_device_kobo::KoboDevice;
 use parallax_library::{
     BookId, ImportOutcome, Library, NewReading, ReaderPosition, RuleDraft, RuleKind,
 };
-use parallax_types::ReadStatus;
+use parallax_types::{ContentId, ReadStatus};
 use rusqlite::Connection;
 
 const SERIAL: &str = "N000000000001";
@@ -335,4 +336,113 @@ fn history_tells_changed_books_from_missing_ones() {
         history(&setup.kobo, 1).missing,
         std::slice::from_ref(&sent.content_id)
     );
+}
+
+impl Setup {
+    /// [`Self::new`], with the book changed at `modified_at`, which is ahead of
+    /// the clock, as when the clock was set back after the edit. The desktop
+    /// reader's place is left out, as it moves the Kobo's by itself.
+    fn with_a_time_ahead(modified_at: &str) -> Self {
+        let setup = Self::new();
+        setup
+            .library
+            .set_setting(KOBO_READER_SYNC.key, Some("off"))
+            .unwrap();
+        let library =
+            Connection::open(setup.backups.with_file_name("lib").join("library.sqlite")).unwrap();
+        library
+            .execute("UPDATE books SET modified_at = ?1", [modified_at])
+            .unwrap();
+        setup
+    }
+
+    /// Sends the book, which Nickel then imports as unopened.
+    fn send_and_import(&mut self) -> ContentId {
+        let content_id = self.send()[0].result.as_ref().unwrap().content_id.clone();
+        self.db()
+            .execute(
+                "INSERT OR REPLACE INTO content (ContentID, ContentType, MimeType, ___UserID, Title, Accessibility, IsDownloaded, ReadStatus, ___PercentRead)
+                 VALUES (?1, 6, 'application/x-kobo-epub+zip', 'kepub_user', 'Parallax Test Book', -1, 'true', 0, 0)",
+                [&content_id],
+            )
+            .unwrap();
+        content_id
+    }
+
+    fn read_to(&self, percent: u8, id: &ContentId) {
+        self.db()
+            .execute(
+                "UPDATE content SET ReadStatus = 1, ___PercentRead = ?2, DateLastRead = '2026-11-01T20:00:00Z',
+                     ChapterIDBookmarked = 'c2.xhtml#kobo.3.2' WHERE ContentID = ?1",
+                rusqlite::params![id, percent],
+            )
+            .unwrap();
+    }
+
+    fn mark_unread(&self, id: &ContentId) {
+        self.db()
+            .execute(
+                "UPDATE content SET ReadStatus = 0, ___PercentRead = 0, DateLastRead = NULL,
+                     ChapterIDBookmarked = NULL WHERE ContentID = ?1",
+                [id],
+            )
+            .unwrap();
+    }
+
+    fn percent(&self, id: &ContentId) -> i64 {
+        self.db()
+            .query_row(
+                "SELECT ___PercentRead FROM content WHERE ContentID = ?1",
+                [id],
+                |r| r.get(0),
+            )
+            .unwrap()
+    }
+}
+
+/// Times ahead of the clock, to the millisecond and, as older versions wrote
+/// them, to the second.
+const AHEAD: [&str; 2] = ["2999-01-01T00:00:00.000Z", "2999-01-01T00:00:00Z"];
+
+#[test]
+fn a_book_marked_unread_stays_so_when_its_time_is_ahead_of_the_clock() {
+    for ahead in AHEAD {
+        let mut setup = Setup::with_a_time_ahead(ahead);
+        let id = setup.send_and_import();
+        setup.read_to(50, &id);
+        setup.reconcile();
+        setup.mark_unread(&id);
+        for connection in [2, 3] {
+            assert_eq!(setup.reconcile().positions, 0, "{ahead} {connection}");
+            assert_eq!(setup.percent(&id), 0, "{ahead} {connection}");
+        }
+    }
+}
+
+#[test]
+fn a_book_sent_again_gets_its_place_back_when_its_time_is_ahead_of_the_clock() {
+    for ahead in AHEAD {
+        let mut setup = Setup::with_a_time_ahead(ahead);
+        let id = setup.send_and_import();
+        setup.read_to(50, &id);
+        setup.reconcile();
+        // Taken off the Kobo and sent again, before the clock has caught up.
+        let removed = remove_from_device(
+            Some(&mut setup.library),
+            &setup.kobo,
+            &setup.backups,
+            std::slice::from_ref(&id),
+        )
+        .unwrap();
+        assert!(removed[0].result.is_ok());
+        let id = setup.send_and_import();
+        assert_eq!(setup.reconcile().positions, 1, "{ahead}");
+        assert_eq!(setup.percent(&id), 50, "{ahead}");
+        // And what the Kobo then reports counts as usual.
+        setup.read_to(70, &id);
+        setup.reconcile();
+        setup.mark_unread(&id);
+        assert_eq!(setup.reconcile().positions, 0, "{ahead}");
+        assert_eq!(setup.percent(&id), 0, "{ahead}");
+    }
 }

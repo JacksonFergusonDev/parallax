@@ -11,7 +11,7 @@ use rusqlite::{OptionalExtension, params};
 
 use crate::error::io_err;
 use crate::holds::FileHold;
-use crate::time::sent_stamp;
+use crate::time::{predate_reports, sent_stamp};
 use crate::{Book, Error, Format, Library, Result, comics};
 
 /// Gives a replacement for a cover being exported, or `None` to keep it;
@@ -247,6 +247,7 @@ impl Library {
                 comic_profile
             ],
         )?;
+        predate_reports(&self.conn, version.id, device_serial, &sent_at)?;
         Ok(true)
     }
 }

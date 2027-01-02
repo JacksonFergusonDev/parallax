@@ -7,7 +7,7 @@ use parallax_types::{BookId, ContentId, DevicePath, DeviceSerial, Timestamp};
 use rusqlite::params;
 use serde::Serialize;
 
-use crate::time::{modified_at, sent_stamp};
+use crate::time::{modified_at, predate_reports, sent_stamp};
 use crate::{Library, Result};
 
 /// Where a book has been sent.
@@ -31,19 +31,14 @@ impl Library {
         device_path: &DevicePath,
         content_id: &ContentId,
     ) -> Result<()> {
+        let sent_at = sent_stamp(modified_at(&self.conn, book_id)?.as_ref());
         self.conn.execute(
             "INSERT OR REPLACE INTO device_copies
                  (book_id, device_serial, device_path, content_id, sent_at)
              VALUES (?1, ?2, ?3, ?4, ?5)",
-            params![
-                book_id,
-                device_serial,
-                device_path,
-                content_id,
-                sent_stamp(modified_at(&self.conn, book_id)?.as_ref())
-            ],
+            params![book_id, device_serial, device_path, content_id, sent_at],
         )?;
-        Ok(())
+        predate_reports(&self.conn, book_id, device_serial, &sent_at)
     }
 
     pub fn device_copies(&self, device_serial: &DeviceSerial) -> Result<Vec<DeviceCopy>> {

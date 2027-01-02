@@ -162,7 +162,8 @@ fn places_to_restore(
 /// timed to the second and copies to the millisecond, or to the second if an
 /// older version sent them. A time to the second counts as the end of it (see
 /// [`Timestamp`]), so a report in the same second counts as a later one, as when
-/// both were to the second.
+/// both were to the second. A report about a copy dated ahead of the clock is
+/// dated no earlier than the copy (see `Library::record_reading`).
 fn seen_since(seen_at: &Timestamp, sent_at: &Timestamp) -> bool {
     seen_at >= sent_at
 }
