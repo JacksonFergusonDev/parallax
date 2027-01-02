@@ -605,6 +605,18 @@ mod tests {
         assert!(book_id("main").is_err());
         assert!(book_id("reader-").is_err());
         assert!(book_id("reader-1-2").is_err());
+        for other in [
+            "reader",
+            "reader-x",
+            "reader-1 ",
+            "Reader-1",
+            "settings",
+            "about",
+            "",
+        ] {
+            assert!(book_id(other).is_err(), "{other:?}");
+        }
+        assert_eq!(book_id("reader-007"), Ok(BookId::new(7)));
     }
 
     #[test]

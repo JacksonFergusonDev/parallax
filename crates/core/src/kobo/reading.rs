@@ -344,4 +344,21 @@ mod tests {
             assert!(seen_since("2026-11-01T10:00:06Z", sent), "{sent}");
         }
     }
+
+    #[test]
+    fn times_that_arent_parallaxs_are_compared_as_written() {
+        let sent = "2026-11-01T10:00:05.123Z";
+        for (seen, at, since) in [
+            ("", "", true),
+            ("", sent, false),
+            (sent, "", true),
+            ("2026-11-01 10:00:09", sent, false),
+            ("2026-11-01T10:00:09.000", sent, true),
+            ("2026-11-01T12:00:00+02:00", sent, true),
+            ("yesterday", sent, true),
+            (sent, "yesterday", false),
+        ] {
+            assert_eq!(seen_since(seen, at), since, "{seen:?} {at:?}");
+        }
+    }
 }

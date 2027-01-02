@@ -464,3 +464,40 @@ fn a_report_describes_the_kindle_without_its_serial_or_titles() {
         })
     );
 }
+
+#[test]
+fn a_copy_is_out_of_date_by_the_times_as_they_are_written() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut library = Library::open(dir.path().join("library")).unwrap();
+    let id = import(&mut library, &fixture("epub/minimal.epub"));
+    let device = kindle(&dir.path().join("Kindle"));
+    let options = SendOptions {
+        converter: &EpubToAzw3,
+        page_numbers: false,
+    };
+    let outcomes = kindle::send_library_books(&mut library, &device, &options, &[id], |_| {});
+    assert!(outcomes[0].result.is_ok());
+    let books = device.books(&mut MetaCache::new()).unwrap();
+    let db = rusqlite::Connection::open(dir.path().join("library/library.sqlite")).unwrap();
+    let at = "2026-11-01T10:00:05.123Z";
+    for (modified, sent, stale) in [
+        (at, "2026-11-01T10:00:05.122Z", true),
+        (at, at, false),
+        // A whole second counts as later than the fractions of it.
+        ("2026-11-01T10:00:05Z", at, true),
+        (at, "2026-11-01T10:00:05Z", false),
+        ("", at, false),
+        (at, "", true),
+        ("2026-11-01 10:00:09", at, false),
+        ("yesterday", at, true),
+        (at, "yesterday", false),
+        ("2026-11-01T12:00:00+02:00", at, true),
+    ] {
+        db.execute("UPDATE books SET modified_at = ?1", [modified])
+            .unwrap();
+        db.execute("UPDATE device_copies SET sent_at = ?1", [sent])
+            .unwrap();
+        let on = kindle::books_on_device(&mut library, &device, &books).unwrap();
+        assert_eq!(on[0].stale, stale, "{modified:?} {sent:?}");
+    }
+}

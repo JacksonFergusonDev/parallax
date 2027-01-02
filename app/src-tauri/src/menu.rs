@@ -883,6 +883,23 @@ mod tests {
     }
 
     #[test]
+    fn only_a_reader_takes_book_commands() {
+        let mut inner = Inner::default();
+        for (label, reader) in [
+            ("reader-3", true),
+            ("reader-x", true),
+            ("reader-", true),
+            ("reader", false),
+            ("Reader-3", false),
+            ("main", false),
+            ("settings", false),
+        ] {
+            inner.front = Some(label.into());
+            assert_eq!(inner.state("book.back", Reader).enabled, reader, "{label}");
+        }
+    }
+
+    #[test]
     fn main_commands_follow_the_main_window() {
         let mut inner = Inner::default();
         assert!(
