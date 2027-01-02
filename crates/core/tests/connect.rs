@@ -9,7 +9,7 @@ use parallax_core::kobo::catalog::remove_from_device;
 use parallax_core::kobo::collections::{CollectionChange, apply};
 use parallax_core::kobo::connect::{Done, Reconciled, reconcile};
 use parallax_core::kobo::reading::PlacesSynced;
-use parallax_core::kobo::send::{Filed, file_sent_books, send_library_books};
+use parallax_core::kobo::send::{Filed, file_sent_books, send_library_books, update_on_device};
 use parallax_core::kobo::upkeep::history;
 use parallax_core::settings::{
     KOBO_LAYOUT, KOBO_LAYOUT_SIZE, KOBO_POSITIONS, KOBO_READER_SYNC, KOBO_RULES, KOBO_SERIES,
@@ -444,5 +444,151 @@ fn a_book_sent_again_gets_its_place_back_when_its_time_is_ahead_of_the_clock() {
         setup.mark_unread(&id);
         assert_eq!(setup.reconcile().positions, 0, "{ahead}");
         assert_eq!(setup.percent(&id), 0, "{ahead}");
+    }
+}
+
+impl Setup {
+    /// [`Self::new`], or [`Self::with_a_time_ahead`] given one. The desktop
+    /// reader's place is left out of both.
+    fn reading_only(ahead: Option<&str>) -> Self {
+        if let Some(ahead) = ahead {
+            return Self::with_a_time_ahead(ahead);
+        }
+        let setup = Self::new();
+        setup
+            .library
+            .set_setting(KOBO_READER_SYNC.key, Some("off"))
+            .unwrap();
+        setup
+    }
+
+    /// A book sent, read to 50% and reported.
+    fn reported(ahead: Option<&str>) -> (Self, ContentId) {
+        let mut setup = Self::reading_only(ahead);
+        let id = setup.send_and_import();
+        setup.read_to(50, &id);
+        setup.reconcile();
+        (setup, id)
+    }
+
+    /// Replaces the copy on the Kobo, which keeps its reading state.
+    fn update(&mut self) {
+        a_second_passes();
+        let converter = Kepubify::locate().unwrap();
+        let updated = update_on_device(
+            &mut self.library,
+            &self.kobo,
+            &converter,
+            &self.backups,
+            &[self.book],
+            |_| {},
+        )
+        .unwrap();
+        assert!(updated[0].result.is_ok());
+    }
+
+    /// Takes the book off the Kobo, some time after what came before.
+    fn remove(&mut self, id: &ContentId) {
+        a_second_passes();
+        let removed = remove_from_device(
+            Some(&mut self.library),
+            &self.kobo,
+            &self.backups,
+            std::slice::from_ref(id),
+        )
+        .unwrap();
+        assert!(removed[0].result.is_ok());
+    }
+
+    /// Marks the book unread on the Kobo, which two connections leave be.
+    fn stays_unread(&mut self, id: &ContentId, case: &str) {
+        self.mark_unread(id);
+        for connection in 1..=2 {
+            assert_eq!(self.reconcile().positions, 0, "{case} {connection}");
+            assert_eq!(self.percent(id), 0, "{case} {connection}");
+        }
+    }
+
+    /// The saved reports, and when the one from this Kobo was seen.
+    fn reports(&self) -> (i64, String) {
+        Connection::open(self.backups.with_file_name("lib").join("library.sqlite"))
+            .unwrap()
+            .query_row(
+                "SELECT count(*), max(seen_at) FROM reading WHERE device_serial = ?1",
+                [SERIAL],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .unwrap()
+    }
+}
+
+/// Reports are timed to the second, and one in the second a copy was sent
+/// counts as coming after it.
+fn a_second_passes() {
+    std::thread::sleep(std::time::Duration::from_secs(1));
+}
+
+/// A correct clock, and [`AHEAD`] of it.
+const CLOCKS: [Option<&str>; 3] = [None, Some(AHEAD[0]), Some(AHEAD[1])];
+
+#[test]
+fn a_book_marked_unread_after_an_update_stays_unread() {
+    for clock in CLOCKS {
+        let (mut setup, id) = Setup::reported(clock);
+        setup.update();
+        // The Kobo reports just what it did before.
+        setup.reconcile();
+        setup.stays_unread(&id, &format!("{clock:?}"));
+    }
+}
+
+#[test]
+fn a_book_marked_unread_after_being_sent_again_stays_unread() {
+    for clock in CLOCKS {
+        let (mut setup, id) = Setup::reported(clock);
+        setup.remove(&id);
+        let id = setup.send_and_import();
+        assert_eq!(setup.reconcile().positions, 1, "{clock:?}");
+        assert_eq!(setup.percent(&id), 50, "{clock:?}");
+        setup.stays_unread(&id, &format!("{clock:?}"));
+    }
+}
+
+#[test]
+fn a_book_sent_again_twice_between_connections_gets_its_place_back_once() {
+    for clock in CLOCKS {
+        let (mut setup, id) = Setup::reported(clock);
+        setup.update();
+        setup.reconcile();
+        setup.remove(&id);
+        let id = setup.send_and_import();
+        setup.remove(&id);
+        let id = setup.send_and_import();
+        assert_eq!(setup.reconcile().positions, 1, "{clock:?}");
+        assert_eq!(setup.percent(&id), 50, "{clock:?}");
+        assert_eq!(setup.reconcile().positions, 0, "{clock:?}");
+        setup.stays_unread(&id, &format!("{clock:?}"));
+    }
+}
+
+#[test]
+fn a_report_is_saved_again_only_once_after_a_send() {
+    for clock in CLOCKS {
+        let (mut setup, _) = Setup::reported(clock);
+        setup.update();
+        assert_eq!(setup.reconcile().reading, 1, "{clock:?}");
+        // A time no later save would write, to tell whether there is one.
+        Connection::open(setup.backups.with_file_name("lib").join("library.sqlite"))
+            .unwrap()
+            .execute("UPDATE reading SET seen_at = '9999-01-01T00:00:00Z'", [])
+            .unwrap();
+        for connection in 1..=2 {
+            assert_eq!(setup.reconcile().reading, 0, "{clock:?} {connection}");
+        }
+        assert_eq!(
+            setup.reports(),
+            (1, "9999-01-01T00:00:00Z".into()),
+            "{clock:?}"
+        );
     }
 }

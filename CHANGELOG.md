@@ -4,6 +4,7 @@ What changed in each release of Parallax, for people using it. The release workf
 
 ## Unreleased
 
+- **A book you mark unread on your Kobo stays unread.** After you updated a book or sent it again, Parallax could put your old place back every time you connected.
 - **`parallax-cli --json` works on every command.** `library add`, `edit`, `rm`, `snapshots`, `restore`, `annotations`, `reconcile`, `rules`, `setting`, `cover`, `export` and `upscale`, and changes made with `kobo`, used to print plain text. Each now prints JSON and nothing else, so a script can read it.
 - `parallax-cli library enhance --apply --json` now saves the changes. Before, it only showed them. `library genres --apply --json` prints just what changed.
 - `parallax-cli library rules preview` lists books that share a title in the same order every time.
