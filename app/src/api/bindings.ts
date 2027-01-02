@@ -1682,6 +1682,9 @@ export type Reconciled = {
  * Something read from a file that another version of Parallax, or something
  * else, may have written: a `T`, or the text of one this version doesn't
  * know, which is kept as it is.
+ *
+ * Reading it also takes serde's map form of a known unit variant, such as
+ * `{"trl": null}`, which Parallax never writes.
  */
 export type Recorded<T> = T | string;
 

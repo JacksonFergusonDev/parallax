@@ -7,6 +7,9 @@ use crate::TextEnum;
 /// Something read from a file that another version of Parallax, or something
 /// else, may have written: a `T`, or the text of one this version doesn't
 /// know, which is kept as it is.
+///
+/// Reading it also takes serde's map form of a known unit variant, such as
+/// `{"trl": null}`, which Parallax never writes.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "bindings", derive(specta::Type))]
 #[serde(untagged)]

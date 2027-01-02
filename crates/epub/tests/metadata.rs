@@ -451,7 +451,9 @@ fn writes_contributors_epub3_and_none_leaves_them() {
 }
 
 /// Books carry whatever role they like. It's read trimmed and lowercased,
-/// and one this crate doesn't know is written back like any other.
+/// and one this crate doesn't know is written back like any other. EPUB2 has
+/// it in an attribute, EPUB3 in a meta that refines the contributor, where an
+/// empty one counts as none.
 #[test]
 fn odd_roles_are_trimmed_lowercased_and_kept() {
     let odd = [
@@ -463,62 +465,88 @@ fn odd_roles_are_trimmed_lowercased_and_kept() {
         ("ÉDITEUR", "éditeur"),
         ("", ""),
     ];
-    let contributors: String = odd
-        .iter()
-        .map(|(role, _)| format!(r#"<dc:contributor opf:role="{role}">N</dc:contributor>"#))
-        .collect();
-    let dir = tempfile::tempdir().unwrap();
-    let opf = EPUB2_OPF.replace(
-        "<dc:language>en</dc:language>",
-        &format!(
-            "{contributors}<dc:contributor>No role</dc:contributor><dc:language>en</dc:language>"
-        ),
-    );
-    let path = make_epub(dir.path(), "b.epub", &opf, &[]);
-    let roles = |m: &parallax_epub::Metadata| -> Vec<String> {
-        m.contributors
+    for epub3 in [false, true] {
+        let mut contributors: String = odd
             .iter()
-            .filter(|c| c.name != "Some Illustrator")
-            .map(|c| c.role.to_string())
-            .collect()
-    };
-    let mut expected: Vec<String> = odd.iter().map(|(_, read)| (*read).to_owned()).collect();
-    expected.push("ctb".into());
-    let read = Epub::open(&path).unwrap().metadata();
-    assert_eq!(roles(&read), expected);
-
-    // Written as given, but for trimming and lowercasing.
-    let given = ["TRL", " XyZ ", "Free Text & <more>", ""];
-    let edit = MetadataEdit {
-        contributors: Some(
-            given
+            .enumerate()
+            .map(|(i, (role, _))| {
+                if epub3 {
+                    format!(
+                        r##"<dc:contributor id="r{i}">N</dc:contributor><meta refines="#r{i}" property="role" scheme="marc:relators">{role}</meta>"##
+                    )
+                } else {
+                    format!(r#"<dc:contributor opf:role="{role}">N</dc:contributor>"#)
+                }
+            })
+            .collect();
+        contributors.push_str("<dc:contributor>No role</dc:contributor>");
+        let dir = tempfile::tempdir().unwrap();
+        let opf = if epub3 { EPUB3_OPF } else { EPUB2_OPF }.replace(
+            "<dc:language>en</dc:language>",
+            &format!("{contributors}<dc:language>en</dc:language>"),
+        );
+        let path = make_epub(dir.path(), "b.epub", &opf, &[]);
+        // Leaving out the ones the books came with.
+        let roles = |m: &parallax_epub::Metadata| -> Vec<String> {
+            m.contributors
                 .iter()
-                .map(|role| Contributor {
-                    name: "N".into(),
-                    role: (*role).into(),
-                })
-                .collect(),
-        ),
-        ..edit()
-    };
-    let out = dir.path().join("out.epub");
-    Epub::open(&path)
-        .unwrap()
-        .write_with_metadata(&edit, &out)
-        .unwrap();
-    let opf = read_opf(&out);
-    for written in ["trl", "xyz", "free text &amp; &lt;more&gt;", ""] {
-        assert!(
-            opf.contains(&format!(
-                r#"<dc:contributor opf:role="{written}">N</dc:contributor>"#
-            )),
-            "{written}:\n{opf}"
+                .filter(|c| c.name == "N" || c.name == "No role")
+                .map(|c| c.role.to_string())
+                .collect()
+        };
+        let mut expected: Vec<String> = odd.iter().map(|(_, read)| (*read).to_owned()).collect();
+        expected.push("ctb".into());
+        if epub3 {
+            expected[odd.len() - 1] = "ctb".into();
+        }
+        let read = Epub::open(&path).unwrap().metadata();
+        assert_eq!(roles(&read), expected, "EPUB3: {epub3}");
+
+        // Written as given, but for trimming and lowercasing.
+        let given = ["TRL", " XyZ ", "Free Text & <more>", ""];
+        let edit = MetadataEdit {
+            contributors: Some(
+                given
+                    .iter()
+                    .map(|role| Contributor {
+                        name: "N".into(),
+                        role: (*role).into(),
+                    })
+                    .collect(),
+            ),
+            ..edit()
+        };
+        let out = dir.path().join("out.epub");
+        Epub::open(&path)
+            .unwrap()
+            .write_with_metadata(&edit, &out)
+            .unwrap();
+        let opf = read_opf(&out);
+        for (i, written) in ["trl", "xyz", "free text &amp; &lt;more&gt;", ""]
+            .iter()
+            .enumerate()
+        {
+            let element = if epub3 {
+                format!(
+                    r##"<meta refines="#parallax-contributor-{}" property="role" scheme="marc:relators">{written}</meta>"##,
+                    i + 1
+                )
+            } else {
+                format!(r#"<dc:contributor opf:role="{written}">N</dc:contributor>"#)
+            };
+            assert!(opf.contains(&element), "{element}:\n{opf}");
+        }
+        assert_eq!(
+            roles(&Epub::open(&out).unwrap().metadata()),
+            [
+                "trl",
+                "xyz",
+                "free text & <more>",
+                if epub3 { "ctb" } else { "" }
+            ],
+            "EPUB3: {epub3}"
         );
     }
-    assert_eq!(
-        roles(&Epub::open(&out).unwrap().metadata()),
-        ["trl", "xyz", "free text & <more>", ""]
-    );
 }
 
 fn opf_with(metadata: &str, manifest: &str, spine: &str) -> String {
