@@ -62,18 +62,18 @@ fn stamp_after(now: DateTime<Utc>, earlier: &[Timestamp]) -> Timestamp {
 /// Only a time given this way has a fraction of a second, which is how
 /// [`predate_reports`] knows one.
 pub(crate) fn seen_stamp(sent_at: Option<&Timestamp>) -> Timestamp {
-    seen_after(now(), sent_at)
+    seen_after(Utc::now(), sent_at)
 }
 
-fn seen_after(now: Timestamp, sent_at: Option<&Timestamp>) -> Timestamp {
+fn seen_after(now: DateTime<Utc>, sent_at: Option<&Timestamp>) -> Timestamp {
     let ahead = sent_at.and_then(|sent| {
         let time = sent.moment()?;
-        (Some(time) > now.moment()).then_some((sent, time))
+        (time > now).then_some((sent, time))
     });
     match ahead {
         Some((sent, _)) if sent.as_str().contains('.') => sent.clone(),
         Some((_, time)) => Timestamp::millis(time + Duration::seconds(1)),
-        None => now,
+        None => Timestamp::secs(now),
     }
 }
 
@@ -157,11 +157,15 @@ mod tests {
 
     #[test]
     fn a_report_is_dated_no_earlier_than_the_copy_it_is_about() {
-        let now = Timestamp::from("2026-11-01T10:00:05Z");
+        let now = Timestamp::from("2026-11-01T10:00:05.500Z")
+            .moment()
+            .unwrap();
         for (sent, expected) in [
             // Under a clock that hasn't gone back, it's when it was seen.
             ("2026-11-01T10:00:04.999Z", "2026-11-01T10:00:05Z"),
             ("2026-11-01T10:00:05Z", "2026-11-01T10:00:05Z"),
+            // Sent earlier in this same second.
+            ("2026-11-01T10:00:05.123Z", "2026-11-01T10:00:05Z"),
             ("", "2026-11-01T10:00:05Z"),
             ("yesterday", "2026-11-01T10:00:05Z"),
             // A copy dated ahead of it.
@@ -170,10 +174,10 @@ mod tests {
             ("2026-11-01T12:00:00Z", "2026-11-01T12:00:01.000Z"),
         ] {
             let sent = Timestamp::from(sent);
-            let seen = seen_after(now.clone(), Some(&sent));
+            let seen = seen_after(now, Some(&sent));
             assert_eq!(seen, expected, "{sent}");
             assert!(seen >= sent || sent == "yesterday", "{sent}");
         }
-        assert_eq!(seen_after(now.clone(), None), now);
+        assert_eq!(seen_after(now, None), "2026-11-01T10:00:05Z");
     }
 }
