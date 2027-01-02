@@ -12,7 +12,7 @@ use parallax_types::{BookId, Catalog, MarcRole, text_enum};
 use rusqlite::params;
 
 use crate::format::{Direction, Format, Kind};
-use crate::time::edit_stamp;
+use crate::time::{edit_stamp, edit_transaction};
 use crate::{Book, Error, Library, Result, normalize_authors};
 
 /// The setting that says what comics without ComicInfo's `Manga` field are,
@@ -237,10 +237,12 @@ impl Library {
         if book.format != Format::Cbz || kind == Kind::Book {
             return Err(Error::NotAComic(id));
         }
+        let tx = edit_transaction(&self.conn)?;
         self.conn.execute(
             "UPDATE books SET kind = ?1, direction = ?2, modified_at = ?3 WHERE id = ?4",
             params![kind, direction, edit_stamp(&self.conn, id)?, id],
         )?;
+        tx.commit()?;
         self.book(id)
     }
 }

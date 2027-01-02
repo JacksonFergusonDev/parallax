@@ -2,7 +2,7 @@
 
 use chrono::{DateTime, Duration, Timelike, Utc};
 use parallax_types::{BookId, DeviceSerial, Timestamp};
-use rusqlite::{Connection, OptionalExtension, params};
+use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
 
 use crate::Result;
 
@@ -14,6 +14,15 @@ pub(crate) fn now() -> Timestamp {
 /// and an edit can come moments after a book was read for sending.
 pub(crate) fn now_millis() -> Timestamp {
     Timestamp::millis(Utc::now())
+}
+
+/// A transaction in which to [`edit_stamp`] an edit and write it. It takes the
+/// write lock at once, so that no other writer comes between the two.
+pub(crate) fn edit_transaction(conn: &Connection) -> Result<Transaction<'_>> {
+    Ok(Transaction::new_unchecked(
+        conn,
+        TransactionBehavior::Immediate,
+    )?)
 }
 
 /// The `modified_at` for an edit to the book: now, but always after the one it
