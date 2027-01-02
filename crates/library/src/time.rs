@@ -16,9 +16,10 @@ pub(crate) fn now_millis() -> Timestamp {
     Timestamp::millis(Utc::now())
 }
 
-/// A transaction in which to [`edit_stamp`] an edit and write it. It takes the
-/// write lock at once, so that no other writer comes between the two.
-pub(crate) fn edit_transaction(conn: &Connection) -> Result<Transaction<'_>> {
+/// A transaction for writing what depends on what's read first, such as an
+/// edit's [`edit_stamp`]. It takes the write lock at once, so that no other
+/// writer comes between the two.
+pub(crate) fn write_transaction(conn: &Connection) -> Result<Transaction<'_>> {
     Ok(Transaction::new_unchecked(
         conn,
         TransactionBehavior::Immediate,

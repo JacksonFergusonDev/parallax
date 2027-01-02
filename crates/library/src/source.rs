@@ -11,7 +11,7 @@ use rusqlite::{OptionalExtension, params};
 
 use crate::error::io_err;
 use crate::holds::FileHold;
-use crate::time::{predate_reports, sent_stamp};
+use crate::time::{predate_reports, sent_stamp, write_transaction};
 use crate::{Book, Error, Format, Library, Result, comics};
 
 /// Gives a replacement for a cover being exported, or `None` to keep it;
@@ -216,6 +216,7 @@ impl Library {
         content_id: &ContentId,
         comic_profile: Option<&str>,
     ) -> Result<bool> {
+        let tx = write_transaction(&self.conn)?;
         let current: Option<(FileHash, Timestamp)> = self
             .conn
             .query_row(
@@ -248,6 +249,7 @@ impl Library {
             ],
         )?;
         predate_reports(&self.conn, version.id, device_serial, &sent_at)?;
+        tx.commit()?;
         Ok(true)
     }
 }
