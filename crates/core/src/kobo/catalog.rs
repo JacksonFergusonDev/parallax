@@ -136,7 +136,7 @@ pub fn books_on_device(
                 // details, so comic page settings don't make it out of date.
                 let original_comic = is_original_comic(&book, &c.device_path);
                 Some(OnDevice {
-                    stale: book.modified_at > c.sent_at
+                    stale: c.is_behind(&book.modified_at)
                         || (book.format == Format::Cbz
                             && !original_comic
                             && target

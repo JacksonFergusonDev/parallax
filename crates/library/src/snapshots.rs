@@ -6,7 +6,8 @@
 //! matches the folders in `books/` to the snapshot's rows: books the snapshot
 //! has are brought back from `removed/`, and books it doesn't have (added
 //! since) are moved there. Settings stay as they are now; they aren't part of
-//! what a change did.
+//! what a change did. So does what's known from devices (see
+//! `device_state`), which going back doesn't change.
 
 use std::collections::HashMap;
 use std::fs;
@@ -18,6 +19,7 @@ use rusqlite::backup::{Backup, Progress};
 use rusqlite::{Connection, MAIN_DB, OpenFlags, params};
 use serde::{Deserialize, Serialize};
 
+use crate::device_state::DeviceState;
 use crate::error::io_err;
 use crate::files::book_dir;
 use crate::{Error, Library, Result, schema};
@@ -114,10 +116,14 @@ pub struct SnapshotRestore {
     pub lost: Vec<String>,
 }
 
+/// The book a folder in `removed/` held.
 #[derive(Debug, Default, Serialize, Deserialize)]
-struct RemovedNote {
-    hash: FileHash,
-    title: String,
+pub(crate) struct RemovedNote {
+    pub(crate) hash: FileHash,
+    pub(crate) title: String,
+    /// `None` in notes from older versions.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) device: Option<DeviceState>,
 }
 
 impl Library {
@@ -198,6 +204,7 @@ impl Library {
                 params![key, value],
             )?;
         }
+        self.keep_device_state(&before)?;
         // The snapshot's own books too: some may turn out to be lost.
         self.note_highest_id()?;
 
@@ -208,6 +215,35 @@ impl Library {
             .to_string_lossy()
             .into_owned();
         Ok(outcome)
+    }
+
+    /// Gives the restored books the device state they had just before going
+    /// back, or were removed with. Books are matched by hash, as ids may
+    /// differ.
+    fn keep_device_state(&self, before: &HashMap<BookId, RemovedNote>) -> Result<()> {
+        let held = self.held_books();
+        let mut states: HashMap<&FileHash, &DeviceState> = held
+            .iter()
+            .filter_map(|(hash, (_, note))| Some((hash, note.device.as_ref()?)))
+            .collect();
+        states.extend(
+            before
+                .values()
+                .filter_map(|note| Some((&note.hash, note.device.as_ref()?))),
+        );
+        let books: Vec<(BookId, FileHash)> = {
+            let mut stmt = self.conn.prepare("SELECT id, file_hash FROM books")?;
+            stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
+                .collect::<rusqlite::Result<_>>()?
+        };
+        let tx = self.conn.unchecked_transaction()?;
+        for (id, hash) in books {
+            if let Some(state) = states.get(&hash) {
+                self.put_device_state(id, state)?;
+            }
+        }
+        tx.commit()?;
+        Ok(())
     }
 
     /// Makes `books/` agree with the database after going back.
@@ -245,7 +281,7 @@ impl Library {
             if same_book && row.is_some_and(|r| size.as_ref().ok() == Some(&r.2)) {
                 continue;
             }
-            self.hold_book_dir(id, note.map(|n| (&n.hash, n.title.as_str())))?;
+            self.hold_book_dir(id, note)?;
             if row.is_none() || !same_book {
                 outcome.set_aside += 1;
             }
@@ -257,7 +293,7 @@ impl Library {
             if crate::format::has_stored_file(&dir) {
                 continue;
             }
-            if let Some(from) = held.get(hash) {
+            if let Some((from, _)) = held.get(hash) {
                 fs::rename(from, &dir).map_err(|e| io_err(&dir, e))?;
                 let _ = fs::remove_file(dir.join(REMOVED_NOTE));
                 outcome.restored += 1;
@@ -279,6 +315,11 @@ impl Library {
             if !self.custom_cover_file(id).is_file() {
                 self.conn
                     .execute("UPDATE books SET custom_cover = 0 WHERE id = ?1", [id])?;
+                // The copies may have it.
+                self.conn.execute(
+                    "UPDATE device_copies SET outdated = 1 WHERE book_id = ?1",
+                    [id],
+                )?;
             }
         }
         outcome.lost.sort();
@@ -286,11 +327,11 @@ impl Library {
     }
 
     /// Moves a book's folder to `removed/`. A book with no folder has nothing
-    /// to hold. `book` is the hash and title of the book it held, if known.
+    /// to hold. `book` is the book it held, if known.
     pub(crate) fn hold_book_dir(
         &self,
         id: BookId,
-        book: Option<(&FileHash, &str)>,
+        book: Option<&RemovedNote>,
     ) -> Result<Option<PathBuf>> {
         let dir = book_dir(&self.root, id);
         if !dir.exists() {
@@ -306,12 +347,10 @@ impl Library {
             std::thread::sleep(std::time::Duration::from_millis(1));
         };
         // Empty for a book that isn't known, which no book's row matches.
-        let note = book.map_or_default(|(hash, title)| RemovedNote {
-            hash: hash.clone(),
-            title: title.to_owned(),
-        });
+        let unknown = RemovedNote::default();
+        let note = book.unwrap_or(&unknown);
         let path = dir.join(REMOVED_NOTE);
-        let json = serde_json::to_vec_pretty(&note).map_err(|e| io_err(&path, e.into()))?;
+        let json = serde_json::to_vec_pretty(note).map_err(|e| io_err(&path, e.into()))?;
         fs::write(&path, json).map_err(|e| io_err(&path, e))?;
         if let Err(error) = fs::rename(&dir, &dest) {
             let _ = fs::remove_file(path);
@@ -321,7 +360,7 @@ impl Library {
     }
 
     /// Held folders by file hash, the newest where a book was removed twice.
-    fn held_books(&self) -> HashMap<FileHash, PathBuf> {
+    fn held_books(&self) -> HashMap<FileHash, (PathBuf, RemovedNote)> {
         let mut dirs: Vec<PathBuf> = fs::read_dir(self.root.join(REMOVED_DIR))
             .map_or_default(|d| d.flatten().map(|e| e.path()).collect());
         dirs.sort();
@@ -329,7 +368,7 @@ impl Library {
             .filter_map(|dir| {
                 let bytes = fs::read(dir.join(REMOVED_NOTE)).ok()?;
                 let note: RemovedNote = serde_json::from_slice(&bytes).ok()?;
-                Some((note.hash, dir))
+                Some((note.hash.clone(), (dir, note)))
             })
             .collect()
     }
@@ -338,17 +377,21 @@ impl Library {
         let mut stmt = self
             .conn
             .prepare("SELECT id, file_hash, title FROM books")?;
-        let notes = stmt
+        let mut notes: HashMap<BookId, RemovedNote> = stmt
             .query_map([], |r| {
                 Ok((
                     r.get(0)?,
                     RemovedNote {
                         hash: r.get(1)?,
                         title: r.get(2)?,
+                        device: None,
                     },
                 ))
             })?
             .collect::<rusqlite::Result<_>>()?;
+        for (&id, note) in &mut notes {
+            note.device = Some(self.device_state(id)?);
+        }
         Ok(notes)
     }
 

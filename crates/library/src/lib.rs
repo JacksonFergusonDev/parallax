@@ -23,6 +23,7 @@ mod color;
 mod comics;
 mod covers;
 mod device_copies;
+mod device_state;
 mod edits;
 mod error;
 mod files;

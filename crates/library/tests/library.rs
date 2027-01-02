@@ -4,9 +4,10 @@ use std::path::{Path, PathBuf};
 
 use parallax_epub::{Contributor, Epub, MetadataEdit};
 use parallax_library::{
-    BookId, CoverImage, Error, HighlightColor, ImportOutcome, Library, SnapshotOp, file_hash,
-    stage, stage_converted,
+    BookId, CoverImage, Error, HighlightColor, ImportOutcome, Library, NewReading, ReaderPosition,
+    SnapshotOp, file_hash, stage, stage_converted,
 };
+use parallax_types::ReadStatus;
 use zip::ZipWriter;
 use zip::write::SimpleFileOptions;
 
@@ -829,7 +830,7 @@ fn retitle(lib: &mut Library, id: BookId, title: &str) {
 
 fn out_of_date(lib: &Library, id: BookId) -> bool {
     let copies = lib.device_copies(&"KOBO".into()).unwrap();
-    lib.book(id).unwrap().modified_at > copies[0].sent_at
+    copies[0].is_behind(&lib.book(id).unwrap().modified_at)
 }
 
 #[test]
@@ -966,6 +967,130 @@ fn a_copy_sent_before_going_back_to_a_snapshot_is_out_of_date() {
             .unwrap()
     );
     assert!(out_of_date(&lib, id));
+}
+
+/// A file name [`Library::restore_snapshot`] takes, for a snapshot taken now.
+/// Waits, so that what follows is stamped later.
+fn snapshot_now(lib: &Library) -> String {
+    let path = lib.snapshot(SnapshotOp::Tidy, None).unwrap();
+    std::thread::sleep(std::time::Duration::from_millis(2));
+    path.file_name().unwrap().to_string_lossy().into_owned()
+}
+
+fn on_kobo(lib: &Library) -> Vec<BookId> {
+    let copies = lib.device_copies(&"KOBO".into()).unwrap();
+    copies.into_iter().map(|copy| copy.book_id).collect()
+}
+
+fn report(lib: &Library, id: BookId, status: ReadStatus, percent: u8) {
+    let reading = NewReading {
+        device_serial: "KOBO".into(),
+        status,
+        percent,
+        last_read: None,
+        time_spent_secs: None,
+        chapter: Some("chapter".into()),
+    };
+    lib.record_reading(id, &reading).unwrap();
+}
+
+#[test]
+fn going_back_past_an_update_of_a_copy_leaves_it_out_of_date() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut lib, id) = with_a_book(dir.path());
+    send(&mut lib, id);
+    let before = snapshot_now(&lib);
+    retitle(&mut lib, id, "Dune Messiah");
+    send(&mut lib, id);
+    let safety = lib.restore_snapshot(&before).unwrap().safety_snapshot;
+    assert!(out_of_date(&lib, id));
+
+    // Undone, the copy matches again.
+    lib.restore_snapshot(&safety).unwrap();
+    assert!(!out_of_date(&lib, id));
+}
+
+#[test]
+fn going_back_past_an_edit_that_wasnt_sent_leaves_the_copy_up_to_date() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut lib, id) = with_a_book(dir.path());
+    send(&mut lib, id);
+    let before = snapshot_now(&lib);
+    retitle(&mut lib, id, "Dune Messiah");
+    lib.restore_snapshot(&before).unwrap();
+    assert!(!out_of_date(&lib, id));
+}
+
+#[test]
+fn a_book_first_sent_after_a_snapshot_stays_on_the_device() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut lib, id) = with_a_book(dir.path());
+    let before = snapshot_now(&lib);
+    send(&mut lib, id);
+    lib.restore_snapshot(&before).unwrap();
+    assert_eq!(on_kobo(&lib), [id]);
+    assert!(!out_of_date(&lib, id));
+}
+
+#[test]
+fn a_copy_removed_from_the_device_since_a_snapshot_stays_removed() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut lib, id) = with_a_book(dir.path());
+    send(&mut lib, id);
+    let before = snapshot_now(&lib);
+    lib.remove_device_copy(id, &"KOBO".into()).unwrap();
+    lib.restore_snapshot(&before).unwrap();
+    assert!(on_kobo(&lib).is_empty());
+}
+
+#[test]
+fn a_book_brought_back_keeps_the_copy_it_was_removed_with() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut lib, id) = with_a_book(dir.path());
+    let before_sending = snapshot_now(&lib);
+    send(&mut lib, id);
+    let before_editing = snapshot_now(&lib);
+    retitle(&mut lib, id, "Dune Messiah");
+    send(&mut lib, id);
+    report(&lib, id, ReadStatus::Reading, 60);
+    lib.remove(id).unwrap();
+
+    lib.restore_snapshot(&before_editing).unwrap();
+    assert_eq!(on_kobo(&lib), [id]);
+    assert!(out_of_date(&lib, id));
+    let reading = lib.reading_on(id, &"KOBO".into()).unwrap().unwrap();
+    assert_eq!(reading.percent, 60);
+
+    // And again, to before it was ever sent.
+    lib.remove(id).unwrap();
+    lib.restore_snapshot(&before_sending).unwrap();
+    assert_eq!(on_kobo(&lib), [id]);
+    assert!(out_of_date(&lib, id));
+}
+
+#[test]
+fn going_back_keeps_what_devices_last_said_and_your_place() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut lib, id) = with_a_book(dir.path());
+    let place = |fraction| ReaderPosition {
+        href: "c1.xhtml".into(),
+        cfi: "cfi".into(),
+        fraction,
+        quote: None,
+    };
+    send(&mut lib, id);
+    report(&lib, id, ReadStatus::Reading, 30);
+    lib.set_reader_position(id, &place(0.3)).unwrap();
+    let before = snapshot_now(&lib);
+    report(&lib, id, ReadStatus::Unread, 0);
+    lib.set_reader_position(id, &place(0.8)).unwrap();
+    lib.restore_snapshot(&before).unwrap();
+
+    // Nothing left over that could be put back on the Kobo.
+    assert_eq!(lib.saved_position(id).unwrap(), None);
+    let reading = lib.reading_on(id, &"KOBO".into()).unwrap().unwrap();
+    assert_eq!(reading.status, ReadStatus::Unread);
+    assert_eq!(lib.reader_position(id).unwrap(), Some(place(0.8)));
 }
 
 #[test]

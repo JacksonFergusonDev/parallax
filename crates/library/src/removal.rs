@@ -3,8 +3,9 @@
 use std::fs;
 
 use crate::error::io_err;
+use crate::snapshots::RemovedNote;
 use crate::{Error, Library, Result};
-use parallax_types::{BookId, FileHash};
+use parallax_types::BookId;
 
 /// Where the settings table keeps the highest id any book has had, so that a
 /// removed book's id is never given to another, as `SQLite` would: devices keep
@@ -23,15 +24,19 @@ impl Library {
         if self.holds.any(Some(&[id])) {
             return Err(Error::InUse(book.title));
         }
-        let hash: FileHash =
-            self.conn
+        let note = RemovedNote {
+            hash: self
+                .conn
                 .query_row("SELECT file_hash FROM books WHERE id = ?1", [id], |r| {
                     r.get(0)
-                })?;
+                })?,
+            title: book.title,
+            device: Some(self.device_state(id)?),
+        };
         let transaction = self.conn.unchecked_transaction()?;
         self.note_highest_id()?;
         transaction.execute("DELETE FROM books WHERE id = ?1", [id])?;
-        let held = self.hold_book_dir(id, Some((&hash, &book.title)))?;
+        let held = self.hold_book_dir(id, Some(&note))?;
         if let Err(error) = transaction.commit() {
             if let Some(held) = held {
                 let dir = self.book_dir(id);

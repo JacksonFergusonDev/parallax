@@ -211,6 +211,7 @@ mod tests {
             content_id: path.to_owned().into(),
             sent_at: "".into(),
             comic_profile: None,
+            outdated: false,
         }
     }
 
