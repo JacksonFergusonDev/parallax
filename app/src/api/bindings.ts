@@ -243,8 +243,8 @@ export type Annotation = {
 	chapter: string | null,
 	/** Reading order within the book. */
 	position: number,
-	created: string | null,
-	modified: string | null,
+	created: Timestamp | null,
+	modified: Timestamp | null,
 	/** False once it's been deleted on the device. */
 	on_device: boolean,
 };
@@ -401,8 +401,8 @@ export type BookSummary = {
 	custom_cover: boolean,
 	cover_upscaled: boolean,
 	repaired?: boolean,
-	added_at: string,
-	modified_at: string,
+	added_at: Timestamp,
+	modified_at: Timestamp,
 };
 
 /** A book in calibre's library, which isn't its id in this one. */
@@ -1118,8 +1118,8 @@ export type HighlightFields = {
 	color: HighlightColor | null,
 	/** Everywhere it was made, without repeats. */
 	sources: HighlightSource[],
-	created: string | null,
-	modified: string | null,
+	created: Timestamp | null,
+	modified: Timestamp | null,
 	/** Whether any device still has it. `None` if no device ever did. */
 	on_device: boolean | null,
 	/**
@@ -1392,7 +1392,7 @@ export type OnDevice = {
 	book_id: BookId,
 	device_path: DevicePath,
 	content_id: ContentId,
-	sent_at: string,
+	sent_at: Timestamp,
 	/** The book was edited (metadata or cover) after it was sent. */
 	stale: boolean,
 	/**
@@ -1534,8 +1534,8 @@ export type ReaderHighlight = {
 	text: string,
 	note: string | null,
 	color: HighlightColor,
-	created_at: string,
-	updated_at: string,
+	created_at: Timestamp,
+	updated_at: Timestamp,
 };
 
 /**
@@ -1639,10 +1639,10 @@ export type Reading = {
 	device_serial: DeviceSerial,
 	status: ReadStatus,
 	percent: number,
-	last_read: string | null,
+	last_read: Timestamp | null,
 	time_spent_secs: number | null,
 	/** When the app read it from the device. */
-	seen_at: string,
+	seen_at: Timestamp,
 };
 
 export type ReadingStats = {
@@ -1765,7 +1765,7 @@ export type RuleKind =
 
 export type SavedStats = {
 	device_serial: DeviceSerial,
-	taken_at: string,
+	taken_at: Timestamp,
 	/** As saved, so stats from an older version lack what was added since. */
 	stats: ReadingStats,
 };
@@ -1888,7 +1888,7 @@ export type SettingChange = {
 /** A point the library can go back to, newest first in [`snapshots`]. */
 export type Snapshot = {
 	file: string,
-	at: string,
+	at: Timestamp,
 	/** The change this was taken before, which another version may have made. */
 	op: Recorded<SnapshotOp>,
 	/** What it changed, in words: a title, or "3 books". */
@@ -2013,8 +2013,8 @@ export type StoredBook = {
 	 * sent and exported. The stored original stays as it was.
 	 */
 	repaired: boolean,
-	added_at: string,
-	modified_at: string,
+	added_at: Timestamp,
+	modified_at: Timestamp,
 };
 
 /** The stored file's format; comics are always kept as CBZ. */
@@ -2055,6 +2055,18 @@ export type TidyResult = {
 	/** Kobo collections renamed or merged. */
 	collections: number,
 };
+
+/**
+ * A time as Parallax saves and shows it, usually RFC 3339. It's the saved
+ * text itself, so that loading and saving never rewrites it, whatever its
+ * precision or form: a device's, an older version's or one edited by hand.
+ *
+ * Times compare as their text does, which is the order the database puts
+ * them in too. Between the times Parallax writes for itself, all in UTC
+ * with `Z`, that is the order they happened in, except that one to the
+ * second counts as later than any to the millisecond in that second.
+ */
+export type Timestamp = string;
 
 export type Totals = {
 	books: number,

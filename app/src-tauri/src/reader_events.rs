@@ -5,7 +5,7 @@
 use parallax_core::settings::AppTheme;
 use tauri::{AppHandle, Manager};
 
-use crate::app_windows::READER_PREFIX;
+use crate::app_windows::WindowLabel;
 
 /// The reader commands the menu sends, as the reader knows them.
 pub(crate) const COMMANDS: [&str; 8] = [
@@ -20,11 +20,11 @@ pub(crate) const COMMANDS: [&str; 8] = [
 ];
 
 /// Runs a menu command in the reader `label`. Only known commands are sent.
-pub fn push_command(app: &AppHandle, label: &str, command: &str) {
-    if !COMMANDS.contains(&command) || !label.starts_with(READER_PREFIX) {
+pub fn push_command(app: &AppHandle, label: WindowLabel, command: &str) {
+    if !COMMANDS.contains(&command) || !label.is_reader() {
         return;
     }
-    if let Some(window) = app.get_webview_window(label) {
+    if let Some(window) = label.window(app) {
         let _ = window.eval(format!(
             "window.dispatchEvent(new CustomEvent('parallax-command', {{ detail: '{command}' }}))"
         ));
@@ -50,7 +50,8 @@ fn push(app: &AppHandle, name: &str, json: &str, except: Option<&str>) {
         "window.dispatchEvent(new CustomEvent('parallax-settings', {{ detail: {{ {name}: {json} }} }}))"
     );
     for (label, window) in app.webview_windows() {
-        if label.starts_with(READER_PREFIX) && Some(label.as_str()) != except {
+        let reader = WindowLabel::parse(&label).is_some_and(WindowLabel::is_reader);
+        if reader && Some(label.as_str()) != except {
             let _ = window.eval(&script);
         }
     }

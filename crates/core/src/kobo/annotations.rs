@@ -3,6 +3,7 @@
 use parallax_device::DeviceKind;
 use parallax_device_kobo::{AnnotationKind, KoboDevice};
 use parallax_library::LibraryHandle;
+use parallax_types::Timestamp;
 
 /// Copies highlights, notes and bookmarks for library books on `device` into
 /// the library, and backs up Adobe `.annot` files to
@@ -82,8 +83,8 @@ pub fn sync_annotations(
                 note: a.note.clone(),
                 chapter: a.chapter.clone(),
                 position: a.position,
-                created: a.created.clone(),
-                modified: a.modified.clone(),
+                created: a.created.clone().map(Timestamp::from),
+                modified: a.modified.clone().map(Timestamp::from),
                 on_device: true,
                 reader_location,
             })

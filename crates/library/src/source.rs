@@ -4,14 +4,14 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
-use chrono::{DateTime, Duration, Utc};
+use chrono::Duration;
 use parallax_epub::{Cover, Epub};
-use parallax_types::{BookId, ContentId, DevicePath, DeviceSerial, FileHash};
+use parallax_types::{BookId, ContentId, DevicePath, DeviceSerial, FileHash, Timestamp};
 use rusqlite::{OptionalExtension, params};
 
 use crate::error::io_err;
 use crate::holds::FileHold;
-use crate::time::{now_millis, stamp};
+use crate::time::{predate_reports, sent_stamp, write_transaction};
 use crate::{Book, Error, Format, Library, Result, comics};
 
 /// Gives a replacement for a cover being exported, or `None` to keep it;
@@ -36,8 +36,8 @@ pub struct BookVersion {
     id: BookId,
     /// An older version can reuse an id, so the file says whether it's still the same book.
     hash: FileHash,
-    modified_at: String,
-    read_at: String,
+    modified_at: Timestamp,
+    read_at: Timestamp,
 }
 
 /// A book chosen for later. Its id alone would do within this process, as long
@@ -159,7 +159,7 @@ impl Library {
                 id,
                 hash,
                 modified_at: book.modified_at.clone(),
-                read_at: now_millis(),
+                read_at: sent_stamp(Some(&book.modified_at)),
             },
             file: self.book_file(id),
             custom_cover_file,
@@ -216,7 +216,8 @@ impl Library {
         content_id: &ContentId,
         comic_profile: Option<&str>,
     ) -> Result<bool> {
-        let current: Option<(FileHash, String)> = self
+        let tx = write_transaction(&self.conn)?;
+        let current: Option<(FileHash, Timestamp)> = self
             .conn
             .query_row(
                 "SELECT file_hash, modified_at FROM books WHERE id = ?1",
@@ -247,6 +248,8 @@ impl Library {
                 comic_profile
             ],
         )?;
+        predate_reports(&self.conn, version.id, device_serial, &sent_at)?;
+        tx.commit()?;
         Ok(true)
     }
 }
@@ -259,7 +262,8 @@ fn reencode(data: &[u8], format: image::ImageFormat) -> Result<Vec<u8>> {
     Ok(out.into_inner())
 }
 
-fn just_before(time: &str) -> Option<String> {
-    let time = DateTime::parse_from_rfc3339(time).ok()?.with_timezone(&Utc);
-    Some(stamp(time - Duration::milliseconds(1)))
+fn just_before(time: &Timestamp) -> Option<Timestamp> {
+    Some(Timestamp::millis(
+        time.moment()? - Duration::milliseconds(1),
+    ))
 }

@@ -16,7 +16,7 @@ use parallax_convert::Converter;
 use parallax_epub::{Contributor, Identifier};
 use parallax_library::{Book, Direction, Format, Kind, Library, LibraryHandle};
 use parallax_metadata::genres;
-use parallax_types::BookId;
+use parallax_types::{BookId, Timestamp};
 use serde::{Deserialize, Serialize};
 use zip::CompressionMethod;
 use zip::write::SimpleFileOptions;
@@ -170,7 +170,7 @@ const _: fn(Exported) -> ExportResult<BookError> = |outcome| outcome.result;
 pub struct Manifest {
     pub parallax: u32,
     #[serde(default)]
-    pub exported_at: Option<String>,
+    pub exported_at: Option<Timestamp>,
     #[serde(default)]
     pub books: Vec<ManifestBook>,
     /// The exporting app's settings that differ from the defaults, when
@@ -463,7 +463,7 @@ pub fn export_books(
             let zip = zip::ZipWriter::new(BufWriter::with_capacity(COPY_BUFFER, file));
             let manifest = Manifest {
                 parallax: MANIFEST_VERSION,
-                exported_at: Some(chrono::Utc::now().to_rfc3339()),
+                exported_at: Some(Timestamp::rfc3339(chrono::Utc::now())),
                 books: Vec::new(),
                 settings: options.settings.clone().filter(|s| !s.is_empty()),
             };

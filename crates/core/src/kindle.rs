@@ -21,9 +21,9 @@ use parallax_device_kindle::{
     Clipping, KindleDevice, Outgoing, clippings, content_id, path_of, storage, text,
 };
 use parallax_library::{
-    BookSource, Format, ImportOutcome, Library, LibraryHandle, Reading, SnapshotOp,
+    BookSource, Format, ImportOutcome, Library, LibraryHandle, NewReading, SnapshotOp,
 };
-use parallax_types::{AnnotationKind, ContentId, DevicePath, DeviceSerial};
+use parallax_types::{AnnotationKind, ContentId, DevicePath, DeviceSerial, Timestamp};
 
 use crate::device_books::{
     CatalogBook, DeviceImport, DeviceImportError, DeviceImportOutcome, OnDevice, RemoveOutcome,
@@ -411,7 +411,7 @@ pub fn sync_reading(library: &Library, device: &KindleDevice, books: &[KindleBoo
             continue;
         };
         let shown = device_book(book);
-        let last_read = shown.last_read.map(|d| d.to_rfc3339());
+        let last_read = shown.last_read.map(Timestamp::rfc3339);
         let unchanged = library
             .reading(copy.book_id)
             .ok()
@@ -427,14 +427,13 @@ pub fn sync_reading(library: &Library, device: &KindleDevice, books: &[KindleBoo
             && library
                 .record_reading(
                     copy.book_id,
-                    &Reading {
+                    &NewReading {
                         device_serial: serial.clone(),
                         status: shown.read_status,
                         percent: shown.percent_read,
                         last_read,
                         time_spent_secs: shown.reading_time_secs,
                         chapter: None,
-                        seen_at: String::new(),
                     },
                 )
                 .is_ok()
@@ -446,7 +445,7 @@ pub fn sync_reading(library: &Library, device: &KindleDevice, books: &[KindleBoo
 }
 
 /// "Monday, 3 November 2025 21:04:10" (and the US order) as RFC 3339.
-fn clipping_date(added: &str) -> Option<String> {
+fn clipping_date(added: &str) -> Option<Timestamp> {
     let formats = [
         "%A, %d %B %Y %H:%M:%S",
         "%A, %B %d, %Y %I:%M:%S %p",
@@ -456,7 +455,7 @@ fn clipping_date(added: &str) -> Option<String> {
     formats
         .iter()
         .find_map(|f| NaiveDateTime::parse_from_str(added.trim(), f).ok())
-        .map(|d| d.and_utc().to_rfc3339())
+        .map(|d| Timestamp::rfc3339(d.and_utc()))
 }
 
 fn same_title(a: &str, b: &str) -> bool {
@@ -551,7 +550,7 @@ fn krds_annotations(
             created: a
                 .created_ms
                 .and_then(DateTime::<Utc>::from_timestamp_millis)
-                .map(|d| d.to_rfc3339()),
+                .map(Timestamp::rfc3339),
             modified: None,
             on_device: true,
             reader_location: None,
@@ -696,12 +695,12 @@ mod tests {
     #[test]
     fn dates_and_titles() {
         assert_eq!(
-            clipping_date("Monday, 3 November 2025 21:04:10").as_deref(),
-            Some("2025-11-03T21:04:10+00:00")
+            clipping_date("Monday, 3 November 2025 21:04:10"),
+            Some("2025-11-03T21:04:10+00:00".into())
         );
         assert_eq!(
-            clipping_date("Monday, November 3, 2025 9:04:10 PM").as_deref(),
-            Some("2025-11-03T21:04:10+00:00")
+            clipping_date("Monday, November 3, 2025 9:04:10 PM"),
+            Some("2025-11-03T21:04:10+00:00".into())
         );
         assert_eq!(clipping_date("lundi 3 novembre 2025"), None);
         assert!(same_title("The Enchiridion", "the enchiridion"));

@@ -7,9 +7,9 @@ use parallax_convert::amazon::ChildProcess;
 use parallax_core::calibre;
 use parallax_library::Library;
 
-use crate::output::{Reporter, failure, print_json, success, warning};
+use crate::output::{Output, Reporter, failure, print_json, success, warning};
 
-pub fn run(lib: &mut Library, path: Option<PathBuf>, dry_run: bool, json: bool) -> Result<()> {
+pub fn run(lib: &mut Library, path: Option<PathBuf>, dry_run: bool, output: Output) -> Result<()> {
     let root = match path {
         Some(p) => p,
         None => calibre::default_library().context("no calibre library found; pass its folder")?,
@@ -17,7 +17,7 @@ pub fn run(lib: &mut Library, path: Option<PathBuf>, dry_run: bool, json: bool) 
     let books = calibre::read_library(&root)?;
     let plan = calibre::preview(lib, &books);
     if dry_run {
-        if json {
+        if output.is_json() {
             return print_json(&plan);
         }
         println!("{}: {} books", root.display(), plan.total);
@@ -28,13 +28,13 @@ pub fn run(lib: &mut Library, path: Option<PathBuf>, dry_run: bool, json: bool) 
         }
         return Ok(());
     }
-    let progress = Reporter::new(json);
+    let progress = Reporter::new(output);
     let amazon = ChildProcess::current()?;
     let outcomes = calibre::import(lib, &amazon, &books, |i, n, title| {
         progress.update(i.saturating_sub(1), n, &format!("importing {title}"));
     });
     drop(progress);
-    if json {
+    if output.is_json() {
         return print_json(&outcomes);
     }
     let (mut added, mut matched, mut skipped, mut failed) = (0, 0, 0, 0);

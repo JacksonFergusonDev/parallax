@@ -6,7 +6,7 @@ use anyhow::{Context, Result, bail};
 use clap::Args;
 use parallax_library::{BookId, Library};
 
-use crate::output::{print_json, table};
+use crate::output::{Output, print_json, table};
 
 #[derive(Args)]
 pub struct UpscaleArgs {
@@ -32,9 +32,9 @@ pub struct CoverArgs {
     reset: bool,
 }
 
-pub fn search(lib: &Library, id: BookId, json: bool) -> Result<()> {
+pub fn search(lib: &Library, id: BookId, output: Output) -> Result<()> {
     let found = parallax_covers::search(&parallax_core::covers::query(&lib.book(id)?));
-    if json {
+    if output.is_json() {
         return print_json(&found);
     }
     if !found.is_empty() {
@@ -47,7 +47,7 @@ pub fn search(lib: &Library, id: BookId, json: bool) -> Result<()> {
     Ok(())
 }
 
-pub fn upscale(lib: &Library, args: &UpscaleArgs, json: bool) -> Result<()> {
+pub fn upscale(lib: &Library, args: &UpscaleArgs, output: Output) -> Result<()> {
     let UpscaleArgs {
         id,
         out,
@@ -69,17 +69,17 @@ pub fn upscale(lib: &Library, args: &UpscaleArgs, json: bool) -> Result<()> {
         &source,
         parallax_library::CUSTOM_COVER_MAX_HEIGHT,
         |done, total| {
-            if !json {
+            if !output.is_json() {
                 eprint!("\rtile {done} of {total}");
             }
         },
         &std::sync::atomic::AtomicBool::new(false),
     )?;
-    if !json {
+    if !output.is_json() {
         eprintln!();
     }
     std::fs::write(out, &up.after_png)?;
-    if json {
+    if output.is_json() {
         return print_json(&serde_json::json!({
             "path": out,
             "before": { "width": up.before_size.0, "height": up.before_size.1 },
@@ -99,7 +99,7 @@ pub fn upscale(lib: &Library, args: &UpscaleArgs, json: bool) -> Result<()> {
     Ok(())
 }
 
-pub fn set(lib: &mut Library, args: CoverArgs, json: bool) -> Result<()> {
+pub fn set(lib: &mut Library, args: CoverArgs, output: Output) -> Result<()> {
     let CoverArgs {
         id,
         url,
@@ -115,7 +115,7 @@ pub fn set(lib: &mut Library, args: CoverArgs, json: bool) -> Result<()> {
     } else {
         bail!("pass --url, --file or --reset");
     };
-    if json {
+    if output.is_json() {
         return print_json(&book);
     }
     println!("cover updated for #{} {}", book.id, book.title);

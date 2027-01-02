@@ -7,7 +7,7 @@ use clap::Args;
 use parallax_core::annotations::AnnotationFormat as Format;
 use parallax_library::{BookId, Library};
 
-use crate::output::{print_json, success};
+use crate::output::{Output, print_json, success};
 
 #[derive(Args)]
 pub struct AnnotationsArgs {
@@ -35,14 +35,14 @@ impl From<FormatArg> for Format {
     }
 }
 
-pub fn run(lib: &Library, args: &AnnotationsArgs, json: bool) -> Result<()> {
+pub fn run(lib: &Library, args: &AnnotationsArgs, output: Output) -> Result<()> {
     // --json is about what's printed, so it leaves a file's format alone.
     let format = match (args.format, &args.out) {
-        (Some(FormatArg::Markdown), None) if json => {
+        (Some(FormatArg::Markdown), None) if output.is_json() => {
             bail!("--json prints JSON; drop --format markdown, or add --out to save Markdown")
         }
         (Some(format), _) => format,
-        (None, None) if json => FormatArg::Json,
+        (None, None) if output.is_json() => FormatArg::Json,
         (None, _) => FormatArg::Markdown,
     };
     let id = args.id;
@@ -53,7 +53,7 @@ pub fn run(lib: &Library, args: &AnnotationsArgs, json: bool) -> Result<()> {
     match &args.out {
         Some(path) => {
             std::fs::write(path, text).with_context(|| path.display().to_string())?;
-            if json {
+            if output.is_json() {
                 return print_json(&serde_json::json!({
                     "path": path,
                     "annotations": items.len() + own.len(),

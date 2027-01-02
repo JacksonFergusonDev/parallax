@@ -10,7 +10,7 @@ use parallax_core::transfer::SendOutcome;
 use parallax_device_kobo::KoboDevice;
 
 use crate::kobo::find_kobo;
-use crate::output::{Reporter, print_json, success, table, warning};
+use crate::output::{Output, Reporter, print_json, success, table, warning};
 
 #[derive(Args)]
 pub struct SendArgs {
@@ -25,21 +25,21 @@ pub struct SendArgs {
     no_eject: bool,
 }
 
-pub fn run(args: &SendArgs, json: bool) -> Result<()> {
+pub fn run(args: &SendArgs, output: Output) -> Result<()> {
     let SendArgs {
         files,
         mount,
         no_eject,
     } = args;
     let kobo = find_kobo(mount.as_deref())?;
-    let progress = Reporter::new(json);
+    let progress = Reporter::new(output);
     let outcomes = send_books(&kobo, &ToKepub::locate()?, files, |p| progress.send(p));
     drop(progress);
-    finish_send(&kobo, &outcomes, *no_eject, json)
+    finish_send(&kobo, &outcomes, *no_eject, output)
 }
 
-pub fn print_sent(outcomes: &[SendOutcome], json: bool) -> Result<()> {
-    if json {
+pub fn print_sent(outcomes: &[SendOutcome], output: Output) -> Result<()> {
+    if output.is_json() {
         print_json(&outcomes)?;
     } else if !outcomes.is_empty() {
         let mut rows = table(&["Status", "Book", "Destination / error"]);
@@ -78,10 +78,10 @@ pub fn finish_send(
     kobo: &KoboDevice,
     outcomes: &[SendOutcome],
     no_eject: bool,
-    json: bool,
+    output: Output,
 ) -> Result<()> {
     let failed = outcomes.iter().filter(|o| o.result.is_err()).count();
-    print_sent(outcomes, json)?;
+    print_sent(outcomes, output)?;
     if !no_eject && failed < outcomes.len() {
         kobo.eject()?;
         eprintln!("Ejected. Unplug the Kobo and let it import the new books.");

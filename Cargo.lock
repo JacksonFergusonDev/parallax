@@ -3984,6 +3984,7 @@ dependencies = [
 name = "parallax-types"
 version = "0.2.0"
 dependencies = [
+ "chrono",
  "rusqlite",
  "serde",
  "serde_json",

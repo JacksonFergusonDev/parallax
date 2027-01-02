@@ -18,6 +18,8 @@ use std::path::PathBuf;
 use anyhow::Result;
 use clap::{Parser, Subcommand};
 
+use crate::output::Output;
+
 #[derive(Parser)]
 #[command(
     name = "parallax-cli",
@@ -72,17 +74,18 @@ fn main() -> Result<()> {
     parallax_convert::amazon::run_child_if_asked();
     parallax_comic::run_child_if_asked();
     let Cli { json, command } = Cli::parse();
-    if json {
+    let output = if json { Output::Json } else { Output::Text };
+    if output.is_json() {
         console::set_colors_enabled(false);
         console::set_colors_enabled_stderr(false);
     }
     match command {
-        Command::Devices { volumes } => devices::run(volumes.as_deref(), json),
-        Command::Kobo(command) => kobo::run(command, json),
-        Command::Kindle(command) => kindle::run(command, json),
-        Command::EpubInfo { file } => epub_info::run(&file, json),
-        Command::Send(args) => send::run(&args, json),
-        Command::Library { library, command } => library::run(library, command, json),
-        Command::Goodreads { library, command } => goodreads::run(library, command, json),
+        Command::Devices { volumes } => devices::run(volumes.as_deref(), output),
+        Command::Kobo(command) => kobo::run(command, output),
+        Command::Kindle(command) => kindle::run(command, output),
+        Command::EpubInfo { file } => epub_info::run(&file, output),
+        Command::Send(args) => send::run(&args, output),
+        Command::Library { library, command } => library::run(library, command, output),
+        Command::Goodreads { library, command } => goodreads::run(library, command, output),
     }
 }

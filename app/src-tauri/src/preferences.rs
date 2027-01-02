@@ -10,10 +10,11 @@ use parallax_core::settings::{
 use serde::Serialize;
 use tauri::{AppHandle, Manager};
 
+use crate::app_windows::WindowLabel;
 use crate::error::{CmdResult, err};
 use crate::events::Event;
 use crate::state::AppState;
-use crate::{app_windows, reader_events, theme};
+use crate::{reader_events, theme};
 
 /// The event main and Settings windows get when a setting changes.
 pub const CHANGED: Event<Changed> = Event::new("setting-changed");
@@ -29,7 +30,7 @@ pub struct Changed {
 }
 
 /// The windows that may hear about settings: never a reader.
-const TRUSTED: [&str; 2] = [app_windows::MAIN, app_windows::SETTINGS];
+const TRUSTED: [WindowLabel; 2] = [WindowLabel::Main, WindowLabel::Settings];
 
 /// Tells the main and Settings windows, and sends theme changes to About and readers.
 fn announce(app: &AppHandle, key: &str, value: Option<&str>) {
@@ -127,7 +128,7 @@ pub fn store_reader(
         .lock()
         .set_setting(READER.key, Some(&json))
         .map_err(err)?;
-    READER_CHANGED.emit_to(app, app_windows::SETTINGS, settings);
+    READER_CHANGED.emit_to(app, WindowLabel::Settings, settings);
     reader_events::push_settings(app, &json, from);
     Ok(())
 }

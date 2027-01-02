@@ -3,7 +3,7 @@
 //! or importing each one.
 
 use parallax_device::DeviceBook;
-use parallax_types::{BookId, ContentId, DevicePath};
+use parallax_types::{BookId, ContentId, DevicePath, Timestamp};
 use serde::Serialize;
 
 use crate::ingest;
@@ -23,7 +23,7 @@ pub struct OnDevice {
     pub book_id: BookId,
     pub device_path: DevicePath,
     pub content_id: ContentId,
-    pub sent_at: String,
+    pub sent_at: Timestamp,
     /// The book was edited (metadata or cover) after it was sent.
     pub stale: bool,
     /// A comic on the Kobo as its original CBZ (added from the Kobo), not

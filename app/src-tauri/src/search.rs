@@ -17,12 +17,13 @@ use parallax_search::{
 use serde::Serialize;
 use tauri::{AppHandle, Manager, State};
 
+use crate::app_windows::WindowLabel;
 use crate::blocking::blocking;
 use crate::error::{CmdResult, err};
 use crate::events::Event;
+use crate::preferences;
 use crate::shared_library::SharedLibrary;
 use crate::state::AppState;
-use crate::{app_windows, preferences};
 
 /// Time for the app to open before indexing begins.
 const START: Duration = Duration::from_secs(5);
@@ -122,7 +123,7 @@ impl Indexer {
             }
             state.activity.clone()
         };
-        CHANGED.emit_to(app, app_windows::MAIN, &activity);
+        CHANGED.emit_to(app, WindowLabel::Main, &activity);
     }
 
     /// Waits for the next look to be due; true if something asked for it.

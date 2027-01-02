@@ -16,7 +16,7 @@ use parallax_device_kindle::detect::{self, Unavailable};
 use parallax_device_kindle::{Connections, KindleDevice, MetaCache};
 use parallax_library::{BookId, Library};
 
-use crate::output::{Reporter, print_json, success, table, warning};
+use crate::output::{Output, Reporter, print_json, success, table, warning};
 use crate::paths::library_root;
 
 #[derive(Subcommand)]
@@ -158,9 +158,9 @@ fn open_library(path: Option<PathBuf>) -> Result<Library> {
     Library::open(&root).with_context(|| format!("opening the library at {}", root.display()))
 }
 
-fn print_outcomes<E: Display>(outcomes: &[SendOutcome<E>], json: bool) -> Result<()> {
+fn print_outcomes<E: Display>(outcomes: &[SendOutcome<E>], output: Output) -> Result<()> {
     let failed = outcomes.iter().filter(|o| o.result.is_err()).count();
-    if json {
+    if output.is_json() {
         print_json(&outcomes)?;
     } else if !outcomes.is_empty() {
         let mut rows = table(&["Status", "Book", "Destination / error"]);
@@ -179,14 +179,14 @@ fn print_outcomes<E: Display>(outcomes: &[SendOutcome<E>], json: bool) -> Result
     Ok(())
 }
 
-pub fn run(command: KindleCommand, json: bool) -> Result<()> {
+pub fn run(command: KindleCommand, output: Output) -> Result<()> {
     let connections = Connections::default();
     match command {
         KindleCommand::Ls { device } => {
             let kindle = find(&connections, device.as_deref())?;
             let books = kindle.books(&mut MetaCache::new())?;
             let catalog = kindle::catalog(&books);
-            if json {
+            if output.is_json() {
                 return print_json(&catalog);
             }
             let mut rows = table(&["Read", "Title", "Author", "Path"]);
@@ -213,21 +213,21 @@ pub fn run(command: KindleCommand, json: bool) -> Result<()> {
                 converter: &converter,
                 page_numbers: KINDLE_PAGE_NUMBERS.is_on(&lib),
             };
-            let progress = Reporter::new(json);
+            let progress = Reporter::new(output);
             let outcomes = if update {
                 kindle::update_on_device(&mut lib, &kindle, &options, &ids, |p| progress.send(p))
             } else {
                 kindle::send_library_books(&mut lib, &kindle, &options, &ids, |p| progress.send(p))
             };
             drop(progress);
-            print_outcomes(&outcomes, json)?;
+            print_outcomes(&outcomes, output)?;
         }
         KindleCommand::SendFiles { files, device } => {
             let kindle = find(&connections, device.as_deref())?;
-            let progress = Reporter::new(json);
+            let progress = Reporter::new(output);
             let outcomes = kindle::send_files(&kindle, &files, true, |p| progress.send(p));
             drop(progress);
-            print_outcomes(&outcomes, json)?;
+            print_outcomes(&outcomes, output)?;
         }
         KindleCommand::Rm {
             paths,
@@ -238,7 +238,7 @@ pub fn run(command: KindleCommand, json: bool) -> Result<()> {
             let mut lib = open_library(library).ok();
             let ids: Vec<ContentId> = content_ids(paths);
             let outcomes = kindle::remove_from_device(lib.as_mut(), &kindle, &ids, |_, _| {});
-            if json {
+            if output.is_json() {
                 return print_json(&outcomes);
             }
             for o in &outcomes {
@@ -257,7 +257,7 @@ pub fn run(command: KindleCommand, json: bool) -> Result<()> {
             let mut lib = open_library(library)?;
             let books = kindle.books(&mut MetaCache::new())?;
             let converter = parallax_convert::amazon::ChildProcess::current()?;
-            let progress = Reporter::new(json);
+            let progress = Reporter::new(output);
             let ids: Vec<ContentId> = content_ids(paths);
             let chosen = (!ids.is_empty()).then_some(ids.as_slice());
             let outcomes = kindle::import_from_device(
@@ -269,7 +269,7 @@ pub fn run(command: KindleCommand, json: bool) -> Result<()> {
                 |i, total, title| progress.update(i - 1, total, title),
             );
             drop(progress);
-            if json {
+            if output.is_json() {
                 return print_json(&outcomes);
             }
             for o in &outcomes {
@@ -292,7 +292,7 @@ pub fn run(command: KindleCommand, json: bool) -> Result<()> {
             let kindle = find(&connections, device.as_deref())?;
             let mut lib = open_library(library)?;
             let done = kindle::reconcile(&mut lib, &kindle, &mut MetaCache::new())?;
-            if json {
+            if output.is_json() {
                 return print_json(&done);
             }
             println!(
@@ -303,11 +303,11 @@ pub fn run(command: KindleCommand, json: bool) -> Result<()> {
         KindleCommand::Email { ids, library } => {
             let mut lib = open_library(library)?;
             let settings = EmailSettings::load(&lib);
-            let progress = Reporter::new(json);
+            let progress = Reporter::new(output);
             let outcomes = email::send_books(&mut lib, &settings, &ids, |p| progress.send(p))
                 .map_err(anyhow::Error::msg)?;
             drop(progress);
-            print_outcomes(&outcomes, json)?;
+            print_outcomes(&outcomes, output)?;
         }
         KindleCommand::Eject { device } => {
             let kindle = find(&connections, device.as_deref())?;
@@ -315,7 +315,7 @@ pub fn run(command: KindleCommand, json: bool) -> Result<()> {
                 DeviceAddress::Mtp(serial) => connections.eject(serial)?,
                 DeviceAddress::Drive(_) => kindle.eject()?,
             }
-            if json {
+            if output.is_json() {
                 print_json(&serde_json::json!({ "ejected": kindle.serial() }))?;
             } else {
                 eprintln!("Ejected. You can unplug the Kindle.");

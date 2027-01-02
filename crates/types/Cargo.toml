@@ -13,6 +13,7 @@ bindings = ["dep:specta"]
 sqlite = ["dep:rusqlite"]
 
 [dependencies]
+chrono.workspace = true
 rusqlite = { workspace = true, optional = true }
 serde.workspace = true
 sha2.workspace = true

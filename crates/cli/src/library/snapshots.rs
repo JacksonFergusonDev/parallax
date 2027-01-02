@@ -3,11 +3,11 @@
 use anyhow::Result;
 use parallax_library::Library;
 
-use crate::output::{print_json, success};
+use crate::output::{Output, print_json, success};
 
-pub fn ls(lib: &Library, json: bool) -> Result<()> {
+pub fn ls(lib: &Library, output: Output) -> Result<()> {
     let snapshots = lib.snapshots();
-    if json {
+    if output.is_json() {
         return print_json(&snapshots);
     }
     for s in snapshots {
@@ -24,9 +24,9 @@ pub fn ls(lib: &Library, json: bool) -> Result<()> {
     Ok(())
 }
 
-pub fn restore(lib: &mut Library, file: &str, json: bool) -> Result<()> {
+pub fn restore(lib: &mut Library, file: &str, output: Output) -> Result<()> {
     let outcome = lib.restore_snapshot(file)?;
-    if json {
+    if output.is_json() {
         return print_json(&outcome);
     }
     println!(

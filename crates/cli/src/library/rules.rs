@@ -8,7 +8,7 @@ use parallax_core::kobo::rules;
 use parallax_library::{Library, RuleDraft, RuleId, RuleKind};
 
 use crate::kobo::find_kobo;
-use crate::output::{print_json, success, table, warning};
+use crate::output::{Output, print_json, success, table, warning};
 use crate::paths::backup_root;
 
 #[derive(Subcommand)]
@@ -46,21 +46,21 @@ pub enum RulesCommand {
     },
 }
 
-pub fn run(lib: &mut Library, command: RulesCommand, json: bool) -> Result<()> {
+pub fn run(lib: &mut Library, command: RulesCommand, output: Output) -> Result<()> {
     match command {
-        RulesCommand::Ls => ls(lib, json),
-        RulesCommand::Add { kind, min, prefix } => add(lib, &kind, min, prefix, json),
-        RulesCommand::Enable { id } => set_enabled(lib, id, true, json),
-        RulesCommand::Disable { id } => set_enabled(lib, id, false, json),
-        RulesCommand::Rm { id } => rm(lib, id, json),
-        RulesCommand::Preview { mount } => preview(lib, mount.as_deref(), json),
-        RulesCommand::Apply { mount } => apply(lib, mount.as_deref(), json),
+        RulesCommand::Ls => ls(lib, output),
+        RulesCommand::Add { kind, min, prefix } => add(lib, &kind, min, prefix, output),
+        RulesCommand::Enable { id } => set_enabled(lib, id, true, output),
+        RulesCommand::Disable { id } => set_enabled(lib, id, false, output),
+        RulesCommand::Rm { id } => rm(lib, id, output),
+        RulesCommand::Preview { mount } => preview(lib, mount.as_deref(), output),
+        RulesCommand::Apply { mount } => apply(lib, mount.as_deref(), output),
     }
 }
 
-fn ls(lib: &Library, json: bool) -> Result<()> {
+fn ls(lib: &Library, output: Output) -> Result<()> {
     let rules = lib.rules()?;
-    if json {
+    if output.is_json() {
         return print_json(&rules);
     }
     if rules.is_empty() {
@@ -86,7 +86,7 @@ fn ls(lib: &Library, json: bool) -> Result<()> {
     Ok(())
 }
 
-fn add(lib: &Library, kind: &str, min: usize, prefix: String, json: bool) -> Result<()> {
+fn add(lib: &Library, kind: &str, min: usize, prefix: String, output: Output) -> Result<()> {
     let Some(kind) = RuleKind::parse(kind) else {
         bail!("unknown rule kind {kind:?}; use series, tag, author or genre");
     };
@@ -99,14 +99,14 @@ fn add(lib: &Library, kind: &str, min: usize, prefix: String, json: bool) -> Res
             prefix,
         },
     )?;
-    if json {
+    if output.is_json() {
         return print_json(&rule);
     }
     println!("added rule #{}", rule.id);
     Ok(())
 }
 
-fn set_enabled(lib: &Library, id: RuleId, enabled: bool, json: bool) -> Result<()> {
+fn set_enabled(lib: &Library, id: RuleId, enabled: bool, output: Output) -> Result<()> {
     let rule = lib
         .rules()?
         .into_iter()
@@ -121,24 +121,24 @@ fn set_enabled(lib: &Library, id: RuleId, enabled: bool, json: bool) -> Result<(
             prefix: rule.prefix,
         },
     )?;
-    if json {
+    if output.is_json() {
         return print_json(&rule);
     }
     Ok(())
 }
 
-fn rm(lib: &Library, id: RuleId, json: bool) -> Result<()> {
+fn rm(lib: &Library, id: RuleId, output: Output) -> Result<()> {
     lib.delete_rule(id)?;
-    if json {
+    if output.is_json() {
         return print_json(&serde_json::json!({ "id": id }));
     }
     Ok(())
 }
 
-fn preview(lib: &mut Library, mount: Option<&Path>, json: bool) -> Result<()> {
+fn preview(lib: &mut Library, mount: Option<&Path>, output: Output) -> Result<()> {
     let kobo = find_kobo(mount)?;
     let planned = rules::plan(&lib.rules()?, lib, &kobo)?;
-    if json {
+    if output.is_json() {
         return print_json(&planned);
     }
     if planned.is_empty() {
@@ -160,10 +160,10 @@ fn preview(lib: &mut Library, mount: Option<&Path>, json: bool) -> Result<()> {
     Ok(())
 }
 
-fn apply(lib: &mut Library, mount: Option<&Path>, json: bool) -> Result<()> {
+fn apply(lib: &mut Library, mount: Option<&Path>, output: Output) -> Result<()> {
     let kobo = find_kobo(mount)?;
     let added = rules::run(lib, &kobo, &backup_root()?, rules::Trigger::User)?;
-    if json {
+    if output.is_json() {
         return print_json(&serde_json::json!({ "added": added }));
     }
     println!("added {added} books to collections");

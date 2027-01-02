@@ -8,6 +8,7 @@
 //! transaction, so an import either happens completely or not at all.
 
 use chrono::{DateTime, NaiveDate, Utc};
+use parallax_types::Timestamp;
 use rusqlite::{OptionalExtension, Transaction, params};
 use serde::Serialize;
 
@@ -119,9 +120,9 @@ impl Library {
              (imported_at, file_name, file_modified, latest_activity, books, added, updated)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
             params![
-                Utc::now().to_rfc3339(),
+                Timestamp::rfc3339(Utc::now()),
                 record.file_name,
-                record.file_modified.map(|t| t.to_rfc3339()),
+                record.file_modified.map(Timestamp::rfc3339),
                 record.latest_activity.map(|d| d.to_string()),
                 record.books,
                 record.added,
@@ -167,7 +168,7 @@ impl Library {
 }
 
 fn apply(tx: &Transaction<'_>, writes: &[GoodreadsWrite]) -> Result<()> {
-    let now = Utc::now().to_rfc3339();
+    let now = Timestamp::rfc3339(Utc::now());
     for write in writes {
         match write {
             GoodreadsWrite::Add { id, data } => {

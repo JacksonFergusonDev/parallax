@@ -1181,7 +1181,7 @@ fn sync_a_place_between_the_kobo_and_reader(use_v4_device_copy: bool) {
                 fraction: 0.3,
                 quote: Some("Kepubify wraps sentences in spans. That lets the Kobo".into()),
             },
-            "2026-11-02T09:00:00Z",
+            &"2026-11-02T09:00:00Z".into(),
         )
         .unwrap();
     let synced = sync_reader_places(&mut library, &kobo, &backups).unwrap();
@@ -1199,7 +1199,7 @@ fn sync_a_place_between_the_kobo_and_reader(use_v4_device_copy: bool) {
     assert_eq!(last_read, "2026-11-02T09:00:00Z");
     let position = library.reader_position(book.id).unwrap().unwrap();
     library
-        .set_reader_position_at(book.id, &position, "2026-11-03T09:00:00Z")
+        .set_reader_position_at(book.id, &position, &"2026-11-03T09:00:00Z".into())
         .unwrap();
     let synced = sync_reader_places(&mut library, &kobo, &backups).unwrap();
     assert_eq!((synced.to_reader, synced.to_kobo), (0, 0));

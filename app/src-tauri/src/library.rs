@@ -164,7 +164,8 @@ mod tests {
                 .invoke_handler(tauri::generate_handler![library_list])
                 .build(tauri::generate_context!(test = true))
                 .unwrap();
-            let window = WebviewWindowBuilder::new(&app, "main", WebviewUrl::default())
+            let main = crate::app_windows::WindowLabel::Main.to_string();
+            let window = WebviewWindowBuilder::new(&app, main, WebviewUrl::default())
                 .build()
                 .unwrap();
             let count = library.lock().count_queries().unwrap();

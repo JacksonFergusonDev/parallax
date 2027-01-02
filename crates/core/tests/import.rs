@@ -354,7 +354,12 @@ fn reading_progress_reaches_the_library() {
         ),
         ("reading", 40, Some(3600), "N000000000001")
     );
-    assert!(r.last_read.unwrap().starts_with("2026-10-30T20:00:00"));
+    assert!(
+        r.last_read
+            .unwrap()
+            .as_str()
+            .starts_with("2026-10-30T20:00:00")
+    );
     // Nothing changed since: nothing written.
     assert_eq!(sync_reading(&mut library, &kobo).unwrap(), 0);
 }

@@ -150,7 +150,8 @@ impl FixedLayout {
         let spread = if landscape { "landscape" } else { "none" };
         let direction = if options.rtl { "rtl" } else { "ltr" };
         let metadata = metadata(book);
-        let spine = spine(&self.sides, landscape, options.rtl);
+        let first = if options.rtl { Side::Right } else { Side::Left };
+        let spine = spine(&self.sides, landscape, first);
         let opf = format!(
             r#"<?xml version="1.0" encoding="UTF-8"?>
 <package xmlns="http://www.idpf.org/2007/opf" version="3.0" unique-identifier="uid" prefix="rendition: http://www.idpf.org/vocab/rendition/#">
@@ -219,8 +220,9 @@ fn metadata(book: &Metadata<'_>) -> String {
     fields
 }
 
-fn spine(sides: &[Option<Side>], landscape: bool, rtl: bool) -> String {
-    let first = if rtl { Side::Right } else { Side::Left };
+/// The pages in reading order, each on its side of a spread when `landscape`.
+/// `first` is the side a spread is read from.
+fn spine(sides: &[Option<Side>], landscape: bool, first: Side) -> String {
     let mut aligned = vec![first; sides.len()];
     if landscape {
         let mut next = first;

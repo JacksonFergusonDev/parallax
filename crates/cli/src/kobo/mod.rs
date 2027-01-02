@@ -6,6 +6,7 @@ mod collections;
 mod stats;
 mod upkeep;
 
+use crate::output::Output;
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result};
@@ -139,31 +140,33 @@ impl Source {
     }
 }
 
-pub fn run(command: KoboCommand, json: bool) -> Result<()> {
+pub fn run(command: KoboCommand, output: Output) -> Result<()> {
     match command {
-        KoboCommand::Ls(source) => books::ls(&source, json),
-        KoboCommand::Collections(source) => collections::ls(&source, json),
-        KoboCommand::Rm { books, mount } => books::rm(&books, mount.as_deref(), json),
-        KoboCommand::Collection(command) => collections::change(command, json),
+        KoboCommand::Ls(source) => books::ls(&source, output),
+        KoboCommand::Collections(source) => collections::ls(&source, output),
+        KoboCommand::Rm { books, mount } => books::rm(&books, mount.as_deref(), output),
+        KoboCommand::Collection(command) => collections::change(command, output),
         KoboCommand::Folders { apply, mount } => {
-            collections::folders(apply, mount.as_deref(), json)
+            collections::folders(apply, mount.as_deref(), output)
         }
-        KoboCommand::Tidy { mount } => upkeep::tidy(mount.as_deref(), json),
-        KoboCommand::Check { mount } => upkeep::check(mount.as_deref(), json),
-        KoboCommand::CleanImages { mount } => upkeep::clean_images(mount.as_deref(), json),
-        KoboCommand::MergeCollections { mount } => collections::merge(mount.as_deref(), json),
-        KoboCommand::Status(args) => books::status(&args, json),
+        KoboCommand::Tidy { mount } => upkeep::tidy(mount.as_deref(), output),
+        KoboCommand::Check { mount } => upkeep::check(mount.as_deref(), output),
+        KoboCommand::CleanImages { mount } => upkeep::clean_images(mount.as_deref(), output),
+        KoboCommand::MergeCollections { mount } => collections::merge(mount.as_deref(), output),
+        KoboCommand::Status(args) => books::status(&args, output),
         KoboCommand::Duplicates { mount, library } => {
-            books::duplicates(mount.as_deref(), library, json)
+            books::duplicates(mount.as_deref(), library, output)
         }
-        KoboCommand::History { mount, limit } => upkeep::history(mount.as_deref(), limit, json),
-        KoboCommand::Firmware { mount } => upkeep::firmware(mount.as_deref(), json),
+        KoboCommand::History { mount, limit } => upkeep::history(mount.as_deref(), limit, output),
+        KoboCommand::Firmware { mount } => upkeep::firmware(mount.as_deref(), output),
         KoboCommand::Report { mount, out } => {
-            upkeep::report(mount.as_deref(), out.as_deref(), json)
+            upkeep::report(mount.as_deref(), out.as_deref(), output)
         }
-        KoboCommand::Stats { mount } => stats::run(mount.as_deref(), json),
-        KoboCommand::Backups { mount } => backups::ls(mount.as_deref(), json),
-        KoboCommand::Restore { backup, mount } => backups::restore(backup, mount.as_deref(), json),
+        KoboCommand::Stats { mount } => stats::run(mount.as_deref(), output),
+        KoboCommand::Backups { mount } => backups::ls(mount.as_deref(), output),
+        KoboCommand::Restore { backup, mount } => {
+            backups::restore(backup, mount.as_deref(), output)
+        }
     }
 }
 

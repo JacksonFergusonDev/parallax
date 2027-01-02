@@ -19,13 +19,13 @@ use tauri::{
     AppHandle, Manager, State, Url, Webview, WebviewUrl, WebviewWindowBuilder, WindowEvent,
 };
 
-use crate::app_windows::READER_PREFIX;
+use crate::app_windows::WindowLabel;
 use crate::blocking::blocking;
 use crate::error::{CmdResult, err};
 use crate::events::Event;
 use crate::reader_place::{self, Places, ReaderPlace};
 use crate::state::AppState;
-use crate::{app_windows, menu, preferences};
+use crate::{menu, preferences};
 
 enum OpenBook {
     Epub(Box<BookFile>),
@@ -195,33 +195,46 @@ fn validate_comic_page(book: &Book, reference: &str) -> CmdResult<()> {
 }
 
 fn book_id(label: &str) -> CmdResult<BookId> {
-    label
-        .strip_prefix(READER_PREFIX)
-        .and_then(|id| id.parse().ok())
-        .ok_or_else(|| "not a reader window".to_owned())
+    match WindowLabel::parse(label) {
+        Some(WindowLabel::Reader(id)) => Ok(id),
+        _ => Err("not a reader window".to_owned()),
+    }
+}
+
+/// Which build a reader window is in, as it changes its pages' addresses.
+#[derive(Clone, Copy)]
+struct Build {
+    windows: bool,
+    dev: bool,
 }
 
 /// The reader's own page and the frames it makes. Everything else is a book
 /// trying to take a frame somewhere else.
-fn may_navigate_for(url: &Url, is_windows: bool, is_dev: bool) -> bool {
+fn may_navigate_for(url: &Url, build: Build) -> bool {
     match url.scheme() {
         "tauri" => url.host_str() == Some("localhost"),
         "blob" => {
-            is_dev
+            build.dev
                 || url.path().starts_with("tauri://localhost/")
-                || (is_windows && url.path().starts_with("http://tauri.localhost/"))
+                || (build.windows && url.path().starts_with("http://tauri.localhost/"))
         }
         "about" => matches!(url.path(), "blank" | "srcdoc"),
         "http" => {
-            (is_dev && url.host_str() == Some("localhost"))
-                || (is_windows && url.host_str() == Some("tauri.localhost") && url.port().is_none())
+            (build.dev && url.host_str() == Some("localhost"))
+                || (build.windows
+                    && url.host_str() == Some("tauri.localhost")
+                    && url.port().is_none())
         }
         _ => false,
     }
 }
 
 fn may_navigate(url: &Url) -> bool {
-    may_navigate_for(url, cfg!(windows), tauri::is_dev())
+    let build = Build {
+        windows: cfg!(windows),
+        dev: tauri::is_dev(),
+    };
+    may_navigate_for(url, build)
 }
 
 /// Opens `id` in its own window, or brings that window forward, and with
@@ -236,8 +249,8 @@ pub async fn reader_open(
     if let Some(place) = &place {
         place.check()?;
     }
-    let label = format!("{READER_PREFIX}{id}");
-    if let Some(window) = app.get_webview_window(&label) {
+    let label = WindowLabel::Reader(id);
+    if let Some(window) = label.window(&app) {
         window.unminimize().map_err(err)?;
         window.set_focus().map_err(err)?;
         show_place(&app, id, place);
@@ -263,21 +276,25 @@ pub async fn reader_open(
     if one_window {
         // One reader: this book takes the place of any other.
         for (other, window) in app.webview_windows() {
-            if other.starts_with(READER_PREFIX) {
+            if WindowLabel::parse(&other).is_some_and(WindowLabel::is_reader) {
                 window.close().map_err(err)?;
             }
         }
     }
-    let builder = WebviewWindowBuilder::new(&app, &label, WebviewUrl::App("reader.html".into()))
-        .title(title)
-        .inner_size(860.0, 1000.0)
-        .min_inner_size(420.0, 520.0)
-        // Separate storage from the main window.
-        .incognito(true)
-        // A covered window otherwise stalls, and can stop altogether.
-        .background_throttling(BackgroundThrottlingPolicy::Disabled)
-        .on_navigation(may_navigate)
-        .on_new_window(|_, _| NewWindowResponse::Deny);
+    let builder = WebviewWindowBuilder::new(
+        &app,
+        label.to_string(),
+        WebviewUrl::App("reader.html".into()),
+    )
+    .title(title)
+    .inner_size(860.0, 1000.0)
+    .min_inner_size(420.0, 520.0)
+    // Separate storage from the main window.
+    .incognito(true)
+    // A covered window otherwise stalls, and can stop altogether.
+    .background_throttling(BackgroundThrottlingPolicy::Disabled)
+    .on_navigation(may_navigate)
+    .on_new_window(|_, _| NewWindowResponse::Deny);
     #[cfg(feature = "e2e")]
     let builder = crate::reader_loose_csp::reader_window(builder);
     let open = app.state::<OpenBooks>();
@@ -318,7 +335,7 @@ pub async fn reader_open(
 fn show_place(app: &AppHandle, id: BookId, place: Option<ReaderPlace>) {
     let Some(place) = place else { return };
     if let Some(place) = app.state::<OpenBooks>().1.deliver(id, place)
-        && let Some(window) = app.get_webview_window(&format!("{READER_PREFIX}{id}"))
+        && let Some(window) = WindowLabel::Reader(id).window(app)
     {
         reader_place::push(&window, &place);
     }
@@ -423,11 +440,10 @@ pub async fn reader_book(
     })
     .await?;
     book.place = open.1.start(id);
-    let label = webview.label().to_owned();
     let handle = app.clone();
     app.run_on_main_thread(move || {
         if handle.state::<OpenBooks>().is_current(id, &window_slot) {
-            menu::reader_speech(&handle, label, can_speak);
+            menu::reader_speech(&handle, WindowLabel::Reader(id), can_speak);
         }
     })
     .map_err(err)?;
@@ -592,7 +608,7 @@ pub const HIGHLIGHTS_CHANGED: Event<()> = Event::new("highlights-changed");
 
 /// Tells the library window, which shows highlights and counts them.
 fn highlights_changed(app: &AppHandle) {
-    HIGHLIGHTS_CHANGED.emit_to(app, app_windows::MAIN, &());
+    HIGHLIGHTS_CHANGED.emit_to(app, WindowLabel::Main, &());
 }
 
 #[cfg(test)]
@@ -605,6 +621,18 @@ mod tests {
         assert!(book_id("main").is_err());
         assert!(book_id("reader-").is_err());
         assert!(book_id("reader-1-2").is_err());
+        for other in [
+            "reader",
+            "reader-x",
+            "reader-1 ",
+            "Reader-1",
+            "settings",
+            "about",
+            "",
+        ] {
+            assert!(book_id(other).is_err(), "{other:?}");
+        }
+        assert_eq!(book_id("reader-007"), Ok(BookId::new(7)));
     }
 
     #[test]
@@ -625,7 +653,11 @@ mod tests {
     #[test]
     fn frames_stay_inside_the_reader() {
         let check = |url: &str, is_windows: bool, is_dev: bool| {
-            may_navigate_for(&url.parse().unwrap(), is_windows, is_dev)
+            let build = Build {
+                windows: is_windows,
+                dev: is_dev,
+            };
+            may_navigate_for(&url.parse().unwrap(), build)
         };
 
         // macOS / Linux release

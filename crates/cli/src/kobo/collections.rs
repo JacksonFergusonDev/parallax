@@ -8,7 +8,7 @@ use parallax_core::kobo::collections::{self, CollectionChange, folder_groups};
 use parallax_core::kobo::upkeep::merge_collections;
 
 use super::{Source, content_ids, find_kobo};
-use crate::output::{print_json, success, table};
+use crate::output::{Output, print_json, success, table};
 use crate::paths::backup_root;
 
 #[derive(Subcommand)]
@@ -48,9 +48,9 @@ pub enum CollectionCommand {
     },
 }
 
-pub fn ls(source: &Source, json: bool) -> Result<()> {
+pub fn ls(source: &Source, output: Output) -> Result<()> {
     let collections = source.open()?.collections()?;
-    if json {
+    if output.is_json() {
         return print_json(&collections);
     }
     if collections.is_empty() {
@@ -66,7 +66,7 @@ pub fn ls(source: &Source, json: bool) -> Result<()> {
     Ok(())
 }
 
-pub fn change(command: CollectionCommand, json: bool) -> Result<()> {
+pub fn change(command: CollectionCommand, output: Output) -> Result<()> {
     let (mount, changes) = match command {
         CollectionCommand::Create { name, mount } => {
             (mount, vec![CollectionChange::Create { name }])
@@ -98,17 +98,17 @@ pub fn change(command: CollectionCommand, json: bool) -> Result<()> {
     };
     let kobo = find_kobo(mount.as_deref())?;
     collections::apply(&kobo, &backup_root()?, &changes)?;
-    if json {
+    if output.is_json() {
         return print_json(&serde_json::json!({ "changes": changes }));
     }
     println!("{}", success("done"));
     Ok(())
 }
 
-pub fn folders(apply: bool, mount: Option<&Path>, json: bool) -> Result<()> {
+pub fn folders(apply: bool, mount: Option<&Path>, output: Output) -> Result<()> {
     let kobo = find_kobo(mount)?;
     let groups = folder_groups(&kobo.open_db()?.books()?);
-    if !json {
+    if !output.is_json() {
         for g in &groups {
             println!("{:<30} {:>4} books", g.folder, g.content_ids.len());
         }
@@ -124,7 +124,7 @@ pub fn folders(apply: bool, mount: Option<&Path>, json: bool) -> Result<()> {
             .collect();
         collections::apply(&kobo, &backup_root()?, &changes)?;
     }
-    if json {
+    if output.is_json() {
         return print_json(&serde_json::json!({ "folders": groups, "applied": applied }));
     }
     if applied {
@@ -135,10 +135,10 @@ pub fn folders(apply: bool, mount: Option<&Path>, json: bool) -> Result<()> {
     Ok(())
 }
 
-pub fn merge(mount: Option<&Path>, json: bool) -> Result<()> {
+pub fn merge(mount: Option<&Path>, output: Output) -> Result<()> {
     let kobo = find_kobo(mount)?;
     let removed = merge_collections(&kobo, &backup_root()?)?;
-    if json {
+    if output.is_json() {
         return print_json(&serde_json::json!({ "removed": removed }));
     }
     println!("removed {removed} duplicate collection copies");

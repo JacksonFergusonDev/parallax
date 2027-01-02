@@ -11,7 +11,7 @@ use rusqlite::params;
 use serde::Serialize;
 
 use crate::error::io_err;
-use crate::time::now_millis;
+use crate::time::{edit_stamp, write_transaction};
 use crate::{Book, Error, FileHold, Format, Library, Result, comics};
 
 const COVER_HEIGHT: u32 = 600;
@@ -86,10 +86,12 @@ impl Library {
             .thumbnail
             .as_ref()
             .is_some_and(|jpeg| fs::write(thumb, jpeg).is_ok());
+        let tx = write_transaction(&self.conn)?;
         self.conn.execute(
             "UPDATE books SET custom_cover = 1, cover_upscaled = ?1, has_cover = ?2, modified_at = ?3 WHERE id = ?4",
-            params![upscaled, has_thumb, now_millis(), id],
+            params![upscaled, has_thumb, edit_stamp(&self.conn, id)?, id],
         )?;
+        tx.commit()?;
         self.book(id)
     }
 
@@ -111,10 +113,12 @@ impl Library {
         let has_cover = original
             .and_then(|cover| thumbnail(&cover))
             .is_some_and(|jpeg| fs::write(&thumb, jpeg).is_ok());
+        let tx = write_transaction(&self.conn)?;
         self.conn.execute(
             "UPDATE books SET custom_cover = 0, cover_upscaled = 0, has_cover = ?1, modified_at = ?2 WHERE id = ?3",
-            params![has_cover, now_millis(), id],
+            params![has_cover, edit_stamp(&self.conn, id)?, id],
         )?;
+        tx.commit()?;
         self.book(id)
     }
 

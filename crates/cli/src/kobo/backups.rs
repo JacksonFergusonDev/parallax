@@ -5,12 +5,12 @@ use std::path::{Path, PathBuf};
 use anyhow::{Context, Result};
 
 use super::find_kobo;
-use crate::output::print_json;
+use crate::output::{Output, print_json};
 use crate::paths::backup_root;
 
-pub fn ls(mount: Option<&Path>, json: bool) -> Result<()> {
+pub fn ls(mount: Option<&Path>, output: Output) -> Result<()> {
     let backups = find_kobo(mount)?.backups(&backup_root()?);
-    if json {
+    if output.is_json() {
         return print_json(&backups);
     }
     for b in backups {
@@ -30,7 +30,7 @@ pub fn ls(mount: Option<&Path>, json: bool) -> Result<()> {
     Ok(())
 }
 
-pub fn restore(backup: Option<PathBuf>, mount: Option<&Path>, json: bool) -> Result<()> {
+pub fn restore(backup: Option<PathBuf>, mount: Option<&Path>, output: Output) -> Result<()> {
     let kobo = find_kobo(mount)?;
     let root = backup_root()?;
     let backup = match backup {
@@ -42,7 +42,7 @@ pub fn restore(backup: Option<PathBuf>, mount: Option<&Path>, json: bool) -> Res
             .context("no backups for this device")?,
     };
     let outcome = kobo.restore_backup(&root, &backup)?;
-    if json {
+    if output.is_json() {
         return print_json(&outcome);
     }
     println!(

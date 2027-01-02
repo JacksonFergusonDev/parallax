@@ -8,9 +8,9 @@ use std::collections::HashMap;
 use std::path::Path;
 
 use parallax_device::{DeviceBook, ReadStatus};
-use parallax_device_kobo::{KoboDevice, Position, set_read_status};
-use parallax_library::{Format, Library, LibraryHandle, Reading};
-use parallax_types::{ContentId, DeviceSerial};
+use parallax_device_kobo::{KoboDevice, Position, Resets, set_read_status};
+use parallax_library::{Format, Library, LibraryHandle, NewReading};
+use parallax_types::{ContentId, DeviceSerial, Timestamp};
 use serde::Serialize;
 
 /// Copies the reading progress Nickel shows for library books on `device`
@@ -49,7 +49,7 @@ fn record_progress(
             continue;
         };
         let chapter = chapters.get(&book.id).map(String::as_str);
-        let last_read = book.last_read.map(|d| d.to_rfc3339());
+        let last_read = book.last_read.map(Timestamp::rfc3339);
         let unchanged = library
             .reading(copy.book_id)
             .ok()
@@ -66,14 +66,13 @@ fn record_progress(
             && library
                 .record_reading(
                     copy.book_id,
-                    &Reading {
+                    &NewReading {
                         device_serial: serial.clone(),
                         status: book.read_status,
                         percent: book.percent_read,
                         last_read: last_read.clone(),
                         time_spent_secs: book.reading_time_secs,
                         chapter: chapter.map(str::to_owned),
-                        seen_at: String::new(),
                     },
                 )
                 .is_ok()
@@ -149,13 +148,9 @@ fn places_to_restore(
                 percent: saved.percent,
                 last_read: saved
                     .last_read
-                    .as_deref()
-                    .and_then(|d| chrono::DateTime::parse_from_rfc3339(d).ok())
-                    .map(|d| {
-                        d.with_timezone(&chrono::Utc)
-                            .format("%Y-%m-%dT%H:%M:%SZ")
-                            .to_string()
-                    }),
+                    .as_ref()
+                    .and_then(Timestamp::moment)
+                    .map(|d| d.format("%Y-%m-%dT%H:%M:%SZ").to_string()),
                 time_spent_secs: saved.time_spent_secs,
             },
         ));
@@ -165,9 +160,11 @@ fn places_to_restore(
 
 /// Whether a report at `seen_at` came after a copy sent at `sent_at`. Reports are
 /// timed to the second and copies to the millisecond, or to the second if an
-/// older version sent them. As text, "05Z" comes after "05.123Z", so a report in
-/// the same second counts as a later one, as when both were to the second.
-fn seen_since(seen_at: &str, sent_at: &str) -> bool {
+/// older version sent them. A time to the second counts as the end of it (see
+/// [`Timestamp`]), so a report in the same second counts as a later one, as when
+/// both were to the second. A report about a copy dated ahead of the clock is
+/// dated no earlier than the copy (see `Library::record_reading`).
+fn seen_since(seen_at: &Timestamp, sent_at: &Timestamp) -> bool {
     seen_at >= sent_at
 }
 
@@ -215,11 +212,6 @@ pub fn sync_reader_places(
     let chapters = db.bookmarked_chapters()?;
     let kobo_books = db.books()?;
     drop(db);
-    let time = |s: &str| {
-        chrono::DateTime::parse_from_rfc3339(s)
-            .ok()
-            .map(|d| d.to_utc())
-    };
     let mut synced = PlacesSynced::default();
     let mut to_kobo = Vec::new();
     for copy in &copies {
@@ -241,7 +233,7 @@ pub fn sync_reader_places(
         let Some(on_kobo) = kobo_books.iter().find(|b| b.id == copy.content_id) else {
             continue;
         };
-        let reader_at = saved_at.as_deref().and_then(time);
+        let reader_at = saved_at.as_ref().and_then(Timestamp::moment);
         let kobo_at = on_kobo.last_read;
         let kobo_place = chapters.get(&copy.content_id);
         let newer = |a: Option<chrono::DateTime<chrono::Utc>>,
@@ -259,9 +251,7 @@ pub fn sync_reader_places(
             else {
                 continue;
             };
-            let at = kobo_at
-                .unwrap_or_else(chrono::Utc::now)
-                .to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
+            let at = Timestamp::secs(kobo_at.unwrap_or_else(chrono::Utc::now));
             let position = parallax_library::ReaderPosition {
                 href,
                 cfi,
@@ -320,11 +310,10 @@ pub fn change_reading_status(
     backup_root: &Path,
     content_ids: &[ContentId],
     status: ReadStatus,
-    reset_position: bool,
-    reset_time: bool,
+    resets: Resets,
 ) -> parallax_device_kobo::Result<usize> {
     let mut writer = device.open_writer(backup_root)?;
-    let changed = set_read_status(&mut writer, content_ids, status, reset_position, reset_time);
+    let changed = set_read_status(&mut writer, content_ids, status, resets);
     writer.close()?;
     if let Some(library) = library {
         sync_reading(library, device)?;
@@ -339,9 +328,31 @@ mod tests {
     #[test]
     fn a_report_in_the_second_a_copy_was_sent_counts_as_later() {
         for sent in ["2026-11-01T10:00:05Z", "2026-11-01T10:00:05.123Z"] {
-            assert!(!seen_since("2026-11-01T10:00:04Z", sent), "{sent}");
-            assert!(seen_since("2026-11-01T10:00:05Z", sent), "{sent}");
-            assert!(seen_since("2026-11-01T10:00:06Z", sent), "{sent}");
+            let since = |seen: &str| seen_since(&seen.into(), &sent.into());
+            assert!(!since("2026-11-01T10:00:04Z"), "{sent}");
+            assert!(since("2026-11-01T10:00:05Z"), "{sent}");
+            assert!(since("2026-11-01T10:00:06Z"), "{sent}");
+        }
+    }
+
+    #[test]
+    fn times_that_arent_parallaxs_are_compared_as_written() {
+        let sent = "2026-11-01T10:00:05.123Z";
+        for (seen, at, since) in [
+            ("", "", true),
+            ("", sent, false),
+            (sent, "", true),
+            ("2026-11-01 10:00:09", sent, false),
+            ("2026-11-01T10:00:09.000", sent, true),
+            ("2026-11-01T12:00:00+02:00", sent, true),
+            ("yesterday", sent, true),
+            (sent, "yesterday", false),
+        ] {
+            assert_eq!(
+                seen_since(&seen.into(), &at.into()),
+                since,
+                "{seen:?} {at:?}"
+            );
         }
     }
 }

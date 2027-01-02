@@ -14,7 +14,7 @@ use parallax_core::kobo::send::{
 use parallax_library::{BookId, Library};
 
 use crate::kobo::{content_ids, find_kobo};
-use crate::output::{Reporter, failure, print_json, success, warning};
+use crate::output::{Output, Reporter, failure, print_json, success, warning};
 use crate::paths::backup_root;
 use crate::send::{finish_send, print_sent};
 
@@ -41,7 +41,7 @@ pub struct SendArgs {
     no_eject: bool,
 }
 
-pub fn send(lib: &mut Library, args: SendArgs, json: bool) -> Result<()> {
+pub fn send(lib: &mut Library, args: SendArgs, output: Output) -> Result<()> {
     let SendArgs {
         ids,
         collection,
@@ -51,7 +51,7 @@ pub fn send(lib: &mut Library, args: SendArgs, json: bool) -> Result<()> {
     let kobo = find_kobo(mount.as_deref())?;
     // Before anything is sent, so failing here can't hide what was.
     let backups = backup_root()?;
-    let progress = Reporter::new(json);
+    let progress = Reporter::new(output);
     let outcomes = send_library_books(
         lib,
         &kobo,
@@ -75,7 +75,7 @@ pub fn send(lib: &mut Library, args: SendArgs, json: bool) -> Result<()> {
         }
         // Books already on the Kobo stay there, so still say which.
         Err(e) => {
-            print_sent(&outcomes, json)?;
+            print_sent(&outcomes, output)?;
             let sent = outcomes.iter().any(|o| o.result.is_ok());
             return Err(e).context(match (sent, no_eject) {
                 (true, false) => {
@@ -88,17 +88,17 @@ pub fn send(lib: &mut Library, args: SendArgs, json: bool) -> Result<()> {
             });
         }
     }
-    finish_send(&kobo, &outcomes, no_eject, json)
+    finish_send(&kobo, &outcomes, no_eject, output)
 }
 
-pub fn update(lib: &mut Library, args: &UpdateArgs, json: bool) -> Result<()> {
+pub fn update(lib: &mut Library, args: &UpdateArgs, output: Output) -> Result<()> {
     let UpdateArgs {
         ref ids,
         ref mount,
         no_eject,
     } = *args;
     let kobo = find_kobo(mount.as_deref())?;
-    let progress = Reporter::new(json);
+    let progress = Reporter::new(output);
     let outcomes = update_on_device(
         lib,
         &kobo,
@@ -108,13 +108,18 @@ pub fn update(lib: &mut Library, args: &UpdateArgs, json: bool) -> Result<()> {
         |p| progress.send(p),
     )?;
     drop(progress);
-    finish_send(&kobo, &outcomes, no_eject, json)
+    finish_send(&kobo, &outcomes, no_eject, output)
 }
 
-pub fn import(lib: &mut Library, books: &[String], mount: Option<&Path>, json: bool) -> Result<()> {
+pub fn import(
+    lib: &mut Library,
+    books: &[String],
+    mount: Option<&Path>,
+    output: Output,
+) -> Result<()> {
     let kobo = find_kobo(mount)?;
     let ids = content_ids(books);
-    let progress = Reporter::new(json);
+    let progress = Reporter::new(output);
     let outcomes = import_from_device(
         lib,
         &kobo,
@@ -124,7 +129,7 @@ pub fn import(lib: &mut Library, books: &[String], mount: Option<&Path>, json: b
         },
     )?;
     drop(progress);
-    if json {
+    if output.is_json() {
         return print_json(&outcomes);
     }
     let (mut added, mut linked, mut skipped, mut failed) = (0, 0, 0, 0);
@@ -155,10 +160,10 @@ pub fn import(lib: &mut Library, books: &[String], mount: Option<&Path>, json: b
     Ok(())
 }
 
-pub fn reconcile(lib: &mut Library, mount: Option<&Path>, json: bool) -> Result<()> {
+pub fn reconcile(lib: &mut Library, mount: Option<&Path>, output: Output) -> Result<()> {
     let kobo = find_kobo(mount)?;
     let backups = backup_root()?;
-    if !json {
+    if !output.is_json() {
         connect::reconcile(lib, &kobo, &backups, print_reconciled)?;
         return Ok(());
     }

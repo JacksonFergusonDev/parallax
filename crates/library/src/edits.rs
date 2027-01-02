@@ -5,7 +5,7 @@ use parallax_types::{BookId, MarcRole};
 use rusqlite::params;
 
 use crate::book::json;
-use crate::time::now_millis;
+use crate::time::{edit_stamp, write_transaction};
 use crate::{Book, Error, Library, MetadataField, MetadataOrigin, MetadataSources, Result};
 
 impl Library {
@@ -25,7 +25,10 @@ impl Library {
 
     /// Applies metadata from an import without marking it as edited by hand.
     pub fn update_from_import(&mut self, id: BookId, edit: &MetadataEdit) -> Result<Book> {
-        self.write_metadata(id, edit)
+        let tx = write_transaction(&self.conn)?;
+        let book = self.write_metadata(id, edit)?;
+        tx.commit()?;
+        Ok(book)
     }
 
     /// Applies an enrichment and its source in the same transaction.
@@ -101,7 +104,7 @@ impl Library {
                 opt(&edit.series),
                 opt(&edit.series).and(opt(&edit.series_index)),
                 json(&clean(&edit.tags)),
-                now_millis(),
+                edit_stamp(&self.conn, id)?,
                 id
             ],
         )?;
@@ -197,10 +200,12 @@ impl Library {
     /// back to the book as it was imported. Copies on devices count as out of
     /// date either way.
     pub fn set_repaired(&mut self, id: BookId, repaired: bool) -> Result<Book> {
+        let tx = write_transaction(&self.conn)?;
         self.conn.execute(
             "UPDATE books SET repaired = ?1, modified_at = ?2 WHERE id = ?3 AND repaired != ?1",
-            params![repaired, now_millis(), id],
+            params![repaired, edit_stamp(&self.conn, id)?, id],
         )?;
+        tx.commit()?;
         self.book(id)
     }
 }

@@ -9,7 +9,7 @@ use parallax_device_kobo::KoboDevice;
 use parallax_library::{BookId, Library};
 
 use super::ids_or_all;
-use crate::output::{Reporter, print_json};
+use crate::output::{Output, Reporter, print_json};
 
 #[derive(Args)]
 pub struct EnhanceArgs {
@@ -22,7 +22,7 @@ pub struct EnhanceArgs {
     apply: bool,
 }
 
-pub fn run(lib: &mut Library, args: EnhanceArgs, json: bool) -> Result<()> {
+pub fn run(lib: &mut Library, args: EnhanceArgs, output: Output) -> Result<()> {
     let EnhanceArgs { ids, mount, apply } = args;
     let ids = ids_or_all(lib, ids)?;
     let clues = match mount {
@@ -34,7 +34,7 @@ pub fn run(lib: &mut Library, args: EnhanceArgs, json: bool) -> Result<()> {
         .iter()
         .map(|&id| lib.book(id))
         .collect::<parallax_library::Result<Vec<_>>>()?;
-    let progress = Reporter::new(json);
+    let progress = Reporter::new(output);
     let proposals = enhance::propose(
         &books,
         &enhance::options(lib, &books),
@@ -43,7 +43,7 @@ pub fn run(lib: &mut Library, args: EnhanceArgs, json: bool) -> Result<()> {
         |n, total, title| progress.update(n, total, title),
     );
     drop(progress);
-    if json {
+    if output.is_json() {
         if apply {
             let accepted: Vec<_> = proposals
                 .iter()

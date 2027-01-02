@@ -42,6 +42,7 @@ mod isbn;
 mod names;
 mod recorded;
 mod text_enum;
+mod timestamp;
 
 use serde::{Deserialize, Serialize};
 
@@ -50,6 +51,7 @@ pub use isbn::{BookCode, Isbn};
 pub use names::{Catalog, MarcRole, MetadataSource};
 pub use recorded::Recorded;
 pub use text_enum::TextEnum;
+pub use timestamp::Timestamp;
 
 /// Used by [`text_enum!`] and [`int_id!`], so crates that call it needn't depend on these.
 #[doc(hidden)]

@@ -10,7 +10,7 @@ use parallax_core::kobo::send::kepub_options;
 use parallax_library::{BookId, Library};
 
 use super::ids_or_all;
-use crate::output::{print_json, success};
+use crate::output::{Output, print_json, success};
 
 #[derive(Args)]
 pub struct SaveArgs {
@@ -68,16 +68,16 @@ impl From<FormatArg> for BookFormat {
     }
 }
 
-pub fn one(lib: &mut Library, id: BookId, out: &Path, json: bool) -> Result<()> {
+pub fn one(lib: &mut Library, id: BookId, out: &Path, output: Output) -> Result<()> {
     let book = lib.export(id, out)?;
-    if json {
+    if output.is_json() {
         return print_json(&serde_json::json!({ "book": book, "path": out }));
     }
     println!("exported #{} {} to {}", book.id, book.title, out.display());
     Ok(())
 }
 
-pub fn save(lib: &mut Library, args: SaveArgs, json: bool) -> Result<()> {
+pub fn save(lib: &mut Library, args: SaveArgs, output: Output) -> Result<()> {
     let SaveArgs {
         ids,
         to,
@@ -114,7 +114,7 @@ pub fn save(lib: &mut Library, args: SaveArgs, json: bool) -> Result<()> {
         |_, _| {},
     )
     .map_err(anyhow::Error::msg)?;
-    if json {
+    if output.is_json() {
         return print_json(&saved);
     }
     for s in &saved {

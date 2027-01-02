@@ -209,7 +209,7 @@ mod tests {
             device_path: path.to_owned().into(),
             device_serial: "fixture".to_owned().into(),
             content_id: path.to_owned().into(),
-            sent_at: String::new(),
+            sent_at: "".into(),
             comic_profile: None,
         }
     }

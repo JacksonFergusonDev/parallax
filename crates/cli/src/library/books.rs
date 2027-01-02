@@ -10,7 +10,7 @@ use parallax_epub::{Contributor, MetadataEdit};
 use parallax_library::{BookId, ImportOutcome, Library, SnapshotOp};
 use serde::Serialize;
 
-use crate::output::{failure, print_json, success, table};
+use crate::output::{Output, failure, print_json, success, table};
 
 #[derive(Args)]
 pub struct EditArgs {
@@ -42,12 +42,12 @@ struct AddedFile<'a> {
     result: Result<ImportOutcome, String>,
 }
 
-pub fn add(lib: &mut Library, files: &[PathBuf], json: bool) -> Result<()> {
+pub fn add(lib: &mut Library, files: &[PathBuf], output: Output) -> Result<()> {
     let amazon = ChildProcess::current()?;
     let mut added = Vec::new();
     for file in files {
         let outcome = import_file(lib, &amazon, file);
-        if json {
+        if output.is_json() {
             added.push(AddedFile {
                 file,
                 result: outcome.map_err(|e| e.to_string()),
@@ -69,15 +69,15 @@ pub fn add(lib: &mut Library, files: &[PathBuf], json: bool) -> Result<()> {
             Err(e) => eprintln!("{} {}: {e}", failure("FAILED"), file.display()),
         }
     }
-    if json {
+    if output.is_json() {
         return print_json(&added);
     }
     Ok(())
 }
 
-pub fn ls(lib: &Library, json: bool) -> Result<()> {
+pub fn ls(lib: &Library, output: Output) -> Result<()> {
     let books = lib.books()?;
-    if json {
+    if output.is_json() {
         return print_json(&books);
     }
     if !books.is_empty() {
@@ -97,7 +97,7 @@ pub fn ls(lib: &Library, json: bool) -> Result<()> {
     Ok(())
 }
 
-pub fn edit(lib: &mut Library, args: EditArgs, json: bool) -> Result<()> {
+pub fn edit(lib: &mut Library, args: EditArgs, output: Output) -> Result<()> {
     let EditArgs {
         id,
         title,
@@ -138,18 +138,18 @@ pub fn edit(lib: &mut Library, args: EditArgs, json: bool) -> Result<()> {
         contributors,
     };
     let book = lib.update(id, &edit)?;
-    if json {
+    if output.is_json() {
         return print_json(&book);
     }
     println!("{} #{} {}", success("updated"), book.id, book.title);
     Ok(())
 }
 
-pub fn rm(lib: &mut Library, id: BookId, json: bool) -> Result<()> {
+pub fn rm(lib: &mut Library, id: BookId, output: Output) -> Result<()> {
     let book = lib.book(id)?;
     lib.snapshot(SnapshotOp::Remove, Some(&book.title))?;
     lib.remove(id)?;
-    if json {
+    if output.is_json() {
         return print_json(&book);
     }
     println!("{} #{id}", success("removed"));
