@@ -215,7 +215,7 @@ pub fn run() {
         .plugin(
             tauri_plugin_window_state::Builder::default()
                 .with_filename(WINDOW_STATE_FILE)
-                .with_denylist(&[app_windows::ABOUT])
+                .with_denylist(&[&app_windows::WindowLabel::About.to_string()])
                 .with_state_flags(
                     tauri_plugin_window_state::StateFlags::all()
                         - tauri_plugin_window_state::StateFlags::VISIBLE,

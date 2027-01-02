@@ -14,7 +14,7 @@ use tauri::{AppHandle, Manager, State};
 use tauri_plugin_opener::OpenerExt;
 
 use crate::about::REPOSITORY;
-use crate::app_windows::{MAIN, READER_PREFIX, show_library};
+use crate::app_windows::{WindowLabel, show_library};
 use crate::error::CmdResult;
 use crate::events::Event;
 use crate::{about, reader_events, settings, updates};
@@ -216,8 +216,8 @@ struct Inner {
     /// What the main window last reported; empty while it's closed.
     main: HashMap<String, ItemState>,
     /// The main window or reader used last.
-    front: Option<String>,
-    speech_readers: HashSet<String>,
+    front: Option<WindowLabel>,
+    speech_readers: HashSet<WindowLabel>,
 }
 
 impl MenuState {
@@ -227,10 +227,8 @@ impl MenuState {
 }
 
 impl Inner {
-    fn reader_in_front(&self) -> Option<&str> {
-        self.front
-            .as_deref()
-            .filter(|label| label.starts_with(READER_PREFIX))
+    fn reader_in_front(&self) -> Option<WindowLabel> {
+        self.front.filter(|label| label.is_reader())
     }
 
     /// Whether `id`, going to `target`, can run now, and its checkmark.
@@ -244,7 +242,7 @@ impl Inner {
             Main => main,
             Reader => ItemState {
                 enabled: self.reader_in_front().is_some_and(|label| {
-                    id != "book.listen" || self.speech_readers.contains(label)
+                    id != "book.listen" || self.speech_readers.contains(&label)
                 }),
                 checked: None,
             },
@@ -281,19 +279,24 @@ pub fn menu_state(state: State<MenuState>, items: HashMap<String, ItemState>) {
     inner.refresh();
 }
 
+/// Whether book commands can go to `label`'s window: the library or a reader.
+fn is_primary(label: WindowLabel) -> bool {
+    label == WindowLabel::Main || label.is_reader()
+}
+
 /// Notes the window used last, which book commands and Find go to.
 pub fn focused(app: &AppHandle, label: &str) {
-    if label != MAIN && !label.starts_with(READER_PREFIX) {
+    let Some(label) = WindowLabel::parse(label).filter(|&label| is_primary(label)) else {
         return;
-    }
+    };
     let state = app.state::<MenuState>();
     let mut inner = state.lock();
-    inner.front = Some(label.to_owned());
+    inner.front = Some(label);
     inner.refresh();
 }
 
 /// Records whether this reader can run Read Aloud.
-pub fn reader_speech(app: &AppHandle, label: String, available: bool) {
+pub fn reader_speech(app: &AppHandle, label: WindowLabel, available: bool) {
     let state = app.state::<MenuState>();
     let mut inner = state.lock();
     if available {
@@ -307,27 +310,31 @@ pub fn reader_speech(app: &AppHandle, label: String, available: bool) {
 /// Forgets a closed window: a closed main window can't run commands, and a
 /// closed reader can't be in front.
 pub fn closed(app: &AppHandle, label: &str) {
+    let Some(label) = WindowLabel::parse(label) else {
+        return;
+    };
     {
         let state = app.state::<MenuState>();
         let mut inner = state.lock();
-        if label == MAIN {
+        if label == WindowLabel::Main {
             inner.main.clear();
         }
-        inner.speech_readers.remove(label);
-        if inner.front.as_deref() == Some(label) {
+        inner.speech_readers.remove(&label);
+        if inner.front == Some(label) {
             inner.front = None;
         }
         inner.refresh();
     }
     #[cfg(not(target_os = "macos"))]
-    if label == MAIN || label.starts_with(READER_PREFIX) {
+    if is_primary(label) {
         let has_primary = app
             .webview_windows()
             .keys()
-            .any(|other| other != label && (other == MAIN || other.starts_with(READER_PREFIX)));
+            .filter_map(|other| WindowLabel::parse(other))
+            .any(|other| other != label && is_primary(other));
         if !has_primary {
-            for utility in [crate::app_windows::ABOUT, crate::app_windows::SETTINGS] {
-                if let Some(window) = app.get_webview_window(utility) {
+            for utility in [WindowLabel::About, WindowLabel::Settings] {
+                if let Some(window) = utility.window(app) {
                     let _ = window.close();
                 }
             }
@@ -708,8 +715,8 @@ fn focused_window(app: &AppHandle) -> Option<tauri::WebviewWindow> {
     {
         return Some(window);
     }
-    let front = app.state::<MenuState>().lock().front.clone();
-    front.and_then(|label| app.get_webview_window(&label))
+    let front = app.state::<MenuState>().lock().front;
+    front.and_then(|label| label.window(app))
 }
 
 #[allow(clippy::needless_pass_by_value)]
@@ -767,11 +774,7 @@ pub fn run(app: &AppHandle, id: &str) {
         ("help.issue", _) => open_url(app, &format!("{REPOSITORY}/issues/new")),
         (_, Some(Reader)) => to_reader(app, id),
         (_, Some(Front)) => {
-            let reader = app
-                .state::<MenuState>()
-                .lock()
-                .reader_in_front()
-                .map(str::to_owned);
+            let reader = app.state::<MenuState>().lock().reader_in_front();
             match reader {
                 Some(_) => to_reader(app, id),
                 None => to_main(app, id),
@@ -784,17 +787,13 @@ pub fn run(app: &AppHandle, id: &str) {
 
 fn to_main(app: &AppHandle, id: &str) {
     let _ = show_library(app);
-    COMMAND.emit_to(app, MAIN, &id.to_owned());
+    COMMAND.emit_to(app, WindowLabel::Main, &id.to_owned());
 }
 
 fn to_reader(app: &AppHandle, id: &str) {
-    let label = app
-        .state::<MenuState>()
-        .lock()
-        .reader_in_front()
-        .map(str::to_owned);
+    let label = app.state::<MenuState>().lock().reader_in_front();
     if let Some(label) = label {
-        reader_events::push_command(app, &label, id);
+        reader_events::push_command(app, label, id);
     }
 }
 
@@ -867,11 +866,11 @@ mod tests {
     fn book_commands_go_to_the_reader_in_front_only() {
         let mut inner = Inner::default();
         assert!(!inner.state("book.back", Reader).enabled);
-        inner.front = Some("reader-3".into());
+        inner.front = WindowLabel::parse("reader-3");
         assert!(inner.state("book.back", Reader).enabled);
         // Find goes to the reader in front, whatever the main window says.
         assert!(inner.state("edit.find", Front).enabled);
-        inner.front = Some(MAIN.into());
+        inner.front = Some(WindowLabel::Main);
         assert!(!inner.state("book.back", Reader).enabled);
         assert!(!inner.state("edit.find", Front).enabled);
         inner.main.insert(
@@ -889,14 +888,15 @@ mod tests {
         let mut inner = Inner::default();
         for (label, reader) in [
             ("reader-3", true),
-            ("reader-x", true),
-            ("reader-", true),
+            // Not labels Parallax makes.
+            ("reader-x", false),
+            ("reader-", false),
             ("reader", false),
             ("Reader-3", false),
             ("main", false),
             ("settings", false),
         ] {
-            inner.front = Some(label.into());
+            inner.front = WindowLabel::parse(label);
             assert_eq!(inner.state("book.back", Reader).enabled, reader, "{label}");
         }
     }

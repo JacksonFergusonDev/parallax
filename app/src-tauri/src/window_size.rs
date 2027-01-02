@@ -2,7 +2,7 @@
 
 use tauri::Manager;
 
-use crate::app_windows::MAIN;
+use crate::app_windows::WindowLabel;
 
 /// Versioned saved geometry: existing installs get the fitted width once,
 /// then subsequent launches restore the user's chosen size and position.
@@ -35,7 +35,7 @@ pub fn size_first_window(app: &tauri::App) -> tauri::Result<()> {
     {
         return Ok(());
     }
-    let Some(window) = app.get_webview_window(MAIN) else {
+    let Some(window) = WindowLabel::Main.window(app) else {
         return Ok(());
     };
     let monitor = match window.current_monitor()? {

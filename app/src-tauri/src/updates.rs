@@ -22,7 +22,7 @@ use tauri::{AppHandle, Manager, State};
 use tauri_plugin_dialog::{DialogExt, MessageDialogKind};
 use tauri_plugin_updater::{Update, UpdaterExt};
 
-use crate::app_windows::{self, MAIN};
+use crate::app_windows::{self, WindowLabel};
 use crate::blocking::blocking;
 use crate::error::{CmdResult, err};
 use crate::events::Event;
@@ -176,7 +176,7 @@ pub async fn check(app: &AppHandle, asked: Check) {
             if manual {
                 let _ = app_windows::show_library(app);
             }
-            AVAILABLE.emit_to(app, MAIN, &available);
+            AVAILABLE.emit_to(app, WindowLabel::Main, &available);
         }
         Ok(None) if manual => {
             let version = app.package_info().version.to_string();
@@ -232,7 +232,7 @@ pub async fn update_install(app: AppHandle, pending: State<'_, Pending>) -> CmdR
         .download_and_install(
             |chunk, total| {
                 downloaded += chunk as u64;
-                PROGRESS.emit_to(&app, MAIN, &Progress { downloaded, total });
+                PROGRESS.emit_to(&app, WindowLabel::Main, &Progress { downloaded, total });
             },
             || {},
         )

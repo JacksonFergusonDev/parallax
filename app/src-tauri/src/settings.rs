@@ -8,9 +8,9 @@ use std::path::PathBuf;
 use parallax_core::settings::ReaderSettings;
 use parallax_device_kobo::{BackupPolicy, backups_size, delete_all_backups};
 use serde::{Deserialize, Serialize};
-use tauri::{AppHandle, Manager, State, WebviewUrl, WebviewWindowBuilder};
+use tauri::{AppHandle, State, WebviewUrl, WebviewWindowBuilder};
 
-use crate::app_windows::SETTINGS;
+use crate::app_windows::WindowLabel;
 use crate::blocking::blocking;
 use crate::error::{CmdResult, err};
 use crate::preferences;
@@ -154,20 +154,24 @@ pub async fn reader_settings_set(app: AppHandle, settings: ReaderSettings) -> Cm
 
 /// Opens the Settings window, or brings it forward.
 pub fn open_window(app: &AppHandle) -> tauri::Result<()> {
-    if let Some(window) = app.get_webview_window(SETTINGS) {
+    if let Some(window) = WindowLabel::Settings.window(app) {
         window.unminimize()?;
         return window.set_focus();
     }
     #[cfg_attr(target_os = "macos", allow(unused_variables))]
-    let window = WebviewWindowBuilder::new(app, SETTINGS, WebviewUrl::App("settings.html".into()))
-        .title("Settings")
-        .inner_size(680.0, 600.0)
-        .min_inner_size(560.0, 460.0)
-        .minimizable(false)
-        .maximizable(false)
-        // Shown once its settings are on screen, like the main window.
-        .visible(false)
-        .build()?;
+    let window = WebviewWindowBuilder::new(
+        app,
+        WindowLabel::Settings.to_string(),
+        WebviewUrl::App("settings.html".into()),
+    )
+    .title("Settings")
+    .inner_size(680.0, 600.0)
+    .min_inner_size(560.0, 460.0)
+    .minimizable(false)
+    .maximizable(false)
+    // Shown once its settings are on screen, like the main window.
+    .visible(false)
+    .build()?;
     #[cfg(not(target_os = "macos"))]
     let _ = window.remove_menu();
     Ok(())

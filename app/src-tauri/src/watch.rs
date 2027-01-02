@@ -9,7 +9,7 @@ use parallax_core::settings::{WATCH_FOLDER, WATCH_FOLDER_TRASH};
 use parallax_core::watch::Watcher;
 use tauri::{AppHandle, Manager, State};
 
-use crate::app_windows;
+use crate::app_windows::WindowLabel;
 use crate::blocking::blocking;
 use crate::error::{CmdResult, err};
 use crate::events::Event;
@@ -44,7 +44,7 @@ pub fn start(app: &AppHandle) -> tauri::Result<()> {
                 };
                 let found = watcher.scan(&folder);
                 if !found.is_empty() {
-                    FOUND.emit_to(&app, app_windows::MAIN, &found);
+                    FOUND.emit_to(&app, WindowLabel::Main, &found);
                 }
             }
         })?;
