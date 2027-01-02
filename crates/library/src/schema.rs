@@ -189,6 +189,9 @@ const MIGRATIONS: &[&str] = &[
     "ALTER TABLE annotations ADD COLUMN source TEXT NOT NULL DEFAULT 'kobo';
      UPDATE annotations SET source = 'kindle'
          WHERE substr(bookmark_id, 1, 5) IN ('clip-', 'krds-');",
+    // 25: copies on devices known not to match their book, whenever they were
+    // sent: after going back to a snapshot.
+    "ALTER TABLE device_copies ADD COLUMN outdated INTEGER NOT NULL DEFAULT 0;",
 ];
 
 /// The schema version this build creates.

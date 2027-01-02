@@ -19,6 +19,15 @@ pub struct DeviceCopy {
     pub content_id: ContentId,
     pub sent_at: Timestamp,
     pub comic_profile: Option<String>,
+    /// Going back to a snapshot left the book unlike this copy.
+    pub outdated: bool,
+}
+
+impl DeviceCopy {
+    /// Whether the copy lacks the book as it is, changed at `modified_at`.
+    pub fn is_behind(&self, modified_at: &Timestamp) -> bool {
+        self.outdated || *modified_at > self.sent_at
+    }
 }
 
 impl Library {
@@ -46,7 +55,7 @@ impl Library {
 
     pub fn device_copies(&self, device_serial: &DeviceSerial) -> Result<Vec<DeviceCopy>> {
         let mut stmt = self.conn.prepare(
-            "SELECT book_id, device_serial, device_path, content_id, sent_at, comic_profile FROM device_copies WHERE device_serial = ?1",
+            "SELECT book_id, device_serial, device_path, content_id, sent_at, comic_profile, outdated FROM device_copies WHERE device_serial = ?1",
         )?;
         let copies = stmt
             .query_map([device_serial], |r| {
@@ -57,6 +66,7 @@ impl Library {
                     content_id: r.get(3)?,
                     sent_at: r.get(4)?,
                     comic_profile: r.get(5)?,
+                    outdated: r.get(6)?,
                 })
             })?
             .collect::<rusqlite::Result<_>>()?;

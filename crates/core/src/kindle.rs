@@ -103,7 +103,7 @@ pub fn books_on_device(
             .filter_map(|c| {
                 let book = library.book(c.book_id).ok()?;
                 Some(OnDevice {
-                    stale: book.modified_at > c.sent_at,
+                    stale: c.is_behind(&book.modified_at),
                     original_comic: false,
                     book_id: c.book_id,
                     device_path: c.device_path,
