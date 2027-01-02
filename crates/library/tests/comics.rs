@@ -6,7 +6,8 @@ use std::fs::{self, File};
 use std::io::{Cursor, Write};
 use std::path::{Path, PathBuf};
 
-use parallax_comic::{Cbz, Manga};
+use parallax_comic::{Cbz, ComicInfo, Manga, Role};
+use parallax_epub::Contributor;
 use parallax_library::{
     COMICS_KIND, Direction, Error, Format, ImportOutcome, Kind, Library, SnapshotOp,
 };
@@ -308,4 +309,129 @@ fn an_odd_default_kind_is_manga() {
             "{value:?}"
         );
     }
+}
+
+/// Imports a comic with this ComicInfo, edits its authors and its
+/// contributors (as `(name, role)`), and reads back the exported ComicInfo.
+fn exported(
+    info: &str,
+    authors: Option<&[&str]>,
+    contributors: Option<&[(&str, &str)]>,
+) -> ComicInfo {
+    let dir = tempfile::tempdir().unwrap();
+    let mut lib = Library::open(dir.path().join("lib")).unwrap();
+    let book = added(lib.import(&cbz(dir.path(), "x.cbz", Some(info))).unwrap());
+    if authors.is_some() || contributors.is_some() {
+        let mut edit = book.edit();
+        if let Some(authors) = authors {
+            edit.authors = authors.iter().map(|&a| a.to_owned()).collect();
+        }
+        if let Some(contributors) = contributors {
+            edit.contributors = Some(
+                contributors
+                    .iter()
+                    .map(|&(name, role)| Contributor {
+                        name: name.to_owned(),
+                        role: role.into(),
+                    })
+                    .collect(),
+            );
+        }
+        lib.update(book.id, &edit).unwrap();
+    }
+    let out = dir.path().join("out.cbz");
+    lib.export(book.id, &out).unwrap();
+    Cbz::open(&out).unwrap().comic_info().unwrap().clone()
+}
+
+/// The credit fields a ComicInfo has, as `(field, names)`.
+fn credit_fields(info: &ComicInfo) -> Vec<(&'static str, &str)> {
+    Role::ALL
+        .into_iter()
+        .filter_map(|role| Some((role.field(), info.get(role.field())?)))
+        .collect()
+}
+
+#[test]
+fn an_unedited_comic_keeps_its_credits_as_written() {
+    for info in [
+        "<ComicInfo><Writer>W</Writer><Penciller>W, Q</Penciller><Inker>I, W</Inker>\
+         <Colorist>C,D</Colorist><Letterer>L</Letterer><CoverArtist>W</CoverArtist>\
+         <Editor>W</Editor><Translator>T One, T Two</Translator></ComicInfo>",
+        // With no writer the penciller is the author, and stays the penciller.
+        "<ComicInfo><Penciller>P</Penciller><Inker>P, I</Inker></ComicInfo>",
+        "<ComicInfo><Writer>Urasawa, Naoki</Writer><Editor>E, E</Editor></ComicInfo>",
+    ] {
+        let original = ComicInfo::parse(info).unwrap();
+        assert_eq!(
+            credit_fields(&exported(info, None, None)),
+            credit_fields(&original),
+            "{info}"
+        );
+    }
+}
+
+#[test]
+fn removing_everyone_in_a_role_removes_the_field() {
+    let info = "<ComicInfo><Writer>W</Writer><Penciller>P</Penciller><Inker>I</Inker>\
+                <Colorist>C</Colorist><Letterer>L</Letterer><CoverArtist>V</CoverArtist>\
+                <Editor>E</Editor><Translator>T One, T Two</Translator></ComicInfo>";
+    assert_eq!(
+        credit_fields(&exported(info, None, Some(&[]))),
+        [("Writer", "W")]
+    );
+}
+
+#[test]
+fn removed_names_stay_removed_and_hidden_author_credits_stay() {
+    let info = "<ComicInfo><Writer>W</Writer><Penciller>W, Q, R</Penciller><Inker>W, I, Q</Inker>\
+                <Letterer>W, L, M</Letterer><Editor>W</Editor><Translator>T, U</Translator></ComicInfo>";
+    // Removes Q, L and T.
+    let left = [("R", "art"), ("I", "art"), ("M", "ctb"), ("U", "trl")];
+    assert_eq!(
+        credit_fields(&exported(info, None, Some(&left))),
+        [
+            ("Writer", "W"),
+            ("Penciller", "W, R"),
+            ("Inker", "W, I"),
+            ("Letterer", "W, M"),
+            ("Editor", "W"),
+            ("Translator", "U"),
+        ]
+    );
+}
+
+#[test]
+fn added_and_moved_names_go_in_their_new_fields() {
+    let info = "<ComicInfo><Writer>W</Writer><Penciller>P</Penciller><Inker>I</Inker>\
+                <Editor>W</Editor><Translator>T</Translator></ComicInfo>";
+    // Adds an artist, an illustrator and a second editor, and makes T a
+    // colourist.
+    let edited = [
+        ("P", "art"),
+        ("I", "art"),
+        ("N", "art"),
+        ("O", "ill"),
+        ("E", "edt"),
+        ("T", "clr"),
+    ];
+    assert_eq!(
+        credit_fields(&exported(info, None, Some(&edited))),
+        [
+            ("Writer", "W"),
+            ("Penciller", "P, N, O"),
+            ("Inker", "I"),
+            ("Colorist", "T"),
+            ("Editor", "W, E"),
+        ]
+    );
+}
+
+#[test]
+fn renaming_an_author_who_is_the_penciller_replaces_them() {
+    let info = "<ComicInfo><Penciller>Old</Penciller><Inker>Old, I</Inker></ComicInfo>";
+    assert_eq!(
+        credit_fields(&exported(info, Some(&["New"]), None)),
+        [("Writer", "New"), ("Inker", "I")]
+    );
 }

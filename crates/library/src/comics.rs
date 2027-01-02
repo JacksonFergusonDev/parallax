@@ -247,9 +247,70 @@ impl Library {
     }
 }
 
+/// Names as one ComicInfo field, or `None` for no one.
+fn joined<'a>(names: impl IntoIterator<Item = &'a str>) -> Option<String> {
+    let names: Vec<&str> = names.into_iter().collect();
+    (!names.is_empty()).then(|| names.join(", "))
+}
+
+/// The library's authors and contributors as ComicInfo's credit fields. A
+/// field is rewritten only when who is in it has changed, so a comic nobody
+/// edited keeps its credits as written. `info` is the comic's own ComicInfo.
+fn apply_credits(book: &Book, info: &mut ComicInfo) {
+    let imported = comic_meta(Some(info), &book.original_name);
+    let original = info.credits();
+    if book.authors != imported.authors {
+        info.set(
+            "Writer",
+            joined(book.authors.iter().map(String::as_str)).as_deref(),
+        );
+    }
+    // Contributors the library never read stay as they are.
+    let Some(contributors) = book.contributors.as_deref() else {
+        return;
+    };
+    // Import doesn't list an author again as a contributor, so the library
+    // can't say they were removed from another field. A penciller standing in
+    // for a missing writer goes once they're no longer an author.
+    let has_writer = original.iter().any(|c| c.role == Role::Writer);
+    let hidden = |name: &str| {
+        imported.authors.iter().any(|a| a == name)
+            && (has_writer || book.authors.iter().any(|a| a == name))
+    };
+    for role in Role::ALL {
+        let Some(marc) = marc_role(role) else {
+            continue;
+        };
+        let in_role = |c: &&Contributor| {
+            c.role == marc || marc == MarcRole::Artist && c.role == MarcRole::Illustrator
+        };
+        let listed =
+            |list: &[Contributor], name: &str| list.iter().filter(in_role).any(|c| c.name == name);
+        let was: Vec<&str> = original
+            .iter()
+            .filter(|c| c.role == role)
+            .map(|c| c.name.as_str())
+            .collect();
+        let mut names = was.clone();
+        names.retain(|name| listed(contributors, name) || hidden(name));
+        // Inkers and letterers only lose names: new artists are pencillers,
+        // and `ctb` is any contributor, not just a letterer.
+        if !matches!(role, Role::Inker | Role::Letterer) {
+            for c in contributors.iter().filter(in_role) {
+                let name = c.name.as_str();
+                if !listed(&imported.contributors, name) && !names.contains(&name) {
+                    names.push(name);
+                }
+            }
+        }
+        if names != was {
+            info.set(role.field(), joined(names).as_deref());
+        }
+    }
+}
+
 /// The library's metadata as ComicInfo fields.
 fn apply_to_comic_info(book: &Book, info: &mut ComicInfo) {
-    let joined = |v: Vec<&str>| (!v.is_empty()).then(|| v.join(", "));
     info.set("Title", Some(&book.title));
     info.set("Series", book.series.as_deref());
     // A whole number is a volume; anything else (12.5) an issue or chapter.
@@ -259,33 +320,7 @@ fn apply_to_comic_info(book: &Book, info: &mut ComicInfo) {
     } else {
         info.set("Number", index);
     }
-    let contributors = book.contributors.as_deref().unwrap_or_default();
-    let by = |roles: &[MarcRole]| {
-        joined(
-            contributors
-                .iter()
-                .filter(|c| roles.iter().any(|role| c.role == *role))
-                .map(|c| c.name.as_str())
-                .collect(),
-        )
-    };
-    info.set(
-        "Writer",
-        joined(book.authors.iter().map(String::as_str).collect()).as_deref(),
-    );
-    if let Some(artists) = by(&[MarcRole::Artist, MarcRole::Illustrator]) {
-        info.set("Penciller", Some(&artists));
-    }
-    for (field, role) in [
-        ("Colorist", MarcRole::Colourist),
-        ("CoverArtist", MarcRole::CoverDesigner),
-        ("Editor", MarcRole::Editor),
-        ("Translator", MarcRole::Translator),
-    ] {
-        if let Some(names) = by(&[role]) {
-            info.set(field, Some(&names));
-        }
-    }
+    apply_credits(book, info);
     info.set("Summary", book.description.as_deref());
     if info.get("Web").is_none()
         && let Some(source) = book
@@ -299,7 +334,7 @@ fn apply_to_comic_info(book: &Book, info: &mut ComicInfo) {
     info.set("LanguageISO", book.language.as_deref());
     info.set(
         "Genre",
-        joined(book.tags.iter().map(String::as_str).collect()).as_deref(),
+        joined(book.tags.iter().map(String::as_str)).as_deref(),
     );
     info.set(
         "Manga",

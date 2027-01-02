@@ -4,6 +4,7 @@ What changed in each release of Parallax, for people using it. The release workf
 
 ## Unreleased
 
+- **Credits you remove from a comic stay removed when you export it.** Removing everyone in a role, such as both translators, used to leave their names in the exported CBZ, and so did removing an inker or letterer. A comic whose credits you haven’t changed now keeps them as they were written.
 - **`parallax-cli --json` works on every command.** `library add`, `edit`, `rm`, `snapshots`, `restore`, `annotations`, `reconcile`, `rules`, `setting`, `cover`, `export` and `upscale`, and changes made with `kobo`, used to print plain text. Each now prints JSON and nothing else, so a script can read it.
 - `parallax-cli library enhance --apply --json` now saves the changes. Before, it only showed them. `library genres --apply --json` prints just what changed.
 - `parallax-cli library rules preview` lists books that share a title in the same order every time.
