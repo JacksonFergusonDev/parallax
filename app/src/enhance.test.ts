@@ -122,4 +122,41 @@ describe("enhance selection", () => {
       ],
     );
   });
+
+  it.each([
+    ["metron", "Metron"],
+    ["mangainfo", "Mangainfo"],
+  ] as const)(
+    "keeps a %s record only with something it credits",
+    (catalog, name) => {
+      const record = { catalog, url: "u", issue_id: null };
+      const proposal: Proposal = {
+        book_id: bookId(5),
+        authors: { names: ["A"], sources: [name], confident: false },
+        series: { name: "S", index: "1", source: name, confident: false },
+        genres: [
+          { name: "Fantasy", sources: [name], confident: false },
+          { name: "Humor", sources: ["Open Library"], confident: false },
+        ],
+        problems: [],
+        record,
+      };
+      const accept = (choice: Partial<Record<"authors" | "series", true>>) =>
+        toAccepted(
+          [proposal],
+          new Map([
+            [bookId(5), { series: false, genres: new Set(), ...choice }],
+          ]),
+        )[0]?.record;
+      expect(accept({ authors: true })).toEqual(record);
+      expect(accept({ series: true })).toEqual(record);
+      const genre = (picked: string) =>
+        toAccepted(
+          [proposal],
+          new Map([[bookId(5), { series: false, genres: new Set([picked]) }]]),
+        )[0].record;
+      expect(genre("Fantasy")).toEqual(record);
+      expect(genre("Humor")).toBeUndefined();
+    },
+  );
 });

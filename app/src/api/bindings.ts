@@ -205,6 +205,12 @@ export interface SettingValues {
 /** The settings `setting_get` and `setting_set` take. */
 export type SettingKey = keyof SettingValues;
 
+/** What each comic catalogue is called, and the scheme of a book's link to it. */
+export interface Catalogs {
+	mangainfo: { name: "Mangainfo"; scheme: "mangainfo-url" };
+	metron: { name: "Metron"; scheme: "metron-url" };
+}
+
 export type AboutInfo = {
 	version: string,
 	theme: AppTheme,
@@ -214,14 +220,14 @@ export type AboutInfo = {
 export type Accepted = {
 	book_id: BookId,
 	authors?: string[],
-	author_sources?: string[],
+	author_sources?: Recorded<MetadataSource>[],
 	series?: [string, string | null] | null,
 	genres: string[],
 	details?: ComicDetailsInput | null,
 	record?: CatalogRecordInput | null,
-	series_source?: string | null,
-	genre_sources?: { [key in string]: string[] },
-	details_source?: string | null,
+	series_source?: Recorded<MetadataSource> | null,
+	genre_sources?: { [key in string]: Recorded<MetadataSource>[] },
+	details_source?: Recorded<MetadataSource> | null,
 };
 
 /** A highlight, note or bookmark copied from a device. */
@@ -435,6 +441,7 @@ export type Capabilities = {
 	reading_time: boolean,
 };
 
+/** An online catalogue of comics. */
 export type Catalog = "mangainfo" | "metron";
 
 export type CatalogBook = {
@@ -520,7 +527,7 @@ export type ContentId = string & Brand<"ContentId">;
  */
 export type Contributor = {
 	name: string,
-	role: string,
+	role: Recorded<MarcRole>,
 };
 
 export type CoverCandidate = {
@@ -1329,6 +1336,12 @@ export type ManagedBook = {
 	writes: number,
 };
 
+/**
+ * The MARC relator codes Parallax names, for what a contributor did.
+ * Books carry others, which are kept as they are.
+ */
+export type MarcRole = "trl" | "ill" | "edt" | "art" | "clr" | "nrt" | "aui" | "aft" | "cov" | "pht" | "ann" | "ctb";
+
 export type Measure = "narrow" | "medium" | "wide";
 
 /** What a window says about one of its commands. */
@@ -1353,7 +1366,17 @@ export type MetadataEdit = {
 
 export type MetadataField = "authors" | "contributors" | "series" | "series_index" | "tags" | "publisher" | "description";
 
-export type MetadataOrigin = { kind: "manual" } | { kind: "lookup"; sources: string[] };
+export type MetadataOrigin = { kind: "manual" } | { kind: "lookup"; sources: Recorded<MetadataSource>[] };
+
+/**
+ * Where something known about a book came from. The text is what's
+ * shown, and what's saved in the library, so it never changes.
+ */
+export type MetadataSource = "Wikidata" | "Open Library" | "Google Books" | "Apple Books" | "Mangainfo" | "Metron" |
+/** The series a connected Kobo shows. */
+"Kobo" |
+/** The folder a book sits in on a Kobo. */
+"Kobo folder" | "File name" | "Same series in your library";
 
 /** A database entry whose file is gone, or a file the database doesn't list. */
 export type Mismatch = {
@@ -1439,7 +1462,7 @@ export type Proposal = {
 export type ProposedAuthors = {
 	names: string[],
 	/** Where they came from: "Apple Books", "Same series in your library"… */
-	sources: string[],
+	sources: MetadataSource[],
 	confident: boolean,
 };
 
@@ -1449,12 +1472,12 @@ export type ProposedDetails = {
 	 * Where a book's description came from: "Apple Books"… Comics name
 	 * their catalog record instead.
 	 */
-	source?: string,
+	source?: MetadataSource,
 } & ComicDetails;
 
 export type ProposedGenre = {
 	name: string,
-	sources: string[],
+	sources: MetadataSource[],
 	confident: boolean,
 };
 
@@ -1462,7 +1485,7 @@ export type ProposedSeries = {
 	name: string,
 	index: string | null,
 	/** Where it came from: "Kobo", "Wikidata"… */
-	source: string,
+	source: MetadataSource,
 	/** Selected by default. */
 	confident: boolean,
 };
@@ -1656,8 +1679,12 @@ export type Reconciled = {
 };
 
 /**
- * Something read from a file another version of Parallax may have written: a
- * `T`, or the text of one this version doesn't know, which is kept as it is.
+ * Something read from a file that another version of Parallax, or something
+ * else, may have written: a `T`, or the text of one this version doesn't
+ * know, which is kept as it is.
+ *
+ * Reading it also takes serde's map form of a known unit variant, such as
+ * `{"trl": null}`, which Parallax never writes.
  */
 export type Recorded<T> = T | string;
 

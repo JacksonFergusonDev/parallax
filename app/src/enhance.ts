@@ -1,6 +1,7 @@
 // Selection state for reviewing series and genre proposals.
 import type { Accepted, BookId, DeviceAddress, Proposal } from "./api/bindings";
 import { enhancePropose } from "./api/metadata";
+import { CATALOGS } from "./catalogs";
 
 /** What's ticked for one book. */
 export interface Choice {
@@ -129,15 +130,20 @@ export function toAccepted(proposals: Proposal[], sel: Selection): Accepted[] {
     const details = c.details ? p.details : undefined;
     const authors = c.authors ? p.authors : undefined;
     if (!authors && !series && !genres.length && !details) return [];
-    const label = p.record?.catalog === "mangainfo" ? "Mangainfo" : "Metron";
+    const catalog = p.record && CATALOGS[p.record.catalog].name;
+    // The catalogue's record goes with anything taken from it.
     const record =
-      p.record &&
+      catalog &&
       (details ||
-        authors?.sources.includes(label) ||
-        (series && p.series?.source === label) ||
-        p.genres.some((g) => c.genres.has(g.name) && g.sources.includes(label)))
+        authors?.sources.includes(catalog) ||
+        (series && p.series?.source === catalog) ||
+        p.genres.some(
+          (g) => c.genres.has(g.name) && g.sources.includes(catalog),
+        ))
         ? p.record
         : undefined;
+    const detailsSource =
+      details && (details.source ?? (record ? catalog : undefined));
     return [
       {
         book_id: p.book_id,
@@ -155,10 +161,7 @@ export function toAccepted(proposals: Proposal[], sel: Selection): Accepted[] {
             selectedGenres.map((g) => [g.name, g.sources]),
           ),
         }),
-        ...(details &&
-          (details.source ?? record) && {
-            details_source: details.source ?? label,
-          }),
+        ...(detailsSource && { details_source: detailsSource }),
       },
     ];
   });

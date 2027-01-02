@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import type { Proposal } from "./api/bindings";
+import type { Proposal, ProposedGenre } from "./api/bindings";
 import { batches, fixedLines, splitSure } from "./tuneUp";
 import { bookId, bookIds } from "./dev/ids";
 
@@ -10,7 +10,7 @@ const proposal = (over: Partial<Proposal>): Proposal => ({
   problems: [],
   ...over,
 });
-const genre = (name: string, confident: boolean) => ({
+const genre = (name: string, confident: boolean): ProposedGenre => ({
   name,
   confident,
   sources: ["Open Library"],

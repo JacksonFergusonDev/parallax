@@ -223,4 +223,35 @@ describe("EditPanel book details", () => {
     ].find((b) => b.textContent === "Save")!;
     expect(saveBtn.disabled).toBe(true);
   });
+
+  it("credits only the catalogue links, spelled exactly", async () => {
+    await show({
+      identifiers: [
+        { scheme: "isbn", value: "1" },
+        { scheme: "metron", value: "2" },
+        { scheme: "METRON-URL", value: "3" },
+        { scheme: "mangainfo-url", value: "4" },
+        { scheme: "metron-url", value: "5" },
+        { scheme: null, value: "6" },
+      ],
+    });
+    expect(
+      [...host.querySelectorAll(".metadata-source button")].map(
+        (b) => b.textContent,
+      ),
+    ).toEqual(["Data from Mangainfo", "Data from Metron", "CC BY-SA 4.0"]);
+  });
+
+  it("shows a role it doesn't know as it is", async () => {
+    await show({
+      contributors: [
+        { name: "A", role: "Free Text" },
+        { name: "B", role: "ill" },
+      ],
+    });
+    const chosen = [
+      ...host.querySelectorAll<HTMLSelectElement>('select[aria-label="Role"]'),
+    ].map((s) => s.selectedOptions[0]?.textContent);
+    expect(chosen).toEqual(["Free Text", "Illustrator"]);
+  });
 });

@@ -22,6 +22,7 @@ pub mod genres;
 use std::collections::BTreeMap;
 
 use parallax_types::Isbn;
+pub use parallax_types::MetadataSource as Source;
 use serde::Serialize;
 use serde_json::Value;
 
@@ -43,30 +44,6 @@ pub struct Options {
     /// Google Books is only asked with a key; without one its shared quota
     /// is usually exhausted.
     pub google_books_key: Option<String>,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize)]
-#[serde(rename_all = "snake_case")]
-pub enum Source {
-    Wikidata,
-    OpenLibrary,
-    GoogleBooks,
-    AppleBooks,
-    Mangainfo,
-    Metron,
-}
-
-impl Source {
-    pub fn label(self) -> &'static str {
-        match self {
-            Source::Wikidata => "Wikidata",
-            Source::OpenLibrary => "Open Library",
-            Source::GoogleBooks => "Google Books",
-            Source::AppleBooks => "Apple Books",
-            Source::Mangainfo => "Mangainfo",
-            Source::Metron => "Metron",
-        }
-    }
 }
 
 /// How sure the match to the book is: low-confidence results are shown but
@@ -148,7 +125,13 @@ pub fn lookup(fetch: &dyn Fetch, query: &Query, options: &Options) -> Lookup {
                 None => Ok(Vec::new()),
             },
             Source::AppleBooks => apple_books(fetch, query),
-            Source::Mangainfo | Source::Metron => Ok(Vec::new()),
+            // Comic catalogues are asked by `comics`, and the rest are local.
+            Source::Mangainfo
+            | Source::Metron
+            | Source::Kobo
+            | Source::KoboFolder
+            | Source::FileName
+            | Source::SameSeries => Ok(Vec::new()),
         }
     };
     let first = [Source::Wikidata, Source::OpenLibrary, Source::GoogleBooks];
@@ -275,7 +258,7 @@ fn absorb(
             hits.into_iter()
                 .filter_map(|h| match_confidence(query, &h).map(|c| (source, c, h))),
         ),
-        Err(e) => out.problems.push(format!("{}: {e}", source.label())),
+        Err(e) => out.problems.push(format!("{}: {e}", source.as_str())),
     }
 }
 

@@ -1,5 +1,5 @@
-//! Types that mean the same to the library and to every device, so that
-//! neither side has to know about the other or pass plain text between them.
+//! Types that mean the same to the library, to every device and to the crates
+//! below them, so that none has to know about another or pass plain text.
 //!
 //! The ids that are text are made from it and compared with it:
 //!
@@ -39,6 +39,7 @@
 
 mod ids;
 mod isbn;
+mod names;
 mod recorded;
 mod text_enum;
 
@@ -46,6 +47,7 @@ use serde::{Deserialize, Serialize};
 
 pub use ids::{BookId, ContentId, DevicePath, DeviceSerial, FileHash, ImageId};
 pub use isbn::{BookCode, Isbn};
+pub use names::{Catalog, MarcRole, MetadataSource};
 pub use recorded::Recorded;
 pub use text_enum::TextEnum;
 

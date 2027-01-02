@@ -8,9 +8,10 @@ license.workspace = true
 
 [features]
 # Describes the types the app's windows see, for app/src/api/bindings.ts.
-bindings = ["dep:specta"]
+bindings = ["dep:specta", "parallax-types/bindings"]
 
 [dependencies]
+parallax-types.workspace = true
 quick-xml.workspace = true
 roxmltree.workspace = true
 serde.workspace = true

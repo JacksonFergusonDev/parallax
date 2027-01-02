@@ -1,57 +1,30 @@
 //! Manga series and editions from Mangainfo, and individual issues from Metron.
 
-use parallax_types::Isbn;
+pub use parallax_types::Catalog;
+use parallax_types::{Isbn, MarcRole};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use super::{Confidence, Fetch, FetchError, Hit, Lookup, SeriesFound, Source, alnum, pick_genres};
+use super::{Confidence, Fetch, FetchError, Hit, Lookup, SeriesFound, alnum, pick_genres};
 
 const MANGAINFO: &str = "https://mangainfo.com/api/v1";
 const METRON: &str = "https://metron.cloud/api/issue/";
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "bindings", derive(specta::Type))]
-#[serde(rename_all = "snake_case")]
-pub enum Catalog {
-    Mangainfo,
-    Metron,
-}
-
-impl Catalog {
-    pub fn label(self) -> &'static str {
-        self.source().label()
-    }
-
-    pub fn scheme(self) -> &'static str {
-        match self {
-            Self::Mangainfo => "mangainfo-url",
-            Self::Metron => "metron-url",
-        }
-    }
-
-    fn source(self) -> Source {
-        match self {
-            Self::Mangainfo => Source::Mangainfo,
-            Self::Metron => Source::Metron,
-        }
-    }
-
-    /// Accept only links to this provider's public records.
-    pub fn allows_url(self, url: &str) -> bool {
-        let Ok(url) = reqwest::Url::parse(url) else {
-            return false;
-        };
-        let (host, path) = match self {
-            Self::Mangainfo => ("mangainfo.com", "/series/"),
-            Self::Metron => ("metron.cloud", "/issue/"),
-        };
-        url.scheme() == "https"
-            && url.host_str() == Some(host)
-            && url.path().starts_with(path)
-            && url.username().is_empty()
-            && url.password().is_none()
-            && url.port().is_none()
-    }
+/// Accepts only links to this catalogue's public records.
+pub fn allows_url(catalog: Catalog, url: &str) -> bool {
+    let Ok(url) = reqwest::Url::parse(url) else {
+        return false;
+    };
+    let (host, path) = match catalog {
+        Catalog::Mangainfo => ("mangainfo.com", "/series/"),
+        Catalog::Metron => ("metron.cloud", "/issue/"),
+    };
+    url.scheme() == "https"
+        && url.host_str() == Some(host)
+        && url.path().starts_with(path)
+        && url.username().is_empty()
+        && url.password().is_none()
+        && url.port().is_none()
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -65,7 +38,7 @@ pub struct CatalogRecord {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Credit {
     pub name: String,
-    pub role: String,
+    pub role: MarcRole,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -199,7 +172,7 @@ pub fn mangainfo(fetch: &dyn Fetch, query: &Query<'_>) -> Result<Option<Match>, 
     }
     let saved = query
         .mangainfo_url
-        .filter(|url| Catalog::Mangainfo.allows_url(url))
+        .filter(|url| allows_url(Catalog::Mangainfo, url))
         .and_then(|url| url.strip_prefix("https://mangainfo.com/series/"))
         .and_then(|path| path.split('/').next())
         .and_then(mangainfo_slug);
@@ -238,7 +211,7 @@ pub fn mangainfo(fetch: &dyn Fetch, query: &Query<'_>) -> Result<Option<Match>, 
     let (Some(title), Some(url)) = (string(&series["title"]), string(&series["url"])) else {
         return Ok(None);
     };
-    if !Catalog::Mangainfo.allows_url(url) {
+    if !allows_url(Catalog::Mangainfo, url) {
         return Ok(None);
     }
     let authors: Vec<String> = array(&series["creators"])
@@ -292,7 +265,7 @@ pub fn mangainfo(fetch: &dyn Fetch, query: &Query<'_>) -> Result<Option<Match>, 
             .filter_map(|creator| {
                 Some(Credit {
                     name: string(&creator["name"])?.into(),
-                    role: "art".into(),
+                    role: MarcRole::Artist,
                 })
             })
             .collect(),
@@ -429,7 +402,7 @@ pub fn metron(
     let (Some(title), Some(url)) = (string(&series["name"]), string(&issue["resource_url"])) else {
         return Ok(None);
     };
-    if !Catalog::Metron.allows_url(url) {
+    if !allows_url(Catalog::Metron, url) {
         return Ok(None);
     }
     let (mut authors, mut contributors) = (Vec::new(), Vec::new());
@@ -448,17 +421,17 @@ pub fn metron(
                     }
                     continue;
                 }
-                "artist" | "penciller" | "penciler" | "inker" => "art",
-                "colorist" | "colourist" => "clr",
-                "letterer" => "ctb",
-                "cover artist" | "cover" => "cov",
-                "editor" => "edt",
-                "translator" => "trl",
+                "artist" | "penciller" | "penciler" | "inker" => MarcRole::Artist,
+                "colorist" | "colourist" => MarcRole::Colourist,
+                "letterer" => MarcRole::Contributor,
+                "cover artist" | "cover" => MarcRole::CoverDesigner,
+                "editor" => MarcRole::Editor,
+                "translator" => MarcRole::Translator,
                 _ => continue,
             };
             let credit = Credit {
                 name: name.into(),
-                role: role.into(),
+                role,
             };
             if !contributors.contains(&credit) {
                 contributors.push(credit);
@@ -595,7 +568,7 @@ mod tests {
         assert_eq!(by_cover.record, by_id.record);
         assert_eq!(by_id.confidence, Confidence::High);
         assert_eq!(by_id.authors, ["Fixture Writer"]);
-        assert_eq!(by_id.contributors[0].role, "art");
+        assert_eq!(by_id.contributors[0].role, MarcRole::Artist);
         assert!(by_id.description.is_none());
     }
 }

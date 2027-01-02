@@ -1,7 +1,7 @@
 //! Changing a book's details: by hand, from an import and from a lookup.
 
 use parallax_epub::{Contributor, Identifier, MetadataEdit};
-use parallax_types::BookId;
+use parallax_types::{BookId, MarcRole};
 use rusqlite::params;
 
 use crate::book::json;
@@ -55,7 +55,8 @@ impl Library {
                 {
                     sources.extend(previous.iter().cloned());
                 }
-                sources.sort();
+                // By name, as the ones this version doesn't know sort too.
+                sources.sort_by(|a, b| a.as_str().cmp(b.as_str()));
                 sources.dedup();
                 book.metadata_origins
                     .insert(field, MetadataOrigin::Lookup(sources));
@@ -113,9 +114,9 @@ impl Library {
                 .filter(|c| !c.name.trim().is_empty())
                 .map(|c| Contributor {
                     name: c.name.trim().to_owned(),
-                    role: match c.role.trim() {
-                        "" => "ctb".to_owned(),
-                        r => r.to_lowercase(),
+                    role: match c.role.as_str().trim() {
+                        "" => MarcRole::Contributor.into(),
+                        r => r.to_lowercase().into(),
                     },
                 })
                 .collect();

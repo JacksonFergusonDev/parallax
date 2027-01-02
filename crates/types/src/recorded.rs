@@ -2,8 +2,14 @@ use std::fmt;
 
 use serde::{Deserialize, Serialize};
 
-/// Something read from a file another version of Parallax may have written: a
-/// `T`, or the text of one this version doesn't know, which is kept as it is.
+use crate::TextEnum;
+
+/// Something read from a file that another version of Parallax, or something
+/// else, may have written: a `T`, or the text of one this version doesn't
+/// know, which is kept as it is.
+///
+/// Reading it also takes serde's map form of a known unit variant, such as
+/// `{"trl": null}`, which Parallax never writes.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "bindings", derive(specta::Type))]
 #[serde(untagged)]
@@ -15,6 +21,28 @@ pub enum Recorded<T> {
 impl<T> From<T> for Recorded<T> {
     fn from(value: T) -> Self {
         Self::Known(value)
+    }
+}
+
+impl<T: TextEnum> Recorded<T> {
+    /// The text it's saved as.
+    pub fn as_str(&self) -> &str {
+        match self {
+            Self::Known(value) => value.text(),
+            Self::Other(text) => text,
+        }
+    }
+}
+
+impl<T: TextEnum> From<String> for Recorded<T> {
+    fn from(text: String) -> Self {
+        T::from_text(&text).map_or(Self::Other(text), Self::Known)
+    }
+}
+
+impl<T: TextEnum> From<&str> for Recorded<T> {
+    fn from(text: &str) -> Self {
+        T::from_text(text).map_or_else(|| Self::Other(text.to_owned()), Self::Known)
     }
 }
 

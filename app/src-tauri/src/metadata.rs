@@ -94,11 +94,11 @@ pub async fn enhance_apply(
 
 #[tauri::command]
 pub fn open_metadata_source(app: AppHandle, url: String) -> CmdResult<()> {
-    use parallax_metadata::comics::Catalog;
+    use parallax_metadata::comics::{Catalog, allows_url};
 
-    if ![Catalog::Mangainfo, Catalog::Metron]
+    if !Catalog::ALL
         .iter()
-        .any(|catalog| catalog.allows_url(&url))
+        .any(|&catalog| allows_url(catalog, &url))
         && url != "https://creativecommons.org/licenses/by-sa/4.0/"
     {
         return Err("Unknown metadata source".into());

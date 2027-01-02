@@ -7,6 +7,7 @@ use parallax_comic::prepare::{Metadata, Options, Prepared, Profile, Spreads, fit
 use parallax_device::{Screen, ScreenSource};
 use parallax_epub::Cover;
 use parallax_library::{Book, BookSource, Direction, Library};
+use parallax_metadata::comics::{Catalog, allows_url};
 
 use crate::settings::{
     COMIC_AUTOCONTRAST, COMIC_COLOUR_CONTRAST, COMIC_COLOUR_SEPARATION, COMIC_CROP, COMIC_DITHER,
@@ -87,7 +88,7 @@ impl ComicTarget {
             .contributors
             .iter()
             .flatten()
-            .map(|credit| (credit.name.clone(), credit.role.clone()))
+            .map(|credit| (credit.name.clone(), credit.role.as_str().to_owned()))
             .collect();
         let custom_cover = if book.custom_cover {
             source.cover()?
@@ -104,14 +105,8 @@ impl ComicTarget {
             language: book.language.as_deref(),
             description: book.description.as_deref(),
             source: book.identifiers.iter().find_map(|identifier| {
-                let catalog = match identifier.scheme.as_deref()? {
-                    "mangainfo-url" => parallax_metadata::comics::Catalog::Mangainfo,
-                    "metron-url" => parallax_metadata::comics::Catalog::Metron,
-                    _ => return None,
-                };
-                catalog
-                    .allows_url(&identifier.value)
-                    .then_some(identifier.value.as_str())
+                let catalog = Catalog::from_scheme(identifier.scheme.as_deref()?)?;
+                allows_url(catalog, &identifier.value).then_some(identifier.value.as_str())
             }),
             modified: &modified,
             custom_cover: custom_cover.as_deref(),
@@ -227,5 +222,69 @@ mod tests {
         let o = options(&library);
         assert_eq!((o.colour_separation, o.midtone_darkening), (33, 100));
         assert_eq!(o.spreads, Spreads::KeepWhole);
+    }
+
+    /// Only a catalogue's scheme, spelled exactly, with a link to that
+    /// catalogue, names where a comic's details came from.
+    #[test]
+    fn a_comics_details_source_is_its_catalogue_link() {
+        use parallax_epub::Identifier;
+
+        let dir = tempfile::tempdir().unwrap();
+        let mut library = Library::open(dir.path().join("lib")).unwrap();
+        let path = dir.path().join("Example v1.cbz");
+        let mut zip = zip::ZipWriter::new(std::fs::File::create(&path).unwrap());
+        zip.start_file("1.png", zip::write::SimpleFileOptions::default())
+            .unwrap();
+        let mut png = std::io::Cursor::new(Vec::new());
+        image::GrayImage::from_pixel(4, 4, image::Luma([0]))
+            .write_to(&mut png, ImageFormat::Png)
+            .unwrap();
+        std::io::Write::write_all(&mut zip, png.get_ref()).unwrap();
+        zip.finish().unwrap();
+        let parallax_library::ImportOutcome::Added { book, .. } = library.import(&path).unwrap()
+        else {
+            panic!("expected a comic");
+        };
+
+        let source = |library: &mut Library, identifiers: &[(&str, &str)]| {
+            let mut edit = library.book(book.id).unwrap();
+            edit.identifiers = identifiers
+                .iter()
+                .map(|(scheme, value)| Identifier {
+                    scheme: Some((*scheme).into()),
+                    value: (*value).into(),
+                })
+                .collect();
+            let mut source = library.source(book.id).unwrap();
+            source.book = edit;
+            let mut seen = None;
+            let result = ComicTarget::with_metadata(&source, |metadata| {
+                seen = metadata.source.map(str::to_owned);
+                Err(parallax_comic::prepare::Error::NoReadablePages)
+            });
+            assert!(result.is_err());
+            seen
+        };
+        let manga = "https://mangainfo.com/series/a";
+        let comic = "https://metron.cloud/issue/a/";
+        for (identifiers, expected) in [
+            (vec![("mangainfo-url", manga)], Some(manga)),
+            (vec![("metron-url", comic)], Some(comic)),
+            (vec![("isbn", "1"), ("metron-url", comic)], Some(comic)),
+            (
+                vec![("mangainfo-url", comic), ("metron-url", comic)],
+                Some(comic),
+            ),
+            (vec![("Metron-URL", comic)], None),
+            (vec![("metron", "41")], None),
+            (vec![("url", comic)], None),
+        ] {
+            assert_eq!(
+                source(&mut library, &identifiers).as_deref(),
+                expected,
+                "{identifiers:?}"
+            );
+        }
     }
 }

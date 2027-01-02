@@ -5,6 +5,7 @@ use std::path::Path;
 use parallax_core::enhance::{self, Accepted, DeviceClues};
 use parallax_library::{ImportOutcome, Library, MetadataField, MetadataOrigin};
 use parallax_metadata::{Fetch, FetchError};
+use parallax_types::MetadataSource;
 
 /// Wikidata and Open Library know nothing; Apple Books has the book.
 struct AppleOnly;
@@ -49,7 +50,7 @@ fn a_book_without_a_description_gets_one() {
     let proposal = propose(&books, &library);
     let details = proposal.details.as_ref().unwrap();
     assert!(details.confident);
-    assert_eq!(details.source.as_deref(), Some("Apple Books"));
+    assert_eq!(details.source, Some(MetadataSource::AppleBooks));
     assert_eq!(
         details.values.description.as_deref(),
         Some("<b>A test.</b> Of descriptions.")
@@ -61,7 +62,7 @@ fn a_book_without_a_description_gets_one() {
         &mut library,
         &[Accepted {
             details: Some(details.values.clone()),
-            details_source: details.source.clone(),
+            details_source: details.source.map(Into::into),
             ..Accepted::none(books[0].id)
         }],
     )

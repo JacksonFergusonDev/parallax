@@ -8,7 +8,7 @@ license.workspace = true
 
 [features]
 # Describes the types the app's windows see, for app/src/api/bindings.ts.
-bindings = ["dep:specta"]
+bindings = ["dep:specta", "parallax-types/bindings"]
 
 [dependencies]
 chrono.workspace = true
