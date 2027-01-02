@@ -50,12 +50,15 @@ fn record_progress(
         };
         let chapter = chapters.get(&book.id).map(String::as_str);
         let last_read = book.last_read.map(Timestamp::rfc3339);
+        // The same report again is saved if the copy has been sent since, so
+        // that it counts as coming after that send (see `seen_since`).
         let unchanged = library
             .reading(copy.book_id)
             .ok()
             .flatten()
             .is_some_and(|r| {
                 r.device_serial == *serial
+                    && seen_since(&r.seen_at, &copy.sent_at)
                     && r.status == book.read_status
                     && r.percent == book.percent_read
                     && r.last_read == last_read
