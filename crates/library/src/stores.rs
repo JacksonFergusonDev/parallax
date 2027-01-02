@@ -6,7 +6,7 @@ use std::collections::HashSet;
 
 use parallax_epub::positions::HighlightLocation;
 use parallax_types::{
-    AnnotationKind, BookId, DeviceKind, DeviceSerial, ReadStatus, int_id, text_enum,
+    AnnotationKind, BookId, DeviceKind, DeviceSerial, ReadStatus, Timestamp, int_id, text_enum,
 };
 use rusqlite::{OptionalExtension, params};
 use serde::{Deserialize, Serialize};
@@ -29,8 +29,8 @@ pub struct Annotation {
     pub chapter: Option<String>,
     /// Reading order within the book.
     pub position: f64,
-    pub created: Option<String>,
-    pub modified: Option<String>,
+    pub created: Option<Timestamp>,
+    pub modified: Option<Timestamp>,
     /// False once it's been deleted on the device.
     pub on_device: bool,
     #[serde(skip)]
@@ -55,13 +55,26 @@ pub struct Reading {
     pub device_serial: DeviceSerial,
     pub status: ReadStatus,
     pub percent: u8,
-    pub last_read: Option<String>,
+    pub last_read: Option<Timestamp>,
     pub time_spent_secs: Option<u64>,
     /// Where the book was open on the device (Nickel's ChapterIDBookmarked).
     #[serde(skip)]
     pub chapter: Option<String>,
     /// When the app read it from the device.
-    pub seen_at: String,
+    pub seen_at: Timestamp,
+}
+
+/// Reading progress a device has just reported, to be saved; [`Reading`] once
+/// the library has noted when.
+#[derive(Debug, Clone, PartialEq)]
+pub struct NewReading {
+    pub device_serial: DeviceSerial,
+    pub status: ReadStatus,
+    pub percent: u8,
+    pub last_read: Option<Timestamp>,
+    pub time_spent_secs: Option<u64>,
+    /// Where the book was open on the device.
+    pub chapter: Option<String>,
 }
 
 pub(crate) fn reading_from_row(r: &rusqlite::Row) -> rusqlite::Result<Reading> {
@@ -132,8 +145,8 @@ pub struct ReaderHighlight {
     pub text: String,
     pub note: Option<String>,
     pub color: HighlightColor,
-    pub created_at: String,
-    pub updated_at: String,
+    pub created_at: Timestamp,
+    pub updated_at: Timestamp,
 }
 
 /// What the reader sends to make or change a highlight.
@@ -223,7 +236,7 @@ impl Library {
     }
 
     /// When the reader's place in a book was last saved, as RFC 3339.
-    pub fn reader_position_saved_at(&self, book_id: BookId) -> Result<Option<String>> {
+    pub fn reader_position_saved_at(&self, book_id: BookId) -> Result<Option<Timestamp>> {
         Ok(self
             .conn
             .query_row(
@@ -240,13 +253,13 @@ impl Library {
         self.set_reader_position_at(book_id, position, &now())
     }
 
-    /// Remembers `position` as saved at `at` (RFC 3339), such as a place
+    /// Remembers `position` as saved at `at`, such as a place
     /// brought over from a device, dated when it was read there.
     pub fn set_reader_position_at(
         &self,
         book_id: BookId,
         position: &ReaderPosition,
-        at: &str,
+        at: &Timestamp,
     ) -> Result<()> {
         self.conn.execute(
             "INSERT OR REPLACE INTO reader_positions
@@ -356,9 +369,8 @@ impl Library {
         Ok(())
     }
 
-    /// Stores what a device says about a book's reading. `reading.seen_at`
-    /// is ignored: it's recorded as now.
-    pub fn record_reading(&self, book_id: BookId, reading: &Reading) -> Result<()> {
+    /// Stores what a device says about a book's reading, as seen now.
+    pub fn record_reading(&self, book_id: BookId, reading: &NewReading) -> Result<()> {
         self.conn.execute(
             "INSERT OR REPLACE INTO reading
                  (book_id, device_serial, status, percent, last_read, time_spent, seen_at, chapter)
@@ -586,7 +598,7 @@ impl Library {
     }
 
     /// The most recently saved reading statistics: (device serial, when, JSON).
-    pub fn latest_reading_stats(&self) -> Result<Option<(DeviceSerial, String, String)>> {
+    pub fn latest_reading_stats(&self) -> Result<Option<(DeviceSerial, Timestamp, String)>> {
         Ok(self
             .conn
             .query_row(

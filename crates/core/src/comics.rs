@@ -81,8 +81,10 @@ impl ComicTarget {
     ) -> Result<Prepared, SendError> {
         let book = &source.book;
         let identifier = format!("urn:parallax:comic:{}", book.id);
-        let modified = chrono::DateTime::parse_from_rfc3339(&book.modified_at)
-            .map_or_else(|_| chrono::Utc::now(), |time| time.to_utc())
+        let modified = book
+            .modified_at
+            .moment()
+            .unwrap_or_else(chrono::Utc::now)
             .to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
         let credits: Vec<_> = book
             .contributors

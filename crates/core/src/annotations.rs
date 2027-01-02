@@ -156,8 +156,8 @@ mod tests {
             custom_cover: false,
             cover_upscaled: false,
             repaired: false,
-            added_at: String::new(),
-            modified_at: String::new(),
+            added_at: "".into(),
+            modified_at: "".into(),
         };
         let items = [
             a(None, Some("Front matter."), None, true),
@@ -190,8 +190,8 @@ mod tests {
             text: "Made here.".into(),
             note: Some("Mine".into()),
             color: HighlightColor::Yellow,
-            created_at: String::new(),
-            updated_at: String::new(),
+            created_at: "".into(),
+            updated_at: "".into(),
         }];
         assert_eq!(
             markdown(&book, &[], &own),

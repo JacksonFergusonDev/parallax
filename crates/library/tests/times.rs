@@ -7,7 +7,7 @@ use std::path::Path;
 
 use parallax_library::{
     Annotation, BookId, HighlightDraft, HighlightFilter, HighlightSort, ImportOutcome, Library,
-    ReaderPosition, Reading, SnapshotOp, select_highlights,
+    NewReading, ReaderPosition, SnapshotOp, select_highlights,
 };
 use parallax_types::{AnnotationKind, DeviceKind, ReadStatus};
 use rusqlite::{Connection, params};
@@ -73,15 +73,14 @@ fn place() -> ReaderPosition {
     }
 }
 
-fn reading(serial: &str, last_read: Option<&str>) -> Reading {
-    Reading {
+fn reading(serial: &str, last_read: Option<&str>) -> NewReading {
+    NewReading {
         device_serial: serial.into(),
         status: ReadStatus::Reading,
         percent: 10,
         last_read: last_read.map(Into::into),
         time_spent_secs: None,
         chapter: None,
-        seen_at: String::new(),
     }
 }
 
@@ -176,7 +175,9 @@ fn every_form_of_time_is_read_and_saved_as_written() {
         assert_eq!(library.highlights().unwrap().len(), 2, "{form:?}");
 
         // A time handed back to be saved is saved as it was.
-        library.set_reader_position_at(id, &place(), form).unwrap();
+        library
+            .set_reader_position_at(id, &place(), &form.into())
+            .unwrap();
         let saved_at = library.reader_position_saved_at(id).unwrap().unwrap();
         assert_eq!(json(&saved_at), form);
 

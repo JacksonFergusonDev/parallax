@@ -13,7 +13,7 @@
 
 use std::collections::{BTreeSet, HashMap};
 
-use parallax_types::{AnnotationKind, BookId, DeviceKind, DeviceSerial};
+use parallax_types::{AnnotationKind, BookId, DeviceKind, DeviceSerial, Timestamp};
 use rusqlite::params;
 use serde::{Deserialize, Serialize};
 
@@ -74,8 +74,8 @@ pub struct Highlight {
     pub color: Option<HighlightColor>,
     /// Everywhere it was made, without repeats.
     pub sources: Vec<Source>,
-    pub created: Option<String>,
-    pub modified: Option<String>,
+    pub created: Option<Timestamp>,
+    pub modified: Option<Timestamp>,
     /// Whether any device still has it. `None` if no device ever did.
     pub on_device: Option<bool>,
     /// Where it comes among its book's highlights, counting from 0. It's
@@ -116,8 +116,8 @@ fn quoted(text: Option<&str>) -> Option<String> {
 /// One stored highlight, before copies of a passage are put together.
 struct Stored {
     highlight: Highlight,
-    /// The device's serial, or empty for Parallax.
-    origin: String,
+    /// The device it's from, or `None` for Parallax.
+    origin: Option<DeviceSerial>,
     /// Where it is in the units of whatever made it: a Kobo's chapter and
     /// progress, a Kindle's location, or Parallax's fraction of the book.
     at: f64,
@@ -206,7 +206,7 @@ fn cluster(copies: Vec<Stored>, text: &str) -> Vec<Vec<Stored>> {
 /// known place, give the wording and the place.
 fn combine(mut copies: Vec<Stored>) -> Option<Stored> {
     copies.sort_by(|a, b| {
-        let rank = |s: &Stored| (!s.origin.is_empty(), s.highlight.place.is_none());
+        let rank = |s: &Stored| (s.origin.is_some(), s.highlight.place.is_none());
         rank(a)
             .cmp(&rank(b))
             .then(a.at.total_cmp(&b.at))
@@ -216,7 +216,7 @@ fn combine(mut copies: Vec<Stored>) -> Option<Stored> {
     // A device's position is what orders a device's highlights.
     let device = copies
         .iter()
-        .filter(|s| !s.origin.is_empty())
+        .filter(|s| s.origin.is_some())
         .map(|s| s.at)
         .min_by(f64::total_cmp);
     let mut copies = copies.into_iter();
@@ -287,11 +287,11 @@ fn merge(into: &mut Highlight, other: Highlight) {
     into.created = [into.created.take(), other.created]
         .into_iter()
         .flatten()
-        .min_by_key(|d| sortable(d));
+        .min_by_key(sortable);
     into.modified = [into.modified.take(), other.modified]
         .into_iter()
         .flatten()
-        .max_by_key(|d| sortable(d));
+        .max_by_key(sortable);
     into.on_device = match (into.on_device, other.on_device) {
         (Some(a), Some(b)) => Some(a || b),
         (a, b) => a.or(b),
@@ -300,14 +300,14 @@ fn merge(into: &mut Highlight, other: Highlight) {
 }
 
 /// Kobo writes `2026-10-20 20:00:00.000` in places and Parallax RFC 3339.
-fn sortable(date: &str) -> String {
-    date.replace(' ', "T")
+fn sortable(date: &Timestamp) -> String {
+    date.as_str().replace(' ', "T")
 }
 
 impl Highlight {
     /// When it was made, or last changed if that's all that is known.
-    pub fn date(&self) -> Option<&str> {
-        self.created.as_deref().or(self.modified.as_deref())
+    pub fn date(&self) -> Option<&Timestamp> {
+        self.created.as_ref().or(self.modified.as_ref())
     }
 }
 
@@ -411,7 +411,7 @@ impl Library {
             Ok((
                 is_bare_bookmark(&href, note.as_deref()),
                 Stored {
-                    origin: String::new(),
+                    origin: None,
                     at: fraction,
                     highlight: Highlight {
                         key: format!("parallax:{id}"),
@@ -472,7 +472,7 @@ impl Library {
             // A marked page is only worth listing for what you wrote on it.
             let bare = kind_at(r, 13)? == AnnotationKind::Bookmark && note.is_none();
             let stored = Stored {
-                origin: serial.to_string(),
+                origin: Some(serial.clone()).filter(|s| !s.as_str().is_empty()),
                 at: r.get(6)?,
                 highlight: Highlight {
                     key: format!("device:{serial}:{id}"),

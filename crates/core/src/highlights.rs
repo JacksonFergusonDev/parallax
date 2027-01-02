@@ -17,7 +17,7 @@ use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
 use parallax_library::{Book, Highlight, HighlightColor, Source, is_page};
-use parallax_types::{BookId, FileHash};
+use parallax_types::{BookId, FileHash, Timestamp};
 use serde::Serialize;
 use sha2::{Digest, Sha256};
 use tempfile::NamedTempFile;
@@ -137,7 +137,7 @@ fn entry(out: &mut String, h: &Highlight) {
         about.push(page.to_owned());
     }
     if let Some(date) = h.date() {
-        about.push(day(date).to_owned());
+        about.push(day(date.as_str()).to_owned());
     }
     if h.on_device == Some(false) {
         about.push("removed from the device".to_owned());
@@ -273,8 +273,8 @@ pub fn csv(groups: &[BookHighlights]) -> Result<String, ::csv::Error> {
                 h.note.as_deref().unwrap_or_default(),
                 h.color.map_or("", HighlightColor::as_str),
                 &source,
-                h.created.as_deref().unwrap_or_default(),
-                h.modified.as_deref().unwrap_or_default(),
+                h.created.as_ref().map_or("", Timestamp::as_str),
+                h.modified.as_ref().map_or("", Timestamp::as_str),
                 if h.on_device == Some(false) {
                     "yes"
                 } else {

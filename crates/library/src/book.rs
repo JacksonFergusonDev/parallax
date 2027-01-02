@@ -1,7 +1,7 @@
 //! A book's details, and reading them from the database.
 
 use parallax_epub::{Contributor, Identifier, MetadataEdit};
-use parallax_types::{BookCode, BookId, Isbn};
+use parallax_types::{BookCode, BookId, Isbn, Timestamp};
 use rusqlite::{OptionalExtension, Row};
 use serde::Serialize;
 
@@ -49,8 +49,8 @@ pub struct Book {
     /// Broken links and cover pages are put right in the copies that are read,
     /// sent and exported. The stored original stays as it was.
     pub repaired: bool,
-    pub added_at: String,
-    pub modified_at: String,
+    pub added_at: Timestamp,
+    pub modified_at: Timestamp,
 }
 
 impl Book {
@@ -224,8 +224,8 @@ mod tests {
             custom_cover: false,
             cover_upscaled: false,
             repaired: false,
-            added_at: String::new(),
-            modified_at: String::new(),
+            added_at: "".into(),
+            modified_at: "".into(),
         }
     }
 

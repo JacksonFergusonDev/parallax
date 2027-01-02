@@ -247,10 +247,7 @@ fn send_update_sync_and_remove() {
     let notes = library.annotations(id).unwrap();
     assert_eq!(notes.len(), 1);
     assert_eq!(notes[0].text.as_deref(), Some("A line."));
-    assert_eq!(
-        notes[0].created.as_deref(),
-        Some("2025-11-03T21:04:10+00:00")
-    );
+    assert_eq!(notes[0].created, Some("2025-11-03T21:04:10+00:00".into()));
 
     // Updating replaces the file in place and keeps the sidecar folder.
     let updated = kindle::update_on_device(&mut library, &device, &options, &[id], |_| {});

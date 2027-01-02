@@ -5,7 +5,7 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 
 use parallax_epub::{Contributor, Identifier};
-use parallax_types::BookId;
+use parallax_types::{BookId, Timestamp};
 use rusqlite::{OptionalExtension, Row};
 use serde::Serialize;
 
@@ -50,8 +50,8 @@ pub struct BookSummary {
     pub cover_upscaled: bool,
     #[serde(skip_serializing_if = "is_false")]
     pub repaired: bool,
-    pub added_at: String,
-    pub modified_at: String,
+    pub added_at: Timestamp,
+    pub modified_at: Timestamp,
 }
 
 /// A summary row as sent by `library_list`: lightweight book fields plus its

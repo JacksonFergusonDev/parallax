@@ -158,7 +158,11 @@ pub fn run(library: &Library, args: Args, json: bool) -> Result<()> {
         let mut about = vec![item.title.to_owned()];
         about.extend(h.chapter.clone());
         about.push(sources_label(&h.sources));
-        about.extend(h.date().and_then(|d| d.get(..10)).map(str::to_owned));
+        about.extend(
+            h.date()
+                .and_then(|d| d.as_str().get(..10))
+                .map(str::to_owned),
+        );
         println!("{}", about.join(" · "));
         for line in h.text.iter().flat_map(|t| t.lines()) {
             println!("  > {line}");

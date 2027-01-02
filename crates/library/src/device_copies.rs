@@ -3,7 +3,7 @@
 
 use std::collections::HashSet;
 
-use parallax_types::{BookId, ContentId, DevicePath, DeviceSerial};
+use parallax_types::{BookId, ContentId, DevicePath, DeviceSerial, Timestamp};
 use rusqlite::params;
 use serde::Serialize;
 
@@ -17,7 +17,7 @@ pub struct DeviceCopy {
     pub device_serial: DeviceSerial,
     pub device_path: DevicePath,
     pub content_id: ContentId,
-    pub sent_at: String,
+    pub sent_at: Timestamp,
     pub comic_profile: Option<String>,
 }
 
@@ -40,7 +40,7 @@ impl Library {
                 device_serial,
                 device_path,
                 content_id,
-                sent_stamp(modified_at(&self.conn, book_id)?.as_deref())
+                sent_stamp(modified_at(&self.conn, book_id)?.as_ref())
             ],
         )?;
         Ok(())

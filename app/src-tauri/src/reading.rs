@@ -1,6 +1,7 @@
 //! Reading statistics, and how books on a Kobo are marked and laid out.
 
 use parallax_device::{ContentId, DeviceAddress, DeviceSerial};
+use parallax_library::Timestamp;
 use serde::Serialize;
 use tauri::State;
 
@@ -16,7 +17,7 @@ type Stats = parallax_core::kobo::stats::ReadingStats;
 #[cfg_attr(test, derive(specta::Type))]
 pub struct SavedStats {
     device_serial: DeviceSerial,
-    taken_at: String,
+    taken_at: Timestamp,
     /// As saved, so stats from an older version lack what was added since.
     #[cfg_attr(test, specta(type = Stats))]
     stats: serde_json::Value,

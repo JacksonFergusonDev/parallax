@@ -42,8 +42,8 @@ fn book(id: BookId, title: &str, author: &str) -> Book {
         custom_cover: false,
         cover_upscaled: false,
         repaired: false,
-        added_at: String::new(),
-        modified_at: String::new(),
+        added_at: "".into(),
+        modified_at: "".into(),
     }
 }
 

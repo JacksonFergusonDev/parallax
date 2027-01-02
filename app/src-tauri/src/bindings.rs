@@ -345,6 +345,10 @@ fn rename(types: &mut Types) -> Result<(), Error> {
 /// this a window could still pass one kind of id for another.
 fn brand(types: &mut Types) {
     types.for_each_named_mut(|declared| {
+        // Times stay plain text: a window only shows them and compares them.
+        if declared.name == "Timestamp" {
+            return;
+        }
         let Some(DataType::Struct(body)) = &declared.ty else {
             return;
         };

@@ -12,8 +12,8 @@ use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use chrono::{Duration, SecondsFormat, Utc};
-use parallax_types::{BookId, FileHash, Recorded, text_enum};
+use chrono::{Duration, Utc};
+use parallax_types::{BookId, FileHash, Recorded, Timestamp, text_enum};
 use rusqlite::backup::{Backup, Progress};
 use rusqlite::{Connection, MAIN_DB, OpenFlags, params};
 use serde::{Deserialize, Serialize};
@@ -77,7 +77,7 @@ text_enum!(SnapshotOp {
 pub struct Snapshot {
     #[serde(default)]
     pub file: String,
-    pub at: String,
+    pub at: Timestamp,
     /// The change this was taken before, which another version may have made.
     pub op: Recorded<SnapshotOp>,
     /// What it changed, in words: a title, or "3 books".
@@ -87,6 +87,18 @@ pub struct Snapshot {
     /// Why this snapshot can't be used; `None` when it can.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub blocked: Option<String>,
+}
+
+/// A [`Snapshot`] as it's written beside the database copy.
+#[derive(Serialize)]
+struct SnapshotNote<'a> {
+    /// Always empty: the notes have had the key since the first, and a
+    /// listing takes the name from the file itself.
+    file: &'static str,
+    at: Timestamp,
+    op: Recorded<SnapshotOp>,
+    detail: Option<&'a str>,
+    books: i64,
 }
 
 #[derive(Debug, Clone, Default, Serialize)]
@@ -131,15 +143,14 @@ impl Library {
             let backup = Backup::new(&self.conn, &mut dest)?;
             backup.run_to_completion(256, std::time::Duration::ZERO, None)?;
         }
-        let note = Snapshot {
-            file: String::new(),
-            at: Utc::now().to_rfc3339_opts(SecondsFormat::Millis, true),
+        let note = SnapshotNote {
+            file: "",
+            at: Timestamp::millis(Utc::now()),
             op: op.into(),
-            detail: detail.map(str::to_owned),
+            detail,
             books: self
                 .conn
                 .query_row("SELECT count(*) FROM books", [], |r| r.get(0))?,
-            blocked: None,
         };
         let sidecar = path.with_extension("json");
         let json = serde_json::to_vec_pretty(&note).map_err(|e| io_err(&sidecar, e.into()))?;

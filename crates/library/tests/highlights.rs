@@ -125,7 +125,7 @@ fn merges_copies_of_a_passage_without_losing_anything() {
     assert_eq!(h.chapter.as_deref(), Some("Book One"));
     assert_eq!(h.color, Some(HighlightColor::Blue));
     assert_eq!(h.on_device, Some(true));
-    assert_eq!(h.created.as_deref(), Some("2026-10-20 20:00:00.000"));
+    assert_eq!(h.created, Some("2026-10-20 20:00:00.000".into()));
     assert_eq!(h.position, 0);
     assert_eq!(h.place.as_ref().unwrap().href, "c1.xhtml");
 }

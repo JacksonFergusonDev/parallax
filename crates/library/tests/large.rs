@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use parallax_epub::{Metadata, MetadataEdit};
 use parallax_library::HighlightColor;
 use parallax_library::{
-    Annotation, BookId, HighlightDraft, ImportOutcome, Library, Reading, SnapshotOp,
+    Annotation, BookId, HighlightDraft, ImportOutcome, Library, NewReading, SnapshotOp,
 };
 use parallax_types::{AnnotationKind, DeviceKind, ReadStatus};
 use zip::ZipWriter;
@@ -144,13 +144,12 @@ fn a_list_carries_what_each_book_would_show_alone() {
     for (device, last_read, percent) in [("one", "2026-01-01", 10), ("two", "2026-02-01", 20)] {
         lib.record_reading(
             ids[0],
-            &Reading {
+            &NewReading {
                 device_serial: device.to_owned().into(),
                 status: ReadStatus::Reading,
                 percent,
-                last_read: Some(last_read.to_owned()),
+                last_read: Some(last_read.into()),
                 time_spent_secs: None,
-                seen_at: "2026-03-01".to_owned(),
                 chapter: None,
             },
         )

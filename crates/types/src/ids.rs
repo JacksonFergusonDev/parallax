@@ -93,6 +93,8 @@ macro_rules! text_id {
     };
 }
 
+pub(crate) use text_id;
+
 text_id! {
     /// An e-reader's serial number, or what stands in for one on a Kindle
     /// drive that doesn't say.

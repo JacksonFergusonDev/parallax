@@ -16,7 +16,7 @@ use parallax_core::settings::{
 use parallax_core::transfer::SendOutcome;
 use parallax_device_kobo::KoboDevice;
 use parallax_library::{
-    BookId, ImportOutcome, Library, ReaderPosition, Reading, RuleDraft, RuleKind,
+    BookId, ImportOutcome, Library, NewReading, ReaderPosition, RuleDraft, RuleKind,
 };
 use parallax_types::ReadStatus;
 use rusqlite::Connection;
@@ -121,14 +121,13 @@ impl Setup {
         library
             .record_reading(
                 setup.book,
-                &Reading {
+                &NewReading {
                     device_serial: "N000000000002".into(),
                     status: ReadStatus::Reading,
                     percent: 42,
                     last_read: Some("2026-11-01T20:00:00+00:00".into()),
                     time_spent_secs: None,
                     chapter: Some("c2.xhtml#kobo.3.2".into()),
-                    seen_at: String::new(),
                 },
             )
             .unwrap();
@@ -141,7 +140,7 @@ impl Setup {
                     fraction: 0.3,
                     quote: Some("Kepubify wraps sentences in spans. That lets the Kobo".into()),
                 },
-                "2026-11-02T09:00:00Z",
+                &"2026-11-02T09:00:00Z".into(),
             )
             .unwrap();
         library.set_setting(KOBO_LAYOUT.key, Some("on")).unwrap();
