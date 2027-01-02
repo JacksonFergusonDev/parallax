@@ -119,8 +119,9 @@ fn comic_credits_take_their_roles_and_give_them_back() {
     assert_eq!(info.get("CoverArtist"), Some("V"));
     assert_eq!(info.get("Editor"), Some("E"));
     assert_eq!(info.get("Translator"), Some("T"));
-    // Letterers come in as `ctb`, which doesn't go back out as Letterer.
-    assert_eq!(info.get("Letterer"), Some("L"));
+    // The new list has no I or L, so they leave the fields export never adds to.
+    assert_eq!(info.get("Inker"), None);
+    assert_eq!(info.get("Letterer"), None);
 }
 
 #[test]
