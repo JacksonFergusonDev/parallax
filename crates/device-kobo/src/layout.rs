@@ -6,7 +6,7 @@
 use std::collections::HashSet;
 
 use chrono::Utc;
-use parallax_types::ContentId;
+use parallax_types::{ContentId, text_enum};
 use rusqlite::{OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 
@@ -25,13 +25,24 @@ pub const FONT_SIZES: std::ops::RangeInclusive<i64> = 10..=60;
 pub const MARGINS: std::ops::RangeInclusive<i64> = 0..=16;
 
 /// How text is aligned: as the book sets it, or as Nickel's left or
-/// justified option.
+/// justified option. Its text is what settings and JSON hold. The Kobo's
+/// database spells it differently, so it can't be bound to a column:
+///
+/// ```compile_fail,E0277
+/// fn bind(_: impl rusqlite::types::ToSql) {}
+/// bind(parallax_device_kobo::Alignment::Left);
+/// ```
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Alignment {
     Left,
     Justify,
 }
+
+text_enum!(no_sql Alignment {
+    Left = "left",
+    Justify = "justify",
+});
 
 /// A book's reading layout. `None` leaves that part as Nickel's default.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]

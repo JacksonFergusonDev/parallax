@@ -9,7 +9,7 @@ use clap::Subcommand;
 use parallax_core::device_books::DeviceImport;
 use parallax_core::kindle::email::{self, EmailSettings};
 use parallax_core::kindle::{self, SendOptions};
-use parallax_core::settings::{KINDLE_PAGE_NUMBERS, is_on};
+use parallax_core::settings::KINDLE_PAGE_NUMBERS;
 use parallax_core::transfer::SendOutcome;
 use parallax_device::{ContentId, DeviceAddress, DeviceInfo};
 use parallax_device_kindle::detect::{self, Unavailable};
@@ -211,7 +211,7 @@ pub fn run(command: KindleCommand, json: bool) -> Result<()> {
             let converter = parallax_convert::amazon::ChildProcess::current()?.to_azw3();
             let options = SendOptions {
                 converter: &converter,
-                page_numbers: is_on(&lib, KINDLE_PAGE_NUMBERS),
+                page_numbers: KINDLE_PAGE_NUMBERS.is_on(&lib),
             };
             let progress = Reporter::new(json);
             let outcomes = if update {

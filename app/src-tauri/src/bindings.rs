@@ -14,6 +14,9 @@ use std::fmt::Write as _;
 use std::io;
 use std::path::Path;
 
+use parallax_core::settings::Allowed;
+use parallax_library::OnOff;
+
 use specta::datatype::{
     DataType, Fields, Generic, NamedDataType, NamedReference, NamedReferenceType, Primitive,
     Reference,
@@ -443,13 +446,30 @@ fn write_windows(
         let payload = render(types, payload, Phase::Serialize)?;
         let _ = writeln!(out, "\t\"{name}\": {payload};");
     }
-    out +=
-        "}\n\n/** The settings `setting_get` and `setting_set` take. */\nexport type SettingKey =";
+    out += "}\n\n/** What each setting is saved as. No value means its default. */\n";
+    out += "export interface SettingValues {\n";
     for setting in preferences::generics() {
-        let _ = write!(out, "\n\t| \"{}\"", setting.key);
+        let _ = writeln!(out, "\t\"{}\": {};", setting.key, values(setting.allowed));
     }
-    out += ";\n";
+    out += "}\n\n/** The settings `setting_get` and `setting_set` take. */\n";
+    out += "export type SettingKey = keyof SettingValues;\n";
     Ok(out)
+}
+
+/// The values a setting is saved with, in TypeScript.
+fn values(allowed: Allowed) -> String {
+    let one_of = |values: &[&str]| {
+        let quoted: Vec<_> = values.iter().map(|v| format!("\"{v}\"")).collect();
+        quoted.join(" | ")
+    };
+    match allowed {
+        Allowed::OnUnlessOff => one_of(&["off"]),
+        Allowed::OffUnlessOn => one_of(&["on"]),
+        Allowed::OnOrOff { .. } => one_of(&[OnOff::On.as_str(), OnOff::Off.as_str()]),
+        Allowed::OneOf(values) => one_of(values),
+        // Typed or picked, and checked when it's saved.
+        Allowed::Integer(..) | Allowed::Text(_) | Allowed::Reader => "string".to_owned(),
+    }
 }
 
 /// What a command answers when it succeeds: a failure rejects instead.

@@ -10,7 +10,7 @@ use parallax_library::{Book, BookSource, Direction, Library};
 
 use crate::settings::{
     COMIC_AUTOCONTRAST, COMIC_COLOUR_CONTRAST, COMIC_COLOUR_SEPARATION, COMIC_CROP, COMIC_DITHER,
-    COMIC_MIDTONE_DARKENING, COMIC_SPREADS, COMIC_UPSCALE, try_is_on,
+    COMIC_MIDTONE_DARKENING, COMIC_SPREADS, COMIC_UPSCALE, ComicSpreads, Number,
 };
 use crate::transfer::SendError;
 
@@ -29,12 +29,10 @@ impl ComicTarget {
             colour,
             source,
         } = screen;
-        let on = |key| try_is_on(library, key);
         // A strength percentage; anything unset or unexpected is recommended.
-        let percent = |key| {
-            library.setting(key).map(|s| {
-                s.and_then(|v| v.parse::<u8>().ok())
-                    .filter(|&v| v <= 200)
+        let percent = |strength: Number<u8>| {
+            strength.try_get(library).map(|v| {
+                v.filter(|&v| v <= 200)
                     .unwrap_or(parallax_comic::prepare::RECOMMENDED_PERCENT)
             })
         };
@@ -48,19 +46,19 @@ impl ComicTarget {
                 landscape_spreads: false,
             },
             options: Options {
-                spreads: match library.setting(COMIC_SPREADS)?.as_deref() {
-                    Some("keep_whole") => Spreads::KeepWhole,
-                    Some("whole_then_halves") => Spreads::WholeThenHalves,
-                    _ => Spreads::Split,
+                spreads: match COMIC_SPREADS.try_get(library)? {
+                    Some(ComicSpreads::KeepWhole) => Spreads::KeepWhole,
+                    Some(ComicSpreads::WholeThenHalves) => Spreads::WholeThenHalves,
+                    None => Spreads::Split,
                 },
-                crop: on(COMIC_CROP)?,
-                autocontrast: on(COMIC_AUTOCONTRAST)?,
-                upscale: on(COMIC_UPSCALE)?,
+                crop: COMIC_CROP.try_is_on(library)?,
+                autocontrast: COMIC_AUTOCONTRAST.try_is_on(library)?,
+                upscale: COMIC_UPSCALE.try_is_on(library)?,
                 rtl: false,
                 // Chosen on a Libra 2: very subtly better, for about 4% more space.
-                dither: on(COMIC_DITHER)?,
+                dither: COMIC_DITHER.try_is_on(library)?,
                 colour_separation: percent(COMIC_COLOUR_SEPARATION)?,
-                colour_contrast: on(COMIC_COLOUR_CONTRAST)?,
+                colour_contrast: COMIC_COLOUR_CONTRAST.try_is_on(library)?,
                 midtone_darkening: percent(COMIC_MIDTONE_DARKENING)?,
                 jpeg: false,
             },
@@ -155,5 +153,79 @@ impl ComicTarget {
             Spreads::WholeThenHalves => pages.saturating_add(pages / 4),
         };
         pages.saturating_mul(per_page)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use parallax_comic::prepare::RECOMMENDED_PERCENT;
+
+    use super::*;
+
+    fn options(library: &Library) -> Options {
+        let screen = Screen {
+            width: 1264,
+            height: 1680,
+            colour: true,
+            source: ScreenSource::Model,
+        };
+        ComicTarget::for_screen(library, screen).unwrap().options
+    }
+
+    /// By name and as saved, including what this version wouldn't save.
+    #[test]
+    fn odd_comic_settings_are_the_default() {
+        let dir = tempfile::tempdir().unwrap();
+        let library = Library::open(dir.path()).unwrap();
+        let keys = [
+            "comic_spreads",
+            "comic_crop",
+            "comic_autocontrast",
+            "comic_upscale",
+            "comic_dither",
+            "comic_colour_separation",
+            "comic_colour_contrast",
+            "comic_midtone_darkening",
+        ];
+        let odd = [
+            None,
+            Some(""),
+            Some("later"),
+            Some("ON"),
+            Some("201"),
+            Some("-1"),
+            Some("split"),
+        ];
+        for value in odd {
+            for key in keys {
+                library.set_setting(key, value).unwrap();
+            }
+            let o = options(&library);
+            assert_eq!(o.spreads, Spreads::Split, "{value:?}");
+            assert_eq!(
+                (o.crop, o.autocontrast, o.upscale),
+                (false, false, false),
+                "{value:?}"
+            );
+            assert_eq!((o.dither, o.colour_contrast), (true, true), "{value:?}");
+            assert_eq!(
+                (o.colour_separation, o.midtone_darkening),
+                (RECOMMENDED_PERCENT, RECOMMENDED_PERCENT),
+                "{value:?}"
+            );
+        }
+        // Any percentage up to 200 is used, though only some can be chosen.
+        library
+            .set_setting("comic_colour_separation", Some("33"))
+            .unwrap();
+        library
+            .set_setting("comic_midtone_darkening", Some("100"))
+            .unwrap();
+        library
+            .set_setting("comic_spreads", Some("keep_whole"))
+            .unwrap();
+        let o = options(&library);
+        assert_eq!((o.colour_separation, o.midtone_darkening), (33, 100));
+        assert_eq!(o.spreads, Spreads::KeepWhole);
     }
 }

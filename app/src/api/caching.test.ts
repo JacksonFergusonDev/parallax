@@ -104,8 +104,8 @@ describe("API read caching", () => {
             ? (args as { value: string }).value
             : command,
         );
-    const first = setSetting("theme", "first");
-    const second = setSetting("theme", "second");
+    const first = setSetting("saved_searches", "first");
+    const second = setSetting("saved_searches", "second");
     const reading = allSettings();
     await vi.waitFor(() => expect(names()).toEqual(["first"]));
     release();

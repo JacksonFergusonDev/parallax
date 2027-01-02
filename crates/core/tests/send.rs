@@ -745,7 +745,7 @@ fn send_update_comic_on(mount: &Path, root: &Path) {
     assert!(!books_on_device(&mut library, &kobo).unwrap()[0].stale);
 
     library
-        .set_setting(COMIC_SPREADS, Some("whole_then_halves"))
+        .set_setting(COMIC_SPREADS.key, Some("whole_then_halves"))
         .unwrap();
     assert!(books_on_device(&mut library, &kobo).unwrap()[0].stale);
     let outcome = update_on_device(
@@ -867,7 +867,7 @@ fn comics_added_from_the_kobo_get_their_details_updated_in_place() {
 
     // Comic page settings never apply to it, so they don't make it out of date.
     library
-        .set_setting(COMIC_SPREADS, Some("keep_whole"))
+        .set_setting(COMIC_SPREADS.key, Some("keep_whole"))
         .unwrap();
     assert!(!copy(&mut library).stale);
 

@@ -18,7 +18,7 @@ use parallax_types::{BookId, ContentId};
 use serde::{Deserialize, Serialize};
 
 use crate::settings::{
-    self, KINDLE_EMAIL_TO, SMTP_FROM, SMTP_HOST, SMTP_PORT, SMTP_SECURITY, SMTP_USER,
+    KINDLE_EMAIL_TO, SMTP_FROM, SMTP_HOST, SMTP_PORT, SMTP_SECURITY, SMTP_USER, SmtpSecurity, Text,
 };
 use crate::transfer::{Choose, ChosenBooks, Progress, SendOutcome, SentInfo, run_batch};
 
@@ -117,14 +117,14 @@ pub struct EmailSettings {
 
 impl EmailSettings {
     pub fn load(library: &Library) -> Self {
-        let get = |key| settings::read(library, key).unwrap_or_default();
+        let get = |text: Text| text.get(library).unwrap_or_default();
         Self {
             to: get(KINDLE_EMAIL_TO),
             host: get(SMTP_HOST),
-            port: get(SMTP_PORT).parse().ok(),
+            port: SMTP_PORT.get(library),
             user: get(SMTP_USER),
             from: get(SMTP_FROM),
-            tls: get(SMTP_SECURITY) == "tls",
+            tls: SMTP_SECURITY.get(library) == Some(SmtpSecurity::Tls),
         }
     }
 
@@ -133,12 +133,13 @@ impl EmailSettings {
             let value = value.trim();
             library.set_setting(key, (!value.is_empty()).then_some(value))
         };
-        set(KINDLE_EMAIL_TO, &self.to)?;
-        set(SMTP_HOST, &self.host)?;
-        set(SMTP_PORT, &self.port.map_or_default(|p| p.to_string()))?;
-        set(SMTP_USER, &self.user)?;
-        set(SMTP_FROM, &self.from)?;
-        set(SMTP_SECURITY, if self.tls { "tls" } else { "" })
+        set(KINDLE_EMAIL_TO.key, &self.to)?;
+        set(SMTP_HOST.key, &self.host)?;
+        set(SMTP_PORT.key, &self.port.map_or_default(|p| p.to_string()))?;
+        set(SMTP_USER.key, &self.user)?;
+        set(SMTP_FROM.key, &self.from)?;
+        let security = self.tls.then_some(SmtpSecurity::Tls);
+        set(SMTP_SECURITY.key, security.map_or("", SmtpSecurity::as_str))
     }
 
     fn sender(&self) -> &str {

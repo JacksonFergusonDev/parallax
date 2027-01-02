@@ -40,8 +40,8 @@ fn announce(app: &AppHandle, key: &str, value: Option<&str>) {
     for label in TRUSTED {
         CHANGED.emit_to(app, label, &changed);
     }
-    if key == THEME {
-        let theme = AppTheme::parse(value);
+    if key == THEME.key {
+        let theme = AppTheme::from_saved(value);
         theme::apply(app, theme);
         theme::push(app, theme);
     }
@@ -51,7 +51,7 @@ fn announce(app: &AppHandle, key: &str, value: Option<&str>) {
 /// own commands, which also show it in open readers.
 pub fn generic(key: &str) -> CmdResult<&'static Setting> {
     match settings::find(key) {
-        Ok(setting) if setting.key == READER => Err(SettingError::Unknown(key.to_owned())),
+        Ok(setting) if setting.key == READER.key => Err(SettingError::Unknown(key.to_owned())),
         found => found,
     }
     .map_err(err)
@@ -59,7 +59,7 @@ pub fn generic(key: &str) -> CmdResult<&'static Setting> {
 
 /// Every setting [`generic`] finds.
 pub fn generics() -> impl Iterator<Item = &'static Setting> {
-    SETTINGS.iter().filter(|setting| setting.key != READER)
+    SETTINGS.iter().filter(|setting| setting.key != READER.key)
 }
 
 /// Checks and saves a setting, and tells the windows that follow settings.
@@ -100,7 +100,7 @@ pub fn apply_portable(app: &AppHandle, settings: BTreeMap<String, String>) -> us
         if !settings::find(&key).is_ok_and(|setting| setting.exported) {
             continue;
         }
-        if key == READER {
+        if key == READER.key {
             if let Ok(reader) = serde_json::from_str::<ReaderSettings>(&value)
                 && store_reader(app, &reader, None).is_ok()
             {
@@ -125,7 +125,7 @@ pub fn store_reader(
     app.state::<AppState>()
         .library
         .lock()
-        .set_setting(READER, Some(&json))
+        .set_setting(READER.key, Some(&json))
         .map_err(err)?;
     READER_CHANGED.emit_to(app, app_windows::SETTINGS, settings);
     reader_events::push_settings(app, &json, from);
@@ -138,7 +138,7 @@ mod tests {
 
     #[test]
     fn the_reader_appearance_has_its_own_commands() {
-        assert_eq!(generic(READER).unwrap_err(), "unknown setting reader");
+        assert_eq!(generic(READER.key).unwrap_err(), "unknown setting reader");
         assert!(generics().all(|setting| generic(setting.key).is_ok()));
         assert_eq!(generics().count(), SETTINGS.len() - 1);
     }

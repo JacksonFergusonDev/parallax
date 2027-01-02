@@ -1004,3 +1004,17 @@ fn an_index_in_the_old_layout_is_rebuilt() {
     assert_eq!(f.sync().added, 2);
     assert_eq!(f.find("lighthouse").books[0].passages[0].href, "c1.xhtml");
 }
+
+/// Only `on` turns it on, and no value means off.
+#[test]
+fn an_odd_setting_leaves_searching_inside_off() {
+    let dir = tempfile::tempdir().unwrap();
+    let library = Library::open(dir.path()).unwrap();
+    let search = Search::new(library.root());
+    for value in [None, Some(""), Some("off"), Some("ON"), Some("later")] {
+        library.set_setting("search_inside", value).unwrap();
+        assert!(!search.enabled().unwrap(), "{value:?}");
+    }
+    library.set_setting("search_inside", Some("on")).unwrap();
+    assert!(search.enabled().unwrap());
+}

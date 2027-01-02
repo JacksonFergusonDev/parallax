@@ -4,19 +4,19 @@ import {
   allSettings,
   onReaderSettingsChange,
   onSettingChange,
+  type SettingValue,
+  type Settings,
   readerSettings,
   setReaderSettings,
   setSetting,
 } from "../api/settings";
-
-export type Values = Partial<Record<SettingKey, string | null>>;
 
 /**
  * Every setting, kept current with changes from other windows. Changes show
  * at once and are saved straight away; a refused save puts the value back.
  */
 export function useSettings(onError: (message: string) => void) {
-  const [values, setValues] = useState<Values | null>(null);
+  const [values, setValues] = useState<Settings | null>(null);
   const [reader, setReader] = useState<ReaderSettings | null>(null);
 
   useEffect(() => {
@@ -41,8 +41,8 @@ export function useSettings(onError: (message: string) => void) {
   }, [onError]);
 
   const set = useCallback(
-    (key: SettingKey, value: string | null) => {
-      let before: string | null = null;
+    <K extends SettingKey>(key: K, value: SettingValue<K>) => {
+      let before: Settings[K] | null = null;
       setValues((old) => {
         before = old?.[key] ?? null;
         return { ...old, [key]: value };

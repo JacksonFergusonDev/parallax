@@ -126,7 +126,7 @@ fn comic_enrichment_uses_the_embedded_issue_and_preserves_local_details() {
 
     let dir = tempfile::tempdir().unwrap();
     let mut library = Library::open(dir.path().join("lib")).unwrap();
-    library.set_setting(METRON_TOKEN, Some("test")).unwrap();
+    library.set_setting(METRON_TOKEN.key, Some("test")).unwrap();
     let path = dir.path().join("Example v2 #12.cbz");
     write_zip(&path, &[
         ("1.png", &png(10, 20)),
@@ -200,7 +200,7 @@ fn comic_enrichment_keeps_catalog_record_when_only_authors_are_proposed() {
 
     let dir = tempfile::tempdir().unwrap();
     let mut library = Library::open(dir.path().join("lib")).unwrap();
-    library.set_setting(METRON_TOKEN, Some("test")).unwrap();
+    library.set_setting(METRON_TOKEN.key, Some("test")).unwrap();
     let path = dir.path().join("Example v2 #12.cbz");
     write_zip(&path, &[
         ("1.png", &png(10, 20)),

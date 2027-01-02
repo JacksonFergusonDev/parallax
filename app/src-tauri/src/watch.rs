@@ -5,7 +5,7 @@
 use std::path::PathBuf;
 use std::time::Duration;
 
-use parallax_core::settings::{self, WATCH_FOLDER, WATCH_FOLDER_TRASH};
+use parallax_core::settings::{WATCH_FOLDER, WATCH_FOLDER_TRASH};
 use parallax_core::watch::Watcher;
 use tauri::{AppHandle, Manager, State};
 
@@ -23,7 +23,8 @@ const EVERY: Duration = Duration::from_secs(4);
 pub const FOUND: Event<Vec<PathBuf>> = Event::new("watch-folder-found");
 
 fn folder(library: &SharedLibrary) -> Option<PathBuf> {
-    settings::read(&library.lock(), WATCH_FOLDER)
+    WATCH_FOLDER
+        .get(&library.lock())
         .map(PathBuf::from)
         .filter(|p| p.is_dir())
 }
@@ -56,7 +57,7 @@ pub fn start(app: &AppHandle) -> tauri::Result<()> {
 pub async fn watch_folder_added(state: State<'_, AppState>, paths: Vec<PathBuf>) -> CmdResult<()> {
     let library = state.library.clone();
     blocking(move || {
-        if !settings::is_on(&library.lock(), WATCH_FOLDER_TRASH) {
+        if !WATCH_FOLDER_TRASH.is_on(&library.lock()) {
             return Ok(());
         }
         let Some(folder) = folder(&library) else {

@@ -24,6 +24,7 @@ import type {
   ReaderSettings,
   RepairCounts,
   Rule,
+  SettingKey,
 } from "../api/bindings";
 import type { Book } from "../api/library";
 import type { Answer, Args, Command } from "../api/ipc";
@@ -549,7 +550,7 @@ const SETTING_KEYS = [
   "kobo_layout_alignment",
   "kindle_page_numbers",
   "kindle_free_from_photos",
-];
+] satisfies readonly SettingKey[];
 
 /** `?theme=sepia` in the URL starts the mock with that theme. */
 function seedSettings() {

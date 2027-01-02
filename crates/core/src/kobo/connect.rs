@@ -11,9 +11,7 @@ use crate::kobo::collections::reconcile_series;
 use crate::kobo::layout;
 use crate::kobo::reading::{PlacesSynced, restore_positions, sync_reader_places, sync_reading};
 use crate::kobo::rules::{self, Trigger};
-use crate::settings::{
-    KOBO_LAYOUT, KOBO_POSITIONS, KOBO_READER_SYNC, KOBO_RULES, KOBO_SERIES, is_on,
-};
+use crate::settings::{KOBO_LAYOUT, KOBO_POSITIONS, KOBO_READER_SYNC, KOBO_RULES, KOBO_SERIES};
 
 /// What [`reconcile`] did. A step turned off in Settings counts nothing.
 #[derive(Debug, Default, Clone, PartialEq, Eq, Serialize)]
@@ -71,7 +69,7 @@ pub fn reconcile(
             KOBO_LAYOUT,
             KOBO_READER_SYNC,
         ]
-        .map(|key| is_on(library, key))
+        .map(|switch| switch.is_on(library))
     });
     let [series, rules, positions, layout, places] = settings;
     if series {

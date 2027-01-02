@@ -19,7 +19,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use parallax_library::{BookId, CatalogueEntry, FileHash, catalogue, file_hash};
+use parallax_library::{BookId, CatalogueEntry, FileHash, OnOff, catalogue, file_hash};
 use rusqlite::{Connection, ErrorCode, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 
@@ -27,7 +27,8 @@ pub use excerpt::Part;
 use index::{FAILED, OK, READING, Store, UNAVAILABLE};
 use query::Query;
 
-/// The library setting that turns searching inside books `on` or `off`.
+/// The library setting that turns searching inside books on or off, an
+/// [`OnOff`].
 pub const SETTING: &str = "search_inside";
 /// Whether it's on for a library that hasn't chosen. This is the only place
 /// that says.
@@ -44,7 +45,8 @@ const MAX_TRIES: i64 = 3;
 
 /// What to save in [`SETTING`]; `None` for the default.
 pub fn setting_value(on: bool) -> Option<&'static str> {
-    (on != ON_BY_DEFAULT).then_some(if on { "on" } else { "off" })
+    let value = if on { OnOff::On } else { OnOff::Off };
+    (on != ON_BY_DEFAULT).then_some(value.as_str())
 }
 
 /// The most books one page of results can hold.

@@ -6,7 +6,7 @@ use parallax_core::device_books::{OnDevice, RemoveOutcome};
 use parallax_core::kobo::catalog::device_catalog;
 use parallax_core::kobo::connect::{Reconciled, reconcile};
 use parallax_core::kobo::upkeep::{History, history};
-use parallax_core::settings::{KINDLE_FREE_FROM_PHOTOS, KOBO_FIRMWARE_CHECK, is_on};
+use parallax_core::settings::{KINDLE_FREE_FROM_PHOTOS, KOBO_FIRMWARE_CHECK};
 use parallax_device::{ContentId, DeviceSerial};
 use parallax_device::{DeviceAddress, DeviceInfo};
 use parallax_device_kobo::{BackupInfo, RestoreOutcome, tidy_apple_double};
@@ -29,7 +29,7 @@ pub async fn list_devices(state: State<'_, AppState>) -> CmdResult<Vec<DeviceInf
     let devices = state.devices.clone();
     // Removable-media reads can stall. Never perform them on the UI thread.
     blocking(move || {
-        let free_from_photos = is_on(&library.lock(), KINDLE_FREE_FROM_PHOTOS);
+        let free_from_photos = KINDLE_FREE_FROM_PHOTOS.is_on(&library.lock());
         Ok(devices.list(free_from_photos))
     })
     .await
@@ -269,7 +269,7 @@ pub async fn kobo_firmware_check(
     let library = state.library.clone();
     let devices = state.devices.clone();
     blocking(move || {
-        if !is_on(&library.lock(), KOBO_FIRMWARE_CHECK) {
+        if !KOBO_FIRMWARE_CHECK.is_on(&library.lock()) {
             return Ok(None);
         }
         // The Kobo is free again while its maker answers.

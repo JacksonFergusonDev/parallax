@@ -1,8 +1,21 @@
+/// An enum made with [`text_enum!`], for code that takes any of them.
+pub trait TextEnum: Copy + 'static {
+    /// The text of each variant, in the order they're listed.
+    const TEXTS: &'static [&'static str];
+
+    /// The value stored as `text`, if there is one.
+    fn from_text(text: &str) -> Option<Self>;
+}
+
 /// Gives an enum the text it's stored as: `ALL`, `as_str`, `parse` and, with
-/// the `sqlite` feature, reading and writing it as a column.
+/// the `sqlite` feature, reading and writing it as a column. Implements
+/// [`TextEnum`].
+///
+/// `no_sql` leaves out the column impls, for an enum whose database spells it
+/// differently, so it can't be bound there by mistake.
 #[macro_export]
 macro_rules! text_enum {
-    ($ty:ident { $($variant:ident = $text:literal),+ $(,)? }) => {
+    (no_sql $ty:ident { $($variant:ident = $text:literal),+ $(,)? }) => {
         impl $ty {
             pub const ALL: &'static [Self] = &[$(Self::$variant),+];
 
@@ -25,6 +38,17 @@ macro_rules! text_enum {
             }
         }
 
+        impl $crate::TextEnum for $ty {
+            const TEXTS: &'static [&'static str] = &[$($text),+];
+
+            fn from_text(text: &str) -> Option<Self> {
+                Self::parse(text)
+            }
+        }
+
+    };
+    ($ty:ident { $($variant:ident = $text:literal),+ $(,)? }) => {
+        $crate::text_enum!(no_sql $ty { $($variant = $text),+ });
         $crate::text_enum_sql!($ty);
     };
 }

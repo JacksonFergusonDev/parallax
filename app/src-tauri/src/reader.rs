@@ -5,7 +5,7 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use parallax_comic::Cbz;
-use parallax_core::settings::{self, AppTheme, READER_WINDOWS, ReaderSettings};
+use parallax_core::settings::{AppTheme, READER_WINDOWS, ReaderSettings, ReaderWindows};
 use parallax_epub::{BookFile, Entry, SectionExtent, has_drm};
 use parallax_library::{
     Book, BookId, DeviceReaderHighlight, Direction, Format, HighlightColor, HighlightDraft,
@@ -247,7 +247,7 @@ pub async fn reader_open(
     let (title, one_window) = blocking(move || {
         let (book, files, windows) = {
             let lib = library.lock();
-            let windows = settings::read(&lib, READER_WINDOWS);
+            let windows = READER_WINDOWS.get(&lib);
             (lib.book(id).map_err(err)?, lib.book_files(id), windows)
         };
         if book.format == Format::Epub && has_drm(&files.book).map_err(err)? {
@@ -256,7 +256,7 @@ pub async fn reader_open(
                 book.title
             ));
         }
-        Ok((book.title, windows.as_deref() == Some("one")))
+        Ok((book.title, windows == Some(ReaderWindows::One)))
     })
     .await?;
 

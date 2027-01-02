@@ -1,20 +1,31 @@
 // The main window's part in Settings: its theme, kept current as Settings
 // changes it, and which view it opens on.
 import { useEffect, useRef, useState } from "react";
-import { getSetting, onSettingChange, setSetting } from "./api/settings";
+import type { SettingValues } from "./api/bindings";
+import {
+  getSetting,
+  onSettingChange,
+  setSetting,
+  type SettingValue,
+} from "./api/settings";
 import { appTheme, followTheme } from "./design/theme";
 
-export type View = "library" | "device" | "reading";
+export type View = SettingValues["last_view"];
 
-const VIEWS: View[] = ["library", "device", "reading"];
+export const VIEWS = [
+  "library",
+  "device",
+  "reading",
+] as const satisfies readonly View[];
 
 /** The view to open on, from `open_view` and, for `last`, `last_view`. */
 export function openingView(
-  open: string | null,
-  last: string | null,
+  open: SettingValue<"open_view">,
+  last: SettingValue<"last_view">,
 ): View | null {
   if (open === "reading") return "reading";
-  if (open === "last" && VIEWS.includes(last as View)) return last as View;
+  // A newer version may have saved a view this one doesn't have.
+  if (open === "last" && last && VIEWS.includes(last)) return last;
   return null;
 }
 

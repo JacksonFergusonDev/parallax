@@ -16,9 +16,7 @@
 use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
-use parallax_core::settings::{
-    self as core_settings, UPDATES_AUTO, UPDATES_DOWNLOAD, UPDATES_SKIPPED,
-};
+use parallax_core::settings::{Switch, UPDATES_AUTO, UPDATES_DOWNLOAD, UPDATES_SKIPPED};
 use serde::Serialize;
 use tauri::{AppHandle, Manager, State};
 use tauri_plugin_dialog::{DialogExt, MessageDialogKind};
@@ -113,9 +111,9 @@ pub fn start(app: &AppHandle) {
     });
 }
 
-async fn is_on(app: &AppHandle, key: &'static str) -> bool {
+async fn is_on(app: &AppHandle, switch: Switch) -> bool {
     let library = app.state::<AppState>().library.clone();
-    let on = library.run_blocking(|lib| Ok(core_settings::is_on(lib, key)));
+    let on = library.run_blocking(move |lib| Ok(switch.is_on(lib)));
     on.await.unwrap_or_default()
 }
 
@@ -141,7 +139,7 @@ pub async fn check(app: &AppHandle, manual: bool) {
     match found {
         Ok(Some(update)) => {
             let library = app.state::<AppState>().library.clone();
-            let skip = library.run_blocking(|lib| Ok(core_settings::read(lib, UPDATES_SKIPPED)));
+            let skip = library.run_blocking(|lib| Ok(UPDATES_SKIPPED.get(lib)));
             let skip = skip.await.unwrap_or_default();
             if skipped(skip.as_deref(), &update.version, manual) {
                 return;
@@ -240,7 +238,7 @@ pub async fn update_skip(
     pending: State<'_, Pending>,
     version: String,
 ) -> CmdResult<()> {
-    blocking(move || preferences::store(&app, UPDATES_SKIPPED, Some(version))).await?;
+    blocking(move || preferences::store(&app, UPDATES_SKIPPED.key, Some(version))).await?;
     pending.lock().take();
     Ok(())
 }

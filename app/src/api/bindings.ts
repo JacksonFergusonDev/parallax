@@ -147,59 +147,63 @@ export interface Events {
 	"watch-folder-found": string[];
 }
 
+/** What each setting is saved as. No value means its default. */
+export interface SettingValues {
+	"theme": "light" | "dark" | "sepia" | "mist" | "pine" | "dusk" | "contrast";
+	"open_view": "reading" | "last";
+	"last_view": "library" | "device" | "reading";
+	"reader_windows": "one";
+	"library_saved_searches": "on";
+	"saved_searches": string;
+	"export_options": string;
+	"setup": "started" | "skipped" | "done";
+	"kobo_notices": string;
+	"updates_auto": "off";
+	"updates_download": "on";
+	"updates_skipped": string;
+	"google_books_key": string;
+	"metron_token": string;
+	"review_on_add": "off";
+	"watch_folder": string;
+	"watch_folder_trash": "on";
+	"search_inside": "on" | "off";
+	"comics_kind": "comic";
+	"kobo_series": "off";
+	"kobo_rules": "off";
+	"kobo_positions": "off";
+	"kobo_reader_sync": "off";
+	"kobo_firmware_check": "on";
+	"eject_after_send": "on";
+	"kobo_layout": "on";
+	"kobo_layout_font": string;
+	"kobo_layout_size": string;
+	"kobo_layout_line_height": "1.0" | "1.05" | "1.07" | "1.1" | "1.2" | "1.35" | "1.5" | "1.7" | "1.8" | "2.0" | "2.2" | "2.4" | "2.6" | "2.8" | "3.0";
+	"kobo_layout_margins": string;
+	"kobo_layout_alignment": "left" | "justify";
+	"kepub_hyphenation": "on" | "off";
+	"kepub_smart_punctuation": "on";
+	"kepub_fullscreen_fixes": "on";
+	"kepub_css": string;
+	"kindle_page_numbers": "off";
+	"kindle_free_from_photos": "off";
+	"kindle_email_to": string;
+	"smtp_host": string;
+	"smtp_port": string;
+	"smtp_user": string;
+	"smtp_from": string;
+	"smtp_security": "tls";
+	"comic_spreads": "keep_whole" | "whole_then_halves";
+	"comic_crop": "on";
+	"comic_autocontrast": "on";
+	"comic_upscale": "on";
+	"comic_dither": "off";
+	"comic_colour_separation": "0" | "50" | "75" | "125" | "150" | "200";
+	"comic_colour_contrast": "off";
+	"comic_midtone_darkening": "0" | "50" | "75" | "125" | "150" | "200";
+}
+
 /** The settings `setting_get` and `setting_set` take. */
-export type SettingKey =
-	| "theme"
-	| "open_view"
-	| "last_view"
-	| "reader_windows"
-	| "library_saved_searches"
-	| "saved_searches"
-	| "export_options"
-	| "setup"
-	| "kobo_notices"
-	| "updates_auto"
-	| "updates_download"
-	| "updates_skipped"
-	| "google_books_key"
-	| "metron_token"
-	| "review_on_add"
-	| "watch_folder"
-	| "watch_folder_trash"
-	| "search_inside"
-	| "comics_kind"
-	| "kobo_series"
-	| "kobo_rules"
-	| "kobo_positions"
-	| "kobo_reader_sync"
-	| "kobo_firmware_check"
-	| "eject_after_send"
-	| "kobo_layout"
-	| "kobo_layout_font"
-	| "kobo_layout_size"
-	| "kobo_layout_line_height"
-	| "kobo_layout_margins"
-	| "kobo_layout_alignment"
-	| "kepub_hyphenation"
-	| "kepub_smart_punctuation"
-	| "kepub_fullscreen_fixes"
-	| "kepub_css"
-	| "kindle_page_numbers"
-	| "kindle_free_from_photos"
-	| "kindle_email_to"
-	| "smtp_host"
-	| "smtp_port"
-	| "smtp_user"
-	| "smtp_from"
-	| "smtp_security"
-	| "comic_spreads"
-	| "comic_crop"
-	| "comic_autocontrast"
-	| "comic_upscale"
-	| "comic_dither"
-	| "comic_colour_separation"
-	| "comic_colour_contrast"
-	| "comic_midtone_darkening";
+export type SettingKey = keyof SettingValues;
 
 export type AboutInfo = {
 	version: string,
